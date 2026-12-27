@@ -15,14 +15,14 @@ const splat = vec.splat;
 /// Points along each hair.
 const along = 36;
 /// Metres across a lock and a strand.
-const lock_size = 0.021;
-const strand_size = 0.0055;
+const lock_size = 0.026;
+const strand_size = 0.0045;
 /// Longer than this it is not cut to stand but falls.
 pub const least = 0.15;
 
 /// Metres from the parting to `q`, which is from between the eyes, below 0 on her right.
 pub fn parted(q: V, look: Look) f32 {
-    return q[0] - look.hair.parting - 0.0025 * vec.noise(.{ q[2] * 32, 0.5, 0.5 }, 71);
+    return q[0] - look.hair.parting - 0.0030 * vec.noise(.{ q[2] * 32, 0.5, 0.5 }, 71) - 0.0016 * vec.noise(.{ q[2] * 130, 0.5, 0.5 }, 72);
 }
 /// 1 where hair is parted: on top, before the crown.
 pub fn onTop(q: V) f32 {
@@ -53,12 +53,14 @@ const Tresses = struct {
         const eyes = t.g.eyes;
         const start = t.body.vertex(from).?;
         const step = 0.004;
-        const long = t.g.look.hair.length * (0.84 + 0.2 * id);
+        const long = t.g.look.hair.length * (0.88 + 0.14 * id);
+        // Hair that grows together lies at one height, in sheets.
+        const lies = 0.80 + 0.70 * vec.noise((from - eyes) * splat(24), t.seed() + 12) + 0.16 * (id - 0.5);
         // From the temples forward it comes to lie on the breast, and what grows further back stays there.
         const ahead = std.math.lerp(-1.1, 0.5, smooth(-0.108, -0.100, from[2] - eyes[2] + 0.012 * (id - 0.5)));
         var out: Led = .{ .points = undefined, .long = long, .tone = undefined, .low = 0 };
         var p = from;
-        var way = vec.unit(comb(from - eyes, side) * splat(0.7) + t.body.s.normals[start] * splat(1.0));
+        var way = vec.unit(comb(from - eyes, side) * splat(0.7) + t.body.s.normals[start] * splat(1 - 0.5 * onTop(from - eyes)));
         var went: f32 = 0;
         out.points[0] = p;
         var next: usize = 1;
@@ -82,7 +84,7 @@ const Tresses = struct {
                 const n = t.body.s.normals[i];
                 const high = vec.dot(p - t.body.s.points[i], n);
                 // Hair from higher up lies over what grows lower down; below the neck there is a shirt.
-                const over = 0.0012 + @min(0.30 * went, 0.0205) * (0.45 + 0.9 * id) + 0.009 * smooth(-0.135, -0.165, q[1]);
+                const over = 0.0012 + @min(0.30 * went, 0.0205) * lies + 0.009 * smooth(-0.135, -0.165, q[1]);
                 if (high < over) {
                     p += n * splat(@max((over - high) * 0.4, 0.0012 - high));
                     way = vec.unit(way - n * splat(@min(vec.dot(way, n), 0)));
@@ -138,14 +140,14 @@ const Tresses = struct {
         for (&led.points, its.points, 0..) |*p, to, i| {
             const u = @as(f32, @floatFromInt(i)) / (along - 1);
             // A lock closes up on its way down.
-            p.* = vec.mix(p.*, to, 0.45 * smooth(0.12, 0.75, u));
+            p.* = vec.mix(p.*, to, (0.25 + 0.35 * its.tone) * smooth(0.30, 0.95, u));
             const ahead = its.points[@min(i + 1, along - 1)] - its.points[i -| 1];
             const flat = vec.unit(vec.cross(ahead, V{ 0, 0.01, 1 }));
             // Hair that grows close together waves together, in sweeps of its own length and width.
-            const turn = std.math.tau * (u * led.long / (0.120 + 0.045 * vec.noise(from * splat(11), s + 10)) + 0.6 * vec.noise(from * splat(9), s + 6) + 0.12 * its.tone);
-            const wide = look.hair.wave * 0.020 * smooth(0.10, 0.75, u) * (0.55 + 0.9 * its.tone);
+            const turn = std.math.tau * (u * led.long / (0.120 + 0.045 * vec.noise(from * splat(11), s + 10)) + 0.6 * vec.noise(from * splat(9), s + 6) + 0.08 * its.tone);
+            const wide = look.hair.wave * 0.018 * smooth(0.18, 0.80, u) * (0.85 + 0.8 * vec.noise(from * splat(9), s + 11) + 0.25 * its.tone);
             p.* += (flat * splat(@sin(turn)) + vec.unit(vec.cross(ahead, flat)) * splat(0.4 * @cos(turn))) * splat(wide);
-            p.* += (V{ vec.noise(about + splat(9 * u), s + 7), vec.noise(about + splat(9 * u), s + 8), vec.noise(about + splat(9 * u), s + 9) }) * splat(0.006 * smooth(0.05, 0.8, u));
+            p.* += (V{ vec.noise(about + splat(9 * u), s + 7), vec.noise(about + splat(9 * u), s + 8), vec.noise(about + splat(9 * u), s + 9) }) * splat(0.004 * smooth(0.05, 0.8, u));
         }
         led.points[0] = from;
         led.tone = std.math.clamp(0.55 * its.tone + 0.45 * @mod(cell.id * 5.3, 1), 0, 1);
@@ -165,19 +167,19 @@ const Tresses = struct {
         const q = x.p - g.eyes;
         const off = parted(q, g.look);
         // Some beside it go over to the other side.
-        const side: f32 = if (off + 0.0011 * luck.floatNorm(f32) > 0) 1 else -1;
+        const side: f32 = if (off + 0.0016 * luck.floatNorm(f32) + 0.0040 * vec.noise(q * splat(330), t.seed() + 13) > 0) 1 else -1;
         // The parting is bare, and not as straight as a ruler.
-        if (@abs(off) < 0.0003 + 0.0005 * luck.float(f32) and onTop(q) > 0.5) return;
+        if (@abs(off) < 0.0003 * luck.float(f32) and onTop(q) > 0.5) return;
         // Where hair begins no strands show yet: there each goes with one near by.
         const grown = smooth(0.05, 0.50, much);
         const led = try t.strand(q + normal(luck) * V{ 1, 0, 1 } * splat(0.004 * (1 - grown)), side);
-        const stray = luck.float(f32) < 0.035;
-        const broken = luck.float(f32) < 0.05;
+        const stray = luck.float(f32) < 0.014;
+        const broken = luck.float(f32) < 0.03;
         // It is short and fine there too.
         const cut = (if (broken) 0.06 + 0.30 * luck.float(f32) else 0.80 + 0.20 * @sqrt(luck.float(f32))) * std.math.lerp(0.05 + 0.10 * luck.float(f32), 1, grown);
         const n: usize = @max(5, @as(usize, @intFromFloat(@ceil(cut * (along - 1)))) + 1);
         const from = x.p - led.points[0];
-        const loose: f32 = if (stray) 8 else if (broken) 4.5 else 1;
+        const loose: f32 = if (stray) 6 else if (broken) 3 else 0.3;
         const a = normal(luck) * splat(loose);
         const b = normal(luck) * splat(loose);
         const thick = normal(luck);
@@ -188,7 +190,7 @@ const Tresses = struct {
             const u = cut * @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(n - 1));
             const f = u * (along - 1);
             const k: usize = @min(@as(usize, @intFromFloat(f)), along - 2);
-            const spread = std.math.lerp(std.math.lerp(1, 0.40, smooth(0, 0.40, u)), 0.75, smooth(0.55, 1, u));
+            const spread = std.math.lerp(1, 0.60, smooth(0.25, 0.85, u));
             p.* = vec.mix(led.points[k], led.points[k + 1], f - @as(f32, @floatFromInt(k))) + from * splat(spread);
             p.* += thick * splat(0.0014 * smooth(0, 0.15, u)) + (a * splat(@sin(pace * u + phase)) + b * splat(@sin(2.7 * pace * u + phase) * 0.35)) * splat(0.0011 * @sqrt(u));
             if (u * led.long < 0.12) p.* = g.near.outside(p.*, 0.0003);
@@ -196,7 +198,7 @@ const Tresses = struct {
         points[0] = x.p - x.n * splat(0.0004);
         const wide = 0.000105 * (0.75 + 0.5 * luck.float(f32)) * std.math.lerp(0.6, 1, grown);
         if (much < 0.45) g.covers(points[0..@min(n, 4)], wide, 1);
-        try g.ribbon(.head, points[0..n], wide, x.n, 0.35, .{ .tone = std.math.clamp(0.65 * led.tone + 0.35 * luck.float(f32), 0, 0.999), .low = led.low });
+        try g.ribbon(.head, points[0..n], wide, x.n, 0.35, .{ .tone = std.math.clamp(0.75 * led.tone + 0.25 * luck.float(f32), 0, 0.999), .low = led.low });
     }
 };
 

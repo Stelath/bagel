@@ -341,7 +341,7 @@ pub const Grower = struct {
             if (p[0] > right[0]) right = p;
         }
         const outer: f32 = if (e.middle[0] > 0) 1 else -1;
-        for ([_]struct { n: usize, long: f32, up: f32, clumps: f32 }{ .{ .n = 560, .long = 0.0095, .up = 1, .clumps = 48 }, .{ .n = 190, .long = 0.0054, .up = -1, .clumps = 21 } }) |row| {
+        for ([_]struct { n: usize, long: f32, up: f32, clumps: f32 }{ .{ .n = 420, .long = std.math.lerp(0.0104, 0.0086, g.look.sex), .up = 1, .clumps = 38 }, .{ .n = 170, .long = std.math.lerp(0.0064, 0.0056, g.look.sex), .up = -1, .clumps = 26 } }) |row| {
             for (0..row.n) |_| {
                 const f = g.luck.float(f32) * @as(f32, @floatFromInt(rim.len));
                 const i: usize = @min(@as(usize, @intFromFloat(f)), rim.len - 1);
@@ -356,15 +356,15 @@ pub const Grower = struct {
                 const pulled = ((clump + 0.3 + 0.4 * own) / row.clumps - along) * (right[0] - left[0]);
                 const long = row.long * (0.7 + 0.3 * g.luck.float(f32)) * (0.75 + 0.35 * own) * (0.55 + 0.55 * outward) * smooth(1.02, 0.93, outward);
                 // Fanned about the eye; the upper ones bend up, the lower down.
-                const fan = (along - 0.5) * 1.5 + 0.05 * g.luck.floatNorm(f32) + 0.14 * (own - 0.5);
-                var points: [6]V = undefined;
+                const fan = (along - 0.5) * 2.1 + 0.05 * g.luck.floatNorm(f32) + 0.14 * (own - 0.5);
+                var points: [9]V = undefined;
                 const from = root + V{ 0, row.up * 0.0001, 0.0005 + 0.0006 * g.luck.float(f32) };
                 const lift = 0.25 * g.luck.floatNorm(f32) * 0.5;
                 for (&points, 0..) |*p, k| {
                     const t = @as(f32, @floatFromInt(k)) / (points.len - 1);
-                    p.* = from + V{ 0.8 * pulled * t, 0, 0 } + V{ fan * t * 0.75, row.up * (-0.50 * t + (0.80 + lift) * t * t), 1.10 * t - 0.35 * t * t } * splat(long);
+                    p.* = from + V{ 0.8 * pulled * t, 0, 0 } + V{ fan * t * 0.75, row.up * (-0.30 * t + (0.88 + lift) * t * t), 1.05 * t - 0.45 * t * t } * splat(long);
                 }
-                try g.ribbon(.lash, &points, 0.00016, .{ 0, row.up, 0.4 }, 0.3, null);
+                try g.ribbon(.lash, &points, 0.00021, .{ 0, row.up, 0.4 }, 0.25, null);
             }
         }
     }
@@ -405,9 +405,9 @@ pub fn paint(gpa: std.mem.Allocator, look: Look, side: u32) !surface.Images {
             var h = look.hair;
             // No two are alike, and the sun has bleached some.
             const head = columns.get(.head);
-            h.melanin *= if (at < columns.get(.face)[1]) @max(2.4, 1.1 / @max(h.melanin, 0.1)) * @exp(0.4 * luck.floatNorm(f32)) else if (at < columns.get(.lash)[1]) @max(3, 5 / @max(h.melanin, 0.1)) else if (at < columns.get(.down)[1]) 0.25 * @exp(0.5 * luck.floatNorm(f32)) else @exp(1.1 * (0.45 - (at - head[0]) / (head[1] - head[0])) + 0.2 * luck.floatNorm(f32));
+            h.melanin *= if (at < columns.get(.face)[1]) @max(2.4, 1.1 / @max(h.melanin, 0.1)) * @exp(0.4 * luck.floatNorm(f32)) else if (at < columns.get(.lash)[1]) @max(3, 5 / @max(h.melanin, 0.1)) else if (at < columns.get(.down)[1]) 0.25 * @exp(0.5 * luck.floatNorm(f32)) else @exp(0.9 * (0.45 - (at - head[0]) / (head[1] - head[0])) + 0.12 * luck.floatNorm(f32));
             shade = h;
-            sleek = 0.26 + 0.24 * luck.float(f32);
+            sleek = 0.24 + 0.14 * luck.float(f32);
             grey = if (luck.float(f32) < h.grey) 0.42 + 0.2 * luck.float(f32) else null;
         }
         for (0..side) |y| {

@@ -46,7 +46,7 @@ struct People<Base : ISurface> : ISurface {
             // A hair's normals point along it. It faces whoever looks at it.
             strand = smooth;
             free = 1 - m.vary.w;
-            lost = smoothstep(0.0004, 0.0012, pixel);
+            lost = smoothstep(0.00012, 0.0005, pixel);
             float3 v = normalize(sky.eye.xyz - s.position);
             s.normal = normalize(v - strand * dot(v, strand) + 1e-4 * v);
             s.round = s.normal;
@@ -91,7 +91,7 @@ struct People<Base : ISurface> : ISurface {
     static float3 respond(Surface s, Light light, float3 v, float gloss) {
         if (is_hair) {
             float past = max(0, about.w + dot(about.xyz, light.to));
-            return hairSends(s.base_color, s.roughness, strand, light.to, v, light.seen * exp(-past)) * light.colour * getsPast(past, s.base_color);
+            return (hairShines(s.base_color, s.roughness, strand, light.to, v) + hairPasses(s.base_color, strand, light.to, v, light.seen * exp(-past))) * light.colour * getsPast(past, s.base_color);
         }
         if (!is_skin) return Layered<Base>.respond(s, light, v, gloss);
         float n_dot_l = dot(s.normal, light.to);
@@ -123,7 +123,7 @@ struct People<Base : ISurface> : ISurface {
         // Most of it comes from where the fewest hairs are.
         if (is_hair) {
             float past = max(0, about.w - 0.6 * length(about.xyz));
-            float3 shine = around.open;
+            float3 shine = around.open, glossy = 0;
             if (gi.on == 3) {
                 // It mirrors what lies round a cone about itself: from both sides, the brighter of which counts for more, as the cone is
                 // far narrower than what a lookout tells apart.
@@ -135,9 +135,25 @@ struct People<Base : ISurface> : ISurface {
                 float4 found = giOn(s.position, uv, false, 0);
                 float2 turned = giTurned(s.position, uv, ways, found);
                 shine = found.rgb * dot(turned, turned) / max(turned.x + turned.y, 1e-3);
+                // What comes from one side more than from the other is a light there, a window's width across, and draws its bands
+                // over the hair as the sun does.
+                float3 way = 0;
+                for (uint i = 0; i < 3; i++) {
+                    float3 axis = 0;
+                    axis[i] = 1;
+                    float2 to_and_fro = giTurned(s.position, uv, float3x3(s.normal, axis, -axis), found);
+                    way += axis * (to_and_fro.x - to_and_fro.y);
+                }
+                float much = length(way);
+                if (much > 0.02) {
+                    way /= much;
+                    float b = s.roughness * s.roughness;
+                    glossy = hairShines(s.base_color, pow(b * b + 0.02, 0.25), strand, way, v) * found.rgb * much * getsPast(max(0, about.w + dot(about.xyz, way)), s.base_color);
+                    shine *= 1 - 0.7 * saturate(much);
+                }
             }
             // Off its outside, and once more through it from its far side, in its own colour.
-            return (0.7 * sqrt(s.base_color) * around.light * getsPast(past, s.base_color) + (0.07 + 0.10 * pow(s.base_color, 0.6)) * free * shine * exp(-past)) / PI;
+            return glossy + (0.7 * sqrt(s.base_color) * around.light * getsPast(past, s.base_color) + (0.07 + 0.10 * pow(s.base_color, 0.6)) * free * shine * exp(-past)) / PI;
         }
         if (!is_skin && damp > 0) {
             // The sky out of doors, of which brows leave an eye half, else the room about it: as a coat it would mirror the sky
@@ -198,9 +214,8 @@ float3 glint(Surface s, float3 v) {
 typealias RealisticPeople = People<Realistic>;
 
 /// Light sent along `v` by a hair of colour `c` along `t`, for one on it from `l`: Marschner et al. 2003's three ways, mirrored
-/// on its outside, through it, and back from its far side, in Karis 2016's fits,
-/// without the tilt of its scales, and what the hairs about it pass on, less in the shade as `seen` says.
-float3 hairSends(float3 c, float roughness, float3 t, float3 l, float3 v, float seen) {
+/// on its outside, through it, and back from its far side, in Karis 2016's fits, without the tilt of its scales.
+float3 hairShines(float3 c, float roughness, float3 t, float3 l, float3 v) {
     c = max(c, 1e-3);
     float sin_l = clamp(dot(t, l), -1, 1);
     float sin_v = clamp(dot(t, v), -1, 1);
@@ -220,12 +235,15 @@ float3 hairSends(float3 c, float roughness, float3 t, float3 l, float3 v, float 
     // And back.
     f = fresnelSchlick(cos_d * 0.5, 0.0465).x;
     sent += lengthwise(2 * b, across) * exp(17 * cos_phi - 16.78) * (1 - f) * (1 - f) * f * pow(c, 0.8 / cos_d);
-    sent *= free;
-    // From hair to hair.
-    float3 n = normalize(v - t * sin_v + 1e-4 * v);
+    return sent * free;
+}
+
+/// And what the hairs about it pass on, less in the shade as `seen` says.
+float3 hairPasses(float3 c, float3 t, float3 l, float3 v, float seen) {
+    c = max(c, 1e-3);
+    float3 n = normalize(v - t * dot(t, v) + 1e-4 * v);
     float around = 0.5 * saturate((dot(n, l) + 1) * 0.25) / PI;
-    sent += sqrt(c) * around * pow(c / dot(c, float3(0.2126, 0.7152, 0.0722)), 0.5 * (1 - seen));
-    return sent;
+    return sqrt(c) * around * pow(c / dot(c, float3(0.2126, 0.7152, 0.0722)), 0.5 * (1 - seen));
 }
 
 /// The light left past `hairs` of colour `c`: each passes some of it on ahead, the more the paler (after Zinke et al. 2008).

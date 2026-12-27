@@ -423,6 +423,30 @@ fn closed(gpa: std.mem.Allocator, points: []V, quads: []const [4]u32, parts: []c
         const way = vec.unit(V{ out[2], 0, -out[0] });
         p.* += way * vec.splat(0.11 * vec.dot(p.* - its, way));
     };
+    // One that ends short of its fellow across the mouth looks broken: it gets that one's length, from the gum on.
+    const spans = try gpa.alloc([2]f32, points.len);
+    @memset(spans, .{ 9, -9 });
+    for (points, whose, parts) |p, w, part| if (part[r] >= 0.5) {
+        spans[w] = .{ @min(spans[w][0], p[1]), @max(spans[w][1], p[1]) };
+    };
+    for (points, whose, parts) |*p, w, part| if (part[r] >= 0.5) {
+        const its = V{ sums[w][0], sums[w][1], sums[w][2] } / vec.splat(sums[w][3]);
+        const across = V{ 2 * middle[0] - its[0], its[1], its[2] };
+        var fellow = w;
+        var best: f32 = 0.005;
+        for (sums, 0..) |sum, o| if (sum[3] > 0) {
+            const far = vec.length(V{ sum[0], sum[1], sum[2] } / vec.splat(sum[3]) - across);
+            if (far < best) {
+                best = far;
+                fellow = @intCast(o);
+            }
+        };
+        const upper = its[1] > middle[1];
+        const gum = spans[w][if (upper) 1 else 0];
+        const edge = spans[w][if (upper) 0 else 1];
+        const to = if (upper) @min(edge, spans[fellow][0]) else @max(edge, spans[fellow][1]);
+        p.*[1] = gum + (p.*[1] - gum) * @min((to - gum) / (edge - gum), 1.5);
+    };
 }
 
 /// Points of the body with its flesh on, and how each moves as all bones grow and as the shoulders do.

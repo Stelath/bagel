@@ -1,5 +1,6 @@
 //! `set <output folder>`: where people stand in the example. set.gltf is a piece of ground, and 40 metres along x a room of 4 by
-//! 5 metres with a window on its +x side, and another 40 metres on a studio with one wide window, on its +x side and before whoever stands there.
+//! 5 metres with a window on its +x side, and another 40 metres on a studio 4 metres high with one
+//! window high on its +x side, before whoever stands there: it shows sky alone, as painters have it, and lies small in their eyes.
 const std = @import("std");
 const material = @import("material");
 const V = @Vector(3, f32);
@@ -21,9 +22,9 @@ pub fn main(init: std.process.Init) !void {
     }) |piece| try box(&m, "plaster", c + piece[0], piece[1]);
     const d = V{ 80, 0, 1 };
     for ([_][2]V{
-        .{ .{ 0, -0.05, 0 }, .{ 5.2, 0.1, 6 } },     .{ .{ 0, 3.1, 0 }, .{ 5.4, 0.2, 6 } },      .{ .{ 0, 1.5, -3.1 }, .{ 5.4, 3.2, 0.2 } },
-        .{ .{ -2.7, 1.5, 0 }, .{ 0.2, 3.2, 6 } },    .{ .{ 2.7, 1.5, -2.0 }, .{ 0.2, 3.2, 2 } }, .{ .{ 2.7, 0.4, 0.4 }, .{ 0.2, 1, 2.8 } },
-        .{ .{ 2.7, 1.5, 2.4 }, .{ 0.2, 3.2, 1.2 } }, .{ .{ 0, 1.5, 3.1 }, .{ 5.4, 3.2, 0.2 } },
+        .{ .{ 0, -0.05, 0 }, .{ 5.2, 0.1, 6 } },    .{ .{ 0, 4.1, 0 }, .{ 5.4, 0.2, 6 } },       .{ .{ 0, 2, -3.1 }, .{ 5.4, 4.2, 0.2 } },
+        .{ .{ -2.7, 2, 0 }, .{ 0.2, 4.2, 6 } },     .{ .{ 2.7, 2, -1.35 }, .{ 0.2, 4.2, 3.3 } }, .{ .{ 2.7, 1.05, 1.3 }, .{ 0.2, 2.3, 2 } },
+        .{ .{ 2.7, 2, 2.65 }, .{ 0.2, 4.2, 0.7 } }, .{ .{ 0, 2, 3.1 }, .{ 5.4, 4.2, 0.2 } },     .{ .{ 2.7, 4, 1.3 }, .{ 0.2, 0.2, 2 } },
     }, 0..) |piece, i| try box(&m, if (i == 2 or i == 3) "backdrop" else "plaster", d + piece[0], piece[1]);
     try m.write(init.io, dir, "set", &.{});
 }

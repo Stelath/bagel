@@ -36,12 +36,12 @@ pub const Painter = struct {
         const dark = smooth(0.013, 0.020, @abs(x.p[0]));
         // No two are of quite the same white.
         const own = vec.noise(.{ x.p[0] * 125, if (x.p[1] > s.meet) 3.5 else 9.5, 0.5 }, seed + 4);
-        var color = V{ 0.47, 0.405, 0.295 } * splat(1 + 0.05 * stain + 0.10 * own);
-        color = vec.mix(color, V{ 0.42, 0.32, 0.19 }, 0.45 * neck + 0.25 * dark + 0.4 * old);
+        var color = V{ 0.60, 0.54, 0.43 } * splat(1 + 0.05 * stain + 0.10 * own);
+        color = vec.mix(color, V{ 0.50, 0.40, 0.27 }, 0.45 * neck + 0.25 * dark + 0.4 * old);
         const flesh = V{ 0.46, 0.155, 0.135 } * splat(1 + 0.12 * vec.noise(x.p * splat(520), seed + 1));
         color = vec.mix(flesh, color, tooth);
         // What lies further back gets little light, and lips that part do not say so to `shut`.
-        const back = @max(smooth(0.004, 0.032, s.front - x.p[2]), 1 - x.open);
+        const back = @max(smooth(0.007, 0.036, s.front - x.p[2]), 1 - x.open);
         return .{
             .color = color * splat(1 - 0.85 * back),
             .height = 0.00002 * vec.noise(x.p * V{ 900, 160, 900 }, seed + 2) * tooth + 0.00005 * vec.noise(x.p * splat(700), seed + 3) * (1 - tooth),
