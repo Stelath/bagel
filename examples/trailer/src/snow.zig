@@ -210,8 +210,12 @@ const Loose = struct {
     spot: Spot,
     /// How rough the wind left it.
     uneven: f32 = 0.004,
+    /// Where along x something has gone by at z, pressed it down and heaped it up on both sides.
+    way: ?*const fn (f32) f32 = null,
     pub fn at(l: Loose, x: f32, z: f32) f32 {
-        return l.spot.height(x, z) - 0.1 + (loose + 0.1) * smooth(30, 22, @abs(x)) * smooth(30, 24, @abs(z + 10));
+        const off = if (l.way) |way| @abs(x - way(z)) else 100;
+        const pressed = 0.06 * smooth(0.5, 0.15, off) - 0.04 * smooth(0.35, 0.6, off) * smooth(1.1, 0.65, off);
+        return l.spot.height(x, z) - 0.1 + (loose + 0.1) * smooth(30, 22, @abs(x)) * smooth(30, 24, @abs(z + 10)) - pressed;
     }
 };
 
@@ -509,6 +513,10 @@ const Tow = struct {
     fn on(x: f32, z: f32) V {
         return .{ x, spot.height(x, z) + loose, z };
     }
+    /// Where the machine went by at `z`.
+    fn went(z: f32) f32 {
+        return aside * (-z - rope) / pace;
+    }
     /// Degrees to the right and up that `to` lies from the origin.
     fn aims(to: V) @Vector(2, f32) {
         return .{ std.math.atan2(to[0], -to[2]) / std.math.rad_per_deg, std.math.atan2(to[1], @sqrt(to[0] * to[0] + to[2] * to[2])) / std.math.rad_per_deg };
@@ -539,14 +547,14 @@ const Tow = struct {
         // The wall stands as high as it is thrown from the first, for so fine a powder hardly flies; then what falls out of it, and lumps.
         const moved: V = .{ aside * frames, 0, -pace * frames };
         // Highest where he is about to swing into it.
-        const up = 1.05 + 0.6 * smooth(-32, -24, t) * smooth(-10, -18, t);
-        if (s.app.renderer.plume == null) try s.app.drawPlume(.{ .cells = .{ 112, 48, 352 }, .cell = 0.125, .from = .{ -10.5, -0.25, -33 }, .ground = on(0, z)[1], .forward = 0.8, .torn = 0.95, .thins = 0.4, .shades = 0.6 });
+        const up = 1.2 + 0.9 * smooth(-32, -24, t) * smooth(-10, -18, t);
+        if (s.app.renderer.plume == null) try s.app.drawPlume(.{ .cells = .{ 112, 48, 352 }, .cell = 0.125, .from = .{ -10.5, -0.25, -33 }, .ground = on(0, z)[1], .forward = 0.8, .torn = 0.88, .thins = 0.2, .shades = 0.6 });
         s.app.renderer.plume.?.box.ground = on(0, z)[1];
         if (frames > 0) {
             // Off its track's left side and its left ski, from under it, what stays low there and is the wall's foot, and a low fan past its right ski.
-            s.app.throwPlume(.{ .at = sled - ahead * splat(0.5) - right * splat(0.6) + V{ 0, 0.35, 0 }, .along = ahead * splat(0.7) - V{ 0, 0.15, 0 }, .round = 0.5, .moved = moved, .velocity = V{ 0, 6.2 * up, -3 } - right * splat(1.4), .turmoil = 5, .thick = 7, .uneven = 0.9 });
+            s.app.throwPlume(.{ .at = sled - ahead * splat(0.5) - right * splat(0.6) + V{ 0, 0.35, 0 }, .along = ahead * splat(0.7) - V{ 0, 0.15, 0 }, .round = 0.5, .moved = moved, .velocity = V{ 0, 6.2 * up, -3 } - right * splat(1.4), .turmoil = 5, .thick = 10, .uneven = 0.6 });
             s.app.throwPlume(.{ .at = sled - ahead * splat(1.3) - right * splat(0.45) + V{ 0, 0.2, 0 }, .along = right * splat(0.3), .round = 0.35, .moved = moved, .velocity = V{ 0, 3.2 * up, -2 } - right * splat(0.5), .turmoil = 3, .thick = 12, .uneven = 0.5 });
-            for ([_][2]f32{ .{ 2, 2.2 }, .{ 3.5, 1.2 }, .{ 5, 0.3 } }) |j| s.app.throwPlume(.{ .at = on(sled[0] - 0.7 - 0.1 * j[0], sled[2] + j[0]) + V{ 0, 0.1, 0 }, .along = .{ 0.5, 0, 0 }, .round = 0.45, .moved = moved, .velocity = .{ -0.4, j[1] * up, 0 }, .turmoil = 2, .thick = 12, .uneven = 0.7 });
+            for ([_][2]f32{ .{ 2, 3.6 }, .{ 3.5, 2 }, .{ 5, 0.3 } }) |j| s.app.throwPlume(.{ .at = on(sled[0] - 0.7 - 0.1 * j[0], sled[2] + j[0]) + V{ 0, 0.1, 0 }, .along = .{ 0.6, 0, 0 }, .round = 0.5, .moved = moved, .velocity = .{ -0.4, j[1] * up, 0 }, .turmoil = 2, .thick = 12, .uneven = 0.7 });
             s.app.throwPlume(.{ .at = sled + ahead * splat(0.2) + right * splat(0.6) + V{ 0, 0.12, 0 }, .along = ahead * splat(0.4), .round = 0.3, .moved = moved, .velocity = V{ 0, 0.8, -4 } + right * splat(0.8), .turmoil = 2.5, .thick = 1.5, .uneven = 0.9 });
         }
         const from = sled - ahead * splat(0.6) - right * splat(0.4) + V{ 0, 0.4, 0 };
@@ -573,7 +581,9 @@ pub fn snowTow(s: *Stage) !void {
     const spot: Spot = .{ .at = lake + V{ -700, 0, -700 }, .turn = turned(-272, 0, 0) };
     if (try stands(s, spot, lake, &.{ "lake", "lake_far" })) {
         for (saplings) |name| if (try s.model(name)) |mesh| for (0..3) |m| try s.app.setFinish(mesh, @intCast(m), settled(0.05));
-        try forest(s, spot, @splat(0), 1500, 120_000, saplings, 1.6, 0.8, 4);
+        // Thickest on the ridge at the right, the one that is near.
+        try forest(s, spot, .{ 500, 0, -350 }, 700, 90_000, saplings, 1.5, 0.8, 4);
+        try forest(s, spot, @splat(0), 1500, 50_000, saplings, 1.6, 0.8, 4);
     } else {
         var flat = s.shape();
         try flat.ground(0, -40, 900, 240, struct {
@@ -591,9 +601,21 @@ pub fn snowTow(s: *Stage) !void {
         k.* = .{ .frame = f, .at = .{ x, spot.height(x, z) + loose + Tow.eye, z }, .pitch = 1.92, .roll = 3.66 };
     }
     s.keys = keys;
-    try lay(s, Loose{ .spot = spot, .uneven = 0.0012 });
+    const lies: Loose = .{ .spot = spot, .uneven = 0.0012, .way = Tow.went };
+    try lay(s, lies);
     s.snows = true;
     Tow.spot = spot;
+    // Crumbs that the machine threw, the more and larger the nearer its way.
+    for ([_][]const u8{ "clod_a", "clod_b", "clod_c" }) |name| if (try s.model(name)) |m| try s.app.setFinish(m, 0, all_snow);
+    for (0..1400) |n| {
+        const i: i32 = @intCast(n);
+        const z = -11 + 23 * stage.hash(i, 21);
+        const far = stage.hash(i, 23);
+        const x = Tow.went(z) + 0.2 + 3 * far * far * far + 0.35 * stage.hash(i, 25);
+        const small = 0.5 + 0.5 * stage.hash(i, 27);
+        const size = (0.012 + 0.06 * small * small * small) * (1.2 - @abs(far));
+        _ = try s.use(([_][]const u8{ "clod_a", "clod_b", "clod_c" })[n % 3], .ground, .{ .position = .{ x, lies.at(x, z) + 0.15 * size, z }, .scale = size, .rotation = turned(180 * far, 90 * small, 0) });
+    }
     Tow.last = -std.math.inf(f32);
     s.move = Tow.move;
     s.bounce = true;
