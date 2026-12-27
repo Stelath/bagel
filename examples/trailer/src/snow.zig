@@ -161,8 +161,8 @@ fn firs(s: *Stage, spot: Spot, size: enum { young, tall }, count: i32, x: f32, z
 
 const saplings = [3][]const u8{ "sapling_a", "sapling_b", "sapling_c" };
 
-/// `count` trees tried within `reach` of `middle`, as thick as assets/lake.py has them stand there and nowhere thinner than `sparse`, each about `tall` times as large as its model.
-fn forest(s: *Stage, spot: Spot, middle: V, reach: f32, count: usize, trees: [3][]const u8, tall: f32, sparse: f32) !void {
+/// `count` trees tried within `reach` of `middle`, as thick as assets/lake.py has them stand there and nowhere thinner than `sparse`, none lower than `low`, each about `tall` times as large as its model.
+fn forest(s: *Stage, spot: Spot, middle: V, reach: f32, count: usize, trees: [3][]const u8, tall: f32, sparse: f32, low: f32) !void {
     for (trees) |name| if (try s.model(name) == null) return;
     const q = spot.turn;
     // The first piece east of the range is the lake's, and how thick trees stand is written as far south of each as it lies east.
@@ -171,7 +171,7 @@ fn forest(s: *Stage, spot: Spot, middle: V, reach: f32, count: usize, trees: [3]
         const i: i32 = @intCast(n);
         const p = middle + V{ reach * stage.hash(i, 3), 0, reach * stage.hash(i, 5) };
         const g = spot.at + bagel.math.rotate(.{ -q[0], -q[1], -q[2], q[3] }, p);
-        if (@max(sparse, surveyed(g[0], g[2] + east) orelse 0) < 0.5 + 0.5 * stage.hash(i, 7)) continue;
+        if (spot.height(p[0], p[2]) < low or @max(sparse, surveyed(g[0], g[2] + east) orelse 0) < 0.5 + 0.5 * stage.hash(i, 7)) continue;
         _ = try s.use(trees[n % 3], .ground, .{ .position = .{ p[0], spot.height(p[0], p[2]) - 0.3, p[2] }, .scale = tall * (1 + 0.56 * stage.hash(i, 9)), .rotation = turned(180 * stage.hash(i, 11), 0, 0) });
     }
 }
@@ -539,15 +539,15 @@ const Tow = struct {
         // The wall stands as high as it is thrown from the first, for so fine a powder hardly flies; then what falls out of it, and lumps.
         const moved: V = .{ aside * frames, 0, -pace * frames };
         // Highest where he is about to swing into it.
-        const up = 1.4 + 1.3 * smooth(-42, -26, t) * smooth(-8, -20, t);
-        if (s.app.renderer.plume == null) try s.app.drawPlume(.{ .cells = .{ 112, 48, 352 }, .cell = 0.125, .from = .{ -10.5, -0.25, -33 }, .ground = on(0, z)[1], .forward = 0.8, .torn = 0.85, .shades = 0.6 });
+        const up = 1.05 + 0.6 * smooth(-32, -24, t) * smooth(-10, -18, t);
+        if (s.app.renderer.plume == null) try s.app.drawPlume(.{ .cells = .{ 112, 48, 352 }, .cell = 0.125, .from = .{ -10.5, -0.25, -33 }, .ground = on(0, z)[1], .forward = 0.8, .torn = 0.95, .thins = 0.4, .shades = 0.6 });
         s.app.renderer.plume.?.box.ground = on(0, z)[1];
         if (frames > 0) {
             // Off its track's left side and its left ski, from under it, what stays low there and is the wall's foot, and a low fan past its right ski.
-            s.app.throwPlume(.{ .at = sled - ahead * splat(0.5) - right * splat(0.6) + V{ 0, 0.35, 0 }, .along = ahead * splat(0.7) - V{ 0, 0.15, 0 }, .round = 0.5, .moved = moved, .velocity = V{ 0, 6.2 * up, -3 } - right * splat(1.4), .turmoil = 4, .thick = 12, .uneven = 0.6 });
+            s.app.throwPlume(.{ .at = sled - ahead * splat(0.5) - right * splat(0.6) + V{ 0, 0.35, 0 }, .along = ahead * splat(0.7) - V{ 0, 0.15, 0 }, .round = 0.5, .moved = moved, .velocity = V{ 0, 6.2 * up, -3 } - right * splat(1.4), .turmoil = 5, .thick = 7, .uneven = 0.9 });
             s.app.throwPlume(.{ .at = sled - ahead * splat(1.3) - right * splat(0.45) + V{ 0, 0.2, 0 }, .along = right * splat(0.3), .round = 0.35, .moved = moved, .velocity = V{ 0, 3.2 * up, -2 } - right * splat(0.5), .turmoil = 3, .thick = 12, .uneven = 0.5 });
             for ([_][2]f32{ .{ 2, 2.2 }, .{ 3.5, 1.2 }, .{ 5, 0.3 } }) |j| s.app.throwPlume(.{ .at = on(sled[0] - 0.7 - 0.1 * j[0], sled[2] + j[0]) + V{ 0, 0.1, 0 }, .along = .{ 0.5, 0, 0 }, .round = 0.45, .moved = moved, .velocity = .{ -0.4, j[1] * up, 0 }, .turmoil = 2, .thick = 12, .uneven = 0.7 });
-            s.app.throwPlume(.{ .at = sled + ahead * splat(0.2) + right * splat(0.6) + V{ 0, 0.12, 0 }, .along = ahead * splat(0.4), .round = 0.25, .moved = moved, .velocity = V{ 0, 1.2, -4 } + right * splat(1), .turmoil = 1.5, .thick = 3, .uneven = 0.5 });
+            s.app.throwPlume(.{ .at = sled + ahead * splat(0.2) + right * splat(0.6) + V{ 0, 0.12, 0 }, .along = ahead * splat(0.4), .round = 0.3, .moved = moved, .velocity = V{ 0, 0.8, -4 } + right * splat(0.8), .turmoil = 2.5, .thick = 1.5, .uneven = 0.9 });
         }
         const from = sled - ahead * splat(0.6) - right * splat(0.4) + V{ 0, 0.4, 0 };
         s.app.throwGrains(.{ .kind = 2, .count = @intFromFloat(16 * frames), .at = from, .along = ahead * splat(0.5), .round = 0.2, .moved = moved, .velocity = V{ 0, 5, -4 } - right * splat(2.5), .scatter = 2.2, .size = sizes[2], .uneven = 0.8 });
@@ -569,10 +569,11 @@ pub fn snowTow(s: *Stage) !void {
     s.environment.exposure -= 0.9;
     // The lake of assets/lake.py, which lies this far east of the range in the survey; and trees as thick on its hills as the survey has it so far south.
     const lake: V = .{ 20000, 0, 0 };
-    const spot: Spot = .{ .at = lake, .turn = turned(-300, 0, 0) };
+    // Where on it, and which way, the hills stand as they do in the reel: within a degree all along.
+    const spot: Spot = .{ .at = lake + V{ -700, 0, -700 }, .turn = turned(-272, 0, 0) };
     if (try stands(s, spot, lake, &.{ "lake", "lake_far" })) {
         for (saplings) |name| if (try s.model(name)) |mesh| for (0..3) |m| try s.app.setFinish(mesh, @intCast(m), settled(0.05));
-        try forest(s, spot, @splat(0), 1500, 60_000, saplings, 1.6, 0);
+        try forest(s, spot, @splat(0), 1500, 120_000, saplings, 1.6, 0.8, 4);
     } else {
         var flat = s.shape();
         try flat.ground(0, -40, 900, 240, struct {
@@ -745,7 +746,7 @@ pub fn rockGully(s: *Stage) !void {
     const above: Spot = .{ .at = .{ basin[0] + 200, (surveyed(basin[0] + 200, -4400) orelse 0) + 4, -4400 }, .turn = turned(-285, 0, 0) };
     const outside = try stands(s, above, basin, &.{ "basin", "basin_far" });
     const spot: ?Spot = if (outside) above else try alps(s, 1204 + 39.4, -1196 + 12.2, 25);
-    if (outside) try forest(s, above, bagel.math.rotate(turned(-32, 0, 0), .{ 0, 0, -1750 }), 1450, 110_000, .{ "far_fir_a", "far_fir_b", "far_fir_c" }, 15, 0.35);
+    if (outside) try forest(s, above, bagel.math.rotate(turned(-32, 0, 0), .{ 0, 0, -1750 }), 1450, 110_000, .{ "far_fir_a", "far_fir_b", "far_fir_c" }, 15, 0.35, -std.math.inf(f32));
     if (try s.use("crack", .ground, .{ .position = .{ 0.2, 1.9, 0 }, .scale = 1, .rotation = turned(64.3, -25.5, -8.6) })) {
         // Where the reel's own stood and how it turned, found from what moves how far from one picture to the next, and level by the far skyline.
         s.turns = &.{};
