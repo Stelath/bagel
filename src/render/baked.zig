@@ -1,8 +1,7 @@
 //! The baked mesh format: one little-endian blob, written by the bake tool (tools/bake) and read by
 //! the engine, usually straight from `@embedFile`. A header, then vertices, indices, clusters, materials,
-//! texture records, texture data, voxel levels, bricks and voxel records, packed in that order with no gaps; then, only in a
-//! mesh with parts or joints, how many parts there are and how many places, the parts, the places, and either nothing or
-//! every vertex's joints. No GPU code and no imports
+//! texture records, texture data, voxel levels, bricks and voxel records, packed in that order with no gaps; then what only some
+//! meshes have, each a `Section` by its name and what it holds: see `Extra`. No GPU code and no imports
 //! beyond std: the build makes this file its own module, so import it as `@import("baked")`, never by path.
 //!
 //! What a valid blob guarantees, because selection at run time relies on it:
@@ -23,7 +22,7 @@ comptime {
 }
 
 pub const magic = "BGLM".*;
-pub const version: u32 = 9;
+pub const version: u32 = 10;
 /// Most triangles in one cluster.
 pub const max_triangles = 128;
 /// Largest texture width or height.
@@ -31,7 +30,7 @@ pub const max_texture_size = 16384;
 /// A material's texture index when it has no such texture.
 pub const no_texture = std.math.maxInt(u32);
 
-/// 56 bytes, at the start of the blob.
+/// 60 bytes, at the start of the blob.
 pub const Header = extern struct {
     magic: [4]u8 = magic,
     version: u32 = version,
@@ -44,8 +43,47 @@ pub const Header = extern struct {
     voxel_level_count: u32,
     brick_count: u32,
     voxel_count: u32,
+    section_count: u32,
     /// Mesh space, xyz centre and w radius; contains every vertex and every cluster sphere.
     bounds: [4]f32,
+};
+
+/// 16 bytes, before what a field of `Extra` holds: the field's name, zeros after it, and how many bytes come.
+const Section = extern struct { name: [8]u8, size: u64 };
+
+/// What only some meshes have. To give the format one more, add a field here and the same one to `Mesh`; blobs without it stay
+/// as they were, and need no new `version`.
+const Extra = struct {
+    parts: []align(1) const Part = &.{},
+    places: []align(1) const Place = &.{},
+    joints: []align(1) const Joints = &.{},
+    follows: []align(1) const Follow = &.{},
+
+    fn read(blob: []const u8, count: u32) Error!Extra {
+        var extra: Extra = .{};
+        var rest = blob;
+        for (0..count) |_| {
+            if (rest.len < @sizeOf(Section)) return error.InvalidBakedMesh;
+            const s = std.mem.bytesToValue(Section, rest[0..@sizeOf(Section)]);
+            rest = rest[@sizeOf(Section)..];
+            if (s.size > rest.len) return error.InvalidBakedMesh;
+            try extra.take(std.mem.sliceTo(&s.name, 0), rest[0..@intCast(s.size)]);
+            rest = rest[@intCast(s.size)..];
+        }
+        if (rest.len != 0) return error.InvalidBakedMesh;
+        return extra;
+    }
+
+    /// One the engine does not know would be drawn wrong without it.
+    fn take(extra: *Extra, name: []const u8, data: []const u8) Error!void {
+        inline for (comptime std.meta.fieldNames(Extra)) |field| if (std.mem.eql(u8, field, name)) {
+            const T = @typeInfo(@FieldType(Extra, field)).pointer.child;
+            if (data.len == 0 or data.len % @sizeOf(T) != 0 or @field(extra, field).len > 0) return error.InvalidBakedMesh;
+            @field(extra, field) = std.mem.bytesAsSlice(T, data);
+            return;
+        };
+        return error.InvalidBakedMesh;
+    }
 };
 
 /// 32 bytes, the layout the shaders read from a storage buffer.
@@ -91,6 +129,13 @@ pub const Joints = extern struct {
     fn coded(foot: @Vector(3, f32), steps: @Vector(3, f32), middle: @Vector(3, f32), most: @Vector(3, f32)) [3]u32 {
         return @as(@Vector(3, u32), @intFromFloat(@max(@as(@Vector(3, f32), @splat(1)), @min(@round(foot * steps) + middle, most))));
     }
+};
+
+/// What a vertex goes with where its mesh is bent as the game runs: four of the moves it is bent by, and their shares of it, 255
+/// together. 12 bytes, the layout the shaders read from a storage buffer.
+pub const Follow = extern struct {
+    at: [4]u16 = @splat(0),
+    share: [4]u8 = .{ 255, 0, 0, 0 },
 };
 
 /// 48 bytes, the layout the shaders read from a storage buffer.
@@ -441,6 +486,8 @@ pub const Mesh = struct {
     places: []align(1) const Place = &.{},
     /// Of `vertices` and then of `part_vertices`, or none.
     joints: []align(1) const Joints = &.{},
+    /// One for each vertex, or none for a mesh that is never bent.
+    follows: []align(1) const Follow = &.{},
 
     /// Part `index` as a mesh, with the materials and textures of the whole and no voxels.
     pub fn part(m: Mesh, index: usize) Mesh {
@@ -534,31 +581,18 @@ pub fn readDetailed(blob: []const u8) Error!Mesh {
     const brick_end = level_end + @as(u64, h.brick_count) * @sizeOf(Brick);
     const voxel_end = brick_end + @as(u64, h.voxel_count) * @sizeOf(Voxel);
     if (voxel_end > blob.len) return error.VoxelCountsPastEnd;
-    var parts: []align(1) const Part = &.{};
-    var places: []align(1) const Place = &.{};
-    var joints: []align(1) const Joints = &.{};
-    if (voxel_end != blob.len) {
-        const counts_end = voxel_end + @sizeOf([2]u32);
-        if (counts_end > blob.len) return error.InvalidBakedMesh;
-        const counts = std.mem.bytesToValue([2]u32, blob[@intCast(voxel_end)..][0..@sizeOf([2]u32)]);
-        const part_end = counts_end + @as(u64, counts[0]) * @sizeOf(Part);
-        const place_end = part_end + @as(u64, counts[1]) * @sizeOf(Place);
-        const joint_end = place_end + @as(u64, h.vertex_count) * @sizeOf(Joints);
-        if (blob.len != joint_end and (blob.len != place_end or counts[0] == 0)) return error.InvalidBakedMesh;
-        parts = std.mem.bytesAsSlice(Part, blob[@intCast(counts_end)..@intCast(part_end)]);
-        places = std.mem.bytesAsSlice(Place, blob[@intCast(part_end)..@intCast(place_end)]);
-        joints = std.mem.bytesAsSlice(Joints, blob[@intCast(place_end)..]);
-    }
+    const extra = try Extra.read(blob[@intCast(voxel_end)..], h.section_count);
+    for ([_]usize{ extra.joints.len, extra.follows.len }) |n| if (n != 0 and n != h.vertex_count) return error.InvalidBakedMesh;
     var in_parts: @Vector(3, u64) = @splat(0);
-    for (parts) |p| {
+    for (extra.parts) |p| {
         if (p.cluster_count == 0) return error.InvalidBakedMesh;
         in_parts += .{ p.vertex_count, p.index_count, p.cluster_count };
     }
     const all: @Vector(3, u64) = .{ h.vertex_count, h.index_count, h.cluster_count };
     if (@reduce(.Or, in_parts > all)) return error.InvalidBakedMesh;
     const own = all - in_parts;
-    for (places) |p| {
-        if (p.part >= parts.len or !(p.scale > 0)) return error.InvalidBakedMesh;
+    for (extra.places) |p| {
+        if (p.part >= extra.parts.len or !(p.scale > 0)) return error.InvalidBakedMesh;
         for (p.position ++ p.rotation ++ [1]f32{p.scale}) |x| if (!std.math.isFinite(x)) return error.InvalidBakedMesh;
     }
     const vertices = std.mem.bytesAsSlice(Vertex, blob[@sizeOf(Header)..@intCast(vertex_end)]);
@@ -573,9 +607,10 @@ pub fn readDetailed(blob: []const u8) Error!Mesh {
         .part_vertices = vertices[@intCast(own[0])..],
         .part_indices = indices[@intCast(own[1])..],
         .part_clusters = clusters[@intCast(own[2])..],
-        .parts = parts,
-        .places = places,
-        .joints = joints,
+        .parts = extra.parts,
+        .places = extra.places,
+        .joints = extra.joints,
+        .follows = extra.follows,
         .materials = std.mem.bytesAsSlice(Material, blob[@intCast(cluster_end)..@intCast(material_end)]),
         .textures = textures,
         .texture_data = blob[@intCast(texture_end)..@intCast(data_end)],
@@ -675,6 +710,17 @@ pub fn read(blob: []const u8) error{ InvalidBakedMesh, UnsupportedBakedVersion }
 
 /// Packs `mesh` into a blob that `read` accepts. The caller (the bake tool) guarantees the rules above.
 pub fn write(gpa: std.mem.Allocator, mesh: Mesh) ![]u8 {
+    const names = comptime std.meta.fieldNames(Extra);
+    var heads: [names.len]Section = undefined;
+    var extra: [2 * names.len][]const u8 = @splat("");
+    var section_count: u32 = 0;
+    inline for (names, 0..) |name, i| if (@field(mesh, name).len > 0) {
+        const data = std.mem.sliceAsBytes(@field(mesh, name));
+        heads[i] = .{ .name = @splat(0), .size = data.len };
+        heads[i].name[0..name.len].* = name[0..name.len].*;
+        extra[2 * i ..][0..2].* = .{ std.mem.asBytes(&heads[i]), data };
+        section_count += 1;
+    };
     const header: Header = .{
         .vertex_count = @intCast(mesh.vertices.len + mesh.part_vertices.len),
         .index_count = @intCast(mesh.indices.len + mesh.part_indices.len),
@@ -684,9 +730,9 @@ pub fn write(gpa: std.mem.Allocator, mesh: Mesh) ![]u8 {
         .voxel_level_count = @intCast(mesh.voxel_levels.len),
         .brick_count = @intCast(mesh.bricks.len),
         .voxel_count = @intCast(mesh.voxels.len),
+        .section_count = section_count,
         .bounds = mesh.bounds,
     };
-    const counts = [_]u32{ @intCast(mesh.parts.len), @intCast(mesh.places.len) };
     const sections = [_][]const u8{
         std.mem.asBytes(&header),
         std.mem.sliceAsBytes(mesh.vertices),
@@ -701,11 +747,7 @@ pub fn write(gpa: std.mem.Allocator, mesh: Mesh) ![]u8 {
         std.mem.sliceAsBytes(mesh.voxel_levels),
         std.mem.sliceAsBytes(mesh.bricks),
         std.mem.sliceAsBytes(mesh.voxels),
-        if (mesh.parts.len > 0 or mesh.joints.len > 0) std.mem.sliceAsBytes(&counts) else "",
-        std.mem.sliceAsBytes(mesh.parts),
-        std.mem.sliceAsBytes(mesh.places),
-        std.mem.sliceAsBytes(mesh.joints),
-    };
+    } ++ extra;
     return std.mem.concat(gpa, u8, &sections);
 }
 
@@ -768,7 +810,7 @@ test "round trip, and read rejects truncated and corrupt blobs" {
     };
     const blob = try write(gpa, original);
     defer gpa.free(blob);
-    const vertices_end = 56 + 3 * 32;
+    const vertices_end = 60 + 3 * 32;
     const clusters_start = vertices_end + 6 * 4;
     const materials_start = clusters_start + 2 * 48;
     const textures_start = materials_start + 2 * 156;
@@ -820,14 +862,25 @@ test "round trip, and read rejects truncated and corrupt blobs" {
     parted.part_clusters = &clusters;
     parted.parts = &.{.{ .bounds = sphere, .vertex_count = 3, .index_count = 6, .cluster_count = 2 }};
     parted.places = &places;
+    const joints = @as([6]Joints, @splat(.{ .twig = 7 }));
+    const follows = @as([6]Follow, @splat(.{ .at = .{ 1, 2, 3, 4 }, .share = .{ 100, 100, 50, 5 } }));
+    parted.joints = &joints;
+    parted.follows = &follows;
     const parted_blob = try write(gpa, parted);
     defer gpa.free(parted_blob);
     const whole = try read(parted_blob);
     try std.testing.expectEqual(@as(usize, 2), whole.clusters.len);
     try std.testing.expectEqual(clusters[1], whole.part(0).clusters[1]);
     try std.testing.expectEqual(places[1], whole.places[1]);
+    try std.testing.expectEqual(joints[5], whole.joints[5]);
+    try std.testing.expectEqual(follows[5], whole.follows[5]);
     for (0..parted_blob.len) |len| if (read(parted_blob[0..len])) |_| return error.TestUnexpectedResult else |_| {};
-    std.mem.writeInt(u32, parted_blob[parted_blob.len - 4 ..][0..4], 1, .little); // a part past the table
+    const last_place = parted_blob.len - 2 * 16 - 6 * (16 + 12);
+    std.mem.writeInt(u32, parted_blob[last_place - 4 ..][0..4], 1, .little); // a part past the table
+    try std.testing.expectError(error.InvalidBakedMesh, read(parted_blob));
+    std.mem.writeInt(u32, parted_blob[last_place - 4 ..][0..4], 0, .little);
+    _ = try read(parted_blob);
+    parted_blob[last_place] = 'k'; // a section by a name nobody knows
     try std.testing.expectError(error.InvalidBakedMesh, read(parted_blob));
 
     for (0..blob.len) |len| if (read(blob[0..len])) |_| return error.TestUnexpectedResult else |_| {};
@@ -877,6 +930,7 @@ test "round trip, and read rejects truncated and corrupt blobs" {
         .{ .offset = 32, .value = 3, .err = error.VoxelCountsPastEnd }, // bricks
         .{ .offset = 36, .value = 4, .err = error.VoxelCountsPastEnd }, // records
         .{ .offset = 36, .value = 2 }, // records, leaving bytes over at the end
+        .{ .offset = 40, .value = 1 }, // a section where the blob ends
         // Level 0 five voxels wide: two bricks, so level 1's first brick is wrong.
         .{ .offset = levels_start + 16, .value = 5, .err = error.VoxelBricksMismatchLevels },
         .{ .offset = levels_start + 48 + 28, .value = 0, .err = error.VoxelBricksMismatchLevels }, // level 1's first brick
