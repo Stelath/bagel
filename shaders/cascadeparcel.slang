@@ -40,7 +40,7 @@ void born(inout Parcel p,uint i,float age,float now) {
     float3 v=float3(1.2*shelves.z+1.6*steps.z+1.4*rills.z+0.8*large.x+stirred*(1.5*broad.x+1.8*waves.x+1.4*small.x),
         // Never gaining on what left before by more than gravity draws them apart, or it would pile up in level lines.
         max(0.1,0.6+1.2*large.y+stirred*(0.4*broad.y+0.15*waves.y+0.2*small.y)),
-        b.pool.y*(0.86+0.28*deep)+0.25*shelves.x+0.3*steps.w+0.6*large.z+stirred*(1.6*broad.z+2.6*waves.z+1.6*small.z));
+        b.pool.y*(0.86+0.28*deep)+0.25*shelves.x+0.3*steps.w+0.6*large.z+stirred*(1.4*broad.z+2.1*waves.z+1.4*small.z));
     // And each a little its own way, or they would meet in creases.
     v+=0.35*(float3(hash01(key,4),hash01(key,5),hash01(key,6))-0.5);
     float3 q=float3(along,(0.5-deep)*0.35-0.1,0.3*steps.x);

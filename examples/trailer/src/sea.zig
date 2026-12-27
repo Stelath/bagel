@@ -494,7 +494,7 @@ pub fn greatFalls(s: *Stage) !void {
             return degrees < -105 and back > 9 + 5 * stage.hills(degrees / 3, 0) and back < 50;
         }
     };
-    s.sea = .{ .level = -38.4, .swell = 0, .wind_speed = 8, .wind_direction = 195 * std.math.rad_per_deg, .cascade = Rim.falls };
+    s.sea = .{ .level = -38.4, .swell = 0, .wind_speed = 8, .wind_direction = 225 * std.math.rad_per_deg, .cascade = Rim.falls };
     s.environment.exposure_compensation = 0.45;
     s.environment.lens.glare = 0.02;
     s.environment.lens.shutter = 1.0 / 90.0; // behind a dark filter

@@ -82,9 +82,9 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         float open_=lerp(exp(-0.8*beside-0.9*behind-0.9*spray(p+float3(0,8,0),drift)),0.85,0.65*saturate(distance/70-0.5));
         // Where it is thin, it is the sky that is seen in it.
         lit*=lerp(float3(0.5,0.9,1),1,smoothstep(0,0.1,here));
-        lit*=lerp(0.6,1.2,open_)*lerp(float3(0.8,0.98,1.03),1,saturate(2*open_))*lerp(float3(0.72,0.79,0.8),1.15,smoothstep(0.35,1,data.z))*lerp(1,b.foam.rgg,exp(-0.15*max(0,lipAt(b,alongRim(b,p.xz-b.rim.xy))-b.grid.y*b.pool.y-length(p.xz-b.rim.xy))));
+        lit*=lerp(0.92,1.12,open_)*lerp(float3(0.8,0.98,1.03),1,saturate(2*open_))*lerp(float3(0.88,0.92,0.92),1.12,smoothstep(0.35,1,data.z))*lerp(1,b.foam.rgg,exp(-0.15*max(0,lipAt(b,alongRim(b,p.xz-b.rim.xy))-b.grid.y*b.pool.y-length(p.xz-b.rim.xy))));
         // The darker, the more often its light has been through the fall's water.
-        lit*=lerp(float3(0.74,1,1.05),float3(1.03,0.98,1),smoothstep(0.1,0.45,lit.g/sunlight.g));
+        lit*=lerp(float3(0.88,1,1.05),float3(1.05,0.98,1.02),smoothstep(0.1,0.45,lit.g/sunlight.g));
         float alpha=1-exp(-THICK*here*step);
         total+=tr*alpha*lit;
         seen+=tr*alpha*distance;

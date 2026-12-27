@@ -114,7 +114,7 @@ static const float COUNTED=16777216;
 static const float ABOVE=1.5;
 float weaveRow(Basin b) { return (sqrt(b.rim.w-b.pool.x+2*ABOVE)-sqrt(ABOVE))/float(WEAVE.y); }
 /// How thick a cell is.
-float weaveDeep(float3 q) { return 0.04*(1+0.45*fallen(q)); }
+float weaveDeep(float3 q) { return 0.04*(1+0.75*fallen(q)); }
 float3 weaveSize(Basin b,float4 weft,float3 q) {
     float off=(q.x-weft.x)/(FINEST*WIDENS);
     return float3(FINEST*sqrt(1+off*off),2*sqrt(max(q.y,-ABOVE)+2*ABOVE)*weaveRow(b),weaveDeep(q));

@@ -95,7 +95,8 @@ float3 pool(float3 p,float3 ray) {
         if(all(uv>0) && all(uv<1)) gas+=0.25*air.SampleLevel(linearClamp,uv,0).w;
     }
     float foam=1-exp(-max(0,flow.w+flow.z*0.4+gas*0.32-0.09)*(1.3+a.x+m.y+n.z));
-    foam*=smoothstep(-9,-2,d);
+    // The strip ends there, and its last row would run on to the middle in streaks.
+    foam*=smoothstep(-9,-2,d)*(1-smoothstep(30,52,d));
     foam=max(foam,0.5*smoothstep(0.02,0.5,streaks.x+0.6*long_.z)*(0.6+m.x));
     float2 crossing=delta+b.sun.xz*(b.rim.w-b.pool.x)/max(0.03,b.sun.y);
     // Behind the crest, and under the bank of spray, which lets through what it only turned a little.
@@ -111,7 +112,9 @@ float3 pool(float3 p,float3 ray) {
         float fresnel=0.0204+0.9796*pow(1-saturate(-dot(normal,ray)),5);
         glitter+=confidence*fresnel*(reflection-skyDiffuse(r));
     }
-    return lerp(clear*shade+glitter,0.16*float3(0.78,1,1.03)*(shade*sky.sun_illuminance.rgb+skyIrradiance(normal)),foam);
+    float3 seen=lerp(clear*shade+glitter,0.16*float3(0.78,1,1.03)*(shade*sky.sun_illuminance.rgb+skyIrradiance(normal)),foam);
+    // Fine spray hangs over the water.
+    return lerp(seen,0.045*float3(0.6,1,1.25)*sky.sun_illuminance.g,0.3);
 }
 
 float3 clouds(float3 ray,float3 skyColour) {
