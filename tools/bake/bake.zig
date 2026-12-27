@@ -25,6 +25,8 @@ pub const Input = struct {
     /// Counter-clockwise seen from outside, unit normals.
     vertices: []const baked.Vertex,
     indices: []const u32,
+    /// One for each vertex, or none: `baked.Mesh.follows`.
+    follows: []const baked.Follow = &.{},
     /// Material of each triangle, indexing `materials`; empty when every triangle uses material 0.
     triangle_materials: []const u32 = &.{},
     /// Texture indices refer to `textures`.
@@ -34,7 +36,7 @@ pub const Input = struct {
     max_texture_size: u32 = default_max_texture_size,
     /// A mesh with more triangles is simplified to about this many before its hierarchy is built; see `simplify`.
     triangle_budget: ?usize = null,
-    /// The errors stored for clusters of foliage (`dilates`) are their own divided by this, so foliage switches to
+    /// The errors stored for clusters of foliage (`dilates`, but not hair) are their own divided by this, so foliage switches to
     /// coarser levels sooner than the rest of the mesh: at 1.5, foliage drawn at one pixel of error shows up to 1.5.
     /// 1 bakes foliage like everything else.
     foliage_error: f32 = default_foliage_error,
@@ -102,12 +104,18 @@ pub const Budget = struct {
     leaf_area: ?f32,
 };
 
-/// Whether a material is foliage: two-sided and alpha-tested, as the file has it (scanned assets mark bark and
+/// Hair's stored errors are its own divided by this: a strand as wide as a pixel shows as blocks, one of half that does not.
+const hair_error = 0.5;
+/// A mesh that bends shows this many times the error: a triangle that lies on the resting shape need not lie on the bent one.
+const bent_error = 5;
+
+/// Whether a material is foliage or hair: two-sided and alpha-tested, as the file has it (scanned assets mark bark and
 /// rock two-sided too). Its simplified clusters grow their open borders to keep their area, which thin open
 /// surfaces such as leaves need and other meshes must not get, and the voxel form treats it as thin. A leaf whose
 /// alpha test the bake drops keeps its cutoff negated until it is written, so it stays foliage.
 pub fn dilates(m: baked.Material) bool {
-    return m.two_sided == 1 and m.alpha_cutoff != 0;
+    // Hair too: strands left out without it would leave a head bald from afar.
+    return m.two_sided == 1 and (m.alpha_cutoff != 0 or m.finish.hair == 1);
 }
 
 /// An alpha-tested material whose alpha test passes over at least this share of its full-detail area is baked
@@ -125,6 +133,8 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
     defer if (budget) |b| b.deinit(gpa);
     var input = source;
     if (source.triangle_budget) |limit| if (source.indices.len / 3 > limit) {
+        // shortcut: the budget's vertices do not say which of these they were; have `simplify` keep `follows` once a mesh needs both.
+        if (source.follows.len > 0) return error.InvalidMesh;
         budget = try simplify(gpa, source, config, limit);
         input.vertices = budget.?.vertices;
         input.indices = budget.?.indices;
@@ -168,6 +178,7 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
     var out: Output = .{ .gpa = gpa, .original = vertices, .work = work };
     defer out.deinit();
     try out.vertices.appendSlice(gpa, vertices);
+    try out.follows.appendSlice(gpa, input.follows);
     for (input.materials, 0..) |material, m| {
         try materialTriangles(gpa, input, m, &subset);
         if (subset.items.len == 0) continue;
@@ -192,7 +203,8 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
         const self = if (p.refined >= 0) out.groups.items[@intCast(p.refined)].simplified else p.bounds;
         // A material's clusters are all of its own hierarchy, so scaling every error of one keeps a parent's at
         // least its children's and each group's error the same where it is a parent and where it is replaced.
-        const scale = if (dilates(input.materials[p.material])) input.foliage_error else input.wood_error;
+        const m = input.materials[p.material];
+        const scale = if (m.finish.hair > 0) hair_error else if (dilates(m)) input.foliage_error else if (input.follows.len > 0) input.wood_error / bent_error else input.wood_error;
         c.* = .{
             .self_sphere = sphere(self),
             .parent_sphere = sphere(parent),
@@ -278,6 +290,7 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
         .voxel_levels = voxels.levels,
         .bricks = voxels.bricks,
         .voxels = voxels.voxels,
+        .follows = out.follows.items,
     }), .levels = levels, .triangles = triangles, .budget = if (budget) |b| b.budget else null, .voxel_seconds = voxel_seconds, .texture_psnr = psnr, .alpha_shares = alpha_shares, .coverage = coverage, .mip_coverage = mips };
 }
 
@@ -327,7 +340,11 @@ fn keepFoliageArea(gpa: std.mem.Allocator, input: Input, out: *Output, locks: []
     for (groups, 0..) |g, id| {
         const replaced = members.of(id);
         const simplified = outputs.of(id);
-        if (replaced.len == 0 or simplified.len == 0 or !dilates(input.materials[clusters[replaced[0]].material])) continue;
+        if (replaced.len == 0 or simplified.len == 0) continue;
+        const m = input.materials[clusters[replaced[0]].material];
+        // What the simplifier leaves of hair that is painted on as well would stand out as single dark marks.
+        if (m.finish.hair > 0 and m.finish.hair < 1) try pieces.scale(gpa, out, simplified, 0.7, locks, borders, g.depth);
+        if (!dilates(m)) continue;
         var want: f64 = 0;
         for (replaced) |c| want += area[c];
         // Twice, since vertices that stay put leave the first scale short.
@@ -340,6 +357,14 @@ fn keepFoliageArea(gpa: std.mem.Allocator, input: Input, out: *Output, locks: []
             try pieces.scale(gpa, out, simplified, s, locks, borders, g.depth);
             for (simplified) |c| area[c] = clusterArea(out, clusters[c], fractions);
         }
+        if (m.finish.hair != 1) continue;
+        // Strands grown to keep their area show once they are wider than a pixel, which the simplifier's error does not know.
+        // Measured on a head: with all but a hundredth under about a pixel, 412,000 triangles at 0.6 m and 48,000 at 3.4 m.
+        const e = &groups[id].simplified.@"error";
+        e.* = @max(e.*, try strandsWidth(gpa, out, simplified));
+        for (replaced) |c| if (clusters[c].refined >= 0) {
+            e.* = @max(e.*, groups[@intCast(clusters[c].refined)].simplified.@"error");
+        };
     }
 }
 
@@ -501,13 +526,51 @@ const Pieces = struct {
                 var v = out.vertices.items[i];
                 v.position = centre + (position - centre) * @as(V, @splat(s));
                 const copy: u32 = if (i < out.original.len) @intCast(out.vertices.items.len) else i;
-                if (copy == i) out.vertices.items[i] = v else try out.vertices.append(gpa, v);
+                if (copy == i) out.vertices.items[i] = v else try out.copied(v, i);
                 try p.moved.put(gpa, i, copy);
                 index.* = copy;
             }
         }
     }
 };
+
+/// How wide three quarters of the hair in `clusters` is at most, by area.
+fn strandsWidth(gpa: std.mem.Allocator, out: *const Output, clusters: []const u32) !f32 {
+    const Strand = struct {
+        wide: f32,
+        area: f64,
+        fn narrower(_: void, a: @This(), b: @This()) bool {
+            return a.wide < b.wide;
+        }
+    };
+    var strands: std.ArrayList(Strand) = .empty;
+    defer strands.deinit(gpa);
+    var left: f64 = 0;
+    for (clusters) |c| {
+        const p = out.clusters.items[c];
+        for (0..p.triangle_count) |t| {
+            const triangle = out.indices.items[p.index_offset + t * 3 ..][0..3];
+            const area = surfaceArea(out.vertices.items, triangle);
+            try strands.append(gpa, .{ .wide = strandWidth(out.vertices.items, triangle), .area = area });
+            left += 0.75 * area;
+        }
+    }
+    std.mem.sort(Strand, strands.items, {}, Strand.narrower);
+    return for (strands.items) |s| {
+        left -= s.area;
+        if (left <= 0) break s.wide;
+    } else 0;
+}
+
+/// How wide a triangle of a strand is across its longest side.
+fn strandWidth(vertices: []const baked.Vertex, triangle: *const [3]u32) f32 {
+    var long: f32 = 0;
+    for (0..3) |k| {
+        const side = @as(@Vector(3, f32), vertices[triangle[k]].position) - @as(@Vector(3, f32), vertices[triangle[(k + 1) % 3]].position);
+        long = @max(long, @sqrt(@reduce(.Add, side * side)));
+    }
+    return if (long > 0) @floatCast(2 * surfaceArea(vertices, triangle) / long) else 0;
+}
 
 /// `Result.coverage`, from the hierarchies in `out`.
 fn coverageByLevel(gpa: std.mem.Allocator, input: Input, out: *const Output, fractions: []const f64) ![]Coverage {
@@ -578,6 +641,7 @@ fn validate(input: Input) !void {
     const indices = input.indices;
     const triangles = indices.len / 3;
     if (indices.len == 0 or indices.len % 3 != 0 or vertices.len >= std.math.maxInt(u32)) return error.InvalidMesh;
+    if (input.follows.len > 0 and input.follows.len != vertices.len) return error.InvalidMesh;
     for (indices) |i| if (i >= vertices.len) return error.InvalidMesh;
     for (vertices) |v| for (v.position ++ v.normal ++ [2]f32{ v.u, v.v }) |x| if (!std.math.isFinite(x)) return error.InvalidMesh;
     if (input.triangle_materials.len != 0 and input.triangle_materials.len != triangles) return error.InvalidMesh;
@@ -1153,6 +1217,8 @@ const Output = struct {
     material: u32 = 0,
     /// The original vertices, then a copy of each vertex a cluster saw moved, one per cluster.
     vertices: std.ArrayList(baked.Vertex) = .empty,
+    /// One for each of `vertices`, if the mesh has them.
+    follows: std.ArrayList(baked.Follow) = .empty,
     /// Within one cluster: original index to its copy.
     copies: std.AutoHashMapUnmanaged(u32, u32) = .empty,
     /// An allocation failed inside the callback, which cannot return an error through C++.
@@ -1165,7 +1231,14 @@ const Output = struct {
         o.clusters.deinit(o.gpa);
         o.indices.deinit(o.gpa);
         o.vertices.deinit(o.gpa);
+        o.follows.deinit(o.gpa);
         o.copies.deinit(o.gpa);
+    }
+
+    /// Appends `v`, a copy of vertex `i` that lies elsewhere.
+    fn copied(o: *Output, v: baked.Vertex, i: u32) !void {
+        try o.vertices.append(o.gpa, v);
+        if (o.follows.items.len > 0) try o.follows.append(o.gpa, o.follows.items[i]);
     }
 
     /// Group ids run on across materials, so `refined` always names a group of the same build.
@@ -1198,7 +1271,7 @@ const Output = struct {
                 const copy = try o.copies.getOrPut(o.gpa, i);
                 if (!copy.found_existing) {
                     copy.value_ptr.* = @intCast(o.vertices.items.len);
-                    try o.vertices.append(o.gpa, o.work[i]);
+                    try o.copied(o.work[i], i);
                 }
                 try o.indices.append(o.gpa, copy.value_ptr.*);
             }
@@ -1658,6 +1731,45 @@ test "foliage error scales exactly the foliage clusters' errors, and keeps the h
         foliage += @intFromBool(x.material == 0 and x.errors[0] > 0);
     }
     try testing.expect(foliage > 100);
+}
+
+test "hair keeps its area, takes no foliage error, and is mostly no wider than its own" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    var input = try foliageTestInput(gpa, 1);
+    input.materials = &.{ .{ .two_sided = 1, .finish = .{ .hair = 1 } }, .{} };
+    const one = try bake(gpa, input);
+    input.foliage_error = 1.5;
+    try testing.expectEqualSlices(u8, one.blob, (try bake(gpa, input)).blob);
+    for (one.coverage) |c| if (c.material == 0) try testing.expectApproxEqAbs(1, c.share, 0.1);
+    // Of what is drawn instead of finer strands, most is no wider than its error, so than a pixel.
+    const mesh = try baked.read(one.blob);
+    var all: f64 = 0;
+    var wide: f64 = 0;
+    for (mesh.clusters) |c| if (c.material() == 0 and c.self_error > 0) {
+        try testing.expect(c.parent_error >= c.self_error);
+        for (0..c.triangleCount()) |t| {
+            var corners: [3]baked.Vertex = undefined;
+            for (&corners, mesh.indices[c.index_offset + t * 3 ..][0..3]) |*to, i| to.* = mesh.vertices[i];
+            const area = surfaceArea(&corners, &.{ 0, 1, 2 });
+            all += area;
+            if (strandWidth(&corners, &.{ 0, 1, 2 }) > hair_error * c.self_error * 1.0001) wide += area;
+        }
+    };
+    try testing.expect(all > 0 and wide <= 0.25 * all);
+    // What is painted on the skin as well is all but gone from afar.
+    input.materials = &.{ .{ .two_sided = 1, .finish = .{ .hair = 0.5 } }, .{} };
+    const painted = try baked.read((try bake(gpa, input)).blob);
+    var left: [2]f64 = @splat(0);
+    for ([_]baked.Mesh{ mesh, painted }, &left) |of, *sum| for (of.clusters) |c| if (c.material() == 0 and c.parent_error == std.math.floatMax(f32)) {
+        for (0..c.triangleCount()) |t| {
+            var corners: [3]baked.Vertex = undefined;
+            for (&corners, of.indices[c.index_offset + t * 3 ..][0..3]) |*to, i| to.* = of.vertices[i];
+            sum.* += surfaceArea(&corners, &.{ 0, 1, 2 });
+        }
+    };
+    try testing.expect(left[1] < 0.3 * left[0]);
 }
 
 test "wood error scales exactly the other materials' clusters' errors" {

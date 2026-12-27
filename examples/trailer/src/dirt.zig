@@ -1,6 +1,7 @@
 //! Shots with those who ride on dirt, ochre earth and ramps (assets/earth.py, lot.py, dress.py and wear.py). Without the models there is only the sky.
 const std = @import("std");
 const bagel = @import("bagel");
+const shots = @import("shots.zig");
 const stage = @import("stage.zig");
 const place = stage.place;
 const math = bagel.math;
@@ -359,6 +360,12 @@ fn onRamp(x: f32, along: f32) bagel.Instance {
     return .{ .position = .{ x, 11 * (1 - @cos(a)) + past * @sin(a), -11 * @sin(a) - past * @cos(a) }, .scale = 1, .rotation = turned(0, a / std.math.rad_per_deg, 0) };
 }
 
+/// The one tools/person made, if the build did, what keeps him alive, and the frame he has lived to.
+/// shortcut: he stays loaded once his shot is over; to be given back like the models once more of them come.
+var sitter: ?bagel.Person = null;
+var life: bagel.Life = .init(3);
+var lived: f32 = 0;
+
 /// One who sits on his bike at the foot of the ramp, seen from half a metre before his right hand. All about the bike, which stands at the
 /// origin and faces -z (assets/close.py, man.py and `takeoff` of lot.py).
 pub fn rampRider(s: *Stage) !void {
@@ -374,22 +381,47 @@ pub fn rampRider(s: *Stage) !void {
     const ahead: V = .{ -0.717, 0.124, 0.686 };
     s.keys = try s.a.dupe(stage.Key, &.{ .{ .at = eye - ahead * splat(0.024), .yaw = 226.0, .pitch = 7.5, .roll = -8.4 }, .{ .frame = 11, .at = eye - ahead * splat(0.012), .yaw = 226.3, .pitch = 7.2, .roll = -8.1 }, .{ .frame = 19, .at = eye, .yaw = 226.2, .pitch = 7.1, .roll = -8.2 }, .{ .frame = 29, .at = eye + ahead * splat(0.014), .yaw = 226.0, .pitch = 6.8, .roll = -8.0 }, .{ .frame = 39, .at = eye + ahead * splat(0.026), .yaw = 226.1, .pitch = 6.6, .roll = -8.1 } });
     if (!try s.use("takeoff", .ground, place.still)) return;
-    for ([_][]const u8{ "close_bike", "close_steer", "man_clothes", "man_skins", "man_hair" }, 0..) |name, i| s.movers[i] = try s.addAt(try s.model(name) orelse return, place.still);
+    for ([_][]const u8{ "close_bike", "close_steer" }, 0..) |name, i| s.movers[i] = try s.addAt(try s.model(name) orelse return, place.still);
+    if (sitter == null) sitter = s.app.addPerson("rider", 0.06) catch |e| if (e == error.FileNotFound) null else return e;
+    if (sitter) |he| {
+        s.movers[2] = try s.addAt(he.mesh, place.still);
+        life = .init(3);
+        lived = 0;
+        s.move = struct {
+            fn move(st: *Stage, t: f32) !void {
+                const bike = try steered(st, t);
+                const way = turned(180, 0, 0);
+                try st.put(st.movers[2], on(bike, @splat(0), way));
+                // He looks into the lens, his face in the cap's shade and the sun in his eyes.
+                const eye_at = math.rotate(way, st.eye(t).at);
+                st.app.stand(sitter.?, life.advance(&sitter.?.rig, .{ .smile = 0.22, .squint = 0.35, .at = eye_at }, @max(t - lived, 0) / shots.rate));
+                lived = t;
+            }
+        }.move;
+        return;
+    }
+    for ([_][]const u8{ "man_clothes", "man_skins", "man_hair" }, 2..) |name, i| s.movers[i] = try s.addAt(try s.model(name) orelse return, place.still);
     try s.app.setFinish((try s.model("man_clothes")).?, 0, .{ .cloth = @splat(0.02), .cloth_roughness = 0.6, .specular = 0.5 });
     try s.app.setFinish((try s.model("man_skins")).?, 0, .{ .skin = .{ 0.45, 0.17, 0.10 }, .skin_depth = 0.012 });
     try s.app.setFinish((try s.model("man_hair")).?, 0, .{ .specular = 0.6 });
     s.move = struct {
         fn move(st: *Stage, t: f32) !void {
-            const bike: bagel.Instance = .{ .position = .{ 0, 0, 0 }, .scale = 1, .rotation = turned(0, 0, 0.10 * @sin(t / 9)) };
-            try st.put(st.movers[0], bike);
-            // The steering's axis leans back 27 degrees.
-            try st.put(st.movers[1], on(bike, moto.bars, stage.times(stage.times(turned(0, 27, 0), turned(37.3, 0, 0)), turned(0, -27, 0))));
+            const bike = try steered(st, t);
             // He breathes, about where his hands hold on.
             const hands: V = .{ 0.05, 1.05, -0.40 };
             const breath = turned(0, 0.12 * @sin(t / 13), 0);
             for (st.movers[2..5]) |m| try st.put(m, on(bike, hands - math.rotate(breath, hands), breath));
         }
     }.move;
+}
+
+/// The bike of `rampRider` and its bars at `t`, and where that is.
+fn steered(s: *Stage, t: f32) !bagel.Instance {
+    const bike: bagel.Instance = .{ .position = .{ 0, 0, 0 }, .scale = 1, .rotation = turned(0, 0, 0.10 * @sin(t / 9)) };
+    try s.put(s.movers[0], bike);
+    // The steering's axis leans back 27 degrees.
+    try s.put(s.movers[1], on(bike, moto.bars, stage.times(stage.times(turned(0, 27, 0), turned(37.3, 0, 0)), turned(0, -27, 0))));
+    return bike;
 }
 
 /// The head of the one who looks, for his shadow: up the sun's rays from him and out of his sight.

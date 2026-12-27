@@ -137,6 +137,9 @@ void cs_place(uint3 id : SV_DispatchThreadID) {
         float3 local;
         if (o.far == 0 && (slot == 0 || first.far > 0) && choose(tile, slot > 0, first, px, local)) {
             float3 n = surfaceNormal(depth, view, px, local);
+            // As the light on hair is gathered (`ofHair` in shaders/gi.slang).
+            uint what = ids.Load(int3(px, 0));
+            if (what < VOXEL_BASE && isHair(materials[materialIndex(clusters[draws[what >> 7].cluster & CLUSTER_MASK])])) n = -normalize(local);
             o.at = view.eye.xyz + local;
             o.far = length(local);
             o.facing = packUnit(n);

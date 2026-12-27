@@ -50,10 +50,12 @@ const world = @import("../world/world.zig");
 const Taa = @import("taa.zig").Taa;
 const Lens = @import("lens.zig").Lens;
 const wind = @import("wind.zig");
+const hairs = @import("hairs.zig");
 const water = @import("water.zig");
 const glass_layer = @import("glass.zig");
 const falls = @import("falls.zig");
 const skin_layer = @import("skin.zig");
+const bend_layer = @import("bend.zig");
 const pane_layer = @import("panes.zig");
 const marks_layer = @import("marks.zig");
 const grain_layer = @import("grains.zig");
@@ -355,6 +357,8 @@ pub const Renderer = struct {
     water: ?water.Water = null,
     /// Light under skin, in a game with a package that leaves it to this.
     skin: ?skin_layer.Skin = null,
+    /// Meshes that are bent, from the first `bend` on.
+    bender: ?bend_layer.Bender = null,
     /// Glass, from the first `addGlass` on.
     glass: ?glass_layer.Layer = null,
     /// Falling water, from `drawFalls` on.
@@ -729,6 +733,7 @@ pub const Renderer = struct {
         self.wind.deinit(allocator);
         for (self.bounds.items) |b| allocator.free(b);
         self.bounds.deinit(allocator);
+        if (self.bender) |*b| b.deinit(allocator);
         self.baked_instances.deinit(allocator);
         self.instance_meshes.deinit(allocator);
         self.meshes.deinit(allocator);
@@ -934,6 +939,7 @@ pub const Renderer = struct {
         copy.voxel_levels = try dupe(allocator, baked.VoxelLevel, mesh.voxel_levels);
         copy.bricks = try dupe(allocator, baked.Brick, mesh.bricks);
         copy.voxels = try dupe(allocator, baked.Voxel, mesh.voxels);
+        copy.follows = try dupe(allocator, baked.Follow, mesh.follows);
         try self.meshes.ensureUnusedCapacity(allocator, 1);
         try self.detail.ensureUnusedCapacity(allocator, 1);
         try self.wind.ensureUnusedCapacity(allocator, 1);
@@ -973,6 +979,48 @@ pub const Renderer = struct {
                 self.stale = true;
             },
         }
+    }
+
+    /// Has baked mesh `mesh` bent from now on, no point of it by more than `reach` metres: by `count` moves of the game's own, or
+    /// as the person `by`. The number returned is for `bender`.
+    pub fn bend(self: *Renderer, allocator: std.mem.Allocator, mesh: MeshId, by: union(enum) { moves: u32, person: baked.rigged.Rig }, reach: f32) !usize {
+        if (self.meshes.items[mesh] != .baked) return error.MeshNotBendable;
+        const at = self.meshes.items[mesh].baked;
+        if (self.bender == null) self.bender = try .init(self.device);
+        const m = &self.baked.items[at];
+        const index = switch (by) {
+            .moves => |count| try self.bender.?.add(self.device, allocator, at, m.*, count),
+            .person => |rig| try self.bender.?.addPerson(self.device, allocator, at, m.*, rig),
+        };
+        // shortcut: its clusters are culled by where they were baked, that much larger; spheres that go along once a body walks.
+        m.bounds[3] += reach;
+        for (self.bounds.items[at]) |*b| {
+            b.sphere[3] += reach;
+            b.cone[3] = 1;
+        }
+        self.stale = true;
+        return index;
+    }
+
+    /// Whether baked mesh `mesh` is bent.
+    pub fn bends(self: *const Renderer, mesh: u32) bool {
+        return if (self.bender) |*b| b.of(mesh) != null else false;
+    }
+
+    /// Has the shadows and the gathered light of instance `index`, whose mesh was bent, drawn again though it stands where it did.
+    pub fn stirInstance(self: *Renderer, index: usize) void {
+        const at = self.baked_instances.items[index];
+        const entry = &self.instance_meshes.items[index];
+        const mesh = entry.* & ~shared.moves;
+        const apart = entry.* != mesh;
+        if (!apart) {
+            entry.* |= shared.moves;
+            self.moving = true;
+            if (!self.stale) if (self.stream) |s| self.device.writeBuffer(s.instance_meshes, index * 4, std.mem.asBytes(entry));
+        }
+        const sphere = sphereOf(self.baked.items[mesh].bounds, at);
+        // A face goes some millimetres a frame at most.
+        self.cascades.moved(.{ sphere, sphere }, 0.002, apart);
     }
 
     /// Puts instance `index` of the baked ones at `to`; one of scale 0 is not there.
@@ -1243,6 +1291,8 @@ pub const Renderer = struct {
         } else if (self.cascade) |*c| c.fresh = true;
         const wet = if (cascade != null) true else if (self.water) |*w| w.prepare(d, view, environment.seconds) else false;
         if (wet and cascade == null) self.water.?.live.draw(self, frame, self.water.?.indices, self.water.?.args, self.water.?.chunks.len);
+
+        if (self.bender) |*b| b.draw(d, frame);
 
         // Unjittered: the haze volume is rebuilt whenever the view changes.
         self.sky.update(frame, environment, unjittered, salt);
@@ -1712,11 +1762,13 @@ pub const Renderer = struct {
         meshes[self.baked.items.len] = .{ .bounds = @splat(0), .cluster_base = 0, .cluster_count = 0 };
         // Where each mesh starts in the vertices, indices, clusters and materials.
         var base: @Vector(4, u32) = @splat(0);
-        for (self.baked.items, self.bounds.items, self.wind.items, meshes[0..self.baked.items.len]) |m, bounds, responses, *gpu_mesh| {
+        for (self.baked.items, self.bounds.items, self.wind.items, meshes[0..self.baked.items.len], 0..) |m, bounds, responses, *gpu_mesh, number| {
             if (m.vertices.len > 0) {
                 const uploaded = try wind.attachments(allocator, m, responses);
                 defer allocator.free(uploaded);
+                try hairs.shade(allocator, m, uploaded);
                 d.writeBuffer(vertices, base[0] * @sizeOf(shared.FoliageVertex), std.mem.sliceAsBytes(uploaded));
+                if (self.bender) |*b| try b.lay(d, number, m, uploaded, vertices, base[0]);
             }
             const moved_indices = try allocator.alloc(u32, m.indices.len);
             defer allocator.free(moved_indices);
@@ -2110,6 +2162,7 @@ pub const Renderer = struct {
         allocator.free(@as([]const baked.VoxelLevel, @alignCast(m.voxel_levels)));
         allocator.free(@as([]const baked.Brick, @alignCast(m.bricks)));
         allocator.free(@as([]const baked.Voxel, @alignCast(m.voxels)));
+        allocator.free(@as([]const baked.Follow, @alignCast(m.follows)));
     }
 
     fn upload(self: *Renderer, bytes: []const u8, usage: gpu.BufferUsage) !gpu.Buffer {
