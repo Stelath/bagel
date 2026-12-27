@@ -53,7 +53,7 @@ float spray(float3 p,float3 drift) {
         float fresh=1-smoothstep(12,45,(lipAt(b,alongRim(b,off))-b.grid.y*b.pool.y-length(off))/size);
         // Haze hangs about them low down: higher up the falling water draws clear air along with it.
         float haze=min(old,0.3*(1-smoothstep(0.25,0.55,(p.y-b.pool.x)/(54*size))));
-        plain=lerp(old,max(haze,smoothstep(0,lerp(0.3,0.1,smoothstep(1,6,plain)),1-exp(-0.35*plain)-1.1*(1-n))*(0.1*plain+3)),fresh);
+        plain=lerp(old,max(haze,smoothstep(0,lerp(0.3,0.1,smoothstep(1,6,plain)),1-exp(-0.35*plain)-1.1*(1-n))*(0.1*plain+8)),fresh);
     }
     plain+=wisps;
     if(loose==1) return plain;
@@ -104,11 +104,13 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         float beside=spray(p+4*b.sun.xyz,drift);
         // Where the air is left to itself, the grid holds all of it, its own way to the sun too.
         float loose=b.clear.w;
-        float shade=THICK*lerp(2*here+6*beside+11*behind+0.9*data.y+12*(1-data.z),1.3*data.y+0.6*(2*here+6*beside+11*behind),loose);
+        float shade=THICK*lerp(2*here+6*beside+11*behind+0.9*data.y+12*(1-data.z),1.3*data.y+(2*here+6*beside+11*behind),loose);
         // The first throws keep to the sun's way. Spray takes next to nothing of the light it throws on, so that much of it
         // comes through a deep bank, from everywhere: that the grid has (shaders/cascadebounce.slang).
         float2 many=glow.SampleLevel(linearClamp,airUv(b,p),0).xy;
-        float3 lit=sunlight*(0.25*dot(phase,lerp(float3(1,0.7,0.5),float3(1,0.5,0.5),loose)*exp(-shade*float3(1,0.35,0.12)))+many.x)+open*many.y;
+        // Where the air is left to itself, one lobe stands for all throws: only the turned share of the way dims it.
+        float sun=lerp(0.25*dot(phase,float3(1,0.7,0.5)*exp(-shade*float3(1,0.35,0.12)))+many.x,1.4*PI*hgPhase(0.7,towards)*exp(-0.15*shade),loose);
+        float3 lit=sunlight*sun+open*many.y;
         // However often it was thrown, more light leaves a billow on the sun's side. The nearer the falling water, the more of
         // its light came through that.
         // A hollow gets its light from the few sides that are open, much of it off water, and so does the foot of the bank.

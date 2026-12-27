@@ -119,11 +119,11 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             state.w=max(lerp(state.w,0.06+3*strong*strong,foot),state.w);
             // Heavy with drops it stays low, until they have fallen out.
             state.y-=loose*dt*clamp(state.w-0.5,0,3);
-            // The wind has what stands over the rim. Drops fall out within seconds, and what is fine enough stays for half a minute.
+            // The wind has what stands over the rim. Drops fall out within seconds, and what is fine enough stays some seconds more.
             float high_=h/size;
             float3 blown=1-exp(-dt*(float3(0.15,0.05,0.15)+0.6*smoothstep(45,60,high_)));
             state.xyz=lerp(state.xyz,float3(b.arc.z,0,b.arc.w)*(0.6+0.4*smoothstep(25,75,high_)),loose*blown);
-            state.w*=lerp(1,exp(-dt/(3*quick)*lerp(0.1,1,smoothstep(0.03,0.3,state.w))),loose);
+            state.w*=lerp(1,exp(-dt/(3*quick)*lerp(0.25,1,smoothstep(0.03,0.3,state.w))),loose);
         }
         uint j=id.x*5;
         float mass=float(deposit[j])/32;
@@ -135,7 +135,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         float reach=0;
         [loop] for(int k=0;k<(loose>0 ? 9 : 5);k++) {
             float further=4.5*(k+1)+1.4*k*k;
-            shadow+=min(2.6*was(p+b.sun.xyz*0.5*(reach+further)).w,lerp(1,2,loose))*(further-reach);
+            shadow+=min(2.6*was(p+b.sun.xyz*0.5*(reach+further)).w,lerp(1,8,loose))*(further-reach);
             reach=further;
         }
     } else shadow=30*source;
