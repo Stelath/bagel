@@ -214,7 +214,7 @@ pub fn duskBarrel(s: *Stage) !void {
 }
 
 pub fn brightBarrel(s: *Stage) !void {
-    s.sun(-80, 24, .{ .cloud_cover = 0.5, .cloud_depth = 2.5, .cloud_height = 1800, .cloud_size = 0.22, .cirrus = 0.55 });
+    s.sun(-80, 24, .{ .cloud_cover = 0.5, .cloud_depth = 2.5, .cloud_height = 1800, .cloud_size = 0.22, .cirrus = 0.55, .clouds_skylit = 1 });
     const wave: bagel.WorldSea.Plunge = .{ .height = 3.4, .peel = 9.2, .roll = 3.5, .at = .{ 0, -26.9 }, .foam = -0.7 };
     // From the film: the turns by the horizon in the mouth, the places by the mouth's outline and by the room his board needs under him, and
     // both speeds and how the tube lies by the way the ripples on its floor go through the picture.

@@ -181,7 +181,7 @@ float2 freshly(float2 m, float drawn, float pixel) {
         float level = floor(finer) + float(i);
         float share = i == 0 ? 1 - frac(finer) : frac(finer);
         float2 times = float2(exp2(level), 1);
-        if (share > 0.01) sum += share * times * rippled(times * m + 5.3 + 3.1 * level, pixel);
+        if (share > 0.01) sum += share * times * rippled(times * m + 5.3 + 3.1 * level, pixel, 1);
     }
     return sum;
 }
@@ -300,7 +300,8 @@ Face faceAt(float3 p, float pixel) {
     // The wind drives long ones along the crest, which the wall draws out into ribs from its foot to its lip; others lie all ways, the
     // steeper the more level the water.
     static const float2 COMB = float2(0.22, 1.1);
-    float2 slope = 1.5 * COMB * rippled(COMB * m, pixel) + 0.5 * rippled(m, pixel) + lerp(0.45, 1.3, smoothstep(0.4, 0.85, smooth_n.y) * (1 - beaten)) * freshly(m, drawn, pixel);
+    float level = smoothstep(0.4, 0.85, smooth_n.y) * (1 - beaten);
+    float2 slope = 1.5 * lerp(1, 0.4, level) * COMB * rippled(COMB * m, pixel) + 0.5 * rippled(m, pixel, 1) + lerp(0.45, 1.3, level) * freshly(m, drawn, pixel) + 1.6 * level * rippled(3 * m, 3 * pixel, 2);
     float by_along = dot(slope, of_along);
     float by_across = dot(slope, of_across);
     // The water that went over has been pushed together: those have broken there, and it has others, of its fall, longer along the crest
@@ -326,16 +327,17 @@ Face faceAt(float3 p, float pixel) {
 }
 
 /// The sky along `ray` as water shows it that is rough on scales too small to follow, and below the horizon the sea.
-float3 blurred(float3 ray, float rough = 0.7) {
+float3 blurred(float3 ray, float rough = 0.35) {
     float3 up = skyIrradiance(float3(0, 1, 0));
-    float3 above = lerp(skyClear(normalize(float3(ray.x, max(ray.y, 0.03), ray.z))), skyIrradiance(normalize(float3(ray.x, max(ray.y, 0) + 0.3, ray.z))) / PI, rough);
+    float3 above = lerp(skyDiffuse(normalize(float3(ray.x, max(ray.y, 0.03), ray.z)), false), skyIrradiance(normalize(float3(ray.x, max(ray.y, 0) + 0.3, ray.z))) / PI, rough);
     float3 below = 0.35 * inScattered(water, 100, sky.sun_illuminance.rgb * saturate(sky.sun_direction.y) + up);
     return lerp(below, above, max(smoothstep(-0.2, 0.1, ray.y), fresnelSchlick(saturate(-ray.y), float3(0.02)).x));
 }
 
 /// How much of the light that goes on at an angle of cosine `c` to its way each metre throws, after it has been thrown a few times:
-/// `thrown` with half its lean, so that the way to the sun is no spot of its own.
-float evened(float c) { return 0.05 * exp(1.2 * c) + 0.014; }
+/// `thrown` with half its lean, so that the way to the sun is no spot of its own. Read off a film of a tube with the sun behind it: whoever
+/// looks down into its floor sees an eighth of what comes out of its wall towards the sun, with one lean all the way.
+float evened(float c) { return 0.1 * exp(1.1 * c); }
 
 /// The light that comes from the water of `face` at `p` along -`ray`, where `ray` has just gone in, and from what is behind it.
 /// `pixel` metres are seen as one.
@@ -349,9 +351,8 @@ float3 within(float3 p, float3 ray, Face face, float pixel, uint steps, uint loo
     float most = 1 - exp(-mean * path);
     float3 sunward = -refract(-sky.sun_direction.xyz, float3(0, 1, 0), 1 / IOR);
     float3 sun = 0.96 * sky.sun_illuminance.rgb * evened(dot(sunward, ray));
-    // The wave itself hides a good half of the sky from its water. Little of what falls in from above is thrown back up: seen from there
-    // water is dark that glows with the same light behind it.
-    float3 around = 0.8 * skyIrradiance(float3(0, 1, 0)) * 2 / (4 * PI) * lerp(0.6, 1.5 * exp(ray.y), smoothstep(-0.7, 0, ray.y));
+    // The wave itself hides most of the sky from its water, and little of what falls in from above is thrown back up.
+    float3 around = 0.24 * skyIrradiance(float3(0, 1, 0)) * 2 / (4 * PI) * exp(0.8 * ray.y);
     float3 sum = 0;
     [loop] for (uint i = 0; i < looks; i++) {
         // As many metres apart as the light from there is worth.
@@ -532,14 +533,29 @@ Out fs_main(float4 position : SV_Position) {
     Face face = faceAt(p, pixel);
     float3 n = face.n;
     if (dot(n, ray) > -0.02) n = normalize(n - (dot(n, ray) + 0.02) * ray);
-    // Ripples too small to follow turn some of what is seen on edge back to the eye, so that it never mirrors all.
-    float f = fresnelSchlick(max(-dot(n, ray), 0.1), float3(0.02)).x * (1 - 0.85 * face.torn);
-    // Of ripples too small to follow it shows the mean.
-    float3 mirrored = reflect(ray, normalize(n + lerp(2.4, 0.3, smoothstep(0.4, 0.85, face.still.y)) * face.still));
-    mirrored = normalize(mirrored + max(0.02 - dot(mirrored, face.still), 0) * face.still);
     // The water throws most light on nearly the way it went, but many times over, which evens out where each ripple bends the sight to.
     float3 inward = normalize(n + 4 * (1 - face.torn) * (1 - face.film) * face.still);
-    float3 colour = (1 - f) * within(p, refract(ray, inward, 1 / IOR), face, pixel, 48, 8) + f * inTube(p + 0.01 * face.still, mirrored);
+    // Facets too small to follow mirror each its own way, by its Fresnel and by how much of it the eye sees: three of them over their slopes along
+    // the view. The level water outside is ruffled by the wind; what the wave has drawn up is smoother.
+    float level = smoothstep(0.4, 0.85, face.still.y) * (1 - face.torn);
+    float3 mean = normalize(n + lerp(2.4, 0.3, level) * face.still);
+    float3 off = normalize(ray - dot(ray, mean) * mean);
+    float3 reflected = 0;
+    float f = 0;
+    float seen = 0;
+    [loop] for (int k = -1; k <= 1; k++) {
+        float3 facet = normalize(mean - 1.732 * lerp(0.08, 0.22, level) * float(k) * off);
+        float c = max(-dot(facet, ray), 0.05);
+        float3 on = reflect(ray, facet);
+        on = normalize(on + max(0.02 - dot(on, face.still), 0) * face.still);
+        float share = (k == 0 ? 4 : 1) * c;
+        float mirrors = share * fresnelSchlick(c, float3(0.02)).x * (1 - 0.85 * face.torn);
+        reflected += mirrors * inTube(p + 0.01 * face.still, on);
+        f += mirrors;
+        seen += share;
+    }
+    f /= seen;
+    float3 colour = (1 - f) * within(p, refract(ray, inward, 1 / IOR), face, pixel, 48, 8) + reflected / seen;
     // Where it goes under its back faces every way, the brightest of the sky too. Foam lies there, and nothing is brighter than that.
     float3 foam = 0.36 / PI * skyIrradiance(float3(0, 1, 0)) + 0.85 * inScattered(water, 100, sky.sun_illuminance.rgb);
     static const float3 SEEN = float3(0.2126, 0.7152, 0.0722);
@@ -552,8 +568,9 @@ Out fs_main(float4 position : SV_Position) {
         float3x3 own = float3x3(normalize(cross(face.still, cross(crest, face.still))), face.still, normalize(cross(crest, face.still)));
         // It goes with the water it lies on.
         Froth froth = { { face.lain.yx, float2(0), float2(0) }, float3(1, 0, 0), { float2x2(1, 0, 0, 1), float2x2(1, 0, 0, 1), float2x2(1, 0, 0, 1) }, face.old, 9, float2(0), 0, 0, 0, pixel };
-        // The tube is lit by what comes through its water.
-        float3 around = 0.6 * skyIrradiance(normalize(face.still + float3(0, 1, 0))) + 0.8 * PI * inScattered(water, 100, sky.sun_illuminance.rgb);
+        // Lit by what is over it: the sky, or the lip.
+        float3 around = 0;
+        [unroll] for (int k = -1; k <= 1; k++) around += PI / 3 * inTube(p + 0.03 * face.still, normalize(face.still + float3(0, 0.5, 0) + 0.9 * float(k) * own[2]));
         FrothSeen seen = seeFroth(speckle, repeating, froth, float2(0), float3(0, 1, 0), mul(own, -ray), pixel, mul(own, sky.sun_direction.xyz), sunAt(p + 0.05 * n), around);
         colour = lerp(colour, seen.light, seen.cover);
     }
