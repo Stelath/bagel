@@ -392,6 +392,12 @@ bool isLeaf(Material m) {
     return m.two_sided == 1 && m.alpha_cutoff != 0;
 }
 
+/// `Finish.hair`. What hair keeps from hair is counted where it is lit (`among`): light and the sun look past this many metres of it.
+bool isHair(Material m) {
+    return m.vary.z == 2;
+}
+static const float HAIR_DEEP = 0.035;
+
 /// The texel of material texture `texture` at `uv`, from its class's array; `none` without a texture. The gradients
 /// are explicit since the class varies from pixel to pixel.
 float4 materialTexel(uint texture, float4 none, Texture2DArray<float4> c0, Texture2DArray<float4> c1, Texture2DArray<float4> c2,
@@ -873,6 +879,10 @@ static const int GI_GLOSS = GI_SIZE.x / 2;
 static const float HISTORY_BLEND = 1.0 / 16;
 /// The alpha past which one ray no longer tells what a surface mirrors, and it takes the average of many.
 static const float GLOSS_SPREAD = 0.012;
+
+/// Skin shines twice (Graham et al. 2013): its own rough surface, and from this share of it, the more the smoother it is, the
+/// film of oil or water on that, whose shine is 0.3 as wide.
+float filmShare(float roughness) { return clamp(1.15 - 2.1 * roughness, 0.15, 0.6); }
 /// Of the light about a crown, what leaves deep in it get.
 static const float DEEP_LEAF = 0.19;
 /// Where below the reflections the lookouts' light lies (shaders/lookouts.slang), 2 by 2 texels each, a tile's second ones below its first.

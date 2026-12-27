@@ -355,6 +355,12 @@ float3 faceOf(uint id, float3 local, float dist, float3 n) {
     return dot(plane, local) > 0 ? -plane : plane;
 }
 
+/// Whether triangle `id` is a hair's. They lie every way, each a hair's breadth across: as one mass they face the eye, as they are
+/// shaded, or no two would share what they find.
+bool ofHair(uint id) {
+    return id < VOXEL_BASE && isHair(materials[materialIndex(clusters[draws[id >> 7].cluster & CLUSTER_MASK])]);
+}
+
 /// The surface pixel `px` shows, from the eye in `local`; false for the sky and for what is `sunken`.
 bool looksFrom(int2 px, out float3 local, out float3 n, out bool leaf, out bool cloth) {
     float d = depth.Load(int3(px, 0));
@@ -372,7 +378,7 @@ bool looksFrom(int2 px, out float3 local, out float3 n, out bool leaf, out bool 
         Material m = materials[materialIndex(clusters[draws[id >> 7].cluster & CLUSTER_MASK])];
         cloth = m.two_sided == 2;
         leaf = cloth || isLeaf(m);
-        n = faceOf(id, local, length(local), n);
+        n = isHair(m) ? -normalize(local) : faceOf(id, local, length(local), n);
     }
     return true;
 }
@@ -512,6 +518,7 @@ void cs_rays(uint3 group : SV_GroupID, uint of : SV_GroupIndex) {
     float3 local, n;
     bool leaf, cloth;
     int2 px = min(gp * int(params.factor) + params.at, int2(view.size) - 1);
+    const bool hair = ofHair(ids.Load(int3(px, 0)));
     if (!looksFrom(px, local, n, leaf, cloth)) {
         holding[heldAt(slot, gp)] = h;
         return;
@@ -583,6 +590,7 @@ void cs_rays(uint3 group : SV_GroupID, uint of : SV_GroupIndex) {
         float past;
         float3 from = rayStart(p, n, dist, d, past);
         if (cloth && past > 0) past = beyond(from, d);
+        if (hair) past = HAIR_DEEP;
         float3 light = lightAlong(from, past, d, 0.3, float3(chance(seed), chance(seed), chance(seed)), at, facing);
         // A gap a hair wide between a door and its frame lets a ray out to the sky once in a thousand.
         float w = luminance(light) * takesIt / likely;
@@ -672,6 +680,7 @@ void cs_share(uint3 group : SV_GroupID, uint of : SV_GroupIndex) {
     float dist = f16tof32(mine.seen);
     bool leaf = (mine.seen >> 24 & 1) != 0;
     float more[PARTNERS];
+    const bool hair = ofHair(ids.Load(int3(min(gp * int(params.factor) + params.at, int2(view.size) - 1), 0)));
     Traced w;
     for (uint k = 0; k < PARTNERS; k++) {
         more[k] = -1;
@@ -689,6 +698,7 @@ void cs_share(uint3 group : SV_GroupID, uint of : SV_GroupIndex) {
         float far = length(to);
         float past;
         float3 from = rayStart(p, n, dist, to / far, past);
+        if (hair) past = min(HAIR_DEEP, 0.5 * far);
         to = o.at - from;
         far = length(to);
         if (!blocked(w, from, to / far, past, min(far, RAY_FAR) - 0.006)) more[k] = min(here / own, 10000);
@@ -1006,7 +1016,7 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
     float4 near = float4(heldLight(gp, p, n, foliage), open_air ? raysFind(params, length(local)) : 1);
     blend = lerp(blend, 1 / float(max(heldAge(held[heldAt(params.frame & 1, gp)]), 1)), near.w);
     const bool fine = false; // rays see a leaf as it is
-    if (!foliage && !isGrass(id)) near.rgb /= unfolded(px, local, planeNormal(depth, view, px, local), FOLD_LINES, uint2(gp));
+    if (!foliage && !isGrass(id) && !ofHair(id)) near.rgb /= unfolded(px, local, planeNormal(depth, view, px, local), FOLD_LINES, uint2(gp));
 #else
     float4 near = (cloth || !foliage) && !isGrass(id) ? lookLight(px, p, n, length(local), age) : 0;
     // As young as the lookouts' light is this: the first guess must not stay in it for longer than in theirs.
@@ -1315,7 +1325,7 @@ float4 fs_finish(float4 position : SV_Position) : SV_Target {
     float dist = length(local);
     uint id = ids.Load(int3(px, 0));
     float kind = surfaceClass(id, leaf);
-    float open = leaf || isGrass(id) ? 1 : unfolded(px, local, planeNormal(depth, view, px, local), FOLD_LINES, uint2(position.xy));
+    float open = leaf || isGrass(id) || ofHair(id) ? 1 : unfolded(px, local, planeNormal(depth, view, px, local), FOLD_LINES, uint2(position.xy));
     float4 light[9];
     float weights[9];
     float4 near = 0;
@@ -1409,11 +1419,12 @@ static const float GLOSS_BLEND = 1.0 / 10;
 #ifdef RAYS
 /// How `alpha` rough the pixel that shows triangle `id` at `local` from the eye is, and which way it faces with its bumps, from
 /// `n`, its depth's; false where it is too rough to mirror (`answer` in shaders/lighting.slang).
-bool mirrors(uint id, float3 local, float dist, inout float3 n, out float alpha) {
+bool mirrors(uint id, float3 local, float dist, inout float3 n, out float alpha, out bool skin) {
     Pair pair = draws[id >> 7];
     Cluster c = clusters[pair.cluster & CLUSTER_MASK];
     Material m = materials[materialIndex(c)];
     alpha = 0;
+    skin = any(m.skin.rgb > 0) && m.vary.z == 0;
     if (isLeaf(m)) return false;
     Instance i = instances[pair.instance];
     Vertex v[3];
@@ -1429,7 +1440,6 @@ bool mirrors(uint id, float3 local, float dist, inout float3 n, out float alpha)
     float wide = dist / view.proj_px * sqrt(abs(turned) * rsqrt(square));
     float4 mr = texelAt(m.metallic_roughness_texture, 1, roughs0, roughs1, roughs2, roughs3, colour_sampler, uv, wide);
     float rough = saturate(mr.g * m.roughness_factor);
-    bool skin = any(m.skin.rgb > 0) && m.vary.z == 0;
     // Skin's soft shine is an image of the room too, and a wet eye's lies on its coat.
     bool coated = m.coat.w > 0.5 && m.skin.w < 0.05;
     if (coated) rough = m.skin.w;
@@ -1479,6 +1489,16 @@ float4 pastGloss(float3 local, float3 p, float3 n) {
     return float4(sum.rgb / max(sum.w, 1e-6), sum.w);
 }
 
+/// How far a normal of a surface `alpha` rough leans, by a random number `x`.
+float leans(float x, float alpha, bool skin) {
+    if (skin) {
+        float share = filmShare(sqrt(alpha));
+        alpha *= x < share ? 0.3 : 1;
+        x = x < share ? x / share : (x - share) / (1 - share);
+    }
+    return alpha * sqrt(x / (1.1 - x));
+}
+
 /// What a smooth surface mirrors at each texel: one ray, through the cells about it or in hardware, whose light where it
 /// lands is the last frame's picture if that shows the place, else what the cells keep; past them a cone. In a the distance,
 /// below 0 on what does not mirror.
@@ -1505,8 +1525,9 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
     float3 p = view.eye.xyz + local;
     float3 plane = NORMAL(depth, view, px, local);
     float3 n = plane;
+    bool skin = false;
 #ifdef RAYS
-    if (id < VOXEL_BASE && !mirrors(id, local, dist, n, alpha)) return float4(0, 0, 0, -dist);
+    if (id < VOXEL_BASE && !mirrors(id, local, dist, n, alpha, skin)) return float4(0, 0, 0, -dist);
     // Where it blurs what it shows, every other square of pixels looks, in turns.
     float4 kept = params.history != 0 && alpha > GLOSS_SPREAD ? pastGloss(local, p, plane) : 0;
     if (alpha > BLURRY && kept.w > 0.5 && ((gp.x >> 1) + (gp.y >> 1) + int(params.frame)) & 1) return float4(kept.rgb, f16tof32(f32tof16(dist) & ~1u | (past_new ? 1 : 0)));
@@ -1516,7 +1537,7 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
     float2 u = frac(float2(hash(uint2(px), 31), hash(uint2(px), 32)) + float(params.frame) * float2(0.7548777, 0.5698403));
     float s, c;
     sincos(2 * PI * u.y, s, c);
-    float3 h = normalize(n + alpha * sqrt(u.x / (1.1 - u.x)) * (t * c + b * s));
+    float3 h = normalize(n + leans(u.x, alpha, skin) * (t * c + b * s));
     float3 r = reflect(local / dist, h);
     r = normalize(r + max(0.02 - dot(r, n), 0) * n);
 #ifdef RAYS
@@ -1533,7 +1554,7 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
         if (i > 0) {
             float2 v = frac(u + float2(0.7548777, 0.5698403) * float(i) * 7);
             sincos(2 * PI * v.y, s, c);
-            r = reflect(local / dist, normalize(n + alpha * sqrt(v.x / (1.1 - v.x)) * (t * c + b * s)));
+            r = reflect(local / dist, normalize(n + leans(v.x, alpha, skin) * (t * c + b * s)));
             r = normalize(r + max(0.02 - dot(r, n), 0) * n);
         }
         float3 met, facing;
