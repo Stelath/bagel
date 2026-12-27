@@ -38,7 +38,21 @@ fn pour(s: *Stage, lip: bagel.falling.Lip, level: f32, drops: u32, mist: f32, se
     return .{ .paths = paths, .velocity = .{ lip.velocity[0], lip.velocity[2] }, .width = lip.width, .spread = lip.spread, .threads = lip.threads, .drops = drops, .mist = mist };
 }
 
-fn barrel(s: *Stage, bright: bool) void {
+/// Where the lens is in a wave at a frame of the shot: metres to the right of where its lip comes down, over the still sea and
+/// behind that, and how it is turned, `yaw` from the way the wave breaks.
+const Ride = struct { frame: f32, at: V, yaw: f32, pitch: f32, roll: f32 };
+fn ride(s: *Stage, wave: bagel.WorldSea.Plunge, level: f32, path: []const Ride) !void {
+    const go = wave.velocity();
+    const keys = try s.a.alloc(@typeInfo(@TypeOf(s.keys)).pointer.child, path.len);
+    for (keys, path) |*k, p| {
+        const seconds = p.frame / film.rate;
+        k.* = .{ .frame = p.frame, .at = p.at + V{ wave.at[0] + go[0] * seconds, level, wave.at[1] + go[1] * seconds }, .yaw = p.yaw, .pitch = p.pitch, .roll = p.roll };
+    }
+    s.keys = keys;
+    s.turns = &.{};
+}
+const film = @import("shots.zig");
+fn barrel(s: *Stage, bright: bool, wave: bagel.WorldSea.Plunge) void {
     s.environment.lens.droplets = 0.38;
     if (bright) s.environment.exposure_compensation = 0.8;
     s.sea = .{
@@ -46,12 +60,14 @@ fn barrel(s: *Stage, bright: bool) void {
         .wind_speed = 5.5,
         .fetch = 600,
         .swell = 0,
-        .barrel = .{ .centre = .{ -0.15, 0 }, .radius = 1.7, .length = if (bright) 7 else 10 },
+        .plunge = wave,
         .medium = if (bright) .{ .absorption = .{ 1.5, 0.22, 0.2 }, .scattering = .{ 0.08, 0.38, 0.4 } } else .{ .absorption = .{ 1.6, 0.54, 0.32 }, .scattering = .{ 0.02, 0.09, 0.14 } },
     };
     s.move = struct {
-        fn move(st: *Stage, _: f32) !void {
-            splash(st, .{ 1.55, -1.1, -2 }, .{ 0, 0, 3 }, 4, 21000);
+        fn move(st: *Stage, t: f32) !void {
+            // Wave and lens go together, also in the frames that a still settles over, in which only the clock would go on.
+            st.app.environment.seconds = t / film.rate;
+            if (st.app.bench_view != null) st.app.frame_seconds = 0;
         }
     }.move;
 }
@@ -63,7 +79,7 @@ fn board(s: *Stage, nose: V, colour: Colour) !void {
         fn at(n: V, u: f32, v: f32) V {
             const half = 0.25 * @sqrt(std.math.clamp(v, 0, 1)) * (1.1 - 0.25 * v);
             const a = std.math.tau * u;
-            return n + V{ half * @cos(a), 0.03 * @sin(a) - 0.16 * v, 1.5 * v };
+            return n + V{ half * @cos(a), 0.03 * @sin(a) - 0.45 * v, 1.5 * v };
         }
     }.at);
     try s.hold(colour, it);
@@ -73,8 +89,9 @@ pub fn duskBarrel(s: *Stage) !void {
     s.sun(4, 9, .{ .cirrus = 0.6 });
     s.environment.exposure_compensation = -1.2;
     s.environment.grade.white = .{ 0.55, 0.85, 1.5 };
-    s.keys = &.{ .{ .at = .{ 0.1, 0, 0 }, .yaw = -2, .pitch = -2 }, .{ .frame = 55, .at = .{ 0.1, 0, -0.6 }, .yaw = -2, .pitch = -2 } };
-    barrel(s, false);
+    const wave: bagel.WorldSea.Plunge = .{ .height = 2.6, .peel = 6.5 };
+    try ride(s, wave, -1.2, &.{ .{ .frame = 0, .at = .{ -1.2, 1.1, 1.5 }, .yaw = -2, .pitch = -2, .roll = 0 }, .{ .frame = 55, .at = .{ -1.2, 1.1, 1 }, .yaw = -2, .pitch = -2, .roll = 0 } });
+    barrel(s, false, wave);
     const surfer = try kit.person(s, .{ .top = kit.black, .legs = kit.black, .bare = true }, .crouched);
     const at = s.seen(0, 0.385, 0.62, 5.5);
     try surfer.put(s, .{ .position = at, .scale = 0.95, .rotation = turned(150, 0, 0) });
@@ -84,11 +101,21 @@ pub fn duskBarrel(s: *Stage) !void {
 }
 
 pub fn brightBarrel(s: *Stage) !void {
-    s.sun(150, 50, .{ .cloud_cover = 0.4, .cloud_depth = 6, .cloud_height = 1800, .cloud_size = 0.5 });
-    s.keys = &.{ .{ .at = .{ 0, 0.2, 0 }, .yaw = -4, .pitch = -8 }, .{ .frame = 67, .at = .{ 0, 0.2, -1.5 }, .yaw = -4, .pitch = -8 } };
-    barrel(s, true);
-    try board(s, .{ -0.02, -0.70, -1.75 }, .{ 0.75, 0.85, 0.82 });
-    try kit.arms(s, .{ 0.28, 0.15, 0.09 }, .{ 0.28, 0.15, 0.09 }, .{ .{ -0.75, 0.1, -0.7 }, .{ 0.05, -0.72, -0.7 } });
+    s.sun(-80, 40, .{ .cloud_cover = 0.4, .cloud_depth = 6, .cloud_height = 1800, .cloud_size = 0.5 });
+    const wave: bagel.WorldSea.Plunge = .{ .height = 2.6, .peel = 6.5 };
+    // From the film: the turns by the horizon in the mouth, the places by the mouth's outline.
+    try ride(s, wave, -1.2, &.{
+        .{ .frame = 2, .at = .{ -1.5, 1.05, -0.5 }, .yaw = 8, .pitch = -17.6, .roll = -4.7 },
+        .{ .frame = 11, .at = .{ -1.42, 1.02, -0.1 }, .yaw = 5.2, .pitch = -16.5, .roll = -5.4 },
+        .{ .frame = 21, .at = .{ -1.35, 1, 0.3 }, .yaw = 2.8, .pitch = -14.6, .roll = -6.75 },
+        .{ .frame = 32, .at = .{ -1.55, 1.15, 0.4 }, .yaw = -2, .pitch = -12.4, .roll = -7.6 },
+        .{ .frame = 42, .at = .{ -1.75, 1.3, 0.5 }, .yaw = -4.5, .pitch = -12.1, .roll = -7.3 },
+        .{ .frame = 52, .at = .{ -1.5, 1.15, 1.7 }, .yaw = -5.2, .pitch = -14.6, .roll = -6.3 },
+        .{ .frame = 63, .at = .{ -1.2, 1, 3.3 }, .yaw = -1.4, .pitch = -18.1, .roll = -5 },
+    });
+    barrel(s, true, wave);
+    s.environment.grade = .{ .white = .{ 0.94, 0.98, 1.1 }, .slope = @splat(1.2), .power = @splat(1.8), .saturation = 1.1 };
+    try board(s, .{ -0.02, -0.17, -1.2 }, .{ 0.75, 0.85, 0.82 });
 }
 
 const low_sun: bagel.Weather = .{ .cloud_cover = 0.12, .cloud_depth = 6, .cloud_height = 900, .cloud_size = 0.4, .cirrus = 0.3 };

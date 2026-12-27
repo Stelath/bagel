@@ -309,6 +309,7 @@ pub const Renderer = struct {
     falls: ?falls.Falls = null,
     cascade: ?@import("cascade.zig").Cascade = null,
     surf: ?@import("surf.zig").Surf = null,
+    plunge: ?@import("plunge.zig").Plunge = null,
     /// Marks in the ground, from `drawMarks` on.
     marks: ?marks_layer.Marks = null,
     /// Loose matter in the air and lying about, from `drawGrains` on.
@@ -695,6 +696,7 @@ pub const Renderer = struct {
         if (self.falls) |*f| f.deinit(allocator);
         if (self.cascade) |*c| c.deinit(self.device);
         if (self.surf) |*s| s.deinit(self.device);
+        if (self.plunge) |*p| p.deinit(self.device);
         if (self.grass) |*g| g.deinit(allocator);
     }
 
@@ -1176,6 +1178,10 @@ pub const Renderer = struct {
             self.water.?.live.drawn = false;
             try self.cascade.?.advance(self, frame, c, v.eye, view.ray[2], self.water.?.sea.?.settings.level, self.water.?.sea.?.settings.wind(), environment.seconds, environment.sunDirection(), targets.size, targets.scene, targets.depth, targets.water.?.sea.?);
         } else if (self.cascade) |*c| c.fresh = true;
+        if (cascade == null) if (self.water) |*w| if (w.sea) |*s| if (s.settings.plunge) |wave| {
+            if (self.plunge == null) self.plunge = try .init(d, allocator);
+            s.plunge = self.plunge.?.place(wave, s.settings.level, environment.seconds);
+        };
         const wet = if (cascade != null) true else if (self.water) |*w| w.prepare(d, view, environment.seconds) else false;
         if (wet and cascade == null) self.water.?.live.draw(self, frame, self.water.?.indices, self.water.?.args, self.water.?.chunks.len);
         const throws = wet and cascade == null and self.water.?.live.drawn and self.water.?.live.lively and self.water.?.sea != null and self.water.?.sea.?.settings.parcels > 0;
@@ -1348,6 +1354,7 @@ pub const Renderer = struct {
                 }
                 self.label("water");
                 w.draw(frame, t, weather);
+                if (w.sea) |*s| if (s.on and s.settings.plunge != null) try self.plunge.?.draw(self, frame, t.texture, t.sea.?.depth, targets.scene, targets.depth, weather);
                 if (w.sea) |*s| if (s.visible and w.live.drawn and w.live.lively) {
                     self.label("spray");
                     s.drawSpray(frame, t.texture, t.sea.?, weather, w.live.detail.clumps);
@@ -1513,6 +1520,7 @@ pub const Renderer = struct {
         // It reads the live water, which may be another now.
         if (self.surf) |*s| s.deinit(self.device);
         self.surf = null;
+        if (self.plunge) |*p| p.view = null;
         if (self.targets) |t| {
             for ([_]gpu.Texture{ t.depth, t.ids, t.scene }) |texture| d.destroyTexture(texture);
             if (t.water) |w| {

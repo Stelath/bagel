@@ -29,6 +29,8 @@ test {
     _ = @import("render/liquid.zig");
     _ = @import("render/weave.zig");
     _ = @import("render/surf.zig");
+    _ = @import("render/breaker.zig");
+    _ = @import("render/plunge.zig");
     _ = @import("render/lod.zig");
     _ = @import("render/lookouts.zig");
     _ = @import("render/steady.zig");

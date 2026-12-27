@@ -121,3 +121,11 @@ float3 refracted(ConstantBuffer<View> view, Texture2D<float4> scene, Texture2D<f
     path = length(worldAt(view, bp, d) - p);
     return scene.SampleLevel(sky_sampler, bp / view.size, 0).rgb;
 }
+
+/// Of light that turns by an angle with cosine `c` in the water, the share a steradian: silt and plankton throw it on ahead
+/// (Henyey and Greenstein 1941), so a wave with the sun behind it glows. Over the share `Water.scattering` counts, light that
+/// turns far enough to matter: about as much as an even spread for the angles that calm water is seen at.
+static const float AHEAD = 0.8;
+float thrown(float c) {
+    return (1 + AHEAD) / (4 * PI) * pow(1 + AHEAD * AHEAD - 2 * AHEAD * c, -1.5);
+}

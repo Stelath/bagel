@@ -2,6 +2,7 @@
 // it wets (shaders/sea.slang). No globals.
 import shared;
 import live;
+import plunge;
 
 static const uint WAVES = 84;
 /// Four bands of BAND waves each, from wave TILED on, repeat every TILE metres, so a texture holds them. Mirrored in
@@ -12,6 +13,9 @@ static const float TILE = 32;
 static const float TILE_TEXELS = 512;
 /// The shorter ones, in four bands as well, repeat every FINE_TILE metres and have a texture of their own.
 static const float FINE_TILE = 4;
+
+/// Texels a side of the sea's `speckle`, four channels of chance.
+static const float NOISE_SIDE = 256;
 
 /// Along-wind and crosswind mean square slopes (Cox and Munk 1954), rotated into world x, z, xz.
 float3 windSlopes(float2 wind) {
@@ -31,7 +35,7 @@ struct Sea {
     float4 grid; // x the first column's angle, y radians a column, z metres to the last ring, w 1 for waves, 0 for a flat sea
     float4 tile; // xy the eye's place in the tile, metres; z metres over the still level the ground is damp to
     float4 mesh; // x how many times RINGS the grid has, y its lots side by side, z 1 where it has sides, 0 all the way round
-    float4 barrel; // centre xz, radius and length of the breaking section
+    Plunge plunge; // the wave that turns over, `at.w` 0 for none
     float4 silt_absorption; // what water full of the ground adds to its own, per metre
     float4 silt_scattering;
 };

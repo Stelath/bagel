@@ -12,16 +12,19 @@ const shore = @import("../audio/shore.zig");
 const water = @import("water.zig");
 const live_water = @import("live.zig");
 const Live = live_water.Live;
+const plunge = @import("plunge.zig");
 const View = @import("renderer.zig").View;
 
 /// What a game names for its sea.
 pub const Settings = struct {
+    pub const Plunge = plunge.Settings;
+
     /// World height of the still water.
     level: f32 = 0,
     /// A horseshoe waterfall and its plunge pool in place of the open ocean.
     cascade: ?@import("cascade.zig").Settings = null,
-    /// A plunging wave over the sea, rolling with the wind. The mouth opens to the left of the wind.
-    barrel: ?struct { centre: [2]f32, radius: f32, length: f32 } = null,
+    /// A wave that turns over and breaks along its crest, to look into and out of.
+    plunge: ?plunge.Settings = null,
     /// The wind over it: metres a second, and the direction it blows towards in radians from +x towards +z.
     wind_speed: f32 = 5,
     wind_direction: f32 = 0,
@@ -83,7 +86,7 @@ pub const Uniform = extern struct {
     grid: [4]f32,
     tile: [4]f32,
     mesh: [4]f32,
-    barrel: [4]f32,
+    plunge: plunge.Uniform,
     silt_absorption: [4]f32,
     silt_scattering: [4]f32,
 };
@@ -232,6 +235,8 @@ pub const Sea = struct {
     waves: [wave_count]Wave,
     variance: [3]f64,
     ground: format.Ground,
+    /// Where its plunging wave is this frame.
+    plunge: plunge.Uniform = .{},
     /// Cleared for a place without the sea: neither it nor the sand it wets is drawn.
     on: bool = true,
     visible: bool = false,
@@ -413,7 +418,7 @@ pub const Sea = struct {
             .grid = .{ (@floor(from / step) - lot) * step, step, 1.5 * @sqrt(2 * earth_radius * @max(eye[1] - s.level, 0.5)) + 2000, if (moving) 1 else 0 },
             .tile = .{ @mod(eye[0], tile), @mod(eye[2], tile), s.tide, 0 },
             .mesh = .{ mesh.finer, @floatFromInt(mesh.lots[0]), if (mesh.closed) 0 else 1, 0 },
-            .barrel = if (s.barrel) |b| b.centre ++ .{ b.radius, b.length } else @splat(0),
+            .plunge = if (s.plunge != null) self.plunge else .{},
             .silt_absorption = s.silt.absorption ++ [1]f32{0},
             .silt_scattering = s.silt.scattering ++ [1]f32{0},
         };
