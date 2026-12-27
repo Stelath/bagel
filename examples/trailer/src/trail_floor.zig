@@ -13,7 +13,7 @@ pub fn make(p: *plant.Plant) !void {
     const from = trail.begin - trail.stretch * (p.age - 1);
     const reach = .{ from, from - trail.stretch };
     try sheet(p, "floor", 160, 128, reach, near, 0.4, trail.height);
-    try sheet(p, "path", 48, 128, reach, 1.2, 0.07, trail.trodden);
+    try sheet(p, "path", 72, 128, reach, 1.8, 0.4, trail.trodden);
 }
 
 /// Metres to either side of the trail that the stretches reach.
