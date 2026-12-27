@@ -334,8 +334,8 @@ def glove(d, back, palm, hard, side):
 
 
 def glove_sheets(base, second, ink, bars=False):
-    """Cloth for the back of the hand with a mark on it, or with `bars` across it, and thin hide with its grip for the palm; 0.24 m across."""
-    s = Sheet(0.24, 0.24, 1024, 1024); s.c[:] = base; s.paint(s.within(0.0046 - np.abs(np.mod(s.v + 0.10 * np.abs(s.u - 0.12), 0.0175) - 0.00875)) * (s.v < 0.165) * bars, ink); s.words('BAGEL', (0.085, 0.105), 0.013, ink if not bars else base); s.paint((not bars) * s.within(0.0015 - np.abs(np.abs(s.u - 0.12) - 0.032 + 0.2 * (s.v - 0.09))) * (s.v < 0.115), second); s.weave(0.0012, 0.00005); s.h += 0.00012 * s.noise([(8, 1), (3, 0.6)], 31); s.c *= (1 + 0.08 * s.noise([(30, 1), (6, 0.5)], 32))[..., None]; s.r[:] = 0.8; s.dust(0.08)
+    """Cloth for the back of the hand with our name on it, or with `bars` across it, and thin hide with its grip for the palm; 0.24 m across."""
+    s = Sheet(0.24, 0.24, 1024, 1024); s.c[:] = base; s.paint(s.within(0.0046 - np.abs(np.mod(s.v + 0.10 * np.abs(s.u - 0.12), 0.0175) - 0.00875)) * (s.v < 0.165) * bars, ink); [s.words('BAGEL', (0.085, 0.105), 0.013, ink) for _ in range(not bars)]; s.paint((not bars) * s.within(0.0015 - np.abs(np.abs(s.u - 0.12) - 0.032 + 0.2 * (s.v - 0.09))) * (s.v < 0.115), second); s.weave(0.0012, 0.00005); s.h += 0.00012 * s.noise([(8, 1), (3, 0.6)], 31); s.c *= (1 + 0.08 * s.noise([(30, 1), (6, 0.5)], 32))[..., None]; s.r[:] = 0.8; s.dust(0.08)
     q = Sheet(0.24, 0.24, 1024, 1024); q.c[:] = second; q.h += 0.00010 * q.noise([(3, 1), (1.5, 0.7)], 33) + 0.0002 * q.noise([(16, 1)], 34); q.c *= (1 + 0.12 * q.noise([(30, 1), (4, 0.5)], 35))[..., None]; q.r[:] = 0.6; q.dust(0.12); return s.done(), q.done()
 
 
@@ -450,7 +450,7 @@ if __name__ == '__main__':
     if wants('night_seat', 'night_leap', 'night_first'):
         looks = (leg('work', ink, (0.05, 0.05, 0.055), (0.2, 0.2, 0.2)).done(), sleeve('camo', (0.012, 0.012, 0.014), (0.13, 0.135, 0.145), (0.040, 0.042, 0.047)).done(), trunk('camo', (0.012, 0.012, 0.014), (0.13, 0.135, 0.145), (0.040, 0.042, 0.047), 'BAGEL', 'HIGH AIR').done(), gloves(red, (0.05, 0.05, 0.052), white, ink), boots(coal, (0.05, 0.05, 0.053), (0.10, 0.10, 0.10)))
         lid = lambda kind: (kind, shell_paint(coal, (0.055, 0.058, 0.065), teal, 'BAGEL', '61'), hard(coal), hard(ink, 0.4), strap_print(ink, teal), gold)
-        worn('night_seat', G('moto_sat'), *looks, lid('open'), apart=True); worn('night_leap', G('moto_up'), *looks, lid('full')); worn('night_first', G('moto_back'), *looks); worn('night_first', G('moto_back'), looks[0], sleeve('plain', ink, ink, white, 'BAGEL').done(), *looks[2:], limbs=True); worn('night_head', G('moto_back'), *looks, lid('full'), only=True)
+        worn('night_seat', G('moto_sat'), *looks, lid('open'), apart=True); worn('night_leap', G('moto_up'), *looks, lid('full')); worn('night_first', G('moto_back'), *looks); worn('night_first', G('moto_back'), looks[0], sleeve('plain', ink, ink, white).done(), looks[2], (*glove_sheets(red, (0.05, 0.05, 0.052), white, True), hard(ink, 0.5)), looks[4], limbs=True); worn('night_head', G('moto_back'), *looks, lid('full'), only=True)
     if wants('blue_leap', 'blue_ride'):
         looks = (leg('race', (0.045, 0.05, 0.065), (0.012, 0.055, 0.30), white).done(), sleeve('race', (0.33, 0.34, 0.35), (0.012, 0.055, 0.30), white, 'BAGEL').done(), trunk('race', (0.33, 0.34, 0.35), (0.012, 0.055, 0.30), white, 'BAGEL').done(), gloves((0.45, 0.45, 0.44), coal, (0.012, 0.055, 0.30), ink))
         lid = ('full', shell_paint(white, (0.02, 0.22, 0.10), (0.012, 0.055, 0.30), 'BAGEL', '25'), hard(white), hard(ink, 0.4), strap_print(ink, white), blue); worn('blue_leap', G('moto_up'), *looks, boots((0.42, 0.42, 0.41), (0.50, 0.50, 0.48), (0.012, 0.055, 0.30)), lid); worn('blue_ride', G('cycle_up'), *looks, shoes(coal, Look.pale, white), lid)

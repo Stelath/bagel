@@ -256,15 +256,15 @@ EYE = np.array([0.741, 1.096, -0.682])
 def polar(az, el, far): a, e = np.radians([az, el]); return EYE + far * np.array([np.sin(a) * np.cos(e), np.sin(e), -np.cos(a) * np.cos(e)])
 
 
-def pebble(r, k=3):
-    """A clod: a ball of 20 * 4^k triangles knocked out of round."""
+def pebble(r, k=3, cuts=5, deep=(0.72, 0.95)):
+    """A clod: a ball of 20 * 4^k triangles knocked out of round and broken along `cuts` planes, `deep` of its half from its middle."""
     g = (1 + 5 ** 0.5) / 2; v = np.array([(-1, g, 0), (1, g, 0), (-1, -g, 0), (1, -g, 0), (0, -1, g), (0, 1, g), (0, -1, -g), (0, 1, -g), (g, 0, -1), (g, 0, 1), (-g, 0, -1), (-g, 0, 1)], float); t = np.array([(0, 11, 5), (0, 5, 1), (0, 1, 7), (0, 7, 10), (0, 10, 11), (1, 5, 9), (5, 11, 4), (11, 10, 2), (10, 7, 6), (7, 1, 8), (3, 9, 4), (3, 4, 2), (3, 2, 6), (3, 6, 8), (3, 8, 9), (4, 9, 5), (2, 4, 11), (6, 2, 10), (8, 6, 7), (9, 8, 1)])
     for _ in range(k):
         e = np.sort(np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), 1); u, i = np.unique(e, axis=0, return_inverse=True); i = i.reshape(3, -1) + len(v); v = np.concatenate([v, v[u].mean(1)]); t = np.concatenate([np.stack(q, 1) for q in ((t[:, 0], i[0], i[2]), (t[:, 1], i[1], i[0]), (t[:, 2], i[2], i[1]), (i[0], i[1], i[2]))])
     v /= np.linalg.norm(v, axis=1, keepdims=True); out = np.ones(len(v))
     for size, much, count in ((1.0, 0.30, 9), (0.45, 0.12, 30), (0.2, 0.05, 90)): c = r.normal(size=(count, 3)); c /= np.linalg.norm(c, axis=1, keepdims=True); out += much * (np.exp(-((v[:, None] - c) ** 2).sum(-1) / size ** 2) * r.normal(size=count)).sum(1)
     # Broken along planes, as dry earth breaks.
-    for _ in range(5): w = r.normal(size=3); w /= np.linalg.norm(w); out = np.minimum(out, r.uniform(0.72, 0.95) / np.maximum(v @ w, 0.05))
+    for _ in range(cuts): w = r.normal(size=3); w /= np.linalg.norm(w); out = np.minimum(out, r.uniform(*deep) / np.maximum(v @ w, 0.05))
     v = v * out[:, None] * r.uniform(0.6, 1.0, 3); n = np.zeros_like(v); f = np.cross(v[t[:, 1]] - v[t[:, 0]], v[t[:, 2]] - v[t[:, 0]]); [np.add.at(n, t[:, j], f) for j in range(3)]; return v, n / np.linalg.norm(n, axis=1, keepdims=True), t
 
 
@@ -304,6 +304,7 @@ def takeoff():
 
 
 def unit_(v): return np.asarray(v, float) / np.linalg.norm(v)
+def unit_rows(v): return v / np.linalg.norm(v, axis=1, keepdims=True)
 
 
 def bank(p):
@@ -335,26 +336,72 @@ def mound(x, z):
     a = np.clip(0.5 + 0.5 * (side - top) / k, 0, 1); h = side * (1 - a) + top * a - k * a * (1 - a); a = np.clip(0.5 + 0.5 * (h - foot) / k, 0, 1); return foot * (1 - a) + h * a + k * a * (1 - a)
 
 
+# The lot's earth, trodden and dug up, by the names of the materials that draw it (materials/), metres to a tile; and the sides of `heap`'s finer sheet: left, right, back and front.
+TRODDEN, LOOSE, TILE = {'name': 'lot_earth'}, {'name': 'lot_earth_loose'}, 4.0
+HEAP = (-21.6, -3.5, -6.6, 8.4)
+
+
+def inside(x, z):
+    """Metres in from the rim of `heap`'s sheet, below 0 outside; along the mats it has none, for they lie on it."""
+    return np.where(x > HEAP[1], HEAP[1] - x, np.minimum.reduce([x - HEAP[0], z - HEAP[2], HEAP[3] - z, np.hypot(HEAP[1] - x, np.maximum(4.5 - z, 0))]))
+
+
+def ground():
+    """The height of the lot by place, without `mound`: uneven, level about the ramps, driven over. All that lies on the lot stands on the two together."""
+    n = 1100; size = 110.0; c = (np.arange(n) / (n - 1) - 0.5) * size; x, z = np.meshgrid(c - 2, c + 8); r = lambda s, *k: lumps(n, s, *k)
+    h = 0.12 * r(1, (5, 1), (11, 0.5)) + 0.014 * r(2, (40, 1), (90, 0.7)) + 0.007 * r(3, (260, 1), (420, 0.8)); h *= np.clip(np.hypot(np.clip(np.abs(x + 7.5) - 13, 0, 99), np.clip(np.abs(z + 2) - 10, 0, 99)) / 8, 0.12, 1)
+    h += 1.1 * np.exp(-((x - 30) / 9) ** 2 - ((z + 30) / 4) ** 2) + 1.3 * np.exp(-((x - 44) / 5) ** 2 - ((z + 22) / 6) ** 2)
+    # Wheels have gone up to the ramp, and round it.
+    rng = np.random.default_rng(8)
+    for k in range(34):
+        x0, bend, off = rng.normal(0, 4.5), rng.normal(0, 0.012), rng.normal(0, 0.25); path = x0 * np.clip(z / 26, 0, 1.6) + bend * z ** 2 * 0.3 + off; w = rng.uniform(0.05, 0.08); d = (x - path) / w; h += (-0.022 * np.exp(-d ** 2) + 0.012 * np.exp(-((np.abs(d) - 1.9) / 0.7) ** 2)) * np.clip((z - 0.5) / 4, 0, 1)
+    h *= np.clip((size / 2 - np.maximum(np.abs(x + 2), np.abs(z - 8))) / 6, 0, 1); at = lambda q, order: lambda a, b: map_coordinates(q, [(b - z[0, 0]) / size * (n - 1), (a - x[0, 0]) / size * (n - 1)], order=order, mode='nearest')
+    return x, z, h, at
+
+
+def broken_up(x, z, size, seed):
+    """A crust in pieces about `size` metres wide: how far each point is from its piece's border, a number of the piece's own, 0 to 1, and the way from its middle."""
+    r = np.random.default_rng(seed); at, own = r.uniform(0.08, 0.92, (64, 64, 2)), r.uniform(0, 1, (64, 64)); i, j = np.floor(x / size).astype(int), np.floor(z / size).astype(int); best, second = (np.full(x.shape, 9e9) for _ in range(2)); who, dx, dz = (np.zeros(x.shape) for _ in range(3))
+    for a in (-1, 0, 1):
+        for b in (-1, 0, 1):
+            m, n = (i + a) % 64, (j + b) % 64; u, v = x - (i + a + at[m, n, 0]) * size, z - (j + b + at[m, n, 1]) * size; d = np.hypot(u, v); near = d < best
+            second = np.where(near, best, np.minimum(second, d)); best = np.where(near, d, best); who, dx, dz = np.where(near, own[m, n], who), np.where(near, u, dx), np.where(near, v, dz)
+    return (second - best) / 2, who, dx, dz
+
+
 def heap():
-    """That bank near by: pushed up in lumps, trodden smooth on top, its crust broken along the edge into plates and clods, fine earth slid down where nothing holds it."""
-    grow = lambda a, b, step, far, n: np.concatenate([a - np.cumsum(step * 1.03 ** np.arange(1, n))[::-1], np.arange(a, b, step)] + ([b + np.cumsum(step * 1.03 ** np.arange(1, n))] if far else [])); x, z = np.meshgrid(grow(-10.6, -3.5, 0.0105, False, 118), grow(-6.6, 2.4, 0.0115, True, 95)); f = lambda size, k, a, b: field(k)(a, b, size)
-    front = LOWER['z'] + 0.38; edge = lambda x, z: x + 8.75 + 0.35 * f(1.7, 21, x, z)  # metres down from its top's edge
-    # How much of its skin is broken: along the edge and at its foot in front, least where the side slid; and what is loose there.
-    def broken(x, z): e = edge(x, z); return np.clip(np.exp(-((e - 0.45) / 0.65) ** 2) * np.interp(z, [-7, -5, -3.6, 1.5], [0.15, 0.45, 1, 1]) + 0.8 * np.clip((z + 1.2) / 1.6, 0, 1) * (e > -0.6) + 0.16 + 0.30 * f(0.8, 22, x, z), 0, 1)
-    def height(x, z):
-        e, b = edge(x, z), broken(x, z); lump = lambda size, k: np.clip(f(size, k, x + 0.3 * f(size * 2, k + 9, x, z) * size, z) + 0.15, 0, 9) ** 0.7
-        rough = 0.10 * lump(0.42, 23) + 0.075 * lump(0.19, 24) + 0.045 * lump(0.085, 25) + 0.030 * lump(0.045, 26); slid = 0.020 * f(0.7, 27, x, z) + 0.006 * f(0.10, 28, x * 0.35, z) + 0.0025 * f(0.03, 29, x, z); ruts = 0.022 * f(0.22, 30, x, z * 0.12) + 0.010 * f(0.06, 31, x, z * 0.2)
-        on = np.clip(np.maximum(LOWER['left'] - 0.02 - x, z - front) / 0.25, 0, 1); return mound(x, z) + np.where((x < LOWER['left'] + 0.02) | (z > front), (b * (rough * (1 + 0.2 * np.clip((z + 1.2) / 1.2, 0, 1)) - 0.052) + (1 - b) * np.where(e > 0, slid, ruts)) * (0.25 + 0.75 * on), -0.03)
-    h = height(x, z); print('heap', x.shape, h.min(), h.max()); keep = (x < LOWER['left'] + 0.10) | (z > front); g = np.stack([x, h, z], -1); uv = np.stack([x, z], -1) / 2.07; v, n, t, w = sheet(g, uv, flip=True); t = t[(keep.reshape(-1)[t]).all(1)]
-    p = Parts(); earth, damp = surface(TEXTURES, 'dirt_floor', 4096, (1.50, 0.80, 0.64), 0.7), surface(TEXTURES, 'dirt_floor', 4096, (1.27, 0.68, 0.54), 0.7); wet = (broken(x, z) - 0.55 * f(0.5, 32, x, z) > 0.75).reshape(-1)[t].mean(1) > 0.5
-    for m_, k in ((earth, ~wet), (damp, wet)): used, index = np.unique(t[k], return_inverse=True); p.add(m_, (v[used], n[used], index.reshape(-1, 3), w[used]))
-    r = np.random.default_rng(62); kinds = [pebble(r, 3 if k < 10 else 2 if k < 20 else 1) for k in range(36)]; many = [[], []]
-    torn = broken(x, z); look = lambda q, a, b: float(map_coordinates(q, [[np.interp(b, z[:, 0], np.arange(len(z)))], [np.interp(a, x[0], np.arange(x.shape[1]))]], order=1, mode='nearest')[0])
-    while sum(map(len, many)) < 75000:
-        near = r.uniform() < 0.55; a, b = r.uniform(-7.8 if near else -9.8, -3.4), r.uniform(-1.3 if near else -6.5, 3.0); size = min(0.0055 * (1 - r.uniform()) ** -0.5, 0.055 if b > -1 else 0.11); q = look(torn, a, b)
-        if r.uniform() > (q if size > 0.02 else 0.25 + 0.75 * q) or (b < -6.2 and size > 0.03) or (a > LOWER['left'] - 0.4 * size and b < front + 0.05) or a > EDGES[0] - size: continue
-        spot = lambda da, db: np.array([a + da, look(h, a + da, b + db), b + db]); many[int(r.uniform() < 0.35 * q)].append(clod(r, kinds[r.integers(10) if size > 0.05 else 10 + r.integers(10) if size > 0.02 else 20 + r.integers(16)], spot, size))
-    p.add(earth, joined(many[0])); p.add(damp, joined(many[1])); p.write('heap')
+    """The bank near by: a blade pressed its top flat, and there it is drawn into streaks; along its edge the crust cracks into plates and breaks off in ledges; its side slid as fine
+    earth, smooth but for what stuck; and what broke off lies as rubble at the foot and in front."""
+    grow = lambda a, b, step, far, n: np.concatenate([a - np.cumsum(step * 1.03 ** np.arange(1, n))[::-1], np.arange(a, b, step)] + ([b + np.cumsum(step * 1.03 ** np.arange(1, n))] if far else [])); x, z = np.meshgrid(grow(-10.6, HEAP[1], 0.0105, False, 118), grow(-6.6, 2.4, 0.0115, True, 97)); F = {}
+    def f(size, k, a, b): F.setdefault(k, field(k)); return F[k](a, b, size)
+    unit = lambda v: np.clip(v, 0, 1); front = LOWER['z'] + 0.38; lx, lz, lh, at = ground(); even = at(lh, 3)
+    e = x + 8.75 + 0.30 * f(1.5, 21, x, z) + 0.10 * f(0.35, 40, x, z)  # metres down from its top's edge
+    wx, wz = x + 0.05 * f(0.13, 33, x, z) + 0.012 * f(0.03, 41, x, z), z + 0.05 * f(0.13, 34, x, z) + 0.012 * f(0.03, 42, x, z)
+    # Where its crust is broken, where it slid, and where rubble lies: at the foot in front, below the ledges, and in a few heaps.
+    ahead = unit((z + 1.9) / 1.5); crust = np.exp(-((e - 0.10) / 0.40) ** 2) * unit(0.75 + 0.5 * f(1.1, 22, x, z)) + 0.8 * unit(1.6 * f(0.8, 23, x, z) - 0.5) * (e > 0) * unit(2.0 - e)
+    torn = e + 0.05 * f(0.14, 27, x, z) + 0.02 * f(0.045, 44, x, z); rubble = unit(np.exp(-((e - 0.32) / 0.42) ** 2) * unit(0.35 + 1.1 * f(0.62, 24, x, z)) + ahead * unit((e + 0.45) / 0.5) * unit(0.75 + 0.55 * f(0.7, 25, x, z)) + unit(1.5 * f(0.5, 56, x, z) - 0.7) * unit((e - 0.2) / 0.3) + 0.8 * unit((e - 1.75 - 0.3 * f(0.5, 57, x, z)) / 0.3))
+    def chunks(size, seed, high, lean, deep, wide):
+        gap, own, dx, dz = broken_up(wx, wz, size, seed); return high * (own - 0.5) + lean * ((own * 7 % 1 - 0.5) * dx + (own * 13 % 1 - 0.5) * dz) - deep * np.exp(-(gap / wide) ** 2), gap
+    plates, gap = chunks(0.24, 35, 0.050, 0.22, 0.050, 0.012); pieces = plates + chunks(0.085, 36, 0.018, 0.10, 0.010, 0.008)[0]; rough = chunks(0.13, 37, 0.034, 0.55, 0.016, 0.010)[0] + chunks(0.055, 38, 0.020, 0.6, 0.010, 0.007)[0]
+    step = 0.30; t = (torn + 0.16 * f(0.55, 26, x, z)) / step; t = t - np.floor(t); ledge = 0.55 * step * (np.clip((1 - t) / 0.28, 0, 1) ** 0.7 - (1 - t)) * unit(1.4 * f(0.95, 28, x * 0.6, z) + 0.15) * unit((e + 0.1) / 0.3) * unit((2.3 - e) / 0.5) * (1 - 0.6 * ahead)
+    lump = lambda size, k: np.clip(f(size, k, x + 0.3 * f(size * 2, k + 9, x, z) * size, z) + 0.15, 0, 9) ** 0.7
+    heaps = 0.085 * lump(0.40, 51) + 0.060 * lump(0.18, 52) + 0.040 * lump(0.085, 53) + 0.026 * lump(0.045, 54) + 0.007 * f(0.024, 55, x, z) - 0.055; crumbly = unit(0.5 + 1.2 * f(0.55, 45, x, z)); slid = crumbly * (rough + 0.024 * f(0.16, 46, x, z) + 0.010 * f(0.07, 47, x, z) + 0.006 * f(0.032, 48, x, z)) + 0.012 * f(0.42, 29, x * 0.5, z) + 0.005 * f(0.11, 30, x * 0.6, z) + 0.0030 * f(0.035, 31, x, z) + 0.012 * f(0.6, 32, x, z); drawn = 0.018 * f(0.30, 37, x, z * 0.10) + 0.006 * f(0.07, 38, x, z * 0.12) + 0.002 * f(0.03, 39, x, z * 0.3)
+    # Where the edge gave way it left a small cliff, and the side has slumped in hollows.
+    slump = 0.075 * f(0.85, 58, x, z) + 0.045 * f(0.36, 59, x, z) - 0.17 * unit((torn - 0.12) / 0.10) * np.exp(-np.maximum(torn - 0.2, 0) / 0.45) * unit(1.6 * f(0.75, 60, x * 0.6, z) + 0.1)
+    side = unit((e + 0.05) / 0.25); own_ = side * slump + rubble * heaps + (1 - rubble) * (unit(crust) * pieces + (1 - 0.7 * unit(crust)) * (side * slid + (1 - side) * drawn) + ledge); on = unit(np.maximum(LOWER['left'] - 0.02 - x, z - front) / 0.25); rim = unit(inside(x, z) / 1.8); rim = rim * rim * (3 - 2 * rim)
+    bare = (x < LOWER['left'] + 0.02) | (z > front); h = mound(x, z) + even(x, z) + np.where(bare, own_ * (0.25 + 0.75 * on) * rim, -0.03); print('heap', x.shape, h.min(), h.max()); keep = (x < LOWER['left'] + 0.10) | (z > front)
+    v, n, t, _ = sheet(np.stack([x, h, z], -1), np.stack([x, z], -1) / TILE, flip=True); t = t[(keep.reshape(-1)[t]).all(1)]; of = lambda q: q.reshape(-1)[t].mean(1); dug = (rubble * rim + 0.35 * unit(crust) * (gap < 0.03) * rim + 0.12 * f(0.12, 43, x, z)); dug = of(dug) > 0.42; down = of(e) > 0.12
+    # Most of the side has crumbled; where it held together it is as smooth as the top.
+    p = Parts(); dug |= down & (of(crumbly + 0.25 * f(0.09, 49, x, z)) > 0.55)
+    for m_, k in ((TRODDEN, ~dug), (LOOSE, dug)): used, index = np.unique(t[k], return_inverse=True); p.add(m_, (v[used], n[used], index.reshape(-1, 3), v[used][:, (0, 2)] / TILE))
+    r = np.random.default_rng(62); squat = lambda q, by: (q[0] * [1, by, 1], unit_rows(q[1] / [1, by, 1]), q[2]); kinds = [squat(pebble(r, 2, 11, (0.45, 0.85)), r.uniform(0.35, 0.8)) for k in range(16)] + [pebble(r, 1, 8, (0.5, 0.85)) for k in range(20)]; many = []
+    near_ = lambda a, b: (np.interp(b, z[:, 0], np.arange(len(z))), np.interp(a, x[0], np.arange(x.shape[1]))); look = lambda q, a, b: float(map_coordinates(q, [[k] for k in near_(a, b)], order=1, mode='nearest')[0]); lies = unit(rubble + 0.30 * unit(crust) * side) * rim * bare
+    while len(many) < 42000:
+        near = r.uniform() < 0.6; a, b = r.uniform(-8.6 if near else -12, HEAP[1]), r.uniform(-1.6 if near else -6.4, 3.2 if near else 5.5); size = min(0.0085 * (1 - r.uniform()) ** -0.36, 0.075 if b < -1.2 else 0.045); q = look(lies, a, b)
+        if r.uniform() > (q ** 1.5 if size > 0.018 else 0.05 + 0.95 * q) or (a > LOWER['left'] - 0.4 * size and b < front + 0.05) or a > EDGES[0] - size: continue
+        spot = lambda da, db: np.array([a + da, look(h, a + da, b + db) - 0.2 * size, b + db]); many.append(clod(r, kinds[r.integers(16) if size > 0.028 else 16 + r.integers(20)], spot, size))
+    p.add(LOOSE, joined(many)); p.write('heap')
+
 
 
 BANNER = []
@@ -396,40 +443,30 @@ def tracks(height, tone, half=13.0, step=0.02):
         for s in (-0.85, 0.85): roll(line + s * off, 0.13, r.uniform(0.010, 0.020), 0.095)
     edge = np.clip((half - np.maximum(np.abs(x - mid[0]), np.abs(z - mid[1]))) / 1.0, 0, 1); cut, rim = cv2.GaussianBlur(cut, (0, 0), 0.6), cv2.GaussianBlur(rim, (0, 0), 0.9); clods = lumps(n, 41, (300, 1), (620, 0.8)); loose = np.clip(lumps(n, 42, (9, 1), (40, 0.6)) - 0.2, 0, 1)
     h += edge * (rim * (1 - np.clip(cut / 0.006, 0, 1)) * (1 + 0.35 * clods) - cut + 0.0035 * clods * (0.4 + loose) + 0.010 * np.clip(lumps(n, 43, (170, 1), (330, 0.5)) - 1.4, 0, 1.2)) + 0.002 * edge
-    v, nn, t, w = sheet(np.stack([x, h, z], -1), np.stack([x, z], -1) / 1.8, flip=True); f = lambda a: a.reshape(-1)[t].mean(1); kind = np.where(f(cut) > 0.006, 2, np.where((f(tone(x, z)) > 0.52) | (f(rim) > 0.006), 1, 0))
+    v, nn, t, w = sheet(np.stack([x, h, z], -1), np.stack([x, z], -1) / TILE, flip=True); f = lambda a: a.reshape(-1)[t].mean(1); kind = np.where(((f(tone(x, z)) > 0.0) & (f(rim) < 0.006)) | (f(cut) > 0.006), 1, 0)
     return (v, nn, t, w, kind), lambda p: (np.abs(p[..., [0, 2]] - mid) < half - 0.05).all((1, 2))
 
 
 def lot():
     """The ground 130 m about, banked up to the landing and driven over, and what lies past it."""
-    n = 1100; size = 110.0; c = (np.arange(n) / (n - 1) - 0.5) * size; x, z = np.meshgrid(c - 2, c + 8); r = lambda s, *k: lumps(n, s, *k)
-    h = 0.12 * r(1, (5, 1), (11, 0.5)) + 0.014 * r(2, (40, 1), (90, 0.7)) + 0.007 * r(3, (260, 1), (420, 0.8)); rough = 0.05 * np.abs(r(4, (200, 1), (380, 1)))
-    # Level about the ramps, and under the finer mesh of `heap` and what stands on it.
-    bank = mound(x, z); under = (x > -20.5) & (x < EDGES[0]) & (z > -11.5) & (z < 7.5); h *= np.clip(np.hypot(np.clip(np.abs(x + 7.5) - 13, 0, 99), np.clip(np.abs(z + 2) - 10, 0, 99)) / 8, 0.12, 1); h = np.where(bank > 0.02, np.maximum(bank, h), h) + 0.4 * np.clip(bank, 0, 0.5) * rough
-    h += 1.1 * np.exp(-((x - 30) / 9) ** 2 - ((z + 30) / 4) ** 2) + 1.3 * np.exp(-((x - 44) / 5) ** 2 - ((z + 22) / 6) ** 2)
-    # Wheels have gone up to the ramp, and round it.
-    near = np.exp(-((np.hypot(x, z + 4)) / 22) ** 2); rng = np.random.default_rng(8)
-    for k in range(34):
-        x0, bend, off = rng.normal(0, 4.5), rng.normal(0, 0.012), rng.normal(0, 0.25); path = x0 * np.clip(z / 26, 0, 1.6) + bend * z ** 2 * 0.3 + off; w = rng.uniform(0.05, 0.08); d = (x - path) / w; h += (-0.022 * np.exp(-d ** 2) + 0.012 * np.exp(-((np.abs(d) - 1.9) / 0.7) ** 2)) * np.clip((z - 0.5) / 4, 0, 1)
+    x, z, h, at = ground(); n, size = len(x), x[0, -1] - x[0, 0]; r = lambda s, *k: lumps(n, s, *k); rng = np.random.default_rng(8); bank = mound(x, z); h = h + bank
     # Nothing of it comes through the mats, the ramps or the finer heap.
     for x0, x1, z0, z1, deep in ((EDGES[0] - 0.1, EDGES[1] + 0.1, -12.0, 4.6, 0.06), (LOWER['left'] - 0.1, LOWER['right'], -10.5, -0.9, 0.06)): h = np.where((x > x0) & (x < x1) & (z > z0) & (z < z1), np.minimum(h, -deep), h)
-    h = np.where(under, np.minimum(h, bank - 0.16), h)
-    edge = np.clip((size / 2 - np.maximum(np.abs(x + 2), np.abs(z - 8))) / 6, 0, 1); h *= edge; p = np.stack([x, h, z], -1); uv = np.stack([x, z], -1) / 1.8
-    earth = surface(TEXTURES, 'red_dirt_mud_01', 4096, (0.92, 1.16, 1.36)); q = Parts(); v, nn, t, w = sheet(p, uv, flip=True)
-    # Lanes that all drive on, trodden pale, and wet ground by the bank.
+    h -= 0.25 * np.clip((inside(x, z) - 0.3) / 0.5, 0, 1); q = Parts(); v, nn, t, w = sheet(np.stack([x, h, z], -1), np.stack([x, z], -1) / TILE, flip=True)
+    # Lanes that all drive on; what no wheel has pressed is loose.
     lanes = np.zeros((n, n), np.float32); px = lambda a, b: (int((a + 2 + size / 2) / size * n), int((b - 8 + size / 2) / size * n))
     for k in range(46):
         a = rng.uniform(0, np.pi); c0 = np.array([rng.normal(2, 9), rng.normal(14, 14)]); bend = rng.normal(0, 0.018); pts = [c0 + d * np.array([np.cos(a), np.sin(a)]) + bend * d * d * np.array([-np.sin(a), np.cos(a)]) for d in np.linspace(-60, 60, 60)]
         for off in (-0.8, 0.8): cv2.polylines(lanes, [np.int32([px(*(g + off * np.array([-np.sin(a), np.cos(a)]))) for g in pts])], False, 1.0, int(rng.integers(3, 6)), cv2.LINE_AA)
-    lanes = cv2.GaussianBlur(lanes, (0, 0), 1.2) + 0.20 * r(9, (14, 1), (50, 0.8)) + 0.16 * r(10, (200, 1), (420, 1)); pale = (lanes.reshape(-1)[t].mean(1) > 0.52) & (bank.reshape(-1)[t].mean(1) < 0.6)
-    fine, hole = tracks(lambda a, b: map_coordinates(h, [(b - z[0, 0]) / size * (n - 1), (a - x[0, 0]) / size * (n - 1)], order=3, mode='nearest'), lambda a, b: map_coordinates(lanes, [(b - z[0, 0]) / size * (n - 1), (a - x[0, 0]) / size * (n - 1)], order=1, mode='nearest'))
-    clear = ~hole(v[t]); t, pale = t[clear], pale[clear]; trodden = surface(TEXTURES, 'red_dirt_mud_01', 2048, (1.30, 1.75, 2.15))
-    for m_, k in ((earth, ~pale), (trodden, pale)): used, index = np.unique(t[k], return_inverse=True); q.add(m_, (v[used], nn[used], index.reshape(-1, 3), w[used]))
+    lanes = cv2.GaussianBlur(lanes, (0, 0), 1.2) + 0.20 * r(9, (14, 1), (50, 0.8)) + 0.16 * r(10, (200, 1), (420, 1)); pressed = lanes.reshape(-1)[t].mean(1) > 0.0
+    fine, hole = tracks(at(h, 3), at(lanes, 1))
+    clear = ~hole(v[t]); t, pressed = t[clear], pressed[clear]
+    for m_, k in ((LOOSE, ~pressed), (TRODDEN, pressed)): used, index = np.unique(t[k], return_inverse=True); q.add(m_, (v[used], nn[used], index.reshape(-1, 3), w[used]))
     v, nn, t, w, kind = fine
-    for m_, k in ((earth, kind == 0), (trodden, kind == 1), (surface(TEXTURES, 'red_dirt_mud_01', 2048, (0.62, 0.74, 0.86), rough=0.85), kind == 2)): used, index = np.unique(t[k], return_inverse=True); q.add(m_, (v[used], nn[used], index.reshape(-1, 3), w[used]))
+    for m_, k in ((LOOSE, kind == 0), (TRODDEN, kind == 1)): used, index = np.unique(t[k], return_inverse=True); q.add(m_, (v[used], nn[used], index.reshape(-1, 3), w[used]))
     m = 260; c = np.linspace(-1, 1, m); c = np.sign(c) * np.abs(c) ** 2 * 1500; x, z = np.meshgrid(c, c); away = np.hypot(x, z); far = -0.25 + 0.0 * x; hills = lumps(m, 12, (5, 1), (11, 0.5), (24, 0.25)); far += np.clip((away - 700) / 700, 0, 1) ** 1.4 * (16 + 14 * hills)
-    scrub = country(); near = away.reshape(-1); v, nn, t, w = sheet(np.stack([x, far, z], -1), np.stack([x, z], -1) / 1.8, flip=True); w = np.where(near[:, None] < 150, w, w * 1.8 / 3000 + 0.5); k = near[t].mean(1) < 150
-    for m_, ts in ((earth, t[k]), (scrub, t[~k])): used, index = np.unique(ts, return_inverse=True); q.add(m_, (v[used], nn[used], index.reshape(-1, 3), w[used]))
+    scrub = country(); near = away.reshape(-1); v, nn, t, w = sheet(np.stack([x, far, z], -1), np.stack([x, z], -1) / TILE, flip=True); w = np.where(near[:, None] < 150, w, w * TILE / 3000 + 0.5); k = near[t].mean(1) < 150
+    for m_, ts in ((TRODDEN, t[k]), (scrub, t[~k])): used, index = np.unique(ts, return_inverse=True); q.add(m_, (v[used], nn[used], index.reshape(-1, 3), w[used]))
     q.write('lot')
 
 
@@ -500,6 +537,19 @@ def car(name, colour, kind):
     p.write(name)
 
 
+def horizon():
+    """What stands far off behind the bank: wires on their poles, a long low building, a mast."""
+    p = Parts(); wood, pale, roof, steel = plain((0.09, 0.065, 0.045), 0.9), plain((0.52, 0.42, 0.30), 0.8, dust=0.1), plain((0.05, 0.05, 0.055), 0.7, dust=0.1), plain((0.30, 0.30, 0.30), 0.5, 0.5, 0.1); a, way = np.array([-85.0, -0.4, -7.0]), np.array([-0.415, 0, -0.910]); out = np.array([-way[2], 0, way[0]])
+    posts = [a + way * 46 * k for k in range(-4, 8)]
+    for q in posts: p.add(wood, pipe([q, q + [0, 13.4, 0]], [0.17, 0.11], 10)); p.add(wood, pipe([q + out * -1.1 + [0, 12.6, 0], q + out * 1.1 + [0, 12.6, 0]], 0.06, 6))
+    for o, high in ((-1.0, 12.8), (1.0, 12.8), (0.1, 11.2), (0.1, 9.6)):
+        for q, r in zip(posts, posts[1:]): s = np.linspace(0, 1, 13)[:, None]; p.add(steel, pipe(q + out * o + (r - q) * s + [0, 1, 0] * (high - 3.2 * s * (1 - s)), 0.016, 5))
+    for x, z, w, d, high, yaw in ((-128, -62, 64, 12, 4.4, 62), (-140, 6, 40, 14, 5.0, 84), (-150, -14, 14, 10, 7.0, 84)):
+        k = turn(yaw)
+        for m, at, size in ((pale, (0, high / 2 - 0.4, 0), (w, high, d)), (roof, (0, high - 0.2, 0), (w + 1.6, 0.5, d + 1.6))): v, n, t = box(at, size); p.add(m, (v @ k.T + [x, 0, z], n @ k.T, t), 4)
+    p.add(steel, pipe([(-82.0, -0.4, -21.0), (-82.0, 8.6, -21.0)], [0.10, 0.06], 10)); p.write('horizon')
+
+
 def stands():
     """Buildings behind the lot, flat roofed, a fence with banners, lamps on tall posts and tents."""
     p = Parts(); grey, dark, glass, steel = plain((0.32, 0.31, 0.30), 0.7, dust=0.1), plain((0.06, 0.065, 0.075), 0.6, dust=0.1), plain((0.02, 0.03, 0.04), 0.1, dust=0.05), plain((0.35, 0.35, 0.36), 0.4, 0.8, 0.1); white, gold = plain((0.65, 0.65, 0.62), 0.7, dust=0.08), plain((0.5, 0.33, 0.03), 0.7); r = np.random.default_rng(2)
@@ -526,5 +576,5 @@ def stands():
 
 if __name__ == '__main__':
     BANNER += [board([w], ink=i, w=2048, h=512, size=250) for w, i in (('BAGEL HIGH AIR', (0.62, 0.40, 0.05)), ('BAGEL', (0.72, 0.72, 0.70)), ('NO ENGINE BUT OURS', (0.10, 0.45, 0.42)))]
-    want = sys.argv[3:]; jobs = dict(clutter=clutter, takeoff=takeoff, heap=heap, ramps=ramps, lot=lot, crane=crane, stands=stands, cars=lambda: [car(*a) for a in (('car_white', (0.6, 0.6, 0.58), 'car'), ('car_dark', (0.02, 0.022, 0.03), 'car'), ('car_red', (0.3, 0.015, 0.012), 'car'), ('van', (0.62, 0.62, 0.6), 'van'), ('truck', (0.5, 0.5, 0.5), 'truck'), ('truck_dark', (0.03, 0.035, 0.05), 'truck'))])
+    want = sys.argv[3:]; jobs = dict(clutter=clutter, takeoff=takeoff, heap=heap, ramps=ramps, horizon=horizon, lot=lot, crane=crane, stands=stands, cars=lambda: [car(*a) for a in (('car_white', (0.6, 0.6, 0.58), 'car'), ('car_dark', (0.02, 0.022, 0.03), 'car'), ('car_red', (0.3, 0.015, 0.012), 'car'), ('van', (0.62, 0.62, 0.6), 'van'), ('truck', (0.5, 0.5, 0.5), 'truck'), ('truck_dark', (0.03, 0.035, 0.05), 'truck'))])
     for k in want or jobs: jobs[k]()
