@@ -209,7 +209,7 @@ float4 lumpAt(LargeGrain g, float2 q) {
     float3 n;
     float there = 1;
     float hollow = 1;
-    if (g.size.x < 4) {
+    if (g.size.x < 1.8) {
         n = float3(q, sqrt(max(1 - dot(q, q), 0)));
     } else {
         float s, c;
