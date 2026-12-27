@@ -19,7 +19,7 @@ pub const spray = [_]bagel.GrainKind{
 };
 
 fn splash(s: *Stage, at: V, along: V, speed: f32, rate: f32) void {
-    const first = @import("snow.zig").grains.len;
+    const first = stage.firstOf(&spray);
     const count: u32 = @intFromFloat(rate * @min(0.05, s.app.frame_seconds));
     s.app.throwGrains(.{ .kind = first, .count = count, .at = at, .along = along, .round = 0.06, .velocity = .{ 0, speed, 0 }, .scatter = speed * 0.65, .size = .{ 0.001, 0.012 }, .uneven = 0.85 });
     s.app.throwGrains(.{ .kind = first + 1, .count = count / 4, .at = at, .along = along, .round = 0.1, .velocity = .{ 0, speed * 0.9, 0 }, .scatter = speed * 0.6, .size = .{ 0.00008, 0.0004 } });
@@ -478,7 +478,7 @@ pub fn whaleBreach(s: *Stage) !void {
                     const launch = 11 - 3 * side * side + 2 * stage.hash(@intCast(j), 42);
                     const h = @max(0, launch * age - 4.905 * age * age);
                     const centre = impact + V{ side * (4 + age * 5), 0.6 + 0.55 * h, age * 3 };
-                    st.app.throwGrains(.{ .kind = @import("snow.zig").grains.len + 2, .count = @intFromFloat(3400 * force * @min(st.app.frame_seconds, 0.05)), .at = centre, .along = .{ side * 0.7, h * 0.55, 0.7 }, .round = 1.2, .velocity = .{ side * 4, launch - 9.81 * age, 3 }, .scatter = 3, .size = .{ 0.00016, 0.00065 } });
+                    st.app.throwGrains(.{ .kind = stage.firstOf(&spray) + 2, .count = @intFromFloat(3400 * force * @min(st.app.frame_seconds, 0.05)), .at = centre, .along = .{ side * 0.7, h * 0.55, 0.7 }, .round = 1.2, .velocity = .{ side * 4, launch - 9.81 * age, 3 }, .scatter = 3, .size = .{ 0.00016, 0.00065 } });
                 }
                 st.app.renderer.water.?.live.setPours(&.{.{ .at = .{ impact[0], impact[2] }, .radius = 2.3, .weight = 0.65 * force }});
             } else st.app.renderer.water.?.live.setPours(&.{});

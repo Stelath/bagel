@@ -12,6 +12,16 @@ pub const shots = @import("shots.zig").all.len;
 pub const Colour = [3]f32;
 const rad = std.math.rad_per_deg;
 
+/// Every kind of grain the film throws, for `App.drawGrains`, which takes them all at once. The snow's come first: its shots count from 0.
+pub const grains = @import("snow.zig").grains ++ @import("sea.zig").spray ++ @import("craft.zig").flecks ++ @import("land.zig").flakes;
+/// The number `own`, a list that stands in `grains`, begins at there.
+pub fn firstOf(comptime own: []const bagel.GrainKind) u32 {
+    const at = comptime for (0..grains.len - own.len + 1) |i| {
+        if (std.meta.eql(grains[i..][0..own.len].*, own[0..own.len].*)) break i;
+    } else @compileError("not among the film's grains");
+    return at;
+}
+
 pub fn splat(x: f32) V {
     return @splat(x);
 }

@@ -4,8 +4,6 @@ const std = @import("std");
 const bagel = @import("bagel");
 const stage = @import("stage.zig");
 const air = @import("air.zig");
-const snow = @import("snow.zig");
-const sea = @import("sea.zig");
 const Stage = stage.Stage;
 const V = stage.V;
 const splat = stage.splat;
@@ -124,7 +122,7 @@ pub fn capsuleJoint(s: *Stage) !void {
             for (0..18) |i| {
                 const a = std.math.degreesToRadians(-35 + 175.0 / 17.0 * @as(f32, @floatFromInt(i)));
                 const out = V{ 0, @sin(a), @cos(a) };
-                st.app.throwGrains(.{ .kind = snow.grains.len + sea.spray.len, .count = @intFromFloat(80_000 * (1 - 0.45 * @max(@sin(a), 0)) * @min(st.app.frame_seconds, 0.05)), .at = over(V{ 0.05, 0, 0 } + out * splat(2.5)), .along = over(V{ 0, @cos(a), -@sin(a) } * splat(0.24)), .round = 0.04, .velocity = over((V{ 3.6, 0, 0 } + out * splat(2.6)) * splat(burst)), .scatter = 2.8 * burst, .size = .{ 0.0003, 0.0007 }, .uneven = 0.5 });
+                st.app.throwGrains(.{ .kind = stage.firstOf(&flecks), .count = @intFromFloat(80_000 * (1 - 0.45 * @max(@sin(a), 0)) * @min(st.app.frame_seconds, 0.05)), .at = over(V{ 0.05, 0, 0 } + out * splat(2.5)), .along = over(V{ 0, @cos(a), -@sin(a) } * splat(0.24)), .round = 0.04, .velocity = over((V{ 3.6, 0, 0 } + out * splat(2.6)) * splat(burst)), .scatter = 2.8 * burst, .size = .{ 0.0003, 0.0007 }, .uneven = 0.5 });
             }
         }
     };
