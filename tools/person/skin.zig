@@ -78,13 +78,16 @@ pub fn ragged(q: V, look: Look) f32 {
 /// How thickly hair grows at `uv`, 0 to 1, each kind with an edge as ragged as `wobble`, metres.
 /// `shade` is how far the skin about them shows the roots of a shaved beard, which thins out over centimetres.
 pub const Growth = struct { scalp: f32, beard: f32, shade: f32, brow: f32 };
-pub fn growth(uv: Spot, wobble: f32) Growth {
+/// Women's brows, `sex` 0, run out thinner.
+pub fn growth(uv: Spot, wobble: f32, sex: f32) Growth {
     const p = Spot{ @abs(uv[0] - 0.5), uv[1] };
     var on: f32 = 0;
     for (brow[1..], brow[0 .. brow.len - 1]) |b, a| if (p[0] >= a[0] and p[0] < b[0]) {
         const t = (p[0] - a[0]) / (b[0] - a[0]);
-        const off = (p[1] - std.math.lerp(a[1], b[1], t)) / std.math.lerp(a[2], b[2], t);
-        on = smooth(1.15, 0.45, @abs(off) + wobble * 170) * smooth(0.022, 0.050, p[0]) * smooth(0.140, 0.112, p[0]);
+        const thin = std.math.lerp(std.math.lerp(1, 0.62, smooth(0.055, 0.115, p[0])), 1, sex);
+        const off = (p[1] - std.math.lerp(a[1], b[1], t)) / (std.math.lerp(a[2], b[2], t) * thin);
+        // Thickest along its middle, thin where it begins and where it ends.
+        on = smooth(1.25, 0.15, @abs(off) + wobble * 170) * smooth(0.016, 0.062, p[0]) * smooth(0.142, 0.100, p[0]);
     };
     return .{
         // No straight line, and thin to begin with.
@@ -199,7 +202,7 @@ pub const Painter = struct {
         const chin = of(r, "chin_region");
         const ear = of(r, "ears");
         const face = Spot{ @abs(x.uv[0] - 0.5), x.uv[1] };
-        const hair: Growth = if (s.head and mouth(r) < 0.5) growth(x.uv, ragged(flat, s.look)) else .{ .scalp = 0, .beard = 0, .shade = 0, .brow = 0 };
+        const hair: Growth = if (s.head and mouth(r) < 0.5) growth(x.uv, ragged(flat, s.look), s.look.sex) else .{ .scalp = 0, .beard = 0, .shade = 0, .brow = 0 };
 
         // Pores: open on the nose and beside it, fewer and finer to the sides, none on lips and lids.
         const soft = std.math.clamp(orbit + lip, 0, 1);
@@ -306,10 +309,9 @@ pub const Painter = struct {
         const pale = noise(q * splat(300), seed + 55);
         // Their colour ends less sharply than their shape.
         const red = smooth(0.12, 0.88, near_lip);
-        blood = std.math.lerp(blood, (if (s.head) 0.90 * own(seed, 6, 0.25) else 0.92) + 0.45 * pale + 0.15 * fine_pleat, red);
+        blood = std.math.lerp(blood, (if (s.head) std.math.lerp(1.12, 0.94, s.look.sex) * own(seed, 6, 0.2) else 0.92) + 0.45 * pale + 0.15 * fine_pleat, red);
         yellow *= 1 - red;
-        // Darkest along their edge.
-        melanin = std.math.lerp(melanin, (0.30 + 0.80 * s.look.skin.melanin) * (1.35 - 0.35 * smooth(0.55, 1, near_lip)), red);
+        melanin = std.math.lerp(melanin, std.math.lerp(0.15, 0.24, s.look.sex) + 0.65 * s.look.skin.melanin, red);
         // Lids' rims are bare, wet and red, and so are the pocket between the eye and its corner, and the nose and mouth inside.
         const pocket = if (s.head) std.math.hypot((face[0] - 0.0505) / 0.0050, (face[1] - 0.3790) / 0.0042) else 9;
         const rim = if (s.head) @max(smooth(0.05, 0.3, of(r, "eye_sockets")), smooth(1.2, 0.85, pocket)) else 0;
@@ -336,7 +338,7 @@ pub const Painter = struct {
         // Pores and furrows are deeper than they are wide, and hold some of the light.
         color *= splat(1 - (1 - lip) * (0.34 * hole * open + 0.10 * furrow + 0.10 * fold) * (1 - 0.5 * soft));
         // Moister than skin, so less light comes back, least where they meet and in their lines.
-        color *= splat((1 - 0.32 * red) * (1 - red * (0.45 * smooth(0.95, 0.60, x.open) + 0.26 * crack)));
+        color *= splat((1 - 0.14 * red) * (1 - red * (0.45 * smooth(0.95, 0.60, x.open) + 0.26 * crack)));
         color = vec.mix(color, color * V{ 0.55, 0.64, 0.73 }, 0.75 * hair.shade * (1 - lip) * s.look.hair.beard);
         color = vec.mix(color, of_hair * splat(0.8) + color * splat(0.12), 0.85 * shaved * dots);
         // Between hairs, which are finer than shadows are, little light reaches it.
@@ -378,10 +380,11 @@ fn square(a: f32) f32 {
 }
 
 test "hair grows on both sides alike, on the crown and not on the face" {
-    try std.testing.expect(growth(.{ 0.5, 0.1 }, 0).scalp == 1 and growth(.{ 0.05, 0.2 }, 0).scalp == 1);
-    try std.testing.expect(growth(.{ 0.5, 0.3 }, 0).scalp == 0 and growth(.{ 0.6, 0.45 }, 0).scalp == 0);
-    try std.testing.expect(growth(.{ 0.5, 0.6 }, 0).beard == 1 and growth(.{ 0.5, 0.45 }, 0).beard == 0);
-    try std.testing.expect(growth(.{ 0.58, 0.3225 }, 0).brow == 1 and growth(.{ 0.42, 0.3225 }, 0).brow == 1);
+    try std.testing.expect(growth(.{ 0.5, 0.1 }, 0, 1).scalp == 1 and growth(.{ 0.05, 0.2 }, 0, 1).scalp == 1);
+    try std.testing.expect(growth(.{ 0.5, 0.3 }, 0, 1).scalp == 0 and growth(.{ 0.6, 0.45 }, 0, 1).scalp == 0);
+    try std.testing.expect(growth(.{ 0.5, 0.6 }, 0, 1).beard == 1 and growth(.{ 0.5, 0.45 }, 0, 1).beard == 0);
+    try std.testing.expect(growth(.{ 0.58, 0.3225 }, 0, 1).brow == 1 and growth(.{ 0.42, 0.3225 }, 0, 1).brow == 1);
+    try std.testing.expect(growth(.{ 0.615, 0.3265 }, 0, 0).brow < growth(.{ 0.615, 0.3265 }, 0, 1).brow);
     // More of a pigment never makes any colour lighter.
     for (0..20) |i| {
         const m = @as(f32, @floatFromInt(i)) * 0.15;

@@ -185,7 +185,7 @@ pub const Grower = struct {
             const middle = g.place(i, 0.5, 0.5);
             // The mouth's lining has its image among the scalp's.
             if (skin.mouth(middle.region) > 0.1) continue;
-            const here = much(skin.growth(middle.uv, skin.ragged(middle.p - g.eyes, g.look)));
+            const here = much(skin.growth(middle.uv, skin.ragged(middle.p - g.eyes, g.look), g.look.sex));
             const want = area * density * here;
             var n: usize = @intFromFloat(want);
             if (g.luck.float(f32) < want - @floor(want)) n += 1;
@@ -209,7 +209,7 @@ pub const Grower = struct {
                 return (1 - x.scalp) * (1 - x.brow);
             }
         }.f, g, onSkin);
-        try g.strew(1_700_000 * g.look.hair.brows, struct {
+        try g.strew(1_900_000 * g.look.hair.brows, struct {
             fn f(x: skin.Growth) f32 {
                 return x.brow;
             }
