@@ -230,7 +230,7 @@ float3 cloudLight(Air a, float3 p, float3 dir, Matter c, float fine, float dithe
         float even = 2 * m * (1 - through) + 3 * m * m * (1 - straight) + 2.29 * m * (straight - through) * -dot(dir, side);
         // Light that grazes a cloud leaves it again before it is scattered wide, and thin cloud has little that is (photons counted
         // through level layers and real clouds, drops by the Mie series, sun from 2 to 69 degrees up).
-        light *= once + m / (m + 0.1) * (wide + max(even, 0) / (4 * PI) * exp(-0.118 * far) * (1 - exp(-1.5 * c.depth)));
+        light *= once + 1.1 * m / (m + 0.1) * (wide + max(even, 0) / (4 * PI) * exp(-0.118 * far) * (1 - exp(-1.5 * c.depth)));
     }
     // A side sees half of the sky, and there the bright part of it, low down; a hollow sees less than it is open.
     float before = cloudsAlong(p, side, 0, 0.6, 2, dither, max(fine, 0.2));
