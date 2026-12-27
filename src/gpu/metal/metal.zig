@@ -45,6 +45,10 @@ pub fn msg(comptime R: type, obj: Id, comptime sel: [:0]const u8, args: anytype)
     return @call(.auto, f, .{ obj, Sel(sel).get() } ++ args);
 }
 
+pub fn selector(comptime name: [:0]const u8) Id {
+    return Sel(name).get();
+}
+
 pub fn class(comptime name: [:0]const u8) Id {
     return Cls(name).get();
 }
@@ -130,6 +134,9 @@ pub const Device = struct {
     layer: Id,
     /// Offscreen, the texture frames are drawn into, rebuilt by `beginFrame` when the size changes.
     target: Texture = null,
+    /// Whether the last frame was shown by `Frame.presentAfter`: the next is drawn into `target` too, since the layer has three
+    /// images in all, and one held from the frame's beginning would keep the card waiting for the screen.
+    pairs: bool = false,
     device: Id,
     queue: Id,
     /// An NSMutableArray holding the one reference to every object created through the interface.
@@ -527,7 +534,9 @@ pub const Device = struct {
         } else {
             self.ensureSlotReady();
         }
-        if (self.layer == null) {
+        const window: CGSize = .{ .w = @floatFromInt(self.width), .h = @floatFromInt(self.height) };
+        if (self.layer != null and !std.meta.eql(msg(CGSize, self.layer, "drawableSize", .{}), window)) msg(void, self.layer, "setDrawableSize:", .{window});
+        if (self.layer == null or self.pairs) {
             if (self.target == null or msg(usize, self.target, "width", .{}) != self.width or msg(usize, self.target, "height", .{}) != self.height) {
                 if (self.target != null) self.destroyTexture(self.target);
                 self.target = try self.createTexture(.{ .width = self.width, .height = self.height, .format = .bgra8_unorm, .usage = .{ .render_target = true } });
@@ -539,9 +548,6 @@ pub const Device = struct {
             return .{ .device = self, .pool = pool, .drawable = null, .texture = self.target, .cmd = cmd };
         }
         const pool = objc_autoreleasePoolPush();
-        const drawable_size = msg(CGSize, self.layer, "drawableSize", .{});
-        if (drawable_size.w != @as(f64, @floatFromInt(self.width)) or drawable_size.h != @as(f64, @floatFromInt(self.height)))
-            msg(void, self.layer, "setDrawableSize:", .{CGSize{ .w = @floatFromInt(self.width), .h = @floatFromInt(self.height) }});
         const drawable = msg(Id, self.layer, "nextDrawable", .{}) orelse {
             objc_autoreleasePoolPop(pool);
             return null; // window hidden or minimised
@@ -550,6 +556,22 @@ pub const Device = struct {
         self.active_cmd = cmd;
         self.flushPendingToActive();
         return .{ .device = self, .pool = pool, .drawable = drawable, .texture = msg(Id, drawable, "texture", .{}), .cmd = cmd };
+    }
+
+    /// Copies `texture` onto the window's next image, to be shown once that is done and the image before it has been up for `seconds`.
+    fn show(self: *Device, texture: Texture, seconds: f64) void {
+        const pool = objc_autoreleasePoolPush();
+        defer objc_autoreleasePoolPop(pool);
+        const drawable = msg(Id, self.layer, "nextDrawable", .{}) orelse {
+            self.pairs = false; // hidden or minimised, which `beginFrame` has to notice
+            return;
+        };
+        const cmd = msg(Id, self.queue, "commandBuffer", .{});
+        const blit = msg(Id, cmd, "blitCommandEncoder", .{});
+        msg(void, blit, "copyFromTexture:toTexture:", .{ texture, msg(Id, drawable, "texture", .{}) });
+        msg(void, blit, "endEncoding", .{});
+        if (seconds > 0) msg(void, cmd, "presentDrawable:afterMinimumDuration:", .{ drawable, seconds }) else msg(void, cmd, "presentDrawable:", .{drawable});
+        msg(void, cmd, "commit", .{});
     }
 
     pub fn readback(self: *Device) ?[]const u8 {
@@ -813,6 +835,30 @@ pub const Frame = struct {
     }
 
     pub fn present(self: *Frame) void {
+        self.finish();
+        const d = self.device;
+        if (!d.pairs) return;
+        d.pairs = false;
+        if (self.drawable == null) d.show(self.texture, 0);
+    }
+
+    /// Instead of `present`: shows `made` as soon as the frame is drawn and the frame's own picture `seconds` later. The first of
+    /// such frames is shown alone.
+    pub fn presentAfter(self: *Frame, made: Texture, seconds: f64) void {
+        self.finish();
+        const d = self.device;
+        if (!d.pairs) {
+            d.pairs = d.layer != null;
+            // Copied into from now on, not drawn into.
+            if (d.pairs) msg(void, d.layer, "setFramebufferOnly:", .{false});
+            return;
+        }
+        // The card is at work on the frame by now, so nothing is lost by waiting here for the screen to give its images back.
+        d.show(made, 0);
+        d.show(self.texture, seconds);
+    }
+
+    fn finish(self: *Frame) void {
         const d = self.device;
         d.flushBlit();
         if (self.read != .none) {

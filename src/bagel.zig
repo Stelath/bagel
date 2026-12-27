@@ -1085,6 +1085,11 @@ pub const App = struct {
     fn present(self: *App, frame: *gpu.Frame) void {
         if (steps.between.len == 0) return frame.present();
         const made = self.renderer.between.made() orelse return frame.present();
+        if (@hasDecl(gpu.Frame, "presentAfter")) {
+            // The system keeps the time.
+            const now = platform.now();
+            return frame.presentAfter(made, @as(f64, @floatFromInt(self.pace.due(now, true) - now)) / std.time.ns_per_s);
+        }
         if (!frame.hold(made)) return;
         const d = self.renderer.device;
         const waited = d.waitHeld();

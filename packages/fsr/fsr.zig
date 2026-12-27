@@ -1,4 +1,5 @@
-//! FSR's upscaler through AMD's FFX API (fsr.cpp), as a step of the picture (docs/packages.md).
+//! FSR's upscaler through AMD's libraries on Windows (fsr.cpp) and built from its sources elsewhere (fsr_source.cpp), as steps
+//! of the picture (docs/packages.md).
 
 const std = @import("std");
 const vk = @import("vk");
