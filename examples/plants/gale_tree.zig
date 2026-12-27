@@ -5,10 +5,10 @@ const oak = @import("plants/oak.zig");
 
 pub const materials = .{
     .bark = plant.Bark(.{ .size = .{ 0.5, 1 }, .texels = 512 }),
-    // shortcut: half as light as an oak's, for far trees throw no shade on each other, until they do.
+    // shortcut: a third as light as an oak's, for far trees throw no shade on each other, until they do.
     .leaf = plant.Leaf(.{ .long = 0.12, .texels = 512, .wide = 0.6, .tones = &.{
-        .{ .young = .{ 0.022, 0.042, 0.018 }, .old = .{ 0.026, 0.048, 0.019 } },
-        .{ .young = .{ 0.034, 0.055, 0.020 }, .old = .{ 0.040, 0.060, 0.021 } },
+        .{ .young = .{ 0.014, 0.026, 0.013 }, .old = .{ 0.017, 0.030, 0.014 } },
+        .{ .young = .{ 0.024, 0.038, 0.016 }, .old = .{ 0.028, 0.042, 0.017 } },
     } }),
 };
 

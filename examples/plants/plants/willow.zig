@@ -21,9 +21,9 @@ pub const materials = .{
         .roughness = 0.5,
         .under = .{ 1.8, 1.7, 2.2, 1.4 },
         .tones = &.{
-            .{ .young = .{ 0.062, 0.098, 0.044 }, .old = .{ 0.066, 0.102, 0.045 }, .vein = .{ 0.090, 0.120, 0.060 } },
-            .{ .young = .{ 0.054, 0.088, 0.042 }, .old = .{ 0.058, 0.092, 0.043 }, .vein = .{ 0.082, 0.110, 0.056 } },
-            .{ .young = .{ 0.080, 0.112, 0.044 }, .old = .{ 0.086, 0.116, 0.045 }, .vein = .{ 0.105, 0.128, 0.060 } },
+            .{ .young = .{ 0.078, 0.120, 0.054 }, .old = .{ 0.084, 0.126, 0.055 }, .vein = .{ 0.090, 0.120, 0.060 } },
+            .{ .young = .{ 0.068, 0.108, 0.051 }, .old = .{ 0.073, 0.113, 0.052 }, .vein = .{ 0.082, 0.110, 0.056 } },
+            .{ .young = .{ 0.098, 0.136, 0.054 }, .old = .{ 0.105, 0.141, 0.055 }, .vein = .{ 0.105, 0.128, 0.060 } },
         },
     }),
 };
@@ -38,13 +38,13 @@ pub fn make(p: *plant.Plant) !void {
         const long = 3.4 * p.age * (1.05 - 0.4 * outward) * p.between(0.8, 1.1);
         const stem = try p.grow(.{ .at = out * plant.splat(0.16 * outward) - plant.V{ 0, 0.08, 0 }, .way = plant.up + out * plant.splat(0.62 * outward) + p.stray(0.08), .long = long, .thick = .{ 0.0058 * long, 0.002 }, .wander = 0.2, .pull = .{ 0, 0.1, 0 }, .steps = 10 });
         try p.wood("bark", stem);
-        for (try p.along(stem, .{ .count = @intFromFloat(@max(8, 11 * long)), .from = 0.1, .stray = 0.4 })) |b| {
+        for (try p.along(stem, .{ .count = @intFromFloat(@max(8, 9 * long)), .from = 0.14, .stray = 0.4 })) |b| {
             const rod = try p.grow(.{ .at = b.at, .way = b.lean(if (b.t > 0.99) 0 else 0.6), .long = p.between(0.45, 1) * (1.15 - 0.6 * b.t), .thick = .{ @min(0.003, 0.7 * b.thick), 0.0011 }, .wander = 0.25, .pull = .{ 0, 0.15, 0 }, .steps = 5 });
             try p.wood("bark", rod);
-            for (try p.along(rod, .{ .count = @intFromFloat(@max(4, rod.long() / 0.09)), .from = 0.2, .stray = 0.4 })) |t| {
+            for (try p.along(rod, .{ .count = @intFromFloat(@max(4, rod.long() / 0.11)), .from = 0.2, .stray = 0.4 })) |t| {
                 const twig = try p.grow(.{ .at = t.at, .way = t.lean(if (t.t > 0.99) 0 else 0.55), .long = p.between(0.12, 0.3), .thick = .{ 0.0011, 0.0007 }, .wander = 0.15, .steps = 3 });
                 try p.wood("bark", twig);
-                const many: u32 = @intFromFloat(@max(4, twig.long() / 0.014));
+                const many: u32 = @intFromFloat(@max(4, twig.long() / 0.016));
                 for (try p.along(twig, .{ .count = many, .from = 0.08, .stray = 0.4 })) |l|
                     try p.leaf("leaf", l.at, l.lean(if (l.t > 0.99) 0.1 else 0.75), plant.up + l.out * plant.splat(0.4) + p.stray(0.3), p.between(0.05, 0.085));
             }

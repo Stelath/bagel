@@ -94,7 +94,7 @@ fn White(comptime old: bool) type {
                 r.* = 0.65;
             }
             m.scatter(.{ .density = 260, .size = .{ 0.05, 0.004 }, .smallest = 0.3, .turn = 0.06, .seed = 3 }, Mark{ .s = out, .crumbs = crumbs, .bent = 0 });
-            m.scatter(.{ .density = if (old) 60 else 9, .size = .{ if (old) 0.2 else 0.24, if (old) 0.16 else 0.1 }, .smallest = 0.4, .turn = 0.12, .seed = 4 }, Mark{ .s = out, .crumbs = crumbs, .bent = 1 });
+            m.scatter(.{ .density = if (old) 38 else 9, .size = .{ if (old) 0.3 else 0.32, if (old) 0.34 else 0.24 }, .smallest = 0.35, .turn = 0.12, .seed = 4 }, Mark{ .s = out, .crumbs = crumbs, .bent = 1 });
             return out;
         }
     };
@@ -108,7 +108,7 @@ const Mark = struct {
 
     pub fn draw(k: Mark, at: material.Spot) void {
         const off = if (k.bent > 0) at.y - 1.2 * @abs(at.x) + 0.45 else at.y;
-        const thick = (if (k.bent > 0) @as(f32, 0.42) else 0.8) * (1 - at.x * at.x);
+        const thick = (if (k.bent > 0) @as(f32, 0.5) else 0.8) * (1 - at.x * at.x);
         const dark = smooth(0, 0.25, thick - @abs(off) + 0.12 * k.crumbs[at.texel]);
         if (dark <= 0) return;
         k.s.color[at.texel] = mix(k.s.color[at.texel], .{ 0.030, 0.026, 0.022 }, (0.6 + 0.35 * k.bent) * dark);

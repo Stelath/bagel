@@ -6,13 +6,14 @@ const hills = @import("gale_hill.zig");
 
 var wind: f32 = 17;
 
-const Kind = struct { []const u8, []const bagel.Instance };
+/// Its mesh, how far it bends and how far its boughs swing, by films of real ones in a storm, and where it stands.
+const Kind = struct { []const u8, f32, f32, []const bagel.Instance };
 const kinds = [_]Kind{
-    .{ "lime", &.{on(-3.95, -29.8, 0, 1)} },
-    .{ "birch", &.{on(9.58, -41.8, 60, 1)} },
-    .{ "birch_other", &.{on(1.4, -42, 200, 1)} },
-    .{ "shrub", &.{ on(3.5, -37, 0, 1.25), on(6.6, -38.6, 80, 1.3), on(8.2, -39.6, 200, 1.15), on(12.6, -41.5, 130, 0.9), on(-9.6, -28, 40, 1.1) } },
-    .{ "round", &.{on(14.8, -110, 0, 1.6)} },
+    .{ "lime", 1, 5, &.{on(-3.95, -29.8, 0, 1)} },
+    .{ "birch", 2, 5, &.{on(9.58, -41.8, 60, 1)} },
+    .{ "birch_other", 2, 5, &.{on(1.4, -42, 200, 1)} },
+    .{ "shrub", 4, 3, &.{ on(3.5, -37, 0, 1.25), on(6.6, -38.6, 80, 1.3), on(8.2, -39.6, 200, 1.15), on(12.6, -41.5, 130, 0.9), on(-9.6, -28, 40, 1.1) } },
+    .{ "round", 1, 4, &.{on(14.8, -110, 0, 1.6)} },
 };
 
 fn on(x: f32, z: f32, degrees: f32, scale: f32) bagel.Instance {
@@ -27,17 +28,19 @@ pub fn init(app: *bagel.App) !void {
     inline for (.{ "hill", "house", "walls" }) |name| _ = try app.addInstance(try app.addBakedMesh(name), on(0, 0, 0, 1));
     for (kinds) |k| {
         const mesh = try app.addBakedMesh(k[0]);
-        app.setWind(mesh, .{ .bend = 1, .branch = 1 }, .{ .bend = 1, .branch = 1, .flutter = 1 });
-        try app.addInstances(mesh, k[1]);
+        app.setWind(mesh, .{ .bend = k[1], .branch = k[2] }, .{ .bend = k[1], .branch = k[2], .flutter = 1 });
+        try app.addInstances(mesh, k[3]);
     }
     try wooded(app);
     try turf(app);
+    // Of the trees on the hill, which far off are lit as crowns.
+    app.environment.tree_height = 11;
     app.environment.latitude = 48;
     app.environment.time_of_day = 13;
-    app.environment.exposure_compensation = 3.1;
+    app.environment.exposure_compensation = 4;
     app.environment.tone_curve = .agx_contrast;
-    app.environment.weather = .{ .cloud_cover = 1, .cloud_depth = 45, .cloud_height = 1200, .fog_density = 0.0001, .fog_falloff = 300, .wind_direction = std.math.pi };
-    app.environment.grade = .{ .white = .{ 0.98, 1, 1.28 }, .power = @splat(1.35), .saturation = 0.92 };
+    app.environment.weather = .{ .cloud_cover = 1, .cloud_depth = 45, .cloud_height = 1200, .fog_density = 0.00007, .fog_falloff = 300, .wind_direction = std.math.pi };
+    app.environment.grade = .{ .white = .{ 0.89, 1, 1.38 }, .power = @splat(2), .saturation = 0.9 };
     app.environment.lens.shutter = 0.67 / 25.0;
     const lift = std.math.degreesToRadians(3.49);
     const lean = std.math.degreesToRadians(2.4);
@@ -64,6 +67,14 @@ fn wooded(app: *bagel.App) !void {
             tree.position[1] = hills.hill(x, z) - 0.5;
             try trees.append(gpa, tree);
         }
+    }
+    // A few bushes stand about on the meadow.
+    for (0..14) |_| {
+        const x = 0.03 + 0.3 * r.float(f32);
+        const z = 480 + 460 * r.float(f32);
+        var bush = on(x * z, -z, 360 * r.float(f32), 0.15 + 0.25 * r.float(f32));
+        bush.position[1] = hills.hill(x, z) - 0.2;
+        try trees.append(gpa, bush);
     }
     try app.addInstances(try app.addBakedMesh("far_tree"), trees.items);
 }

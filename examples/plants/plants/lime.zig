@@ -46,7 +46,7 @@ pub fn make(p: *plant.Plant) !void {
         .high = 13,
         .wide = 10.6,
         .clear = 1.2,
-        .leafy = 0.5,
+        .leafy = 0.75,
         .trunk = 0.29,
         .outline = full,
         .limbs = 28,
@@ -56,7 +56,7 @@ pub fn make(p: *plant.Plant) !void {
         .mass = 1.05,
         .flat = 0.62,
         .gap = 1.2,
-        .apart = 0.5,
+        .apart = 0.43,
         .branch = 1.05,
         .foot = .{ .roots = 6, .reach = 0.65, .high = 0.35 },
     });
@@ -71,12 +71,13 @@ pub fn make(p: *plant.Plant) !void {
             try p.wood("twig", shoot);
             const many: u32 = @intFromFloat(@max(4, shoot.long() / 0.045));
             for (try p.along(shoot, .{ .count = many, .from = 0.12, .turn = std.math.pi, .start = 0, .stray = 0.3 })) |l|
-                try p.leaf("leaf", l.at, l.lean(if (l.t > 0.99) 0.2 else 1.0) - plant.up * plant.splat(0.35), plant.up + l.out * plant.splat(0.3) + p.stray(0.2), p.between(0.075, 0.125));
+                try p.leaf("leaf", l.at, l.lean(if (l.t > 0.99) 0.2 else 1.0) - plant.up * plant.splat(0.35), plant.up + l.out * plant.splat(0.3) + p.stray(0.2), p.between(0.07, 0.115));
         }
     }
 }
 
-/// Widest a third of the way up, and round on top.
+/// Widest less than a third of the way up, and from there a blunt cone.
 fn full(q: f32) f32 {
-    return std.math.pow(f32, @max(1 - std.math.pow(f32, @abs(q - 0.33) / 0.70, 2.0), 0), 0.55);
+    if (q < 0.28) return @sqrt(1 - 3 * (q - 0.28) * (q - 0.28));
+    return std.math.pow(f32, @max(1 - std.math.pow(f32, (q - 0.28) / 0.73, 1.4), 0), 0.85);
 }

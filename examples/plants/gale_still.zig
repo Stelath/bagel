@@ -15,7 +15,7 @@ const shade = material.shade;
 
 pub const materials = .{
     .lawn = Lawn,
-    .meadow = Plain(.{ 0.15, 0.19, 0.085 }, 0.15, 12),
+    .meadow = Plain(.{ 0.15, 0.19, 0.085 }, 0.08, 12),
     .wood = Plain(.{ 0.034, 0.055, 0.024 }, 0.5, 5),
     .white = Plain(.{ 0.74, 0.74, 0.74 }, 0.03, 0.4),
     .front = Plain(.{ 0.40, 0.42, 0.50 }, 0.03, 0.4),
@@ -23,7 +23,7 @@ pub const materials = .{
     .dark = Plain(.{ 0.05, 0.055, 0.065 }, 0.1, 0.4),
     .stone = Plain(.{ 0.2, 0.19, 0.16 }, 0.35, 0.3),
     .asphalt = Plain(.{ 0.42, 0.41, 0.41 }, 0.12, 0.3),
-    .roof = Tiled(.{ 0.17, 0.095, 0.085 }),
+    .roof = Tiled(.{ 0.115, 0.065, 0.065 }),
     .slate = Tiled(.{ 0.15, 0.155, 0.18 }),
 };
 
