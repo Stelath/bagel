@@ -255,6 +255,76 @@ pub fn plate(m: *Mesh, material: []const u8, on: Skin, centre: [2]f32, how: Plat
     for (0..rows - 1) |y| for (0..count) |x| try m.cell(material, first, count, @intCast(x), @intCast(y));
 }
 
+pub const Lever = struct {
+    /// Half its width and half its thickness at its root and at its tip.
+    root: [2]f32,
+    tip: [2]f32,
+    /// The radius of the ball at its end, 0 for none.
+    ball: f32 = 0,
+    /// Its section: 2 an ellipse, above it a bar with ever harder corners.
+    square: f32 = 3,
+    sides: u32 = 20,
+    /// Rings along it.
+    rows: u32 = 48,
+    tile: [2]f32 = .{ 1, 1 },
+};
+
+/// A blade along a smooth curve through `points`, its flat side towards `up`, closed at both ends: a brake's or a clutch's
+/// lever, a pedal, a crank. What it turns on is a `bolt`.
+pub fn lever(m: *Mesh, material: []const u8, points: []const V, up: V, how: Lever) !void {
+    const line = try m.gpa.alloc(V, how.rows);
+    defer m.gpa.free(line);
+    curve(points, line);
+    var long: f32 = 0;
+    for (line[0 .. line.len - 1], line[1..]) |a, b| long += space.length(b - a);
+    const first: u32 = @intCast(m.positions.items.len);
+    const cap = @min(how.root[0], how.root[1]);
+    var along: f32 = 0;
+    // A ring at each point, and before the first and after the last one that closes it.
+    for (0..how.rows + 2) |row| {
+        const i = std.math.clamp(row, 1, how.rows) - 1;
+        if (row > 1 and row <= how.rows) along += space.length(line[i] - line[i - 1]);
+        const t = along / long;
+        const way = unit(line[@min(i + 1, line.len - 1)] - line[i -| 1]);
+        const side = unit(cross(way, up));
+        const high = cross(side, way);
+        // Its ends are rounded off over their own thickness, and the ball swells out of the blade.
+        const from_end = @min(along, long - along);
+        const closed: f32 = if (row == 0 or row > how.rows) 0 else @sqrt(@max(1 - std.math.pow(f32, 1 - @min(from_end / cap, 1), 2), 0.05));
+        const off = @abs(long - how.ball - along);
+        const ball = if (off < how.ball) @sqrt(how.ball * how.ball - off * off) else 0;
+        const half = [2]f32{ @max(closed * std.math.lerp(how.root[0], how.tip[0], t), ball), @max(closed * std.math.lerp(how.root[1], how.tip[1], t), ball) };
+        const p = if (ball > 0) std.math.lerp(how.square, 2, @min(ball / @max(how.tip[0], 1e-6), 1)) else how.square;
+        for (0..how.sides + 1) |k| {
+            const a = Mesh.around(k, how.sides);
+            const c = [2]f32{ @cos(a), @sin(a) };
+            const at = [2]f32{ std.math.sign(c[0]) * std.math.pow(f32, @abs(c[0]), 2 / p), std.math.sign(c[1]) * std.math.pow(f32, @abs(c[1]), 2 / p) };
+            const n = if (row == 0) -way else if (row > how.rows) way else unit(side * splat(std.math.sign(c[0]) * std.math.pow(f32, @abs(at[0]), p - 1) / @max(half[0], 1e-6)) + high * splat(std.math.sign(c[1]) * std.math.pow(f32, @abs(at[1]), p - 1) / @max(half[1], 1e-6)));
+            _ = try m.vertex(line[i] + side * splat(half[0] * at[0]) + high * splat(half[1] * at[1]), n, .{ (half[0] * at[0]) / how.tile[0], along / how.tile[1] });
+        }
+    }
+    for (0..how.rows + 1) |y| for (0..how.sides) |x| {
+        const a = first + @as(u32, @intCast(y * (how.sides + 1) + x));
+        const b = a + how.sides + 1;
+        if (y > 0) try m.triangle(material, .{ a, b + 1, a + 1 });
+        if (y < how.rows) try m.triangle(material, .{ a, b, b + 1 });
+    };
+}
+
+/// Fills `out` with places along a smooth curve through all of `points` (Catmull and Rom): for hoses, cables and levers.
+pub fn curve(points: []const V, out: []V) void {
+    for (out, 0..) |*o, k| {
+        const s = @as(f32, @floatFromInt(k * (points.len - 1))) / @as(f32, @floatFromInt(out.len - 1));
+        const i = @min(@as(usize, @intFromFloat(s)), points.len - 2);
+        const t = s - @as(f32, @floatFromInt(i));
+        const b = points[i];
+        const c = points[i + 1];
+        const a = if (i > 0) points[i - 1] else b + b - c;
+        const d = if (i + 2 < points.len) points[i + 2] else c + c - b;
+        o.* = b + splat(0.5 * t) * (c - a + splat(t) * (splat(2) * a - splat(5) * b + splat(4) * c - d + splat(t) * (splat(3) * (b - c) + d - a)));
+    }
+}
+
 pub const Bolt = struct {
     radius: f32,
     high: f32,
@@ -341,4 +411,24 @@ fn openEdge(gpa: std.mem.Allocator, m: Mesh) !f32 {
         sum += space.length(d) * 1e-5;
     };
     return sum;
+}
+
+test "a lever is closed, faces out, and runs through its points as wide as asked" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const points = [_]V{ .{ 0, 0, 0 }, .{ 0.05, 0, 0.02 }, .{ 0.12, 0.004, 0.025 }, .{ 0.17, 0, 0.015 } };
+    for ([_]f32{ 0, 0.009 }) |ball| {
+        var m: Mesh = .{ .gpa = arena.allocator() };
+        try lever(&m, "a", &points, .{ 0, 1, 0 }, .{ .root = .{ 0.009, 0.005 }, .tip = .{ 0.006, 0.004 }, .ball = ball });
+        try facesOut(m);
+        try std.testing.expectApproxEqAbs(0, try openEdge(arena.allocator(), m), 1e-4);
+        for (points) |p| {
+            var near: f32 = 1;
+            for (m.positions.items) |q| near = @min(near, space.length(@as(V, q) - p));
+            try std.testing.expect(near < 0.012);
+        }
+        var high: f32 = 0;
+        for (m.positions.items) |q| high = @max(high, @abs(q[1]));
+        try std.testing.expect(high < @max(ball, 0.005) + 0.005);
+    }
 }
