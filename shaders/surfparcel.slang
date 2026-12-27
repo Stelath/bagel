@@ -55,7 +55,6 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float here=topAt(xz), top=here, low=here;
     float2 foot=xz;
     float stride=max(0.18,0.5*live.shore.z), behind[7], before[7];
-    float2 beaten_[7];
     behind[0]=before[0]=here;
     [unroll] for(int k=1;k<=6;k++) {
         float2 f=xz+stride*k*way;
@@ -64,25 +63,6 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         top=max(top,behind[k]);
         if(before[k]<low) { low=before[k]; foot=f; }
     }
-    // The roll begins at the highest place that is full of air. That is the crest where a wave spills or has thrown; one that surges up the
-    // beach against the backwash breaks at its toe first. Weighed, not picked, or it would jump from place to place.
-    float best=-1e3;
-    [unroll] for(int k=0;k<=6;k++) {
-        beaten_[k]=beaten.SampleLevel(linearClamp,uvAt(xz-stride*k*way),0).ba;
-        beaten_[k].x=smoothstep(0.05,0.35,beaten_[k].x);
-        best=max(best,behind[k]+beaten_[k].x);
-    }
-    float4 sum=0;
-    float all=0;
-    [unroll] for(int k=0;k<=6;k++) {
-        float share=exp((behind[k]+beaten_[k].x-best)/0.012);
-        sum+=share*float4(k,behind[k],beaten_[k]);
-        all+=share;
-    }
-    sum/=all;
-    // All of the wave feeds it, however low down it begins.
-    float start=sum.y, from=stride*sum.x;
-    float2 crest=xz-from*way;
     float high=top-low;
     float2 flow=speed.SampleLevel(linearClamp,uvAt(xz),0).rg;
     if(high<0.06) {
@@ -90,6 +70,27 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         moves.Store(c,float4(flow,0,0));
         return;
     }
+    // The roll begins at the highest place that is full of air. That is the crest where a wave spills or has thrown; one that surges up the
+    // beach against the backwash breaks at its toe first. Weighed, not picked, or it would jump from place to place; and looked for in
+    // steps no wider than a toe that has just begun to break, or it would begin as a row of beads.
+    float3 aired[13];
+    float best=-1e3;
+    [unroll] for(int k=0;k<=12;k++) {
+        float2 q=xz-0.5*stride*k*way, b=beaten.SampleLevel(linearClamp,uvAt(q),0).ba;
+        aired[k]=float3((k&1)==0 ? behind[k/2] : topAt(q),smoothstep(0.05,0.35,b.x),b.y);
+        best=max(best,aired[k].x+aired[k].y);
+    }
+    float4 sum=0;
+    float all=0;
+    [unroll] for(int k=0;k<=12;k++) {
+        float share=exp((aired[k].x+aired[k].y-best)/0.012);
+        sum+=share*float4(k,aired[k]);
+        all+=share;
+    }
+    sum/=all;
+    // All of the wave feeds it, however low down it begins.
+    float start=sum.y, from=0.5*stride*sum.x;
+    float2 crest=xz-from*way;
     // A front takes in what the water it runs over does not bring.
     LiveCell full=cells[cellAt(crest)], thin=cells[cellAt(foot)];
     float front=clamp(dot(float2(full.qx-thin.qx,full.qz-thin.qz),way)/max(full.h-thin.h,0.03),0,3*sqrt(9.81*max(full.h,0.01)));
