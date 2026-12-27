@@ -68,11 +68,11 @@ fn barrel(s: *Stage, bright: bool, wave: bagel.WorldSea.Plunge) void {
     }
     s.sea = .{
         .level = -1.2,
-        .wind_speed = if (bright) 4 else 5.5,
+        .wind_speed = if (bright) 2.5 else 5.5,
         .fetch = if (bright) 3000 else 600,
         .swell = 0,
         .plunge = wave,
-        .medium = if (bright) .{ .absorption = .{ 1.7, 0.3, 0.25 }, .scattering = .{ 0.2, 0.9, 0.37 } } else .{ .absorption = .{ 1.6, 0.54, 0.32 }, .scattering = .{ 0.02, 0.09, 0.14 } },
+        .medium = if (bright) .{ .absorption = .{ 1.7, 0.25, 0.12 }, .scattering = .{ 0.2, 0.9, 0.09 } } else .{ .absorption = .{ 1.6, 0.54, 0.32 }, .scattering = .{ 0.02, 0.09, 0.14 } },
     };
     held = &.{};
     arm = null;
@@ -137,7 +137,7 @@ fn board(s: *Stage, keys: []const stage.Key) !void {
     }.at);
     // shortcut: matt, as shapes made here have no finish; bake it for the shine of its varnish and wax. White, but in the green light of the
     // tube: the wave does not light or shade what is in it yet.
-    const white = try s.add(.{ 0.2, 0.38, 0.35 }, body);
+    const white = try s.add(.{ 0.21, 0.38, 0.31 }, body);
     var middle = s.shape();
     try middle.sheet(1, 200, {}, struct {
         fn at(_: void, u: f32, v: f32) V {
@@ -247,16 +247,16 @@ pub fn brightBarrel(s: *Stage) !void {
     // From the film: the turns by the horizon in the mouth, the places by the mouth's outline and by the room his board needs under him, and
     // both speeds and how the tube lies by the way the ripples on its floor go through the picture.
     try ride(s, wave, -1.2, &.{
-        .{ .frame = 2, .at = .{ -1.49, 1.23, -1.44 }, .yaw = 19, .pitch = -24.1, .roll = -5.4 },
-        .{ .frame = 11, .at = .{ -1.47, 1.26, -1.32 }, .yaw = 15.2, .pitch = -22.7, .roll = -5.8 },
-        .{ .frame = 21, .at = .{ -1.46, 1.3, -1.16 }, .yaw = 11.7, .pitch = -20.1, .roll = -6.8 },
-        .{ .frame = 32, .at = .{ -1.87, 1.44, -1 }, .yaw = 5, .pitch = -17.1, .roll = -7.1 },
-        .{ .frame = 42, .at = .{ -2.25, 1.56, -0.77 }, .yaw = 1.7, .pitch = -16.7, .roll = -6.8 },
-        .{ .frame = 52, .at = .{ -2.2, 1.47, 0.8 }, .yaw = 0.7, .pitch = -20.5, .roll = -6 },
-        .{ .frame = 63, .at = .{ -2.08, 1.38, 2.61 }, .yaw = 3, .pitch = -24.7, .roll = -5 },
+        .{ .frame = 2, .at = .{ -1.49, 1.23, -1.1 }, .yaw = 19, .pitch = -24.1, .roll = -5.4 },
+        .{ .frame = 11, .at = .{ -1.47, 1.26, -0.95 }, .yaw = 15.2, .pitch = -22.7, .roll = -5.8 },
+        .{ .frame = 21, .at = .{ -1.46, 1.3, -0.65 }, .yaw = 11.7, .pitch = -20.1, .roll = -6.8 },
+        .{ .frame = 32, .at = .{ -1.87, 1.44, -0.4 }, .yaw = 5, .pitch = -17.1, .roll = -7.1 },
+        .{ .frame = 42, .at = .{ -2.25, 1.56, -0.2 }, .yaw = 1.7, .pitch = -16.7, .roll = -6.8 },
+        .{ .frame = 52, .at = .{ -2.2, 1.47, 0.9 }, .yaw = 0.7, .pitch = -20.5, .roll = -6 },
+        .{ .frame = 63, .at = .{ -2.08, 1.38, 2.1 }, .yaw = 3, .pitch = -24.7, .roll = -5 },
     });
     barrel(s, true, wave);
-    s.environment.grade = .{ .white = .{ 0.85, 0.97, 1.24 }, .slope = @splat(1.2), .power = @splat(1.8) };
+    s.environment.grade = .{ .white = .{ 0.83, 0.96, 1.36 }, .slope = @splat(1.2), .power = @splat(1.8) };
     try board(s, &bright_board);
     try stands(s, &bright_board);
     try reaches(s);
