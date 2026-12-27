@@ -14,10 +14,10 @@ pub const materials = .{
 
 // Outline and how much comes through as four scanned leaves have them, and their colour less the gloss in it, which the light adds
 // by itself, and a sixth of its red, by photographs; it holds them 20 degrees off level.
-const blade: plant.Shape = .{ .long = 0.1, .texels = 4096, .wide = 0.8, .widest = 0.62, .foot = 0.42, .tip = 0.5, .drawn = 0.07, .heart = 0.05, .stalk = 0.11, .teeth = 28, .bite = 0.075, .veins = 7, .slant = 0.8, .pleat = 0.0085, .curl = 0.35, .fold = 0.1, .wave = 0.04, .rows = 6, .across = 4, .tilt = .{ 20, 23 }, .roughness = 0.7, .through = .{ 1.4, 1.28, 0.06 }, .tones = &.{
+const blade: plant.Shape = .{ .long = 0.1, .texels = 4096, .wide = 0.76, .widest = 0.55, .foot = 0.42, .tip = 0.72, .drawn = 0.055, .heart = 0.05, .stalk = 0.11, .teeth = 42, .bite = 0.045, .veins = 7, .slant = 0.8, .pleat = 0.0085, .curl = 0.35, .fold = 0.1, .roll = -0.12, .wave = 0.015, .ribbed = 2, .across = 4, .varied = 0.12, .tilt = .{ 20, 23 }, .roughness = 0.7, .through = .{ 1.4, 1.28, 0.06 }, .tones = &.{
     .{ .young = .{ 0.054, 0.106, 0.029 }, .old = .{ 0.056, 0.107, 0.029 }, .vein = .{ 0.056, 0.100, 0.030 }, .dry = 0.002, .spots = -0.1 },
     .{ .young = .{ 0.047, 0.097, 0.029 }, .old = .{ 0.050, 0.099, 0.029 }, .vein = .{ 0.052, 0.092, 0.029 }, .dry = 0.002, .spots = -0.5 },
-    .{ .young = .{ 0.057, 0.109, 0.029 }, .old = .{ 0.063, 0.113, 0.030 }, .vein = .{ 0.062, 0.103, 0.031 }, .dry = 0.008, .spots = 0.15 },
+    .{ .young = .{ 0.057, 0.109, 0.029 }, .old = .{ 0.063, 0.113, 0.030 }, .vein = .{ 0.062, 0.103, 0.031 }, .dry = 0.003, .spots = -0.1 },
 }, .fading = &.{
     .{ .young = .{ 0.19, 0.23, 0.030 }, .old = .{ 0.30, 0.29, 0.035 }, .vein = .{ 0.17, 0.22, 0.05 }, .dry = 0.02, .spots = 0.35 },
     .{ .young = .{ 0.38, 0.28, 0.030 }, .old = .{ 0.44, 0.30, 0.035 }, .vein = .{ 0.33, 0.27, 0.06 }, .edge = .{ 0.16, 0.08, 0.03 }, .dry = 0.05, .spots = 0.6 },
