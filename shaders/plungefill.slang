@@ -4,9 +4,8 @@ import shared;
 import plunge;
 
 StructuredBuffer<float4> points; // MARKERS an age: along, up, mark
-[format("r32f")] WTexture3D<float> gap;
+[format("rg16f")] WTexture3D<float2> gap; // and y the metres along the surface to the lip's edge
 [format("r32f")] WTexture3D<float> label;
-[format("r32f")] WTexture3D<float> hem;
 
 /// Point `i` at `age`, which may lie between two.
 float3 pointAt(float age, int i) {
@@ -56,10 +55,6 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
         at = clamp(at - dot(here, along) / max(dot(along, along), 1e-12), 0, 1);
     }
     float3 on = between(p, at);
-    gap.Store(c, length(on.xy - q) * ((above & 1) != 0 ? -1.0 : 1.0));
-    if (flown % FINER != 0) return;
-    uint3 cell = uint3(c.xy, c.z - flown + flown / FINER);
-    label.Store(cell, on.z);
     // Along the surface to the water that goes first in the lip.
     float along = 0;
     float here = 0;
@@ -73,5 +68,6 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
         along += step;
         a = b;
     }
-    hem.Store(cell, abs(here - edge));
+    gap.Store(c, float2(length(on.xy - q) * ((above & 1) != 0 ? -1.0 : 1.0), abs(here - edge)));
+    if (flown % FINER == 0) label.Store(uint3(c.xy, c.z - flown + flown / FINER), on.z);
 }

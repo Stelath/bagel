@@ -15,12 +15,14 @@ static const uint SLICES = CELLS.z + (FLIES.y - FLIES.x) * (FINER - 1);
 /// Where along its lip comes down, and the mark of the water there.
 static const float TOUCH = 3.9;
 static const float THROWN_MARK = 1.52;
+/// Units that the wave in the table rolls on from one age to the next.
+static const float ROLLS = 0.04757;
 
 /// Mirrored by `Uniform` in src/render/plunge.zig.
 struct Plunge {
     float4 at; // where the lip comes down now: x, the still level, z; w metres to a unit, 0 for no wave
     float4 way; // xy the way it rolls along x and z, z ages a metre along its crest to where it has broken, w the age at `at`
-    float4 goes; // xy metres it has gone since last frame, along x and z
+    float4 goes; // xy metres it has gone since last frame, along x and z; z the mark of the water where old foam begins, 0 for none
 };
 
 /// The way along its crest to where it has yet to break, along x and z.
@@ -29,7 +31,7 @@ float2 crestWay(Plunge w) { return float2(w.way.y, -w.way.x); }
 /// By how many ages the wave is ahead at `y` units along its crest: no crest is as high all along. Its wall hardly changes from
 /// one age to the next, its lip falls, so that hangs uneven.
 float ahead(float y) {
-    return 1.5 * sin(1.9 * y) + 1.1 * sin(4.7 * y + 2 * sin(1.3 * y)) + 0.5 * sin(11.3 * y + 3 * sin(2.9 * y));
+    return 0.6 * sin(1.9 * y) + 0.45 * sin(4.7 * y + 2 * sin(1.3 * y)) + 0.2 * sin(11.3 * y + 3 * sin(2.9 * y));
 }
 
 /// `p` in the wave: units along and up, and its age there.
@@ -42,6 +44,10 @@ float3 inWave(Plunge w, float3 p) {
 float3 wayInWave(Plunge w, float3 d) {
     return float3(dot(d.xz, w.way.xy) / w.at.w, d.y / w.at.w, -dot(d.xz, crestWay(w)) * w.way.z);
 }
+
+/// Where in the world the water of `mark`, seen where it is `age`, lay in still water: metres along the way the wave rolls. As it need not
+/// roll as fast as the one in the table does, this is what goes with the water, and the mark is where in the wave it is.
+float stillAt(Plunge w, float mark, float age) { return w.at.w * (mark - ROLLS * (age - w.way.w)) + dot(w.at.xz, w.way.xy); }
 
 /// Whether the wave stands at `p`, a place on the still sea, in its stead.
 bool takesOver(Plunge w, float3 p) {

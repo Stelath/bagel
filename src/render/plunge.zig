@@ -21,10 +21,14 @@ pub const Settings = struct {
     height: f32 = 2.5,
     /// Metres a second that the breaking runs along the crest.
     peel: f32 = 7,
+    /// Metres a second that it rolls on. Null for what gravity gives a wave of its size over deep water; over a reef it is slower.
+    roll: ?f32 = null,
+    /// Metres before where its lip comes down that the foam begins which the wave before it has left on the water. Null for clean water.
+    foam: ?f32 = null,
 
     /// How fast the whole wave goes, metres a second along x and z: what goes along with it and with the breaking sees it stand still.
     pub fn velocity(s: Settings) [2]f32 {
-        const roll = @sqrt(gravity * s.height / standing) * @as(f32, @floatCast(@sqrt(std.math.tanh(shape.depth))));
+        const roll = s.roll orelse @sqrt(gravity * s.height / standing) * @as(f32, @floatCast(@sqrt(std.math.tanh(shape.depth))));
         const x = @cos(s.direction);
         const z = @sin(s.direction);
         return .{ roll * x + s.peel * z, roll * z - s.peel * x };
@@ -35,6 +39,10 @@ const gravity = 9.81;
 const shape: breaker.Shape = .{};
 /// The mark of the water at its lip's edge. Mirrored likewise.
 const edge = 1.52;
+/// Units that the wave in the table rolls on from one age to the next. Mirrored likewise.
+const rolls = 0.04757;
+/// The mark of the water that its lip comes down on.
+const under = 3.15;
 /// How high the wave of that shape stands in the table, for those who ask before it is made.
 const standing = 0.906;
 /// Cells along, up and by age. Mirrored in shaders/plunge.slang, as are how far up they start and end.
@@ -53,7 +61,7 @@ pub const Uniform = extern struct {
     at: [4]f32 = @splat(0),
     /// The way it rolls along x and z, the ages a metre along its crest towards where it has broken, and the age at `at`.
     way: [4]f32 = @splat(0),
-    /// How far it has gone since last frame, along x and z.
+    /// How far it has gone since last frame, along x and z; and the mark of the water where old foam begins on it, 0 for none.
     goes: [4]f32 = @splat(0),
 };
 
@@ -61,11 +69,10 @@ pub const Plunge = struct {
     landed: f32,
     high: f32,
     rows: gpu.Buffer,
-    /// Units to the surface, less than 0 in the water, and which water the nearest point of the surface is.
+    /// Units to the surface, less than 0 in the water, and along it from there to the lip's edge.
     gap: gpu.Texture,
+    /// Which water the nearest point of the surface is.
     label: gpu.Texture,
-    /// Units along the surface from there to the lip's edge.
-    hem: gpu.Texture,
     clamp: gpu.Sampler,
     fill: gpu.ComputePipeline,
     fill_group: gpu.BindGroup,
@@ -86,10 +93,10 @@ pub const Plunge = struct {
         d.writeBuffer(rows, 0, std.mem.asBytes(&table.points));
         var volume: gpu.TextureDesc = .{ .width = cells[0], .height = cells[1], .layers = cells[2], .dimension = .@"3d", .format = .r32_float, .usage = .{ .sampled = true, .storage = true } };
         const label = try d.createTexture(volume);
-        const hem = try d.createTexture(volume);
         volume.layers = slices;
+        volume.format = .rg16_float;
         const gap = try d.createTexture(volume);
-        const fill = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/plungefill")), .entry = "cs_main", .workgroup_size = 256, .bindings = &.{ .storage, .image, .image, .image } });
+        const fill = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/plungefill")), .entry = "cs_main", .workgroup_size = 256, .bindings = &.{ .storage, .image, .image } });
         var views: [2]gpu.RenderPipeline = undefined;
         inline for (&views, .{ "", "_weather" }) |*p, suffix| p.* = try d.createRenderPipeline(.{
             .module = try d.createShaderModule(@embedFile("shaders/plungeview" ++ suffix)),
@@ -98,7 +105,7 @@ pub const Plunge = struct {
             .color_format = .rgba16_float,
             .depth = .{ .compare = .greater, .write = true },
             .cull_mode = .none,
-            .bindings = &([_]gpu.Binding{ .uniform, .uniform, .uniform, .texture, .texture, .texture, .sampler, .texture, .sampler, .texture } ++ sky.bindings),
+            .bindings = &([_]gpu.Binding{ .uniform, .uniform, .uniform, .texture, .texture, .sampler, .texture, .sampler, .texture } ++ sky.bindings),
         });
         return .{
             .landed = table.landed,
@@ -106,12 +113,11 @@ pub const Plunge = struct {
             .rows = rows,
             .gap = gap,
             .label = label,
-            .hem = hem,
             .clamp = try d.createSampler(.{ .address_mode = .clamp_to_edge }),
             .fill = fill,
-            .fill_group = try d.createBindGroup(fill, &.{ .{ .buffer = rows }, .{ .texture = gap }, .{ .texture = label }, .{ .texture = hem } }),
+            .fill_group = try d.createBindGroup(fill, &.{ .{ .buffer = rows }, .{ .texture = gap }, .{ .texture = label } }),
             .views = views,
-            .move = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/plungemoves")), .entry = "cs_main", .workgroup_size = 256, .bindings = &.{ .uniform, .uniform, .texture, .texture, .texture, .sampler, .texture, .image } }),
+            .move = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/plungemoves")), .entry = "cs_main", .workgroup_size = 256, .bindings = &.{ .uniform, .uniform, .texture, .texture, .sampler, .texture, .image } }),
         };
     }
 
@@ -119,7 +125,6 @@ pub const Plunge = struct {
         d.destroyBuffer(self.rows);
         d.destroyTexture(self.gap);
         d.destroyTexture(self.label);
-        d.destroyTexture(self.hem);
         self.forget(d);
     }
 
@@ -142,7 +147,7 @@ pub const Plunge = struct {
         const goes: [2]f64 = if (std.math.hypot(at[0] - was[0], at[1] - was[1]) < 2) .{ at[0] - was[0], at[1] - was[1] } else .{ 0, 0 };
         return .{
             .at = .{ @floatCast(at[0]), level, @floatCast(at[1]), metres },
-            .goes = .{ @floatCast(goes[0]), @floatCast(goes[1]), 0, 0 },
+            .goes = .{ @floatCast(goes[0]), @floatCast(goes[1]), if (s.foam) |from| under + from / metres else 0, 0 },
             .way = .{ @cos(s.direction), @sin(s.direction), 1 / (breaker.apart * @sqrt(metres / gravity) * s.peel), self.landed },
         };
     }
@@ -152,7 +157,7 @@ pub const Plunge = struct {
         const sea = &r.water.?.sea.?;
         if (!self.filled) flow.run(frame, r, "wave", self.fill, self.fill_group, cells[0] * cells[1] * slices / 256);
         self.filled = true;
-        if (self.view == null) self.view = try r.device.createBindGroup(self.views[0], &([_]R{ .{ .buffer = r.view_buffer }, .{ .buffer = sea.medium }, .{ .buffer = sea.uniform }, .{ .texture = self.gap }, .{ .texture = self.label }, .{ .texture = self.hem }, .{ .sampler = self.clamp }, .{ .texture = sea.speckle }, .{ .sampler = sea.bands_sampler }, .{ .texture = scene_depth } } ++ r.sky.resources()));
+        if (self.view == null) self.view = try r.device.createBindGroup(self.views[0], &([_]R{ .{ .buffer = r.view_buffer }, .{ .buffer = sea.medium }, .{ .buffer = sea.uniform }, .{ .texture = self.gap }, .{ .texture = self.label }, .{ .sampler = self.clamp }, .{ .texture = sea.speckle }, .{ .sampler = sea.bands_sampler }, .{ .texture = scene_depth } } ++ r.sky.resources()));
         r.label("wave");
         var pass = frame.beginRenderPass(.{ .color = .{ .texture = colour, .load = .load }, .depth = .{ .texture = depth, .load = .load } });
         pass.setPipeline(self.views[@intFromBool(weather)]);
@@ -162,23 +167,30 @@ pub const Plunge = struct {
         const size = r.targets.?.size;
         if (self.move_group == null) {
             self.moves = try r.device.createTexture(.{ .width = (size[0] + 1) / 2, .height = (size[1] + 1) / 2, .format = .rgba16_float, .usage = .{ .sampled = true, .storage = true } });
-            self.move_group = try r.device.createBindGroup(self.move, &.{ .{ .buffer = r.view_buffer }, .{ .buffer = sea.uniform }, .{ .texture = self.gap }, .{ .texture = self.label }, .{ .texture = self.hem }, .{ .sampler = self.clamp }, .{ .texture = depth }, .{ .texture = self.moves.? } });
+            self.move_group = try r.device.createBindGroup(self.move, &.{ .{ .buffer = r.view_buffer }, .{ .buffer = sea.uniform }, .{ .texture = self.gap }, .{ .texture = self.label }, .{ .sampler = self.clamp }, .{ .texture = depth }, .{ .texture = self.moves.? } });
         }
         flow.run(frame, r, "wave moves", self.move, self.move_group.?, ((size[0] + 1) / 2 * ((size[1] + 1) / 2) + 255) / 256);
     }
 };
 
 test "shaders repeat these constants" {
-    try @import("shared.zig").expectMirrored("plunge.slang", .{ .{ "CELLS", cells }, .{ "LOW", low }, .{ "TOP", top }, .{ "MARKERS", breaker.count }, .{ "FLIES", flies }, .{ "FINER", finer }, .{ "TOUCH", breaker.Table.touch }, .{ "THROWN_MARK", edge } });
+    try @import("shared.zig").expectMirrored("plunge.slang", .{ .{ "CELLS", cells }, .{ "LOW", low }, .{ "TOP", top }, .{ "MARKERS", breaker.count }, .{ "FLIES", flies }, .{ "FINER", finer }, .{ "TOUCH", breaker.Table.touch }, .{ "THROWN_MARK", edge }, .{ "ROLLS", rolls } });
 }
 
 test "the wave is as high, and its lip of the water, that is said before it is made" {
     const table = try breaker.Table.make(std.testing.allocator, shape);
     defer std.testing.allocator.destroy(table);
     try std.testing.expectApproxEqRel(standing, table.high, 0.02);
+    try std.testing.expectApproxEqRel(rolls, breaker.apart * @sqrt(std.math.tanh(shape.depth)), 1e-3);
     var tip = table.points[@round(table.landed)][0];
     for (table.points[@round(table.landed)]) |p| if (@abs(p[0] - breaker.Table.touch) + @abs(p[1]) < @abs(tip[0] - breaker.Table.touch) + @abs(tip[1])) {
         tip = p;
     };
     try std.testing.expectApproxEqAbs(edge, tip[2], 0.1);
+    // The level water nearest to there, clear of the lip.
+    var below = table.points[@round(table.landed)][breaker.count - 1];
+    for (table.points[@round(table.landed)]) |p| if (p[2] > 2 and @abs(p[0] - breaker.Table.touch) < @abs(below[0] - breaker.Table.touch)) {
+        below = p;
+    };
+    try std.testing.expectApproxEqAbs(under, below[2], 0.1);
 }
