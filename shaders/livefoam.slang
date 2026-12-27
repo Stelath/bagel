@@ -29,8 +29,15 @@ static const float BORN = 37.5;
 static const float3 BOIL = float3(0.95, 0.38, 0.15);
 static const float3 DRIVE = float3(0.24, 0.2, 0.11);
 
+/// The same where white water rolls at 1 m/s, and the more the faster: a roller's cross-section grows as the square of its
+/// wave's height (Svendsen 1984), so what it leaves on each metre it runs over grows as the height, as the water's speed does.
+static const float LEFT = 4;
 /// How many more bubbles deep than one the froth is that white water leaves.
 static const float DEEP = 4;
+/// Sizes in metres of the eddies that breaking leaves in the water, and their speed as a share of a long wave's: 0.1 m/s each
+/// way where waves are half a metre high, as drifters in the surf show (Spydell and Feddersen 2009).
+static const float2 EDDY = float2(3.2, 1.3);
+static const float STIRS = 0.09;
 
 float random(inout uint seed) {
     seed = seed * 747796405u + 2891336453u;
@@ -56,6 +63,18 @@ float2 outward(float2 p, uint salt) {
     }
     near = sqrt(near);
     return way / max(near, 1e-3) * saturate(1.6 * (sqrt(next) - near));
+}
+
+/// How those eddies turn at `p`, `t` seconds on: they part nothing and gather nothing, so old foam is drawn out into streaks.
+float2 eddies(float2 p, float t) {
+    static const float E = 0.05;
+    float2 sum = 0;
+    [unroll] for (uint i = 0; i < 2; i++) {
+        float2 q = (p + 3 * float2(0.031, 0.047) * t) / EDDY[i];
+        sum += (i == 0 ? 1 : 0.6) / (2 * E) * float2(valueNoise(q + float2(0, E), 4096, 120 + i) - valueNoise(q - float2(0, E), 4096, 120 + i),
+            valueNoise(q - float2(E, 0), 4096, 120 + i) - valueNoise(q + float2(E, 0), 4096, 120 + i));
+    }
+    return sum;
 }
 
 void lay(Fleck f, uint id, bool submerged) {
@@ -92,8 +111,7 @@ void cs_flecks(uint3 id : SV_DispatchThreadID) {
         bool landed = impact.age < 0 && random(seed) < 0.35;
         float air = cells[i].air;
         float chance = BORN * dt * air * air;
-        // Where white water rolls there is as much of it as shaders/surfparcel.slang shows.
-        if (THROWN) chance = max(chance, 0.6 * BORN * dt * smoothstep(0.05, 0.35, air));
+        if (THROWN) chance = LEFT * dt * smoothstep(0.05, 0.35, air) * length(float2(cells[i].qx, cells[i].qz)) / max(cells[i].h, 0.01);
         if (!landed && (cells[i].h < 0.01 || random(seed) >= chance)) {
             if (f.life < 0) return;
             f.life = -1;
@@ -156,6 +174,7 @@ void cs_flecks(uint3 id : SV_DispatchThreadID) {
     float2 press = float2(before.SampleLevel(before_sampler, uv + float2(texel, 0), 0).g - before.SampleLevel(before_sampler, uv - float2(texel, 0), 0).g,
         before.SampleLevel(before_sampler, uv + float2(0, texel), 0).g - before.SampleLevel(before_sampler, uv - float2(0, texel), 0).g);
     drive = drive * stirred - 0.12 * saturate(crowd - 0.6) * press / max(length(press), 0.5);
+    if (THROWN) drive += STIRS * sqrt(9.81 * max(deep, 0)) * eddies(f.at, t);
     f.at += (flow + drive * wet) * dt;
     // A lone bubble bursts sooner than one among others, and on sand all do a little.
     f.life -= dt * lerp(2.2, 0.75, saturate(crowd)) * lerp(1.8, 1, wet);

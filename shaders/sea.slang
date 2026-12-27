@@ -170,6 +170,91 @@ float4 noises(float2 p) {
     return speckle.SampleLevel(band_sampler, (i + f * f * (3 - 2 * f) + 0.5) / NOISE_SIDE, 0);
 }
 
+#ifdef THROWS
+/// Metres across the cells of the holes in the foam that white water leaves, one in each at most, and how each size's cells
+/// are turned: all the same way they would show in rows.
+static const float3 HOLES = float3(0.62, 0.21, 0.07);
+static const float2x2 TURNED[3] = { float2x2(1, 0, 0, 1), float2x2(0.796, -0.605, 0.605, 0.796), float2x2(0.362, -0.932, 0.932, 0.362) };
+
+/// The share of the water that so many layers of flecks hide, which lie as chance has it.
+float hides(float layers) {
+    return 1 - exp(-0.6 * layers);
+}
+
+/// The layers below the surface and on it, evened out over half a metre about `uv` of their map.
+float2 layersAbout(float2 uv) {
+    float2 sum = 0;
+    [unroll] for (int i = 0; i < 8; i++) {
+        float2 off = i < 4 ? 0.13 * float2(i < 2 ? i * 2 - 1 : 0, i < 2 ? 0 : i * 2 - 5) : 0.21 * float2((i & 1) * 2 - 1, (i & 2) - 1);
+        sum += live_foam.SampleLevel(sky_sampler, uv + off / LIVE_WINDOW, 0).rg / 8;
+    }
+    return sum;
+}
+
+/// Foam that hides `share` of the water, as drawn at `rest`: `x` how much of the place it hides, `y` the shade of the creases
+/// between heaps, `zw` how it leans. A sheet with round holes of three sizes and all between, which grow as it thins; where
+/// two have met a thread stays between them, as between soap bubbles. `fine` is how much of each size a pixel can show,
+/// `frayed` the metres by which bubbles stand out into a hole. Each size leaves its part of the share, seen or not, so there
+/// is as much foam from afar as close by.
+float4 net(float2 rest, float share, float3 fine, float frayed) {
+    float2 bend = noises(rest / 0.31).xy - 0.5 + 0.35 * (noises(rest / 0.1).zw - 0.5);
+    // Here the wide holes are the many, a step on the small ones.
+    float3 open = -log(clamp(share, 0.02, 0.995)) * lerp(float3(0.4, 0.38, 0.22), float3(0.7, 0.22, 0.08), smoothstep(0.3, 0.7, noises(rest / 1.1).x));
+    float4 o = float4(1, 1, 0, 0);
+    [unroll] for (uint i = 0; i < 3; i++) {
+        float left = exp(-open[i]);
+        if (fine[i] <= 0) {
+            o.x *= left;
+            continue;
+        }
+        // Fitted: with holes and threads of these sizes, that much is left, to 0.01.
+        float radius = 1.2 * sqrt(open[i]) * (1 + 0.075 * pow(open[i], 2.6));
+        float thread = 0.07 * (1 - 0.45 * open[i]);
+        float2 q = mul(TURNED[i], rest) / HOLES[i] + bend * (i == 0 ? 0.35 : 0.6);
+        int2 at = int2(floor(q - 0.5));
+        float nearest = 9;
+        float next = 9;
+        float2 way = 0;
+        [unroll] for (int c = 0; c < 4; c++) {
+            int2 cell = at + int2(c & 1, c >> 1);
+            float3 lot = speckle.Load(int3((cell + int(i) * int2(73, 137)) & 255, 0)).xyz;
+            float2 off = q - float2(cell) - 0.5 - 0.5 * (lot.xy - 0.5);
+            // Many cells have none.
+            float from = length(off) - radius * lerp(-0.6, 1, lot.z);
+            if (from < nearest) {
+                next = nearest;
+                nearest = from;
+                way = off;
+            } else next = min(next, from);
+        }
+        // Outside the holes or on a thread, whichever is more, rounded where they meet.
+        thread -= 0.5 * (next - nearest);
+        float wall = max(nearest, thread) + log(1 + exp(-24 * abs(nearest - thread))) / 24 + frayed / HOLES[i];
+        o.x *= lerp(left, smoothstep(-0.09, 0.09, wall), fine[i]);
+        o.y *= lerp(1, lerp(0.75, 1.08, smoothstep(0, 0.3, wall)), fine[i]);
+        o.zw += fine[i] * 0.6 * (1 - smoothstep(0.05, 0.3, wall)) * mul(way, TURNED[i]);
+    }
+    return o;
+}
+
+/// How much of `rest` rafts of loose bubbles hide that hide `share` of the water, seen by a pixel `size` metres across: clumps
+/// of all sizes. What of them is too small to see is taken as a normal spread about the rest, so the share holds from afar.
+float raft(float2 rest, float share, float size) {
+    static const float SCALE[5] = { 0.3, 0.11, 0.04, 0.014, 0.0065 };
+    static const float PART[5] = { 0.34, 0.26, 0.18, 0.12, 0.1 };
+    static const float DEVIATION = 0.205; // of one of `noises`
+    float2 bent = rest + 0.05 * (noises(rest / 0.17).xy - 0.5) + 0.02 * (noises(rest / 0.05).zw - 0.5);
+    float grain = 0, unseen = 0, all = 0;
+    [unroll] for (uint i = 0; i < 5; i++) {
+        float a = PART[i] * DEVIATION, fine = 1 - smoothstep(0.2, 0.7, size / SCALE[i]);
+        all += a * a;
+        unseen += a * a * (1 - fine * fine);
+        if (fine > 0) grain += PART[i] * fine * (noises((i < 3 ? bent : rest) / SCALE[i] + 17 * float(i))[i & 3] - 0.5);
+    }
+    float odds = log(1 / clamp(share, 0.001, 0.999) - 1);
+    return 1 / (1 + exp(clamp((sqrt(all) * odds - 1.7 * grain) / sqrt(unseen + 6.4e-5), -40, 40)));
+}
+#else
 /// The threads that foam gathers in, as drawn at `rest`: `x` how much of it is there for its share here, `y` the shade of the
 /// creases between heaps, `zw` how it leans. `closed` is how far it has closed to a sheet, `fine` how much of each size of
 /// thread a pixel can show, `frayed` the metres by which bubbles stand out into a hole. A sheet with round holes of many
@@ -216,6 +301,7 @@ float raft(float2 rest, float much, float seen) {
     float held = smoothstep(0.58, 0.8, lerp(0.5, grain, seen) + 0.42 * saturate(much / 1.3));
     return held * lerp(0.35, 1.1, saturate(much / 1.6)) * lerp(1, lerp(0.4, 1.6, fine.y), seen);
 }
+#endif
 
 /// How high the bubbles stand at `rest`, 0 to 1: from 3 cm down to 5 mm, those as far as `finest` lets them be seen.
 float froth(float2 rest, float finest) {
@@ -240,7 +326,17 @@ Foam foamLaid(float2 p, float deep, float2 to, float pixel, float along) {
     // Foam is drawn out along the way it drifts.
     float2 drawn_out = lerp(ways.zw, ways.xy, first);
     drawn_out *= 0.16 / max(length(drawn_out), 0.4);
+#ifdef THROWS
+    // The layers that would hide as much, spread evenly.
+    [unroll] for (int i = 0; i < 4; i++) found += 0.25 * hides(live_foam.SampleLevel(sky_sampler, uv + (to * (along * (float(i) - 1.5) / 4) + drawn_out * (float(i ^ 1) - 1.5) / 4) / side, 0).g);
+    found = -log(max(1 - found, 0.002)) / 0.6;
+    // The net goes by how much lies about it: a fleck by itself is a few bubbles, not a sheet with a hole.
+    float even = lerp(found, layersAbout(uv).y, 0.75);
+    float spot = found / max(even, 1e-3);
+    found = even;
+#else
     [unroll] for (int i = 0; i < 4; i++) found += 0.25 * live_foam.SampleLevel(sky_sampler, uv + (to * (along * (float(i) - 1.5) / 4) + drawn_out * (float(i ^ 1) - 1.5) / 4) / side, 0).g;
+#endif
     // Behind the lip the water itself is white, until its bubbles have come up and the flecks are what is left.
     float white = smoothstep(0.15, 0.9, live_way.SampleLevel(sky_sampler, uv, 0).b);
     if (max(found, white) < 0.004) return o;
@@ -270,10 +366,42 @@ Foam foamLaid(float2 p, float deep, float2 to, float pixel, float along) {
     // The front of a wash carries it in lobes, with next to none between.
     float lobes = lerp(0.1, 1.6, smoothstep(0.35, 0.65, 0.65 * noises(p / 0.9).y + 0.35 * noises(p / 0.23).z));
     found *= lerp(lobes, 1, smoothstep(0.02, 0.08, deep));
+#ifdef THROWS
+    float size = sqrt(pixel * along);
+    float hidden = hides(found);
+    // A net wants foam about it; what is left of one is a raft of bubbles.
+    float broad = max(smoothstep(0.12, 0.5, found), white);
+    float loose = 0;
+    if (broad < 1) [loop] for (uint l = 0; l < 3; l++) if (shares[l] > 0.01) loose += shares[l] * raft(rests[l], hides(found * spot), size);
+    float3 fine = 1 - smoothstep(0.15, 0.5, size / HOLES);
+    float bubbles = 1 - smoothstep(0.004, 0.011, size);
+    float high = 0.5;
+    if (bubbles > 0) {
+        float2 sun = sky.sun_direction.xz * (0.004 / max(length(sky.sun_direction.xz), 0.2));
+        float finest = 1 - smoothstep(0.0015, 0.004, pixel);
+        float2 pair = 0;
+        [loop] for (uint j = 0; j < 3; j++) if (shares[j] > 0.01)
+            pair += shares[j] * float2(froth(rests[j], finest), froth(rests[j] + sun, finest));
+        high = pair.x;
+        lit *= lerp(1, clamp(lerp(0.8, 1.2, high) + 0.9 * (high - pair.y), 0.5, 1.4), bubbles);
+    }
+    float4 drawn = 0;
+    if (broad > 0) {
+        [loop] for (uint d = 0; d < 3; d++) if (shares[d] > 0.01) drawn += shares[d] * net(rests[d], hidden, fine, 0.012 * bubbles * (high - 0.5));
+        drawn.x = lerp(drawn.x, smoothstep(0.3, 0.7, drawn.x + 0.45 * (high - 0.5)), bubbles);
+    }
+    drawn = lerp(float4(loose, 1, 0, 0), drawn, broad);
+    // Thin foam is fewer bubbles, not a thinner white.
+    o.cover = drawn.x;
+    // It stands the higher the more of it there is, and a low sun leaves the side of a raft that looks away from it in shade.
+    float2 sunward = sky.sun_direction.xz * (0.07 / max(length(sky.sun_direction.xz), 0.2));
+    float before_sun = live_foam.SampleLevel(sky_sampler, uv + sunward / side, 0).g - found;
+    o.thick = lerp(0.7, 1.15, 1 - exp(-0.5 * found)) * drawn.y * lerp(1, 0.6, saturate(0.45 * before_sun)) * lit;
+    // White water leaves froth many bubbles deep, as white as the roll it came from: it sends back nine tenths, not half.
+    o.thick *= lerp(1, 1.65, smoothstep(0.5, 2.5, found));
+#else
     float much = found * smoothstep(0.1, 1, found); // lone flecks are a bubble or two
     float closed = smoothstep(0.3, 2.6, found);
-    // Froth that is deep enough has no holes yet; they come as it thins.
-    if (THROWN) closed += 0.6 * smoothstep(2, 5, found);
     // Towards a patch's edge its holes grow till the walls break; the walls themselves stay white.
     much = lerp(much, lerp(1, 1.7, closed) * smoothstep(0.08, 0.45, found), 0.7);
     // A net wants foam a few of its cells across, and enough of it: a smaller patch, or what is left of a net, is a raft of bubbles.
@@ -312,8 +440,7 @@ Foam foamLaid(float2 p, float deep, float2 to, float pixel, float along) {
     float2 sunward = sky.sun_direction.xz * (0.07 / max(length(sky.sun_direction.xz), 0.2));
     float before_sun = live_foam.SampleLevel(sky_sampler, uv + sunward / side, 0).g - found;
     o.thick = lerp(0.35, 1.15, 1 - exp(-0.5 * much)) * drawn.y * lerp(1, 0.6, saturate(0.45 * before_sun)) * lit;
-    // White water leaves froth many bubbles deep, as white as the roll it came from: it sends back nine tenths, not half.
-    if (THROWN) o.thick *= lerp(1, 1.65, smoothstep(0.5, 2.5, found));
+#endif
     o.lean = drawn.zw;
     float texel = 1.0 / float(live.foam_side);
     float near = 1 - smoothstep(0.4, 1.2, pixel / (side * texel));
@@ -600,7 +727,13 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
     // Read the suspended bubbles independently of the foam. Deep beds see only the aerated upper layer.
     if (live.lively != 0 && share > 0) {
         float2 layers = live_foam.SampleLevel(sky_sampler, liveUv(live, from), 0).rg;
+#ifdef THROWS
+        // Under fresh froth the water is milky for some way about it.
+        layers = layersAbout(liveUv(live, from));
+        air = 1 - (1 - air) * exp(-dot(layers, float2(0.8, 0.35)));
+#else
         air = 1 - (1 - air) * exp(-dot(layers, float2(0.8, 0.18)));
+#endif
     }
     // A sheet as thin as the film shows the sand's grain as that does.
     spread.xy = max(spread.xy, lerp(0.0025, 4e-5, smoothstep(0.01, 0.08, under))) + 0.015 * churn;
