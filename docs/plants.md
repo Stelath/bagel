@@ -39,7 +39,7 @@ Everything long is an `Axis`, from a trunk to the rib of a fern, and there are s
 | `grow` | Makes an axis: how long, how thick at either end, how crooked, and what it turns to as it grows, the light or the ground. |
 | `along` | Gives the places on an axis where the next ones go, or the leaves: singly round it, in pairs, in whorls. `place.lean(1)` is the way that is one radian off the axis. |
 | `over` | Gives the places all over what is drawn already in one material, none nearer the next than you say: moss on a stone, grass on a bank. |
-| `crown` | Makes a whole tree's worth at once: a trunk, limbs that grow to fill the crown, and branches at their ends to put twigs on. |
+| `crown` | Makes a whole tree's worth at once: a trunk, limbs that grow to fill the crown, and branches at their ends to put twigs on. `.form = .open` makes each seed's outline as unlike the next one's as trees that stand alone are. |
 | `wood` | Draws an axis in a bark. |
 | `leaf` | Draws one leaf, petal, blade of grass or shoot of needles. |
 | `once` and `put` | `once` draws a piece, such as a bough, by a function of yours and tells how high it will stand; `put` places it, turned and scaled, as often as you like, and it takes memory once. |

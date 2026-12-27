@@ -50,10 +50,13 @@ pub const Crown = struct {
         side: f32 = 0,
         /// How far past the outline a strong limb carries its leaves and a weak one falls short of it, a share of the radius.
         reach: f32 = 0,
-        /// How much higher than on the other its leaves may begin on one side, a share of its height.
+        /// How much higher its leaves may begin, a share of its height: on one side alone, all round, or between the two.
         under: f32 = 0,
         /// How much narrower than the outline it may be at its lowest leaves, 1 for a point.
         narrow: f32 = 0,
+
+        /// A tree that has always stood alone: as far one from another as 25 of them on photographs, most of them oaks.
+        pub const open: Form = .{ .wide = 0.2, .peak = 0.15, .side = 0.9, .reach = 0.4, .under = 0.35, .narrow = 0.3 };
     };
 
     fn dome(q: f32) f32 {
@@ -90,6 +93,8 @@ const Drawn = struct {
     warp: f32 = 1,
     off: V = @splat(0),
     under: f32 = 0,
+    /// Whether its leaves begin higher on one side, 0, or all round, 1.
+    even: f32 = 0,
     side: f32 = 0,
     narrow: f32 = 0,
     /// Where each limb carries its leaves, and how far past the outline.
@@ -112,6 +117,7 @@ const Drawn = struct {
         s.side = p.between(0, std.math.tau);
         s.off = V{ @cos(s.side), 0, @sin(s.side) } * splat(0.5 * s.c.wide * f.side * most[0]);
         s.under = f.under * most[1];
+        s.even = p.random.float(f32);
         s.narrow = f.narrow * most[2];
         const heads = try p.gpa.alloc(Head, given.limbs);
         var turn = p.between(0, std.math.tau);
@@ -141,7 +147,7 @@ const Drawn = struct {
     fn low(s: Drawn, p: V) f32 {
         const turn = std.math.atan2(p[2], p[0]) - s.side;
         const f = 0.5 + 0.4 * @cos(turn + s.lean[2]) + 0.2 * @sin(2 * turn + s.lean[0]);
-        return s.c.leafy + s.under * (s.c.high - s.c.leafy) * std.math.clamp(f, 0, 1);
+        return s.c.leafy + s.under * (s.c.high - s.c.leafy) * lerp(std.math.clamp(f, 0, 1), 0.7, s.even);
     }
 
     /// How far up it `p` is, 0 at the lowest leaves on that side to 1 at its top.
