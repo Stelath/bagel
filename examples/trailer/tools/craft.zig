@@ -165,7 +165,9 @@ fn module(m: *Mesh) !void {
 
     // The tank: riveted sheets below, a smooth cover above, rails along its joints.
     try turned(m, "tank_skin", .{}, &.{ .{ .x = -6, .r = 1.9 }, .{ .x = -6, .r = tank_r, .round = 0.01 }, .{ .x = -1.38, .r = tank_r, .round = 0.012 }, .{ .x = -1.38, .r = 1.9 } }, .{ .sides = 256, .tile = .{ 1.2868, 1.2 } });
-    try turned(m, "thermal_cloth", .{}, &.{ .{ .x = -1.45, .r = 1.9 }, .{ .x = -1.42, .r = 2.03, .round = 0.02 }, .{ .x = -1.32, .r = 2.06, .round = 0.02 }, .{ .x = -1.3, .r = 1.9 } }, .{ .sides = 360, .tile = .{ 0.4, 0.4 }, .cell = 0.012, .relief = folded });
+    // Where the two meet it is dark: cloth deep in the joint, and a brown seal over the foot of the wall.
+    try turned(m, "primer", .{}, &.{ .{ .x = -1.34, .r = 2.06 }, .{ .x = -1.33, .r = 2.09 }, .{ .x = -1.245, .r = 2.183, .round = 0.006 }, .{ .x = -1.235, .r = 2.17 } }, round);
+    try turned(m, "thermal_cloth", .{}, &.{ .{ .x = -1.45, .r = 1.9 }, .{ .x = -1.42, .r = 1.95, .round = 0.02 }, .{ .x = -1.32, .r = 1.97, .round = 0.02 }, .{ .x = -1.3, .r = 1.9 } }, .{ .sides = 360, .tile = .{ 0.4, 0.4 }, .cell = 0.012, .relief = folded });
     for (0..4) |i| {
         const a = 0.47 + 0.5 * std.math.pi * @as(f32, @floatFromInt(i));
         try plate(m, if (i == 3) "dark_metal" else "warm_panel", tank, .{ 3.97, a + 0.01 }, .{ .size = .{ 1.17, 1.8 }, .thick = 0.004, .corner = 0.01, .tile = .{ 2, 2 } });
