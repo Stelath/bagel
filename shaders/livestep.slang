@@ -249,7 +249,15 @@ void cs_step(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint loca
 
     // A crest breaks once it rises fast for its depth, and goes on breaking until it rises slowly (Kennedy et al. 2000):
     // it beats air into the water, which comes up as foam.
-    float rise = (o.h - was.h) / live.step;
+    // How fast it rises: what flows in about it, evened out over its neighbours (1 2 1 each way), or a front would break cell by cell as it
+    // crosses them, in teeth.
+    float rise = 0;
+    [unroll] for (int i = -2; i <= 2; i++) [unroll] for (int j = -1; j <= 1; j++) {
+        if (i == 0) continue;
+        float share = float(sign(i) * (abs(i) == 1 ? 2 : 1) * (2 - abs(j))) / (32 * live.cell);
+        State x = patch[uint(inside.y + 2 + j) * PATCH + uint(inside.x + 2 + i)], z = patch[uint(inside.y + 2 + i) * PATCH + uint(inside.x + 2 + j)];
+        rise -= share * (x.h * x.u.x + z.h * z.u.y);
+    }
     float going = saturate(4 * white.y);
     float breaking = smoothstep(lerp(0.35, 0.1, going), lerp(0.6, 0.25, going), rise / sqrt(G * max(o.h, 0.02))) * smoothstep(0.1, 0.3, rise) * smoothstep(0.01, 0.05, o.h);
     breaking = max(breaking, saturate(6 * weight));

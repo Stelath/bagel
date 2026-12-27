@@ -262,9 +262,8 @@ Froth frothLaid(float2 p, float2 to, float pixel, float along) {
     o.left = smoothstep(0.02, 0.3, film) * saturate(2 * found);
     o.sunk = 1 - smoothstep(0.65, 0.92, film);
     found = -log(max(1 - found, 0.002)) / 0.6;
-    // It goes by how much lies about it, or every fleck would show by itself. Behind the lip the water itself is white, until its bubbles
-    // have come up and the flecks are what is left.
-    found = lerp(found, layersAbout(uv).y, 0.75) + 2.2 * smoothstep(0.15, 0.9, live_way.SampleLevel(sky_sampler, uv, 0).b);
+    // It goes by how much lies about it, or every fleck would show by itself. The air in the water is no froth: `milk` shows that.
+    found = lerp(found, layersAbout(uv).y, 0.75);
     o.amount = frothOf(found);
     o.piled = 0.03 * smoothstep(-0.25, 0.3, -dot(flow.rg, o.inward)) * smoothstep(-2.4, -1.4, o.amount);
     float4 sides[4];
@@ -638,6 +637,7 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
     // out of the reflection lobe. Both bands use the same filter at all viewing distances.
 
     float air = live.lively != 0 && share > 0 ? live_way.SampleLevel(sky_sampler, liveUv(live, from), 0).b : 0;
+    float fresh = air;
     float churn = lerp(smoothstep(0, 0.35, s.foam), smoothstep(0, 0.6, air), share) * thin * sea.grid.w;
     float footprint = length(float2(pixel, along * steep)) * 0.7071;
     float2 k = float2(length(sea.waves[TILED + 5 * BAND].xy), length(sea.waves[TILED + 7 * BAND].xy));
@@ -761,7 +761,9 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
 #ifdef THROWS
     // Froth beats bubbles into the first hands of water, which take no light and send much of it back: two streams through a
     // layer 20 deep, where one ray in seven is turned. Milk, tinted by the water it goes through.
-    float milk = share * 1.5 * air * saturate(under / 0.25);
+    // A sixth of the first hands under a breaking crest is air, in bubbles about a millimetre large (Deane and Stokes 2002): so many metres of
+    // it on the way down send back as much as the same over 6 mm more.
+    float milk = share * (1.5 * air + 7 * smoothstep(0, 1, fresh)) * saturate(under / 0.25);
     milk /= 1 + milk;
     body = lerp(body, 0.9 / PI * (sun * saturate(l.y) + around) * exp(-0.4 * here.absorption.rgb), milk);
 #endif

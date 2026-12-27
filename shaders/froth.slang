@@ -162,9 +162,12 @@ float2 thickness(Texture2D<float4> speckle, SamplerState repeating, Froth f, flo
         lumps += f.shows[i] * uneven(speckle, repeating, at + f.bent[i], f.drawn[i], seen);
         if (!front) continue;
         if (f.left > 0) holes += f.shows[i] * (bubbles(speckle, mul(TURNED[2], at + f.bent[i]), 0.19, 23, 0.55) - 0.355);
-        // Round outward, with notches between.
+    }
+    if (front) {
+        // Round outward, with notches between. By where it lies and not by the patterns: where one takes over from another its edge would jump.
+        float2 at = f.rest[2] + off;
         float2 round = 2 * float2(noises(speckle, repeating, at / 0.47 + 4).x, noises(speckle, repeating, at / 0.19).y) - 1;
-        lobes += f.shows[i] * float2(dot(float2(0.24, 0.06), sqrt(round * round + 0.06) - 0.46), noises(speckle, repeating, at / 0.27 + 1).z);
+        lobes = float2(dot(float2(0.24, 0.06), sqrt(round * round + 0.06) - 0.46), noises(speckle, repeating, at / 0.27 + 1).z);
     }
     // Patterns together are as rough as one.
     lumps *= rsqrt(max(dot(f.shows, f.shows), 1e-3));

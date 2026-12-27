@@ -258,8 +258,8 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             }
             v=lerp(with,v,exp(-14*dt));
             at.y=max(at.y,lerp(top,at.y,exp(-20*dt)));
-            // Where nothing breaks any more it is foam, which shaders/livefoam.slang carries on.
-            goes=dt*surf.drops.y*lerp(lerp(8,1,breaks),0.2,inside);
+            // Where it lies on water and no roll holds it, it is foam, which shaders/livefoam.slang carries on.
+            goes=dt*surf.drops.y*lerp(8,0.2,inside);
         }
         if(age>4 || p.at.w*exp(-goes)<0.1*parcelAt(surf,length(at-surf.eye.xyz)) || any(uv<=0) || any(uv>=1) || at.y<surf.corner.y) age=0;
         // What flies alone comes apart into drops too fine to see.
