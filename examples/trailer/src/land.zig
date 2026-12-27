@@ -318,7 +318,7 @@ const Wood = struct {
     }
     /// Where light comes in from the side they keep their boughs down to the ground.
     fn outer(s: bagel.Site) f32 {
-        return (if (s.x < 0) 0.8 * smooth(9, 12, -s.x) * smooth(22, 17, -s.x) else 0.4 * smooth(8, 10, s.x) * smooth(18, 15, s.x)) * smooth(0.5, 1.2, s.clear);
+        return (if (s.x < 0) 0.8 * smooth(9, 12, -s.x) * smooth(36, 32, -s.x) else smooth(4.5, 6.5, s.x) * smooth(18, 15, s.x)) * smooth(0.5, 1.2, s.clear);
     }
     /// The thin ones are those that got too little light.
     fn squeezed(s: bagel.Site) f32 {
@@ -329,7 +329,7 @@ const Wood = struct {
     }
     /// A tangle to the right; on the left here and there, and thick where the trees end.
     fn brush(s: bagel.Site) f32 {
-        return (if (s.x > 0) smooth(2.6, 3.8, s.x) else 0.12 * smooth(4.5, 6, -s.x) + 0.6 * smooth(9, 12, -s.x)) * smooth(-1, -0.1, s.patch);
+        return (if (s.x > 0) 0.3 * smooth(2.6, 3.8, s.x) else 0.12 * smooth(4.5, 6, -s.x) + 0.6 * smooth(9, 12, -s.x)) * smooth(-1, -0.1, s.patch);
     }
     /// Knee-high, bare stems and dead fern, where the green ends.
     fn scrub(s: bagel.Site) f32 {
