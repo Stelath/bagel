@@ -293,6 +293,7 @@ pub const Taa = struct {
             .last_wind = self.last_wind,
             .motion_count = .{ self.transform_count, 0, 0, 0 },
             .water = if (wind) |w| w.water else @splat(0),
+            .went = vec4(view.lod.eye - self.last_eye, 0),
             .ball_turn = self.ball[0],
             .ball = self.ball[1],
         }));

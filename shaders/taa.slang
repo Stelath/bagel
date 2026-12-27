@@ -29,11 +29,53 @@ struct Taa {
     Wind last_wind;
     uint4 motion_count;
     float4 water; // the live water's window: xy its corner, z 1 / its side in metres, w seconds since last frame, 0 where there is none
+    float4 went; // xyz the eye's way since last frame
     float4 ball_turn; // a planet behind the scene: turns this frame's directions from its middle to last frame's
     float4 ball; // km from its middle: x to the eye, 0 for no planet, y to what is seen of it, z to where its air ends; w how far the eye rose
 };
 
 ConstantBuffer<Taa> taa;
+
+/// Where `came` found the surface, from last frame's eye, times the depth.
+static float3 came_from;
+
+/// From the eye through `ndc` to what is seen there, times the depth.
+float3 wayTo(float2 ndc) {
+    float wide = wideOf(taa.last_view_proj);
+    float3 across = mul(taa.from_screen, float4(ndc, 0, 0)).xyz, ahead = mul(taa.from_screen, float4(0, 0, 0, 1)).xyz;
+    return lensRay(wide, ahead / taa.near, (ahead + across) / taa.near) * taa.near;
+}
+
+/// Last frame's clip position of what is seen at `ndc` at depth `d`, times the depth. What nothing stands before is infinitely
+/// far off, but for a planet, which goes by below.
+float4 came(float2 ndc, float d) {
+    float r = taa.ball.x;
+    if (d <= 0 && r != 0) {
+        came_from = normalize(wayTo(ndc));
+        float up = r * came_from.y;
+        float over = (r - taa.ball.y) * (r + taa.ball.y);
+        float root = up * up - over;
+        // Past its edge, what is nearest the ball; out in space the stars.
+        float t = root > 0 ? (over > 0 ? -up - sqrt(root) : sqrt(root) - up) : -up;
+        if (t > 0 && r * r - up * up < taa.ball.z * taa.ball.z) {
+            float3 p = float3(0, r, 0) + t * came_from;
+            float3 q = taa.ball_turn.xyz;
+            came_from = t * came_from + 2 * cross(q, cross(q, p) + taa.ball_turn.w * p) + float3(0, taa.ball.w, 0);
+        }
+    } else {
+        if (wideOf(taa.last_view_proj) == 0) return mul(taa.reproject, float4(ndc, d, 1));
+        came_from = wayTo(ndc) + taa.went.xyz * d;
+    }
+    return throughLens(taa.last_view_proj, mul(taa.last_view_proj, float4(came_from, 0)), came_from);
+}
+
+/// What `shift`, times the depth, adds to what `came` gave.
+float4 besides(float3 shift) {
+    float4 clip = mul(taa.last_view_proj, float4(shift, 0));
+    if (wideOf(taa.last_view_proj) == 0) return clip;
+    float3 to = came_from + shift;
+    return throughLens(taa.last_view_proj, mul(taa.last_view_proj, float4(to, 0)), to) - throughLens(taa.last_view_proj, mul(taa.last_view_proj, float4(came_from, 0)), came_from);
+}
 /// At least this of the current frame where the wind moves the surface.
 static const float SWAY_BLEND = 0.25;
 /// Output pixels a frame.
@@ -53,25 +95,8 @@ StructuredBuffer<Material> materials;
 StructuredBuffer<uint4> blades;
 StructuredBuffer<Vertex> wind_vertices;
 StructuredBuffer<uint> wind_indices;
-struct Motion {
-    uint4 key;
-    Instance current;
-    Instance previous;
-};
 StructuredBuffer<Motion> objects;
 Texture2D<float4> live_flow; // shaders/liveshape.slang's
-
-uint findMotion(uint key) {
-    uint lo=0, hi=taa.motion_count.x;
-    while (lo<hi) {
-        uint mid=(lo+hi)/2;
-        uint id=objects[mid].key.x;
-        if (id==key) return mid;
-        if (id<key) lo=mid+1;
-        else hi=mid;
-    }
-    return taa.motion_count.x;
-}
 
 // Compare the same point on the winning triangle in both deformed poses.
 float4 windMotion(int2 p, float2 ndc, float d, out bool is_grass) {
@@ -79,20 +104,21 @@ float4 windMotion(int2 p, float2 ndc, float d, out bool is_grass) {
     is_grass = isGrass(id);
     if (d <= 0) return 0;
     float4 q = mul(taa.from_screen, float4(ndc, 0, 1));
+    if (wideOf(taa.last_view_proj) != 0) q.xyz = wayTo(ndc);
     float3 eye = mul(taa.from_screen,float4(0,0,1,0)).xyz;
     if (taa.motion_count.x > 0) {
         float marker = scene.Load(int3(p,0)).a;
         if (marker <= 0) {
             is_grass = false;
             if (marker == 0) return 0;
-            uint index = findMotion(0x80000000u | uint(-marker-1));
+            uint index = findMotion(objects, taa.motion_count.x, 0x80000000u | uint(-marker-1));
             if (index == taa.motion_count.x) return 0;
             Motion obj = objects[index];
             float3 rel = q.xyz/d - (obj.current.position-eye);
             float4 rot = obj.current.rotation;
             float3 model = rotate(float4(-rot.xyz,rot.w),rel)/obj.current.scale;
             float3 delta = (obj.previous.position-obj.current.position) + rotate(obj.previous.rotation,model)*obj.previous.scale - rel;
-            return mul(taa.last_view_proj,float4(delta*d,0));
+            return besides(delta*d);
         }
     }
     if (is_grass) {
@@ -103,12 +129,12 @@ float4 windMotion(int2 p, float2 ndc, float d, out bool is_grass) {
         float2 old = taa.last_wind.field.xz * (float(grassSway(taa.last_wind, blade)) / 255 * GRASS_SWAY);
         float weight = float((id >> 20) & 63) / 63 * bladeHeight(blade.w);
         float3 offset = (bladeTip(rest, old) - bladeTip(rest, now)) * weight;
-        return mul(taa.last_view_proj, float4(offset * d, 0));
+        return besides(offset * d);
     }
     if (id >= VOXEL_BASE) return 0;
     Pair pair = draws[id >> 7];
     Instance inst = instances[pair.instance];
-    uint index = findMotion(pair.instance);
+    uint index = findMotion(objects, taa.motion_count.x, pair.instance);
     bool movedInstance = index != taa.motion_count.x;
     Instance previous = inst;
     if (movedInstance) previous = objects[index].previous;
@@ -133,32 +159,13 @@ float4 windMotion(int2 p, float2 ndc, float d, out bool is_grass) {
     float3 moved = (previous.position - inst.position) + (was - rest)
                  + windOffsetAt(taa.last_wind, old, r, windJoint(taa.last_wind, old, r, previous.rotation, previous.scale, pivot), was)
                  - windOffsetAt(taa.wind, now, r, windJoint(taa.wind, now, r, inst.rotation, inst.scale, pivot), rest);
-    return mul(taa.last_view_proj, float4(moved * d, 0));
+    return besides(moved * d);
 }
 #endif
 
 [shader("vertex")]
 float4 vs_main(uint vid : SV_VertexID) : SV_Position {
     return fullScreen(vid);
-}
-
-/// Last frame's clip position of what is seen at `ndc` with reversed depth `d`. What nothing stands before is infinitely far
-/// off, but for a planet, which goes by below.
-float4 lastSeen(float2 ndc, float d) {
-    float r = taa.ball.x;
-    if (d > 0 || r == 0) return mul(taa.reproject, float4(ndc, d, 1));
-    float3 dir = normalize(mul(taa.from_screen, float4(ndc, 0, 1)).xyz);
-    float up = r * dir.y;
-    float over = (r - taa.ball.y) * (r + taa.ball.y);
-    float root = up * up - over;
-    // Past its edge, what is nearest the ball; out in space the stars.
-    float t = root > 0 ? (over > 0 ? -up - sqrt(root) : sqrt(root) - up) : -up;
-    if (t > 0 && r * r - up * up < taa.ball.z * taa.ball.z) {
-        float3 p = float3(0, r, 0) + t * dir;
-        float3 q = taa.ball_turn.xyz;
-        dir = t * dir + 2 * cross(q, cross(q, p) + taa.ball_turn.w * p) + float3(0, taa.ball.w, 0);
-    }
-    return mul(taa.last_view_proj, float4(dir, 0));
 }
 
 #ifdef MOTION
@@ -170,7 +177,7 @@ float2 fs_main(float4 position : SV_Position) : SV_Target {
     float2 uv = (position.xy + taa.jitter) / taa.scene_size;
     float2 ndc = uv * float2(2,-2) + float2(-1,1);
     float d = depth.Load(int3(p,0));
-    float4 last = lastSeen(ndc, d);
+    float4 last = came(ndc, d);
     bool grass = false;
     if (d > 0 && (taa.motion_count.x > 0 || taa.wind.field.y > 0 || taa.last_wind.field.y > 0))
         last += windMotion(p,ndc,d,grass);
@@ -324,7 +331,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     hfloat3 sigma = sqrt(max(m2 * hfloat(1.0 / 9.0) - mean * mean, hfloat3(0)));
     hfloat3 result = current;
     float age = 1;
-    float4 last = lastSeen(float2(uv.x * 2 - 1, 1 - uv.y * 2), nearest);
+    float4 last = came(float2(uv.x * 2 - 1, 1 - uv.y * 2), nearest);
     float leafMotion = 0;
 #ifdef WIND
     bool is_grass = false;

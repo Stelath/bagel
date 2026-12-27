@@ -134,7 +134,7 @@ float4 fs_haze(float4 position : SV_Position) : SV_Target {
     uint2 tile = uint2(at) / HAZE_SIZE;
     uint k = tile.y * HAZE_ROW + tile.x;
     float2 uv = (at - tile * HAZE_SIZE) / HAZE_SIZE;
-    float3 dir = normalize(a.ray_z.xyz + (uv.x * 2 - 1) * a.ray_x.xyz + (1 - uv.y * 2) * a.ray_y.xyz);
+    float3 dir = normalize(lensRay(a.ray_z.w, a.ray_z.xyz, a.ray_z.xyz + (uv.x * 2 - 1) * a.ray_x.xyz + (1 - uv.y * 2) * a.ray_y.xyz));
     float3 origin = float3(0, a.camera_radius, 0);
     float x = float(k + 1) / HAZE_LAYERS;
     float t_max = HAZE_KM * x * x;
