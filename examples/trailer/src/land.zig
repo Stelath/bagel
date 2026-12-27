@@ -210,6 +210,7 @@ pub fn dogTrail(s: *Stage) !void {
     s.sun(40, 35, .{ .cloud_cover = 1, .cloud_depth = 16, .fog_density = 0.0007, .fog_falloff = 80, .fog_tint = .{ 0.95, 1.04, 0.87 }, .wetness = 0.5, .wind_speed = 1 });
     // The wood's own light, not that over it: the sky between the crowns goes white.
     s.environment.exposure -= 3.55;
+    s.environment.lens.shutter = 1.0 / 100.0; // darker under the trees than the exposure says, for the grade lifts it
     s.environment.grade.saturation = 0.83;
     s.environment.grade.slope = .{ 1.10, 1.155, 1.19 };
     s.environment.grade.offset = .{ -0.084, -0.081, -0.083 };
@@ -309,7 +310,7 @@ const Wood = struct {
     fn green(s: bagel.Site) f32 {
         const d = trail.off(s.x, s.z);
         const edge: f32 = if (s.x < 0) 2.2 else 3;
-        return smooth(0.6, 1.15, d) * smooth(edge + 1.6, edge, d - 0.8 * s.patch) * smooth(-0.75, 0.25, s.patch);
+        return smooth(0.6, 1.15, d) * smooth(edge + 1.6, edge, d - 0.8 * s.patch) * smooth(-0.65, 0.35, s.patch);
     }
     fn pale(s: bagel.Site) f32 {
         return green(s) * smooth(0.45, 0.7, s.patch);
