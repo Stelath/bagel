@@ -85,10 +85,10 @@ float4 discs(float2 p, float2 size, float seconds, float wet, float radius) {
         float along = dot(d, float2(cos(turn), sin(turn)));
         float out = length(d) / (radius * (0.85 + 0.5 * large)) * (1 + 0.25 * large * (along * along / max(dot(d, d), 1e-9) - 0.5));
         if (out >= 1.1) continue;
-        float share = lerp(0.12, 0.8, large) * smoothstep(1.1, 0.8, out) * smoothstep(0, 0.12, min(life, 1 - life));
+        float share = lerp(0.08, 0.75, large) * smoothstep(1.1, 0.55, out) * smoothstep(0, 0.12, min(life, 1 - life));
         float3 light = 0, weights = 0;
         [unroll] for (uint i = 0; i < 4; i++) {
-            float2 from = (p - 5 * d + 0.28 * float2(cos(1.57 * i + turn), sin(1.57 * i + turn))) * float2(size.y / size.x, 1);
+            float2 from = (p - 4 * d + 0.28 * float2(cos(1.57 * i + turn), sin(1.57 * i + turn))) * float2(size.y / size.x, 1);
             float3 c = glare.SampleLevel(lens_sampler, saturate(from), 0).rgb;
             // What is bright shines through it all over.
             float w = dot(c, float3(0.2126, 0.7152, 0.0722)) + 1e-4;
