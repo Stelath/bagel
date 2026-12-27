@@ -4,7 +4,7 @@
 const plant = @import("plant");
 const spruce = @import("spruce.zig");
 
-pub const materials = spruce.materials;
+pub const materials = .{ .bark = spruce.materials.bark, .shoot = spruce.Shoot(120) };
 
 pub fn make(p: *plant.Plant) !void {
     try spruce.grown(p, .{ .high = 3.6 * p.age, .wide = 1.25 / @sqrt(p.age), .whorls = @intFromFloat(11 * p.age), .load = 1 });

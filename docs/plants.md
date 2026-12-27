@@ -47,7 +47,7 @@ Everything long is an `Axis`, from a trunk to the rib of a fern, and there are s
 
 ## Bark and leaves
 
-`plant.Bark` and `plant.Leaf` are [materials from code](materials.md) by a few numbers: for a bark how wide its ridges are, how deep, how it breaks into plates, its colours, algae and lichen; for a leaf its outline, lobes and teeth, veins, how it folds and curls, and the tones it comes in, from young to dead. `needles` makes it a conifer's shoot, `shoots` as well a whole flat spray of them. Any other material file does as well: `.bark = @import("my_bark.zig")`, or `@import("spruce_bark")` for one from another folder that the build names in `bagel.makePlantWith(b, "pole", recipe, .{}, &.{.{ "spruce_bark", b.path("materials/spruce_bark.zig") }})`. Leaves that are dead from the start have `.through = plant.dead`.
+`plant.Bark` and `plant.Leaf` are [materials from code](materials.md) by a few numbers: for a bark how wide its ridges are, how deep, how it breaks into plates, its colours, algae and lichen; for a leaf its outline, lobes and teeth, veins, how it folds and curls, and the tones it comes in, from young to dead. `needles` makes it a conifer's shoot, `shoots` as well a whole flat spray of them; with `round` so many needles stand all round the shoot, each of them drawn, for an eye that comes near. Any other material file does as well: `.bark = @import("my_bark.zig")`, or `@import("spruce_bark")` for one from another folder that the build names in `bagel.makePlantWith(b, "pole", recipe, .{}, &.{.{ "spruce_bark", b.path("materials/spruce_bark.zig") }})`. Leaves that are dead from the start have `.through = plant.dead`.
 
 Several leaves, each of its own outline and tone, share one image, whose alpha cuts them out; the sheet under it is bent. For drawn, clean leaves set `stray` to 0 and give them one tone.
 
@@ -55,7 +55,7 @@ Bark runs a whole number of times round a limb and shrinks as the limb thins, so
 
 ## Cost
 
-Leaves are most of a plant: one within reach of an eye that walks by has some ten triangles, one higher up four. See what the bake prints. `triangle_budget` and `max_texture_size` of the `MeshSource` cut a plant down for a crowd or the browser; fewer and larger leaves do it better.
+Leaves are most of a plant: one within reach of an eye that walks by has some ten triangles, one higher up four. See what the bake prints. `triangle_budget` and `max_texture_size` of the `MeshSource` cut a plant down for a crowd or the browser; fewer and larger leaves do it better. A needle is one triangle: 1.4 million of them take some 270 MB, so give a tree that nobody comes near fewer and wider ones, and set `foliage_error` to 0.5, or from a few metres on they turn to leaves.
 
 How many leaves a wood wants follows from the light under it. A closed beech wood has about 7 m² of leaf over each m² of ground (5.6 to 9.5 in 23 of them, Leuschner and others 2006), and a few per cent of the sky's light on its floor or less. Trees that stand 5 m apart have 25 m² each, so a crown some 6 m wide and 200 m² of leaf; wider or thicker ones make night under them.
 
