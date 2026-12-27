@@ -105,7 +105,7 @@ The desktop sample makes its own sound: wind, leaves, water, footsteps, birds an
 
 ## Temporal rendering
 
-Bagel TAA is the default. `-Dupscalers=true` builds in the [packages](../../docs/packages.md#the-last-steps-of-the-picture) for DLSS, FSR and MetalFX; DLSS and FSR also need `-Ddlss-sdk` and `-Dfsr-sdk`. The first that runs on the graphics card then makes the picture, and `--upscaler dlss`, `fsr`, `metalfx` or `taa` picks one. If none runs the engine does it and the log says so; the comparison tool rejects such runs.
+Bagel TAA is the default. `-Dupscalers=true` builds in the [packages](../../docs/packages.md#the-last-steps-of-the-picture) for DLSS, FSR and MetalFX; DLSS and FSR also need `-Ddlss-sdk` and `-Dfsr-sdk`. The first that runs on the graphics card then makes the picture, and `--upscaler dlss`, `fsr`, `metalfx` or `taa` picks one. If none runs the engine does it and the log says so; the comparison tool rejects such runs. `-Dframes=true` adds DLSS Frame Generation, which makes a picture between every two drawn ones; `--between none` turns it off.
 
 For matched moving tests in the desktop reference build with `-Dupscalers=true`, from `examples/forest`:
 

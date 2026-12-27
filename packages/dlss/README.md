@@ -1,6 +1,9 @@
 # DLSS
 
-NVIDIA's DLSS as the `rebuild` step of the picture ([docs/packages.md](../../docs/packages.md#the-last-steps-of-the-picture)). It runs on RTX cards, on Linux and Windows with Vulkan; elsewhere the engine's own anti-aliasing does the step. At the window's own size it only smooths edges (DLAA), below it it also enlarges.
+NVIDIA's DLSS as steps of the picture ([docs/packages.md](../../docs/packages.md#the-last-steps-of-the-picture)), on RTX cards, on Linux and Windows with Vulkan:
+
+- `upscaler`, for `rebuild`: Super Resolution. At the window's own size it only smooths edges (DLAA), below it it also enlarges. Elsewhere the engine's own anti-aliasing does the step.
+- `frames`, for `between`: Frame Generation, one made picture between every two drawn ones, on RTX 40 cards and newer. Elsewhere only drawn pictures are shown. The two work together or alone.
 
 NVIDIA's library is not in this repository. Get the SDK, 310.9 or newer, from [github.com/NVIDIA/DLSS](https://github.com/NVIDIA/DLSS), keep it outside the repository and say where it is, by its full path:
 

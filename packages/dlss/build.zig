@@ -6,6 +6,9 @@ pub fn build(_: *std.Build) void {}
 /// NVIDIA's DLSS in place of the engine's temporal anti-aliasing, on RTX cards (README.md).
 pub const upscaler: bagel.Package = .{ .part = .rebuild, .name = "dlss", .module = "dlss", .make = make };
 
+/// DLSS Frame Generation: a picture between every two drawn ones, on RTX 40 cards and newer.
+pub const frames: bagel.Package = .{ .part = .between, .name = "dlss_frames", .module = "dlss", .make = make };
+
 fn make(b: *std.Build, kit: bagel.Kit) ?*std.Build.Module {
     const root = b.option([]const u8, "dlss-sdk", "Where NVIDIA's DLSS SDK is, for the package dlss; without it the package is left out") orelse return null;
     const target = kit.target.result;
