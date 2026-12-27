@@ -880,6 +880,7 @@ pub const Renderer = struct {
         copy.part_clusters = try dupe(allocator, baked.Cluster, mesh.part_clusters);
         copy.parts = try dupe(allocator, baked.Part, mesh.parts);
         copy.places = try dupe(allocator, baked.Place, mesh.places);
+        copy.joints = try dupe(allocator, baked.Joints, mesh.joints);
         copy.materials = try dupe(allocator, baked.Material, mesh.materials);
         copy.textures = try dupe(allocator, baked.Texture, mesh.textures);
         copy.texture_data = try dupe(allocator, u8, mesh.texture_data);
@@ -2073,6 +2074,7 @@ pub const Renderer = struct {
         allocator.free(@as([]const baked.Cluster, @alignCast(m.part_clusters)));
         allocator.free(@as([]const baked.Part, @alignCast(m.parts)));
         allocator.free(@as([]const baked.Place, @alignCast(m.places)));
+        allocator.free(@as([]const baked.Joints, @alignCast(m.joints)));
     }
 
     fn upload(self: *Renderer, bytes: []const u8, usage: gpu.BufferUsage) !gpu.Buffer {

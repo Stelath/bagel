@@ -1,7 +1,8 @@
 //! The baked mesh format: one little-endian blob, written by the bake tool (tools/bake) and read by
 //! the engine, usually straight from `@embedFile`. A header, then vertices, indices, clusters, materials,
 //! texture records, texture data, voxel levels, bricks and voxel records, packed in that order with no gaps; then, only in a
-//! mesh with parts, how many there are and how many places, the parts and the places. No GPU code and no imports
+//! mesh with parts or joints, how many parts there are and how many places, the parts, the places, and either nothing or
+//! every vertex's joints. No GPU code and no imports
 //! beyond std: the build makes this file its own module, so import it as `@import("baked")`, never by path.
 //!
 //! What a valid blob guarantees, because selection at run time relies on it:
@@ -55,6 +56,41 @@ pub const Vertex = extern struct {
     /// Unit length.
     normal: [3]f32,
     v: f32 = 0,
+};
+
+/// 16 bytes a vertex, in a mesh that says so: the feet it turns about in the wind, of its leaf, of the twig that is on and of
+/// the bough that is on, in its mesh's space or its part's. Read by `footOf` and `leafFoot` in shaders/shared.slang.
+pub const Joints = extern struct {
+    /// To a millimetre; 0 for a vertex of no leaf.
+    leaf: [2]u32 = @splat(0),
+    twig: u32 = unknown,
+    bough: u32 = unknown,
+
+    /// Nobody says what it is on: the shader moves it with a crown at large.
+    pub const unknown = 0;
+    /// It is on no such limb.
+    pub const none = 1;
+    /// Metres of the longest limb of each class.
+    pub const lengths = [4]f32{ 0.6, 1.5, 3, 6 };
+
+    pub fn leafAt(foot: [3]f32) [2]u32 {
+        const c = coded(foot, .{ 1000, 1000, 1000 }, .{ 1 << 20, 1 << 20, 1 << 20 }, .{ (1 << 21) - 1, (1 << 22) - 1, (1 << 21) - 1 });
+        return .{ c[0] | c[1] << 21, c[1] >> 11 | c[2] << 11 };
+    }
+
+    /// The foot of a limb `long` metres long.
+    /// shortcut: 4 cm steps over 41 m for metre-scale props, use full floats for giants.
+    pub fn limb(foot: [3]f32, long: f32) u32 {
+        const c = coded(foot, @splat(25), .{ 512, 128, 512 }, @splat(1023));
+        const class: u32 = for (lengths[0..3], 0..) |most, k| {
+            if (long <= most) break @intCast(k);
+        } else 3;
+        return @max(c[0] << 22 | c[1] << 12 | c[2] << 2 | class, 2);
+    }
+
+    fn coded(foot: @Vector(3, f32), steps: @Vector(3, f32), middle: @Vector(3, f32), most: @Vector(3, f32)) [3]u32 {
+        return @as(@Vector(3, u32), @intFromFloat(@max(@as(@Vector(3, f32), @splat(1)), @min(@round(foot * steps) + middle, most))));
+    }
 };
 
 /// 48 bytes, the layout the shaders read from a storage buffer.
@@ -403,6 +439,8 @@ pub const Mesh = struct {
     part_clusters: []align(1) const Cluster = &.{},
     parts: []align(1) const Part = &.{},
     places: []align(1) const Place = &.{},
+    /// Of `vertices` and then of `part_vertices`, or none.
+    joints: []align(1) const Joints = &.{},
 
     /// Part `index` as a mesh, with the materials and textures of the whole and no voxels.
     pub fn part(m: Mesh, index: usize) Mesh {
@@ -498,14 +536,18 @@ pub fn readDetailed(blob: []const u8) Error!Mesh {
     if (voxel_end > blob.len) return error.VoxelCountsPastEnd;
     var parts: []align(1) const Part = &.{};
     var places: []align(1) const Place = &.{};
+    var joints: []align(1) const Joints = &.{};
     if (voxel_end != blob.len) {
         const counts_end = voxel_end + @sizeOf([2]u32);
         if (counts_end > blob.len) return error.InvalidBakedMesh;
         const counts = std.mem.bytesToValue([2]u32, blob[@intCast(voxel_end)..][0..@sizeOf([2]u32)]);
         const part_end = counts_end + @as(u64, counts[0]) * @sizeOf(Part);
-        if (counts[0] == 0 or part_end + @as(u64, counts[1]) * @sizeOf(Place) != blob.len) return error.InvalidBakedMesh;
+        const place_end = part_end + @as(u64, counts[1]) * @sizeOf(Place);
+        const joint_end = place_end + @as(u64, h.vertex_count) * @sizeOf(Joints);
+        if (blob.len != joint_end and (blob.len != place_end or counts[0] == 0)) return error.InvalidBakedMesh;
         parts = std.mem.bytesAsSlice(Part, blob[@intCast(counts_end)..@intCast(part_end)]);
-        places = std.mem.bytesAsSlice(Place, blob[@intCast(part_end)..]);
+        places = std.mem.bytesAsSlice(Place, blob[@intCast(part_end)..@intCast(place_end)]);
+        joints = std.mem.bytesAsSlice(Joints, blob[@intCast(place_end)..]);
     }
     var in_parts: @Vector(3, u64) = @splat(0);
     for (parts) |p| {
@@ -533,6 +575,7 @@ pub fn readDetailed(blob: []const u8) Error!Mesh {
         .part_clusters = clusters[@intCast(own[2])..],
         .parts = parts,
         .places = places,
+        .joints = joints,
         .materials = std.mem.bytesAsSlice(Material, blob[@intCast(cluster_end)..@intCast(material_end)]),
         .textures = textures,
         .texture_data = blob[@intCast(texture_end)..@intCast(data_end)],
@@ -658,9 +701,10 @@ pub fn write(gpa: std.mem.Allocator, mesh: Mesh) ![]u8 {
         std.mem.sliceAsBytes(mesh.voxel_levels),
         std.mem.sliceAsBytes(mesh.bricks),
         std.mem.sliceAsBytes(mesh.voxels),
-        if (mesh.parts.len > 0) std.mem.sliceAsBytes(&counts) else "",
+        if (mesh.parts.len > 0 or mesh.joints.len > 0) std.mem.sliceAsBytes(&counts) else "",
         std.mem.sliceAsBytes(mesh.parts),
         std.mem.sliceAsBytes(mesh.places),
+        std.mem.sliceAsBytes(mesh.joints),
     };
     return std.mem.concat(gpa, u8, &sections);
 }

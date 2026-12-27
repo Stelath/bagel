@@ -17,6 +17,9 @@ pub const Mesh = struct {
     positions: std.ArrayList([3]f32) = .empty,
     normals: std.ArrayList([3]f32) = .empty,
     uvs: std.ArrayList([2]f32) = .empty,
+    /// What each vertex turns about in the wind, nearest first: the feet of its leaf, its twig and its bough, and after each 1
+    /// or that limb's length in metres, 0 for none. Empty where nobody says, and the engine guesses.
+    joints: []const [3][4]f32 = &.{},
     parts: std.ArrayList(Part) = .empty,
     /// Shapes drawn once and shown in several places.
     pieces: std.ArrayList(Piece) = .empty,
@@ -188,10 +191,22 @@ pub const Mesh = struct {
                 try view(a, &views, &bytes, next, data);
                 next += 1;
             }
+            var turning: []const u8 = "";
+            if (s.joints.len > 0) {
+                std.debug.assert(s.joints.len == count);
+                turning = try std.fmt.allocPrint(a, ", \"_LEAF\": {d}, \"_TWIG\": {d}, \"_BOUGH\": {d}", .{ next, next + 1, next + 2 });
+                for (0..3) |i| {
+                    const feet = try a.alloc([4]f32, count);
+                    for (feet, s.joints) |*to, from| to.* = from[i];
+                    try accessors.print(a, ", {{\"bufferView\": {d}, \"componentType\": 5126, \"count\": {d}, \"type\": \"VEC4\"}}", .{ next, count });
+                    try view(a, &views, &bytes, next, std.mem.sliceAsBytes(feet));
+                    next += 1;
+                }
+            }
             try meshes.print(a, "{s}{{\"primitives\": [", .{comma(k)});
             for (s.parts.items, 0..) |p, i| {
                 const material = (try names.getOrPut(a, p.material)).index;
-                try meshes.print(a, "{s}{{\"attributes\": {{\"POSITION\": {d}, \"NORMAL\": {d}, \"TEXCOORD_0\": {d}}}, \"indices\": {d}, \"material\": {d}}}", .{ comma(i), first, first + 1, first + 2, next, material });
+                try meshes.print(a, "{s}{{\"attributes\": {{\"POSITION\": {d}, \"NORMAL\": {d}, \"TEXCOORD_0\": {d}{s}}}, \"indices\": {d}, \"material\": {d}}}", .{ comma(i), first, first + 1, first + 2, turning, next, material });
                 try accessors.print(a, ", {{\"bufferView\": {d}, \"componentType\": 5125, \"count\": {d}, \"type\": \"SCALAR\"}}", .{ next, p.triangles.items.len * 3 });
                 try view(a, &views, &bytes, next, std.mem.sliceAsBytes(p.triangles.items));
                 next += 1;

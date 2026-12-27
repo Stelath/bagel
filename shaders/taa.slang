@@ -120,16 +120,18 @@ float4 windMotion(int2 p, float2 ndc, float d, out bool is_grass) {
     if (!movedInstance && speed * seconds * focal * d < SLOW * taa.near) return 0;
     WindAt now = windAt(taa.wind, inst.position);
     WindAt old = windAt(taa.last_wind, previous.position);
-    // The point itself, not its triangle's three corners: where it stood at rest, by the bend and the boughs, which are
-    // smooth, and then what each wind adds to that. A leaf's corners all hinge at one place.
+    // The point itself, not its triangle's three corners, which all turn about the same: where it stands at rest, found in two
+    // steps, for a bough turns too far for one, and then what each wind adds to that.
     Cluster cl = clusters[pair.cluster & CLUSTER_MASK];
-    float4 pivot = standing(cl, wind_vertices[wind_indices[cl.index_offset + (id & 127) * 3]]).pivot;
-    float3 rest = at - windOffsetAt(taa.wind, now, r, (WindJoint)0, at);
+    Feet feet = feetOf(cl, wind_vertices[wind_indices[cl.index_offset + (id & 127) * 3]].joints);
+    WindJoint turns = windJoint(taa.wind, now, r, inst.rotation, inst.scale, feet);
+    float3 rest = at;
+    for (int k = 0; k < 2; k++) rest = at - windOffsetAt(taa.wind, now, r, turns, rest);
     float3 was = rest;
     if (movedInstance) was = rotate(previous.rotation, rotate(float4(-inst.rotation.xyz, inst.rotation.w), rest)) * (previous.scale / inst.scale);
     float3 moved = (previous.position - inst.position) + (was - rest)
-                 + windOffsetAt(taa.last_wind, old, r, windJoint(taa.last_wind, old, r, previous.rotation, previous.scale, pivot), was)
-                 - windOffsetAt(taa.wind, now, r, windJoint(taa.wind, now, r, inst.rotation, inst.scale, pivot), rest);
+                 + windOffsetAt(taa.last_wind, old, r, windJoint(taa.last_wind, old, r, previous.rotation, previous.scale, feet), was)
+                 - windOffsetAt(taa.wind, now, r, turns, rest);
     return mul(taa.last_view_proj, float4(moved * d, 0));
 }
 #endif
@@ -345,7 +347,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     // neighbourhood continuously as reprojection moves across pixels.
     float speed = max(flutter, smoothstep(0, 2.5, motion));
     // Motion makes nearest-sample changes visible in fine, high-contrast detail.
-    current = lerp(current, filtered, hfloat((taa.sharpness > 0 ? 0.72 : 0.46) * smoothstep(0, 1.2, motion)));
+    current = lerp(current, filtered, hfloat(max((taa.sharpness > 0 ? 0.72 : 0.46) * smoothstep(0, 1.2, motion), 0.72 * smoothstep(0, 0.3, leafMotion))));
     current = lerp(current, filtered, hfloat(blurred));
     // A hair is thinner than a pixel, which it is in for some frames and not for others: on the move it is averaged over its
     // neighbours and over more frames, so that it covers its share of the pixel instead of flickering.
@@ -386,7 +388,8 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
             hfloat3 raw = ycocg(hfloat3(compress(prev)));
             // What this frame's samples missed the history may still hold: where it is itself uneven, as leaves against the
             // sky are, it may differ by as much again. On even ground a shadow that moves on leaves nothing behind.
-            hfloat3 uneven = (most - least) * hfloat(taa.valid == 2 ? 1 - 0.75 * speed : 0);
+            // Nor does it where something swayed past, whose edge lies in it: there it is young (`flutter` below).
+            hfloat3 uneven = (most - least) * hfloat(taa.valid == 2 ? (1 - 0.75 * speed) * smoothstep(1, 5, samples / max(confidence, 0.001)) : 0);
             hfloat3 h = clipToBox(raw, low - uneven, high + uneven);
             float change = smoothstep(1.1, 3.2, abs(float(raw.x-mean.x))/(0.04+2.5*float(sigma.x)));
             age = min(12, 1 + samples / max(confidence,0.001) * (1 - 0.65*change));
@@ -399,6 +402,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
             responsive = max(responsive, 0.26*smoothstep(1.0,2.5,lighting));
             responsive = lerp(responsive, min(responsive, 0.09), strands);
             result = lerp(h, current, hfloat(max(responsive * exp(-taa.sharpness * apart), taa.accumulate)));
+            age = lerp(age, 1, flutter);
         }
     }
     return float4(expand(rgb(result)), packHistory(own,age));

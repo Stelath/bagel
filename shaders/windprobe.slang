@@ -22,16 +22,18 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     for (uint n = 0; n < 512; n++) {
         float x[11];
         for (uint k = 0; k < 11; k++) x[k] = hash01(uint2(id.x, n), k);
-        // A point in a crown 15 m high and 16 wide, on a leaf that hinges near it, on a twig that hinges within a metre.
+        // A point in a crown 15 m high and 16 wide, on a leaf that turns near it, on a twig that does within a metre, and on a bough
+        // whose foot is within four or, for every other one, on none that is known.
         float3 m = float3(16 * x[0] - 8, 0.5 + 14.5 * x[1], 16 * x[2] - 8);
-        uint3 root = uint3((m + float3(x[3], x[4], x[5]) - 0.5) / 0.04 + float3(512, 128, 512)); // as `branchRoot` reads it
-        float4 pivot = float4(m + 0.1 * (float3(x[4], x[5], x[3]) - 0.5), asfloat(0x10000000u + (root.x << 20 | root.y << 10 | root.z)));
+        uint2 kind = uint2(id.x + n, n / 4) & 3;
+        Feet feet = { m + 0.1 * (float3(x[4], x[5], x[3]) - 0.5), float4(m + float3(x[3], x[4], x[5]) - 0.5, LIMB_LONG[kind.x]),
+            (n & 1) != 0 ? 0 : float4(m + 4 * (float3(x[5], x[3], x[4]) - 0.5), LIMB_LONG[kind.y]), uint3(n + 1, 3 * n, 7 * n), kind, (n & 1) != 0 };
         float3 base = float3(GUST_CELL * GUST_PERIOD * x[6], 0, GUST_CELL * GUST_PERIOD * x[7]);
         float scroll = GUST_CELL * GUST_PERIOD * x[8];
         Wind last = windOf(scroll, x[9]);
         Wind now = windOf(scroll + 10 * STRENGTH * STEP, x[9] + STEP / 64);
         float4 turn = float4(0, sin(PI * x[10]), 0, cos(PI * x[10]));
-        float3 moved = windOffset(now, windAt(now, base), r, turn, 1, m, pivot) - windOffset(last, windAt(last, base), r, turn, 1, m, pivot);
+        float3 moved = windOffset(now, windAt(now, base), r, turn, 1, m, feet) - windOffset(last, windAt(last, base), r, turn, 1, m, feet);
         most = max(most, length(moved) / STEP / windSpeed(STRENGTH, r, m.y));
     }
     results[id.x] = most;

@@ -23,14 +23,13 @@ pub const Motion = extern struct {
     }
 };
 
-/// Runtime geometry adds a common attachment point to each connected leaf or twig.
-/// The baked file format stays unchanged.
+/// A vertex of the geometry stream: the baked one and what it turns about in the wind.
 pub const FoliageVertex = extern struct {
     position: [3]f32,
     u: f32,
     normal: [3]f32,
     v: f32,
-    pivot: [4]f32,
+    joints: baked.Joints,
 };
 
 /// Per instance set of a plain mesh.

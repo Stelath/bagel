@@ -38,6 +38,9 @@ pub const Input = struct {
     /// of `indices`, and before the first are the triangles the mesh has once. Each gets a hierarchy of its own.
     parts: []const Part = &.{},
     places: []const baked.Place = &.{},
+    /// What each of `vertices` turns about in the wind; none if empty.
+    /// shortcut: a mesh cut to `triangle_budget` loses them and is guessed at; carry them through `simplify` once one needs both.
+    joints: []const baked.Joints = &.{},
     /// Textures wider or taller than this are halved with the mip chain's filter until they fit.
     max_texture_size: u32 = default_max_texture_size,
     /// A mesh with more triangles is simplified to about this many before its hierarchy is built; see `simplify`.
@@ -158,6 +161,7 @@ pub fn bake(gpa: std.mem.Allocator, given: Input) !Result {
         input.vertices = budget.?.vertices;
         input.indices = budget.?.indices;
         input.triangle_materials = budget.?.triangle_materials;
+        input.joints = &.{};
     };
     // As it is seen: what areas, bounds and voxels are measured on.
     var whole = try unfolded(arena.allocator(), input);
@@ -265,6 +269,8 @@ pub fn bake(gpa: std.mem.Allocator, given: Input) !Result {
     defer gpa.free(kept);
     var drawn: std.ArrayList(baked.Vertex) = .empty;
     defer drawn.deinit(gpa);
+    var joints: std.ArrayList(baked.Joints) = .empty;
+    defer joints.deinit(gpa);
     var own: [2]usize = undefined; // vertices and indices
     next = 0;
     for (ends, 0..) |end, k| {
@@ -278,9 +284,10 @@ pub fn bake(gpa: std.mem.Allocator, given: Input) !Result {
         const corners = sorted_indices[first_index..next];
         @memset(kept, 0);
         for (corners) |i| kept[i] = 1;
-        for (out.vertices.items, kept) |v, *to| if (to.* == 1) {
+        for (out.vertices.items, kept, 0..) |v, *to, i| if (to.* == 1) {
             to.* = @intCast(drawn.items.len - first_vertex);
             try drawn.append(gpa, v);
+            if (input.joints.len > 0) try joints.append(gpa, input.joints[if (i < vertices.len) i else out.sources.items[i - vertices.len]]);
         };
         for (corners) |*i| i.* = kept[i.*];
         const vertices_of = drawn.items[first_vertex..];
@@ -352,6 +359,7 @@ pub fn bake(gpa: std.mem.Allocator, given: Input) !Result {
         .part_clusters = clusters[ends[0]..],
         .parts = parts,
         .places = input.places,
+        .joints = joints.items,
         .materials = input.materials,
         .textures = textures.items,
         .texture_data = texels.items,
@@ -581,7 +589,10 @@ const Pieces = struct {
                 var v = out.vertices.items[i];
                 v.position = centre + (position - centre) * @as(V, @splat(s));
                 const copy: u32 = if (i < out.original.len) @intCast(out.vertices.items.len) else i;
-                if (copy == i) out.vertices.items[i] = v else try out.vertices.append(gpa, v);
+                if (copy == i) out.vertices.items[i] = v else {
+                    try out.vertices.append(gpa, v);
+                    try out.sources.append(gpa, i);
+                }
                 try p.moved.put(gpa, i, copy);
                 index.* = copy;
             }
@@ -667,6 +678,7 @@ fn validate(input: Input) !void {
         in_parts += p.triangles;
     }
     if (in_parts > triangles) return error.InvalidMesh;
+    if (input.joints.len != 0 and input.joints.len != vertices.len) return error.InvalidMesh;
     for (input.places) |p| if (p.part >= input.parts.len) return error.InvalidMesh;
     if (input.materials.len == 0 or input.materials.len > 1 << 24) return error.InvalidMesh;
     for (input.triangle_materials) |m| if (m >= input.materials.len) return error.InvalidMesh;
@@ -713,6 +725,7 @@ pub fn unfolded(arena: std.mem.Allocator, input: Input) !Input {
     all.triangle_materials = triangle_materials.items;
     all.parts = &.{};
     all.places = &.{};
+    all.joints = &.{};
     return all;
 }
 
@@ -1272,6 +1285,8 @@ const Output = struct {
     material: u32 = 0,
     /// The original vertices, then a copy of each vertex a cluster saw moved, one per cluster.
     vertices: std.ArrayList(baked.Vertex) = .empty,
+    /// Which original vertex each of those copies is of.
+    sources: std.ArrayList(u32) = .empty,
     /// Within one cluster: original index to its copy.
     copies: std.AutoHashMapUnmanaged(u32, u32) = .empty,
     /// An allocation failed inside the callback, which cannot return an error through C++.
@@ -1284,6 +1299,7 @@ const Output = struct {
         o.clusters.deinit(o.gpa);
         o.indices.deinit(o.gpa);
         o.vertices.deinit(o.gpa);
+        o.sources.deinit(o.gpa);
         o.copies.deinit(o.gpa);
     }
 
@@ -1318,6 +1334,7 @@ const Output = struct {
                 if (!copy.found_existing) {
                     copy.value_ptr.* = @intCast(o.vertices.items.len);
                     try o.vertices.append(o.gpa, o.work[i]);
+                    try o.sources.append(o.gpa, i);
                 }
                 try o.indices.append(o.gpa, copy.value_ptr.*);
             }
