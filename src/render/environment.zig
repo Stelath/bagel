@@ -373,6 +373,9 @@ pub const Environment = struct {
     /// How strongly the sky overhead lights things, against what its air and clouds would, and less towards the horizon; it
     /// looks the same. For bright clouds out of sight up there, or for a style with softer or harder shade.
     sky_light: f32 = 1,
+    /// The colour of that, against the sky's own: clouds up there are whiter than the blue between them, so about 2, 1.2, 0.8
+    /// for a clear sky's shade as a camera sees it. Baked light does not notice a change of it.
+    sky_tint: Vec3 = .{ 1, 1, 1 },
     /// Exposure value at ISO 100: 15 suits full sun, lower values brighten the picture.
     exposure: f32 = 15,
     /// Stops added after metering. Positive values brighten the scene.
@@ -427,9 +430,9 @@ pub const Environment = struct {
         return std.math.clamp(15 + 0.75 * (metered - 15), 5, 16);
     }
 
-    /// The sky's light on level ground, as `sky_light` has it, against the air's: see `skyBoost` in shaders/sky.slang.
+    /// The sky's light on level ground, as `sky_light` and `sky_tint` have it, against the air's: see `skyBoost` in shaders/sky.slang.
     pub fn overhead(e: Environment) f32 {
-        return 0.5 + 0.5 * e.sky_light;
+        return 0.5 + 0.5 * e.sky_light * luminance(e.sky_tint);
     }
 
     /// What lights the air under cloud and the fog, in lux per steradian: radiance from every direction alike that

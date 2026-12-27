@@ -195,7 +195,7 @@ pub const Clipmap = struct {
     /// Levels to build whole: the sun, the clouds' steps or the world changed since.
     stale: [level_count]bool = @splat(false),
     /// The sun and the clouds' cover and depth (`Sky.clouds`) the levels were built for.
-    lit: ?struct { math.Vec3, [2]f32, f32 } = null,
+    lit: ?struct { math.Vec3, [2]f32, math.Vec3 } = null,
     /// The scale they were built at.
     scale: f32 = 1,
     /// Every level is built once more after the first frame's, one a frame.
@@ -365,7 +365,7 @@ pub const Clipmap = struct {
         const eye = unjittered.lod.eye;
         if (c.share == 1) return c.drawBaked(r, frame, view, size, e);
         // The light injected follows the sun, and the clouds' steps.
-        const lit: @TypeOf(c.lit.?) = .{ e.sunDirection(), r.sky.clouds, e.sky_light };
+        const lit: @TypeOf(c.lit.?) = .{ e.sunDirection(), r.sky.clouds, e.sky_tint * @as(math.Vec3, @splat(e.sky_light)) };
         const relit = c.lit == null or !std.meta.eql(c.lit.?, lit);
         if (relit) c.stale = @splat(true);
         c.lit = lit;
