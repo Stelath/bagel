@@ -508,9 +508,7 @@ float onPlane(float3 position, float3 geo, float d, int2 texel, float far, uint 
     float3 x = sky.view_proj[0].xyz;
     float3 y = sky.view_proj[1].xyz;
     float3 ray = sky.view_proj[3].xyz + ndc.x * x / dot(x, x) + ndc.y * y / dot(y, y);
-    float wide = wideOf(sky.view_proj);
-    if (wide != 0) ray = lensRay(wide, sky.view_proj[3].xyz, ray - sky.view_proj[3].xyz);
-    ray = normalize(ray);
+    ray = normalize(lensRay(wideOf(sky.view_proj), sky.view_proj[3].xyz, ray));
     // `far` is a half float, out along the ray by up to 0.0005 of itself: that much the more a plane faces the eye.
     float off = dot(sky.eye.xyz - position + ray * abs(far), geo) / (d * (0.0001 + 0.0005 * abs(dot(ray, geo))) + 0.0002);
     off /= 1 + bend * float(factor * factor) * 2 * d / (gi.scene.y * length(y) * (0.0001 * d + 0.0002));

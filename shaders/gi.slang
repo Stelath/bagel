@@ -868,9 +868,7 @@ float3 lastRay(int2 px) {
     float3 x = params.last_view_proj[0].xyz - shift.x * ahead;
     float3 y = params.last_view_proj[1].xyz - shift.y * ahead;
     float2 ndc = (float2(px) + 0.5) / params.scene * float2(2, -2) + float2(-1, 1) - shift;
-    float wide = wideOf(params.last_view_proj);
-    if (wide != 0) return normalize(lensRay(wide, ahead, ndc.x * x / dot(x, x) + ndc.y * y / dot(y, y)));
-    return normalize(ahead + ndc.x * x / dot(x, x) + ndc.y * y / dot(y, y));
+    return normalize(lensRay(wideOf(params.last_view_proj), ahead, ahead + ndc.x * x / dot(x, x) + ndc.y * y / dot(y, y)));
 }
 
 // Interpolate in world space. Reject probes on the back of the surface,

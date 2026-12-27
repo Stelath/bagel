@@ -108,9 +108,11 @@ float4 projected(float4x4 view_proj, float3 eye, float3 world) {
     return throughLens(view_proj, clip, p);
 }
 
-/// What `ahead + across` is through the lens `wide`: the way to a pixel, as long as makes near over depth times it the place.
-float3 lensRay(float wide, float3 ahead, float3 across) {
-    if (wide == 0) return ahead + across;
+/// What `way`, the flat picture's through a pixel, is through the lens `wide` that looks along `ahead`: as long as makes near
+/// over depth times it the place.
+float3 lensRay(float wide, float3 ahead, float3 way) {
+    if (wide == 0) return way;
+    float3 across = way - ahead;
     float c = 1 - wide;
     float r = length(across);
     float angle = c > 1e-3 ? atan(c * r) / c : (c < -1e-3 ? asin(min(-c * r, 1)) / -c : r);
@@ -800,7 +802,7 @@ Barycentrics barycentrics(float4 c0, float4 c1, float4 c2, float2 ndc, float2 si
 float3 viewWay(View view, float2 ndc) {
     float wide = wideOf(view.view_proj);
     float3 way = view.ray_z.xyz + ndc.x * view.ray_x.xyz + ndc.y * view.ray_y.xyz;
-    return wide == 0 ? way : lensRay(wide, view.view_proj[3].xyz, way - view.view_proj[3].xyz);
+    return lensRay(wide, view.view_proj[3].xyz, way);
 }
 
 /// The unit view ray through the pixel whose centre is at `pixel` (SV_Position.xy).
