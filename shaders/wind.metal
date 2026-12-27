@@ -17,11 +17,13 @@ constant float GUST_HEIGHT = 10.0f;
 constant float BRANCH = 0.3f;
 constant float BRANCH_REACH = 4.0f;
 constant float FLUTTER = 0.03f;
-constant float TWIG = 0.12f;
+constant float TWIG = 0.3f;
 constant float UNREST = 0.3f;
+constant float BOUGH_UNREST = 0.1f;
 constant float BOB_MOST = 1.5f;
 constant float LIMP = 30.0f;
 constant float4 LIMB_LONG = float4(0.6, 1.5, 3, 6);
+constant float LIMB_USUAL = 0.667f;
 constant float4 LIMB_GIVES = float4(0.07, 0.3, 0.8, 1);
 constant float4 LIMB_BEAT = float4(2, 1.7, 1.15, 0.75);
 
@@ -90,15 +92,15 @@ static inline float3 wandering(Wind w, float cycles, uint seed) {
     return 1.3 * mix(thrice(from), thrice(to), q) + mix(thrice(windHash(from + 1)), thrice(windHash(to + 1)), q) * cos(turn)
         + mix(thrice(windHash(from + 2)), thrice(windHash(to + 2)), q) * sin(turn);
 }
-static inline float3 roughly(Wind w, float cycles, uint seed) {
-    return wandering(w, cycles, seed) + UNREST * wandering(w, floor(2.6 * cycles), windHash(seed + 1));
+static inline float3 roughly(Wind w, float cycles, uint seed, float unrest = UNREST) {
+    return wandering(w, cycles, seed) + unrest * wandering(w, floor(2.6 * cycles), windHash(seed + 1));
 }
 static inline float3 tamed(float3 x) {
     return x / sqrt(1 + x * x / (1.4 * 1.4));
 }
 
-static inline float3 wander(Wind w, float cycles, uint seed) {
-    return tamed(roughly(w, cycles, seed));
+static inline float3 wander(Wind w, float cycles, uint seed, float unrest = UNREST) {
+    return tamed(roughly(w, cycles, seed, unrest));
 }
 static inline float cyclesOf(float often, uint seed) {
     return floor(64 * often * (0.85 + 0.3 * share(seed, 0)));
@@ -147,11 +149,10 @@ static inline float dropAt(float xz, float h) {
     return 0.5f * xz * xz / max(h, 1.0f);
 }
 
-// Rotate two linked levers, first a leaf about its petiole and then
-// the branch about the trunk. Limit arc lengths to the culling envelope.
-static inline float3 hinge(float3 v, float3 axis, float angle) {
-    float3 tangent = cross(axis, v);
-    return tangent * angle + cross(axis, tangent) * (0.5f * angle * angle);
+static inline float3 hinge(float3 arm, float3 spin) {
+    float angle = max(length(spin), 1e-4f);
+    float3 moved = cross(spin, arm);
+    return moved * (sin(angle) / angle) + cross(spin, moved) * ((1 - cos(angle)) / (angle * angle));
 }
 
 /// What a vertex turns about in the wind, in its mesh's space: the foot of its leaf, of its twig and of its bough, the last
@@ -206,22 +207,24 @@ static inline WindJoint windJoint(Wind w, WindAt a, float4 r, float4 rotation, f
     float3 across = float3(w.field.z, 0, -w.field.x);
     if (f.bough.w > 0) {
         uint seed = windHash(f.seeds.z ^ a.seed);
-        float size = f.bough.w * scale;
+        float size = LIMB_USUAL * f.bough.w * scale;
         j.bough = float4(rotate_q(rotation, f.bough.xyz) * scale, 1 / (size * size));
-        j.waves = wander(w, cyclesOf(LIMB_BEAT[f.classes.y], seed), seed);
+        j.waves = wander(w, cyclesOf(LIMB_BEAT[f.classes.y], seed), seed, BOUGH_UNREST);
         j.heave = r.y * BRANCH * LIMB_GIVES[f.classes.y];
         j.heave *= shown(a, j.heave);
     }
-    if (a.detail <= 0) return j;
-    uint twig = windHash(f.seeds.y ^ a.seed);
-    if (f.twig.w > 0) {
-        // A twig swings about its joint, each at a beat of its own.
-        float size = f.twig.w * scale;
+    // A twig swings about its joint, each at a beat of its own. One that is only guessed may be all the wood of a bush: it swings
+    // less, and near by alone.
+    float gives = r.y * BRANCH * min(f.guessed ? 0.4f * TWIG : TWIG, 1.5f * LIMB_GIVES[f.classes.x]);
+    gives *= f.guessed ? a.detail : shown(a, gives);
+    if (f.twig.w > 0 && gives > 0) {
+        uint twig = windHash(f.seeds.y ^ a.seed);
+        float size = (f.guessed ? 1.0f : LIMB_USUAL) * f.twig.w * scale;
         j.twig = float4(rotate_q(rotation, f.twig.xyz) * scale, 1 / (size * size));
         j.twig_axis = normalize(across + float3(share(twig, 12), share(twig, 16), share(twig, 20)) - 0.5);
-        j.swing = a.detail * r.y * BRANCH * min(TWIG, 1.5 * LIMB_GIVES[f.classes.x]) * wander(w, cyclesOf(LIMB_BEAT[f.classes.x], twig), twig).x;
+        j.swing = gives * wander(w, cyclesOf(LIMB_BEAT[f.classes.x], twig), twig).x;
     }
-    if (r.z > 0 && f.seeds.x != 0) {
+    if (r.z > 0 && f.seeds.x != 0 && a.detail > 0) {
         // The leaves of a twig wake together, only now and then, and shiver one a little after the other, as a puff passes along
         // it: each at a beat of its own, they would glitter.
         uint leaf = windHash(f.seeds.x ^ a.seed);
@@ -249,21 +252,19 @@ static inline float3 windOffsetAt(Wind w, WindAt a, float4 r, WindJoint j, float
     float3 tip = m;
     if (j.shiver != 0) {
         float3 arm = m - j.leaf;
-        tip += hinge(arm, j.leaf_axis, j.shiver * strength * min(a.bob, 0.8) / max(length(arm), 0.13));
+        tip += hinge(arm, j.leaf_axis * (j.shiver * strength * min(a.bob, 0.8) / max(length(arm), 0.13)));
     }
     // Limbs bend, the more the further out: by the square of the distance from their foot, up to their length.
     if (j.swing != 0) {
         float3 arm = tip - j.twig.xyz;
         float far = length(arm);
-        tip += hinge(arm, j.twig_axis, j.swing * strength * min(far * j.twig.w, 1 / max(far, 1e-3)));
+        tip += hinge(arm, j.twig_axis * (j.swing * strength * min(far * j.twig.w, 1 / max(far, 1e-3))));
     }
     if (j.heave != 0) {
         float3 arm = tip - j.bough.xyz;
         float far = length(arm);
         float3 spin = across * (0.30 + 0.50 * j.waves.x) + float3(w.field.x, 0, w.field.z) * (0.50 * j.waves.y) + float3(0, 0.45 * j.waves.z, 0);
-        spin *= j.heave * strength * min(far * j.bough.w, 1 / max(far, 1e-3));
-        float3 moved = cross(spin, arm);
-        tip += moved + 0.5 * cross(spin, moved);
+        tip += hinge(arm, spin * (j.heave * strength * min(far * j.bough.w, 1 / max(far, 1e-3))));
     }
     if (!j.crown) return o + (tip - m);
     // Where nobody says which bough it is on, by the crown's own shapes: along the wind, up and down, and about the trunk. Each is

@@ -17,6 +17,9 @@ const none: [4]f32 = @splat(0);
 const cell = 0.25;
 /// Metres outside a limb's bark at which something is still on it.
 const near = 0.1;
+/// Metres past which a limb that bears others is too stiff to swing by itself and bends with the stem it is on. Were it a bough,
+/// a handful of them would carry a crown's leaves, and all on one would go together.
+const stiff = 5;
 
 const Limb = struct {
     axis: plant.Axis,
@@ -26,6 +29,8 @@ const Limb = struct {
     on: ?u32 = null,
     cover: bool = false,
     bears: bool = false,
+    /// It bends with the whole plant and turns about nothing.
+    stem: bool = false,
 
     /// Metres from `q` to its bark, less than 0 inside.
     fn gap(l: Limb, q: V) f32 {
@@ -65,17 +70,16 @@ const Limbs = struct {
         return found;
     }
 
-    /// The feet of the twig and the bough that what is on limb `i` hangs on. `whole`: the plant stands on one limb, which the
-    /// wind bends with all of it.
-    fn feet(l: Limbs, i: u32, whole: bool) [2][4]f32 {
+    /// The feet of the twig and the bough that what is on limb `i` hangs on: the first limb off the stem is a bough.
+    fn feet(l: Limbs, i: u32) [2][4]f32 {
         var twig = i;
         while (l.all[twig].cover) twig = l.all[twig].on.?;
+        if (l.all[twig].stem) return .{ none, none };
         var bough = twig;
         while (l.all[bough].on) |on| {
-            if (l.all[on].on == null and whole) break;
+            if (l.all[on].stem) break;
             bough = on;
         }
-        if (l.all[bough].on == null and whole) return .{ none, none };
         return .{ if (twig == bough or l.all[twig].bears) none else l.foot(twig), l.foot(bough) };
     }
 
@@ -111,26 +115,30 @@ pub fn of(gpa: std.mem.Allocator, m: material.Mesh, grown: []const Grown, placed
             if (!l.cover) limbs.all[on].bears = true;
         } else roots += 1;
     }
-    const whole = !placed and roots == 1;
+    // A plant on one limb bends as a whole. What bears a limb is drawn before it.
+    for (limbs.all) |*l| {
+        const on_stem = if (l.on) |on| limbs.all[on].stem else true;
+        l.stem = on_stem and !l.cover and (l.bears and l.long > stiff or l.on == null and !placed and roots == 1);
+    }
 
     const joints = try gpa.alloc([3][4]f32, m.positions.items.len);
     var limb: u32 = 0;
     var next: usize = 0;
     for (grown) |g| {
         // What was drawn by hand between them is on the nearest limb.
-        for (next..g.first) |i| joints[i] = loose(limbs, m.positions.items[i], whole);
+        for (next..g.first) |i| joints[i] = loose(limbs, m.positions.items[i]);
         next = g.end;
         const on: ?u32 = if (g.axis != null) limb else limbs.at(g.foot, limbs.all.len);
         if (g.axis != null) limb += 1;
-        const feet = if (on) |i| limbs.feet(i, whole) else .{ none, none };
+        const feet = if (on) |i| limbs.feet(i) else .{ none, none };
         @memset(joints[g.first..g.end], .{ if (g.axis == null) .{ g.foot[0], g.foot[1], g.foot[2], 1 } else none, feet[0], feet[1] });
     }
-    for (next..joints.len) |i| joints[i] = loose(limbs, m.positions.items[i], whole);
+    for (next..joints.len) |i| joints[i] = loose(limbs, m.positions.items[i]);
     return joints;
 }
 
-fn loose(limbs: Limbs, q: [3]f32, whole: bool) [3][4]f32 {
-    const feet = if (limbs.at(q, limbs.all.len)) |i| limbs.feet(i, whole) else .{ none, none };
+fn loose(limbs: Limbs, q: [3]f32) [3][4]f32 {
+    const feet = if (limbs.at(q, limbs.all.len)) |i| limbs.feet(i) else .{ none, none };
     return .{ none, feet[0], feet[1] };
 }
 
@@ -183,4 +191,13 @@ test "a leaf hangs on its twig, that on its bough, and the bough on a trunk that
     _ = try Draw.bough(&q, @splat(0));
     try std.testing.expectApproxEqAbs(2, (try of(gpa, q.mesh, q.grown.items, true)).?[0][2][3], 1e-3);
     try std.testing.expectEqual(null, try of(gpa, q.mesh, &.{}, false));
+    // A limb too long to swing by itself bends with the trunk, and what grows on it are the boughs.
+    var r: plant.Plant = try .init(gpa, random.random(), .{ .bark = plant.Bark(.{ .texels = 64 }), .leaf = plant.Leaf(.{ .texels = 64 }) });
+    _ = try Draw.limbOf(&r, @splat(0), plant.up, 8, 0.1);
+    const limb: u32 = @intCast(r.mesh.positions.items.len);
+    const on = try Draw.bough(&r, (try Draw.limbOf(&r, .{ 0, 4, 0 }, .{ 0, 0, 1 }, stiff + 1, 0.05)).at(0.5));
+    const k = (try of(gpa, r.mesh, r.grown.items, false)).?;
+    try std.testing.expectEqual([3][4]f32{ none, none, none }, k[limb]);
+    try std.testing.expectApproxEqAbs(0.5 * (stiff + 1.0), k[on[0]][2][2], 1e-3);
+    try std.testing.expectEqual(k[on[0]][2], k[on[3]][2]);
 }
