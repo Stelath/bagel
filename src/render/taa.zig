@@ -4,10 +4,12 @@
 //! that depth as it is. shaders/taa.slang then blends the frame into a history of the surface's size, which the tone
 //! pass reads. The scene may be drawn at a fraction of the surface (`scale`); the same pass fills the history at full
 //! size from it. The band's dither, the splats' keep and the alpha test's cutoff change with the frame, so they
-//! resolve to coverage (Wyman and McGuire 2017, "Hashed Alpha Testing").
+//! resolve to coverage (Wyman and McGuire 2017, "Hashed Alpha Testing"). A package may do the blend instead (src/steps.zig):
+//! the jitter, the scene's size and the way each pixel has come are still decided here.
 
 const std = @import("std");
 const gpu = @import("../gpu.zig");
+const steps = @import("../steps.zig");
 const math = @import("../math/math.zig");
 const shared = @import("shared.zig");
 const View = @import("renderer.zig").View;
@@ -46,12 +48,19 @@ const upsample_sharpness = 2.29;
 pub const Taa = struct {
     /// Off, every frame is drawn alone, at pixel centres, at the surface's size and with the dithers fixed.
     on: bool = true,
-    method: gpu.Upscaler = .taa,
-    native: ?Native = null,
+    /// The packages that may make the picture instead, the best first; one that cannot run is dropped. `App` sets it.
+    packages: []const steps.Step = &.{},
+    open: ?Open = null,
+    /// The last frame as a package finds it, for the steps after this one (src/render/between.zig).
+    picture: steps.Picture = undefined,
     motion_pipeline: ?gpu.RenderPipeline = null,
     /// Draws `motion` whatever the method, for the blur of what moves. The renderer sets it each frame.
     wants_motion: bool = false,
     motion: ?Motion = null,
+    /// This frame's, for a package that takes raw light; null while none does. The scene is lit as they say.
+    guides: ?steps.Guides = null,
+    guided_size: [2]u32 = undefined,
+    exposure: ?struct { pipeline: gpu.RenderPipeline, texture: gpu.Texture, group: gpu.BindGroup } = null,
     transforms: ?gpu.Buffer = null,
     transform_capacity: usize = 0,
     transform_count: u32 = 0,
@@ -63,12 +72,15 @@ pub const Taa = struct {
     share: f32 = 1,
     /// Frames since the last cut: this frame's jitter is `offsets[index % 8]`. The self-test sets it after a cut.
     index: u32 = 0,
+    /// How many jitters a package is given before they come round again.
+    phases: u32 = 8,
     /// Draws every frame alone, its projection moved by this many pixels instead of the next offset, for a
     /// supersampled reference.
     fixed: ?[2]f32 = null,
     /// Last frame's view without jitter; null for no history. And its wind, all zero for none.
     last: ?math.Mat4 = null,
     last_eye: math.Vec3 = @splat(0),
+    last_ray: [3]math.Vec3 = undefined,
     last_wind: shared.Wind = .{},
     pipeline: gpu.RenderPipeline,
     /// shaders/taa.slang built with WIND, for frames with wind, made with the first: it reads the ids and the stream
@@ -78,13 +90,8 @@ pub const Taa = struct {
     sampler: gpu.Sampler,
     history: ?History = null,
 
-    const Native = struct {
-        method: gpu.Upscaler,
-        size: [2]u32,
-        out: [2]u32,
-        output: gpu.Texture,
-        tone: gpu.BindGroup,
-    };
+    /// The first of `packages`, at work.
+    const Open = struct { package: steps.Open, tone: gpu.BindGroup };
 
     /// How far each of the scene's pixels has come since the last frame, `rg16_float`: its way back, in pixels.
     const Motion = struct {
@@ -153,6 +160,38 @@ pub const Taa = struct {
         };
     }
 
+    pub fn deinit(self: *Taa, d: *gpu.Device) void {
+        self.close(d);
+    }
+
+    /// Whether a package is to make the picture. Known when the game is built if it has none.
+    pub fn packaged(self: *const Taa) bool {
+        return steps.rebuild.len > 0 and self.packages.len > 0;
+    }
+
+    /// Before anything of the frame is drawn: `guides` for a scene of `size`, if the package that is to make the picture takes
+    /// raw light and the scene is drawn by passes that have them.
+    pub fn guide(self: *Taa, d: *gpu.Device, size: [2]u32, drawn: bool) !void {
+        if (!steps.raw) return;
+        const wanted = drawn and self.on and self.fixed == null and self.packages.len > 0 and self.packages[0].raw;
+        if (self.guides) |g| {
+            if (wanted and std.meta.eql(self.guided_size, size)) return;
+            self.guides = null;
+            for ([_]gpu.Texture{ g.diffuse, g.specular, g.normal }) |t| d.destroyTexture(t);
+        }
+        if (!wanted) return;
+        const desc: gpu.TextureDesc = .{ .width = size[0], .height = size[1], .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true } };
+        self.guides = .{ .diffuse = try d.createTexture(desc), .specular = try d.createTexture(desc), .normal = try d.createTexture(desc) };
+        self.guided_size = size;
+    }
+
+    fn close(self: *Taa, d: *gpu.Device) void {
+        if (steps.rebuild.len == 0) return;
+        const o = self.open orelse return;
+        self.open = null;
+        o.package.close(d);
+    }
+
     /// Drops the history: the next frame is drawn alone and the jitter starts again. For a camera that jumps.
     pub fn cut(self: *Taa) void {
         self.last = null;
@@ -169,9 +208,8 @@ pub const Taa = struct {
     pub fn jitter(self: *const Taa) [2]f32 {
         if (!self.on) return .{ 0, 0 };
         if (self.fixed) |o| return o;
-        if (self.method != .taa) {
-            // Eighteen input samples at 1.5x give eight samples per output pixel.
-            const i = self.index % 18 + 1;
+        if (self.packaged()) {
+            const i = self.index % self.phases + 1;
             return .{ halton(i, 2) - 0.5, halton(i, 3) - 0.5 };
         }
         return offsets[self.index % offsets.len];
@@ -199,24 +237,30 @@ pub const Taa = struct {
     pub fn draw(self: *Taa, d: *gpu.Device, frame: *gpu.Frame, view: View, scene: gpu.Texture, depth: gpu.Texture, exposure: f32, tone: gpu.RenderPipeline, tone_uniform: gpu.Buffer, adapted: gpu.Buffer, wind: ?Wind, seconds: f32) !gpu.BindGroup {
         const out = d.size();
         const size = self.sceneSize(out);
-        if (self.native) |n| if (n.method != self.method or !std.meta.eql(n.out, out) or !std.meta.eql(n.size, size) or self.fixed != null) {
-            d.destroyTexture(n.output);
-            self.native = null;
-            self.cut();
-        };
-        if (self.method != .taa and self.fixed == null and self.native == null) {
-            if (@hasDecl(gpu.Device, "prepareTemporal") and d.prepareTemporal(self.method, size)) {
-                const output = try d.createTexture(.{ .width = out[0], .height = out[1], .format = .rgba16_float, .usage = .{ .storage = true, .sampled = true, .render_target = true } });
-                errdefer d.destroyTexture(output);
-                const group = try d.createBindGroup(tone, &.{ .{ .buffer = tone_uniform }, .{ .texture = output }, .{ .buffer = adapted } });
-                self.native = .{ .method = self.method, .output = output, .tone = group, .out = out, .size = size };
-                std.log.info("{t}: {d}x{d} -> {d}x{d}", .{ self.method, size[0], size[1], out[0], out[1] });
-            } else {
-                std.log.warn("{t} unavailable on this device or size; using Bagel TAA", .{self.method});
-                self.method = .taa;
-            }
+        const picture = &self.picture;
+        if (steps.all.len > 0) {
+            picture.* = .{
+                .color = scene,
+                .depth = depth,
+                .motion = if (self.packaged() or self.wants_motion) try self.motionTexture(d, size) else undefined,
+                .output = undefined,
+                .guides = self.guides,
+                .size = size,
+                .out = out,
+                .jitter = .{ -self.jitter()[0], -self.jitter()[1] },
+                .reset = self.last == null,
+                .exposure = if (self.packaged()) try self.exposureTexture(d, tone_uniform, adapted) else undefined,
+                .near = view.lod.near,
+                .fov_y = 2 * std.math.atan(math.length(view.ray[1])),
+                .seconds = seconds,
+                .eye = view.lod.eye,
+                .axes = .{ math.normalize(view.ray[0]), math.normalize(view.ray[1]), view.ray[2] },
+                .to_last = undefined,
+                .from_last = undefined,
+            };
+            if (steps.rebuild.len > 0) try self.choose(d, frame, picture, tone, tone_uniform, adapted);
         }
-        const input = if (self.native == null) try self.prepare(d, out, scene, depth, tone, tone_uniform, adapted) else null;
+        const input = if (self.open == null) try self.prepare(d, out, scene, depth, tone, tone_uniform, adapted) else null;
         const r = view.ray;
         const near = view.lod.near;
         // (ndc x, ndc y, depth, 1) to the point's position times its depth: eye * depth + near * ray, w the depth.
@@ -225,6 +269,10 @@ pub const Taa = struct {
         previous[3] = .{ 0, 0, previous[3][2], 0 };
         var relative = from_screen;
         relative[2] = vec4(view.lod.eye - self.last_eye, 1);
+        if (steps.between.len > 0) {
+            picture.to_last = across(previous, r, near, view.lod.eye - self.last_eye);
+            picture.from_last = if (self.last == null) picture.to_last else across(view.unjittered, self.last_ray, near, self.last_eye - view.lod.eye);
+        }
         const o = self.jitter();
         d.writeBuffer(self.uniform, 0, std.mem.asBytes(&shared.Taa{
             .reproject = @bitCast(math.mul(previous, relative)),
@@ -244,21 +292,17 @@ pub const Taa = struct {
             .motion_count = .{ self.transform_count, 0, 0, 0 },
             .water = if (wind) |w| w.water else @splat(0),
         }));
-        if (self.native != null or self.wants_motion) try self.drawMotion(d, frame, size, depth, wind.?);
-        const tone_group = if (self.native) |*n| native: {
-            if (@hasDecl(gpu.Frame, "temporal")) try frame.temporal(.{
-                .color = scene,
-                .depth = depth,
-                .motion = self.motion.?.texture,
-                .output = n.output,
-                .size = size,
-                .jitter = .{ -o[0], -o[1] },
-                .reset = self.last == null,
-                .near = near,
-                .fov_y = 2 * std.math.atan(math.length(view.ray[1])),
-                .seconds = seconds,
-            }) else unreachable;
-            break :native n.tone;
+        if (self.open != null or self.wants_motion) try self.drawMotion(d, frame, size, depth, wind.?);
+        const tone_group = if (steps.rebuild.len > 0 and self.open != null) packaged: {
+            const p = self.open.?.package;
+            var pass = frame.beginRenderPass(.{ .color = .{ .texture = picture.exposure } });
+            pass.setPipeline(self.exposure.?.pipeline);
+            pass.setBindGroup(self.exposure.?.group);
+            pass.draw(3, 1);
+            pass.end();
+            picture.output = p.output;
+            try p.step.draw(p.self, frame, picture.*);
+            break :packaged self.open.?.tone;
         } else builtin_taa: {
             const groups = if (wind) |w| try self.windGroups(d, input.?, w.resources) else input.?.groups;
             const h = &self.history.?;
@@ -273,9 +317,55 @@ pub const Taa = struct {
         };
         self.last = view.unjittered;
         self.last_eye = view.lod.eye;
+        self.last_ray = r;
         self.last_wind = if (wind) |w| w.wind else .{};
+        // Eight samples for each of the surface's pixels.
+        self.phases = std.math.divCeil(u32, 8 * out[0] * out[1], size[0] * size[1]) catch unreachable;
         self.index +%= 1;
         return tone_group;
+    }
+
+    /// Has the first of `packages` that runs here ready for pictures like `picture`, if any does.
+    fn choose(self: *Taa, d: *gpu.Device, frame: *gpu.Frame, picture: *steps.Picture, tone: gpu.RenderPipeline, tone_uniform: gpu.Buffer, adapted: gpu.Buffer) !void {
+        if (self.open) |o| {
+            if (self.fixed == null and o.package.suits(self.packages, picture.*)) return;
+            self.close(d);
+            self.last = null;
+            picture.reset = true;
+        }
+        if (self.fixed != null or !self.packaged()) return;
+        const package = try steps.Open.first(&self.packages, d, frame, picture, .rgba16_float) orelse
+            return if (self.packages.len == 0) std.log.info("the engine's own anti-aliasing does it", .{});
+        self.open = .{ .package = package, .tone = try d.createBindGroup(tone, &.{ .{ .buffer = tone_uniform }, .{ .texture = package.output }, .{ .buffer = adapted } }) };
+    }
+
+    fn exposureTexture(self: *Taa, d: *gpu.Device, tone_uniform: gpu.Buffer, adapted: gpu.Buffer) !gpu.Texture {
+        if (self.exposure == null) {
+            const pipeline = try d.createRenderPipeline(.{
+                .module = try d.createShaderModule(@embedFile("shaders/exposure")),
+                .vertex_entry = "vs_main",
+                .fragment_entry = "fs_main",
+                .color_format = .r32_float,
+                .cull_mode = .none,
+                .bindings = &.{ .uniform, .storage },
+            });
+            self.exposure = .{
+                .pipeline = pipeline,
+                .texture = try d.createTexture(.{ .width = 1, .height = 1, .format = .r32_float, .usage = .{ .render_target = true, .sampled = true } }),
+                .group = try d.createBindGroup(pipeline, &.{ .{ .buffer = tone_uniform }, .{ .buffer = adapted } }),
+            };
+        }
+        return self.exposure.?.texture;
+    }
+
+    /// Where `drawMotion` draws.
+    fn motionTexture(self: *Taa, d: *gpu.Device, size: [2]u32) !gpu.Texture {
+        if (self.motion) |m| if (!std.meta.eql(m.size, size)) {
+            d.destroyTexture(m.texture);
+            self.motion = null;
+        };
+        if (self.motion == null) self.motion = .{ .size = size, .texture = try d.createTexture(.{ .width = size[0], .height = size[1], .format = .rg16_float, .usage = .{ .render_target = true, .sampled = true } }) };
+        return self.motion.?.texture;
     }
 
     fn drawMotion(self: *Taa, d: *gpu.Device, frame: *gpu.Frame, size: [2]u32, depth: gpu.Texture, wind: Wind) !void {
@@ -287,11 +377,7 @@ pub const Taa = struct {
             .cull_mode = .none,
             .bindings = &([_]gpu.Binding{ .uniform, .texture, .texture } ++ wind_bindings[bindings.len..].*),
         });
-        if (self.motion) |m| if (!std.meta.eql(m.size, size)) {
-            d.destroyTexture(m.texture);
-            self.motion = null;
-        };
-        if (self.motion == null) self.motion = .{ .size = size, .texture = try d.createTexture(.{ .width = size[0], .height = size[1], .format = .rg16_float, .usage = .{ .render_target = true, .sampled = true } }) };
+        _ = try self.motionTexture(d, size);
         const m = &self.motion.?;
         if (m.group == null or !std.meta.eql(depth, m.depth) or !std.meta.eql(wind.resources, m.resources)) {
             m.group = try d.createBindGroup(self.motion_pipeline.?, &([_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .texture = wind.opaque_scene }, .{ .texture = depth } } ++ wind.resources));
@@ -307,7 +393,7 @@ pub const Taa = struct {
 
     /// What the last `draw` wrote, which the tone pass reads.
     pub fn resolved(self: *const Taa) gpu.Texture {
-        if (self.native) |n| return n.output;
+        if (self.open) |o| return o.package.output;
         const h = self.history.?;
         return h.textures[h.current];
     }
@@ -371,4 +457,26 @@ fn splat(x: f32) math.Vec3 {
 
 fn vec4(v: math.Vec3, w: f32) math.Vec4 {
     return .{ v[0], v[1], v[2], w };
+}
+
+/// From the clip space of a camera with these `ray`s and `near` plane to that of the one with `view_proj`, from which the
+/// first stands `offset` away. Neither position is in it, so it is as exact far from the world's origin.
+fn across(view_proj: math.Mat4, ray: [3]math.Vec3, near: f32, offset: math.Vec3) [4][4]f32 {
+    var to = view_proj;
+    to[3] = .{ 0, 0, to[3][2], 0 };
+    return @bitCast(math.mul(to, .{ vec4(ray[0], 0), vec4(ray[1], 0), vec4(offset / splat(near), 1 / near), vec4(ray[2], 0) }));
+}
+
+test "a point goes to the last frame's clip space and back" {
+    const a: View = .init(.{ 16, 9 }, .{ 9000, 2, -3000 }, .{ 9001, 2.2, -3002 }, 0.9, 0.1);
+    const b: View = .init(.{ 16, 9 }, .{ 9000.3, 2.1, -3000.2 }, .{ 9001.1, 2.2, -3002 }, 0.9, 0.1);
+    const there = across(b.unjittered, a.ray, 0.1, a.lod.eye - b.lod.eye);
+    const back = across(a.unjittered, b.ray, 0.1, b.lod.eye - a.lod.eye);
+    // Five metres straight ahead of the first camera.
+    const at: math.Vec4 = .{ 0, 0, 0.1, 5 };
+    const seen = math.mulVec(@bitCast(there), at);
+    const point = (a.lod.eye - b.lod.eye) + math.normalize(a.ray[2]) * splat(5);
+    try std.testing.expectApproxEqAbs(math.dot(point, b.ray[2]), seen[3], 1e-3);
+    try std.testing.expectApproxEqAbs(math.dot(point, b.ray[1]) / math.dot(b.ray[1], b.ray[1]), seen[1], 1e-3);
+    for (@as([4]f32, at), @as([4]f32, math.mulVec(@bitCast(back), seen))) |want, got| try std.testing.expectApproxEqAbs(want, got, 1e-3);
 }

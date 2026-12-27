@@ -520,7 +520,7 @@ Surface groundAt(float2 pixel, float3 world, out float specular, out Pressed pre
 }
 
 [shader("fragment")]
-float4 fs_main(VsOut input) : SV_Target {
+Shaded fs_main(VsOut input) : SV_Target {
     float c = ground.contact != 0 ? contact.SampleLevel(sky_sampler, input.position.xy / view.size, 0).r : 1.0;
     float specular;
     Pressed pressed;
@@ -537,7 +537,7 @@ float4 fs_main(VsOut input) : SV_Target {
         thrown = s.base_color * s.base_color / PI * sky.sun_illuminance.rgb * (walls * facing * c * about.x * sunVisibility(s.position, s.geo, cascade));
     }
     c *= pressedSun(pressed, sun);
-    return float4(shade(s, view.eye.xyz, float2(c, 1 - walls) * about, specular) + thrown, 1);
+    return shaded(shade(s, view.eye.xyz, float2(c, 1 - walls) * about, specular) + thrown);
 }
 
 /// The visibility pass's: the terrain's id, so the resolve leaves its pixels to fs_main.
