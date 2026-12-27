@@ -93,4 +93,4 @@ app.setWind(mesh, .wood, .foliage);
 
 Something low takes more `bend` than a tree's 1, up to 6 for a herb. Each limb, twig and leaf is a piece of its own that touches what bears it: draw a twig so that it starts inside its branch, as the places of `along` do.
 
-[examples/plants](../examples/plants/README.md) has a dozen, and [the forest](../examples/forest/README.md) is planted with some.
+[examples/plants](../examples/plants/README.md) has two dozen and a clearing planted with them, and [the forest](../examples/forest/README.md) is planted with some.
