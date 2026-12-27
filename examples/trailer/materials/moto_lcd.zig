@@ -10,7 +10,7 @@ pub fn make(m: material.Maker) !material.Surface {
     const out = try m.surface();
     for (out.height, out.color, out.roughness, dust) |*h, *c, *r, d| {
         h.* = 0;
-        c.* = material.shade(.{ 0.155, 0.175, 0.150 }, 1 + 0.06 * d);
+        c.* = material.shade(.{ 0.060, 0.072, 0.064 }, 1 + 0.06 * d);
         r.* = 0.5;
     }
     return out;

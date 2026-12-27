@@ -407,28 +407,25 @@ pub fn rampFoot(s: *Stage) !void {
     // As the reel's own camera went, found from its picture.
     s.turns = &.{};
     s.keys = &.{ .{ .frame = 0, .at = .{ 1.403, 1.714, 2.420 }, .yaw = -23.29, .pitch = -5.36, .roll = -5.02 }, .{ .frame = 4, .at = .{ 1.212, 1.721, 2.085 }, .yaw = -22.93, .pitch = -3.58, .roll = -4.86 }, .{ .frame = 8, .at = .{ 1.037, 1.720, 1.762 }, .yaw = -22.60, .pitch = -1.82, .roll = -4.68 }, .{ .frame = 12, .at = .{ 0.868, 1.718, 1.467 }, .yaw = -22.17, .pitch = 0.07, .roll = -4.56 }, .{ .frame = 16, .at = .{ 0.712, 1.725, 1.199 }, .yaw = -21.73, .pitch = 2.01, .roll = -4.38 }, .{ .frame = 20, .at = .{ 0.561, 1.722, 0.943 }, .yaw = -21.21, .pitch = 3.99, .roll = -4.23 }, .{ .frame = 24, .at = .{ 0.424, 1.714, 0.702 }, .yaw = -20.81, .pitch = 5.60, .roll = -4.10 }, .{ .frame = 28, .at = .{ 0.297, 1.700, 0.477 }, .yaw = -20.49, .pitch = 6.94, .roll = -4.02 }, .{ .frame = 32, .at = .{ 0.185, 1.686, 0.277 }, .yaw = -20.20, .pitch = 8.20, .roll = -3.91 }, .{ .frame = 33, .at = .{ 0.159, 1.684, 0.230 }, .yaw = -20.13, .pitch = 8.51, .roll = -3.88 } };
-    if (!try moto.add(s, "night_moto", "night_first", 0)) return;
-    s.movers[5] = try s.addAt(try s.model("night_head") orelse return, place.still);
     // His body only casts its shadow, for the camera is on him: before it are his hands on the bars.
-    for (s.movers[6..8], [_][]const u8{ "night_first_left", "night_first_right" }) |*m, name| m.* = try s.addAt(try worn(s, name) orelse return, place.still);
+    if (!try moto.add(s, "night_moto", "night_shade", 0)) return;
+    for (s.movers[5..7], [_][]const u8{ "night_first_left", "night_first_right" }) |*m, name| m.* = try s.addAt(try worn(s, name) orelse return, place.still);
     s.move = struct {
         fn move(st: *Stage, t: f32) !void {
             // He rolls round to the left, his bars turned into it at first, and looks to his right, up the ramp: found from the
             // mudguard, the gauge and the right grip in the reel's picture.
-            const turn = turned(-34 - 40 * smooth(-6, 38, t), 0, 0);
+            const left = 34 + 40 * smooth(-6, 38, t);
+            const turn = turned(-left, 0, 0);
             const e = st.eye(t).at;
             const back = math.rotate(turn, V{ -0.16, 0, 0.13 });
             const bike: bagel.Instance = .{ .position = .{ e[0] - back[0], 0.01, e[2] - back[2] }, .scale = 1, .rotation = turn };
             try moto.put(st, 0, bike, 2.4 * t / 33, -20 * (1 - smooth(2, 24, t)));
-            // His shoulders go with his look.
+            // He keeps his chest and his look up the ramp while the bike turns under him.
             const hips: V = .{ 0, 0, 0.30 };
-            const twist = turned(52, 0, 0);
+            const twist = turned(left - 22, 0, 0);
             try shadowed(st, st.movers[4], on(bike, hips - math.rotate(twist, hips), twist), right, up);
-            const look = turned(60, 0, 0);
-            const neck: V = .{ 0, 1.6, 0.08 };
-            try shadowed(st, st.movers[5], on(bike, neck - math.rotate(look, neck), look), right, up);
             // His hands stay on the grips as those turn.
-            for (st.movers[6..8]) |m| try st.put(m, on(st.parts.items[st.movers[1]].at, .{ 0, 0.029, -0.018 }, stage.no_turn));
+            for (st.movers[5..7]) |m| try st.put(m, on(st.parts.items[st.movers[1]].at, .{ 0, 0.029, -0.018 }, stage.no_turn));
         }
     }.move;
 }

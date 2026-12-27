@@ -399,13 +399,14 @@ def coarser(part, cell=0.009):
     return p[first], n[first], uv[first], t, SMALLER[id(m)][1]
 
 
-def worn(name, gear, legs, arms, body, gloves, feet, head=None, size=1.0, only=False, far=False, more=(), apart=False, limbs=False):
+def worn(name, gear, legs, arms, body, gloves, feet, head=None, size=1.0, only=False, far=False, more=(), apart=False, limbs=False, padded=0.0):
     """One who rides: `legs`, `arms` and `body` pictures, `gloves` the back, palm and pads, `feet` what the feet are in, `head` its kind and paints; `size` of helmet
     and shoes; `only` the head; `apart` the head as a file of its own, NAME_head; `more` parts besides, for one without trousers and shirt all he wears;
     `limbs` his arms and his left foot with its shin alone, NAME_left and NAME_right about the line through a mountain bike's grips, NAME_foot about its ankle with the shin up and the toes ahead.
+    `padded` metres that his clothes stand off him, over armour.
     Its materials, in this order: trousers, sleeves, shirt, glove, palm, pads, then feet and, if there is a head, tube, skin and helmet."""
     j = gear['bone_rest']['points']
-    parts = lower(gear['trousers'], j, legs) + upper(gear['top'], j, arms, body) if 'top' in gear else []
+    parts = lower(gear['trousers'], j, legs) + upper(gear['top'], j, arms, body) if 'top' in gear else []; parts = [(q[0] + padded * q[1], *q[1:]) for q in parts]
     for s in 'LR': parts += hand(gear[f'glove_{s}'], *gloves) if len(gloves) == 2 else glove(gear[f'glove_{s}'], *gloves, 1 if s == 'L' else -1)
     if 'legs' in gear: d = gear['legs']; parts.append(plain({**d, 'triangles': d['triangles'][d['rest'][d['triangles']].mean(1)[:, 2] < 0.60]}, Look.skin, 0.12))
     if 'arms' in gear:
@@ -451,6 +452,8 @@ if __name__ == '__main__':
         looks = (leg('work', ink, (0.05, 0.05, 0.055), (0.2, 0.2, 0.2)).done(), sleeve('camo', (0.012, 0.012, 0.014), (0.13, 0.135, 0.145), (0.040, 0.042, 0.047)).done(), trunk('camo', (0.012, 0.012, 0.014), (0.13, 0.135, 0.145), (0.040, 0.042, 0.047), 'BAGEL', 'HIGH AIR').done(), gloves(red, (0.05, 0.05, 0.052), white, ink), boots(coal, (0.05, 0.05, 0.053), (0.10, 0.10, 0.10)))
         lid = lambda kind: (kind, shell_paint(coal, (0.055, 0.058, 0.065), teal, 'BAGEL', '61'), hard(coal), hard(ink, 0.4), strap_print(ink, teal), gold)
         worn('night_seat', G('moto_sat'), *looks, lid('open'), apart=True); worn('night_leap', G('moto_up'), *looks, lid('full')); worn('night_first', G('moto_back'), *looks); worn('night_first', G('moto_back'), looks[0], sleeve('plain', ink, ink, white).done(), looks[2], (*glove_sheets(red, (0.05, 0.05, 0.052), white, True), hard(ink, 0.5)), looks[4], limbs=True); worn('night_head', G('moto_back'), *looks, lid('full'), only=True)
+        # Him in armour under a loose shirt, for the shadow of one whom the camera sits on.
+        worn('night_shade', G('moto_back'), Look.trim, Look.trim, Look.trim, *looks[3:], lid('full'), size=1.25, far=True, padded=0.055)
     if wants('blue_leap', 'blue_ride'):
         looks = (leg('race', (0.045, 0.05, 0.065), (0.012, 0.055, 0.30), white).done(), sleeve('race', (0.33, 0.34, 0.35), (0.012, 0.055, 0.30), white, 'BAGEL').done(), trunk('race', (0.33, 0.34, 0.35), (0.012, 0.055, 0.30), white, 'BAGEL').done(), gloves((0.45, 0.45, 0.44), coal, (0.012, 0.055, 0.30), ink))
         lid = ('full', shell_paint(white, (0.02, 0.22, 0.10), (0.012, 0.055, 0.30), 'BAGEL', '25'), hard(white), hard(ink, 0.4), strap_print(ink, white), blue); worn('blue_leap', G('moto_up'), *looks, boots((0.42, 0.42, 0.41), (0.50, 0.50, 0.48), (0.012, 0.055, 0.30)), lid); worn('blue_ride', G('cycle_up'), *looks, shoes(coal, Look.pale, white), lid)
