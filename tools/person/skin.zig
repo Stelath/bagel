@@ -262,7 +262,8 @@ pub const Painter = struct {
         // Noise lies in rows along its axes: askew to the face none of them show.
         const q = askew(flat);
         const r = x.region;
-        const near_lip = if (s.head) lips(r) + 0.10 * noise(q * splat(900), seed + 19) else 0;
+        const ragged_lip = if (s.head) 0.10 * noise(q * splat(900), seed + 19) else 0;
+        const near_lip = lips(r) + ragged_lip;
         const lip = smooth(0.38, 0.62, near_lip);
         // From where the lips end, not from halfway to it: the net is a millimetre wide there.
         const inner = smooth(0.15, 0.8, of(r, "mouth_sock"));
@@ -386,8 +387,9 @@ pub const Painter = struct {
         height += 0.0002 * on_mole + 0.00022 * uneven * sore;
         // Lips.
         const pale = noise(q * splat(300), seed + 55);
-        // Their colour ends less sharply than their shape.
-        const red = smooth(0.12, 0.88, near_lip);
+        // Their colour ends less sharply than their shape, and the lower one's over two millimetres, all that the net has for it.
+        const low = of(r, "lower_lip");
+        const red = @max(smooth(0.12, 0.88, of(r, "upper_lip") + ragged_lip), smooth(0, 1, low + 4 * low * (1 - low) * ragged_lip));
         blood = std.math.lerp(blood, (if (s.head) std.math.lerp(1.10, 0.98, s.look.sex) * own(seed, 6, 0.2) * s.look.skin.lips else 0.92) + 0.45 * pale + 0.15 * fine_pleat, red);
         yellow *= 1 - 0.5 * red;
         melanin = std.math.lerp(melanin, std.math.lerp(0.26, 0.31, s.look.sex) + 0.65 * s.look.skin.melanin, red);
