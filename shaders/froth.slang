@@ -132,12 +132,14 @@ float2 thickness(Texture2D<float4> speckle, SamplerState repeating, Froth f, flo
     float4 seen = shown(f.size);
     float lumps = 0;
     float2 lobes = 0;
+    float holes = 0;
     bool front = f.behind + dot(f.inward, off) < 1;
     [unroll] for (uint i = 0; i < 3; i++) {
         if (f.shows[i] <= 0.01) continue;
         float2 at = f.rest[i] + off;
         lumps += f.shows[i] * uneven(speckle, repeating, at + f.bent[i], f.drawn[i], seen);
         if (!front) continue;
+        if (f.left > 0) holes += f.shows[i] * (bubbles(speckle, mul(TURNED[2], at + f.bent[i]), 0.19, 23, 0.55) - 0.355);
         // Round outward, with notches between.
         float2 round = 2 * float2(noises(speckle, repeating, at / 0.47 + 4).x, noises(speckle, repeating, at / 0.19).y) - 1;
         lobes += f.shows[i] * float2(dot(float2(0.24, 0.06), sqrt(round * round + 0.02) - 0.42), noises(speckle, repeating, at / 0.27 + 1).z);
@@ -150,10 +152,14 @@ float2 thickness(Texture2D<float4> speckle, SamplerState repeating, Froth f, flo
     if (!front) return float2(t, much);
     // The front of a wash runs slower than the water behind it, which heaps froth there: a rounded, lobed bolster.
     float behind = f.behind + dot(f.inward, off) + lobes.x;
-    if (behind <= 0) return float2(t * f.left, much);
+    // What it leaves on the sand has drained to a raft of a bubble or two, laces about round holes.
+    float drained = much - 1.8 * holes;
+    float lies = smoothstep(-1.5, -1.05, drained);
+    float raft = 0.004 * f.left * lies;
+    if (behind <= 0) return float2(raft, lerp(-5, drained, lies));
     float up = saturate(behind / 0.05);
     float bolster = f.piled * sqrt(up * (2 - up)) * exp(-max(behind - 0.05, 0) / 0.05) * (0.55 + 0.9 * lobes.y);
-    return float2(t * max(smoothstep(0, 0.06, behind), f.left) + bolster * saturate(1.2 - t / BLANKET), much);
+    return float2(lerp(raft, t, smoothstep(0, 0.06, behind)) + bolster * saturate(1.2 - t / BLANKET), much);
 }
 
 /// The bubbles at `rest` of a pattern that is `drawn` so: small ones everywhere, larger ones in clusters.
