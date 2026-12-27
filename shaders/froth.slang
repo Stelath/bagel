@@ -51,7 +51,7 @@ struct Froth {
 /// The amount that hides as much as so many layers of flecks do, strewn as chance has it. Fitted. However many there are, it lies in ridges
 /// and hollows.
 float frothOf(float layers) {
-    layers = clamp(layers, 1e-3, 2.2);
+    layers = clamp(layers, 1e-3, 1.5);
     return 0.411 * log(layers) + 0.527 * layers - 1.541;
 }
 
@@ -96,6 +96,8 @@ void strewn(Texture2D<float4> speckle, SamplerState repeating, inout Froth f) {
         f.wide += f.shows[i] * (1.2 * a.z + 0.8 * b.z - 2.5 * (bubbles(speckle, mul(TURNED[0], q), 2.1, 17, 0.55) - 0.355) - 1.3 * (bubbles(speckle, mul(TURNED[1], q), 0.8, 41, 0.55) - 0.355));
     }
     f.wide *= rsqrt(max(dot(f.shows, f.shows), 1e-3));
+    // However thick it lies, it keeps its hollows.
+    f.wide -= log(1 + exp(3 * (f.amount + f.wide + 0.2))) / 3;
 }
 
 /// How much more or less there is of it at `p` of a pattern, `drawn` so, than about it, by its ridges and hollows.
@@ -249,11 +251,11 @@ FrothSeen seeFroth(Texture2D<float4> speckle, SamplerState repeating, Froth f, f
     // Thrown on from bubble to bubble, light goes some way round a ridge.
     float facing = saturate((dot(up, l) + 0.2) / 1.44);
     float dim = 1 - 0.16 * (film - 0.36);
-    // Froth sends back nine tenths and passes the rest on inside: near half of what a place gives comes in beside it, and what the ridges
+    // Froth sends back nine tenths and passes the rest on inside: two fifths of what a place gives came in beside it, and what the ridges
     // about it hide of the sky they make up for with their own light.
     float3 level = sun * saturate(0.5 * (dot(n, l) + l.y)) + around;
     float3 here = sun * facing * o.sun + around * o.open * (0.5 + 0.5 * up.y);
-    o.light = 0.95 * dim / PI * (lerp(here, level, 0.45) + 0.9 * 0.55 * (1 - o.open) * level);
+    o.light = 0.95 * dim / PI * (lerp(here, level, 0.4) + 0.9 * 0.6 * (1 - o.open) * level);
     // What water in a hollow a hand wide would mirror at a low angle is its far rim. Openings a metre wide mirror the sky.
     o.rims = smoothstep(-1.5, -0.3, f.amount + f.wide) * exp(-v.y / max(length(v.xz), 1e-3) / 0.3);
     // What lies under it is lit through it, from beside likewise, and again by what it throws back.

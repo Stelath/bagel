@@ -240,9 +240,10 @@ Froth frothLaid(float2 p, float2 to, float pixel, float along) {
     Froth o;
     // How far it is to where the water ends, by how it grows shallower.
     float2 ground = mapUv(sea, p);
-    float deep = live_shape.SampleLevel(sky_sampler, uv, 0).r - shore_map.SampleLevel(sky_sampler, ground, 0).g;
-    float2 grows = float2(live_shape.SampleLevel(sky_sampler, uv + cell, 0).r - live_shape.SampleLevel(sky_sampler, uv - cell, 0).r,
-        live_shape.SampleLevel(sky_sampler, uv + cell.yx, 0).r - live_shape.SampleLevel(sky_sampler, uv - cell.yx, 0).r) / (2 * live.cell) - groundRise(ground);
+    float4 tops; // evened out over a few cells, or each would leave its corner in the front
+    [unroll] for (int t = 0; t < 4; t++) tops[t] = live_shape.SampleLevel(sky_sampler, uv + (t & 1 ? -1.3 : 1.3) * (t < 2 ? cell : cell.yx), 0).r;
+    float deep = lerp(live_shape.SampleLevel(sky_sampler, uv, 0).r, dot(tops, 0.25), 0.6) - shore_map.SampleLevel(sky_sampler, ground, 0).g;
+    float2 grows = float2(tops.x - tops.y, tops.z - tops.w) / (2.6 * live.cell) - groundRise(ground);
     float steep = max(length(grows), 0.01);
     o.inward = grows / steep;
     o.behind = deep / steep;
