@@ -31,7 +31,7 @@ pub const Groom = struct {
             for (points, g.points[i * g.along ..][0..g.along]) |*p, q| p.* = to.eyes + V{ @floatFromInt(q[0]), @floatFromInt(q[1]), @floatFromInt(q[2]) } / @as(V, @splat(50_000));
             const root = to.near.vertex(points[0]) orelse continue;
             const low = if (to.s.follows.len > 0) to.s.follows[root].at[0] else 0;
-            try to.ribbon(.head, points, s.wide, to.s.normals[root], 0.35, .{ .tone = @min(s.tone, 0.999), .low = low });
+            try to.ribbon(.head, points, s.wide, to.s.normals[root], 0.35, .{ .tone = @min(s.tone, 0.999), .low = low, .round = true });
         }
     }
 };

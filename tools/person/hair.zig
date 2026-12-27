@@ -107,8 +107,9 @@ pub const Grower = struct {
         g.mesh.follow = g.s.follows[best];
     }
 
-    /// What sets a long hair apart: how pale it is among its kind, 0 to 1, and the point of the net that its end goes with.
-    pub const Long = struct { tone: f32, low: u16 };
+    /// What sets a long hair apart: how pale it is among its kind, 0 to 1, the point of the net that its end goes with, and whether
+    /// `wide` is a round hair's, which shows it from every side.
+    pub const Long = struct { tone: f32, low: u16, round: bool = false };
 
     /// A ribbon along `points`, `wide` at its root and `tip` of that at its end, coloured as the hair of the `kind` is.
     pub fn ribbon(g: Grower, kind: Kind, points: []const V, wide: f32, face: V, tip: f32, long: ?Long) !void {
@@ -121,14 +122,17 @@ pub const Grower = struct {
         const column = std.math.lerp(from, to - 0.004, if (long) |l| l.tone else 0.2 + 0.6 * g.luck.float(f32));
         const root = m.follow;
         var went: f32 = 0;
-        const turn = (g.luck.float(f32) - 0.5) * 1.8;
+        // Turned any way about itself, a ribbon shows 2 / pi of its width; turned to the skin's outside it would show an edge where one
+        // looks along the skin, as from before a face over the top of its head.
+        const round = if (long) |l| l.round else false;
+        const turn = (g.luck.float(f32) - 0.5) * @as(f32, if (round) std.math.pi else 1.8);
         for (points, 0..) |p, i| {
             const way = vec.unit(points[@min(i + 1, points.len - 1)] - points[i -| 1]);
             const across = vec.unit(vec.cross(way, face));
             const side = across * splat(@cos(turn)) + vec.cross(way, across) * splat(@sin(turn));
             const t = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(points.len - 1));
             // It comes out of the skin as a point too, or it would seem to stand on it.
-            const half = 0.5 * wide * std.math.lerp(1, tip, t * t) * @as(f32, if (i == 0) 0.35 else 1);
+            const half = 0.5 * wide * @as(f32, if (round) 0.5 * std.math.pi else 1) * std.math.lerp(1, tip, t * t) * @as(f32, if (i == 0) 0.35 else 1);
             // A head that turns leaves what lies on the shoulders there.
             if (i > 0) went += vec.length(p - points[i - 1]);
             if (long) |l| if (root) |r| {
