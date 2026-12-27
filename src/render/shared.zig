@@ -447,7 +447,9 @@ pub const Gi = extern struct {
     leaf_folds: u32 = 0,
     /// Instances that have moved since the last frame.
     moved: u32 = 0,
-    _: [2]u32 = @splat(0),
+    /// 1 in the first frame after a cut.
+    cut: u32 = 0,
+    _: u32 = 0,
 };
 
 /// Mirrors `Rooms` in shaders/rooms.slang.

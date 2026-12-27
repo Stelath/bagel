@@ -1173,6 +1173,7 @@ struct Gi {
     int2 last_at;
     uint leaf_folds; // 1 where leaves too lose light to what stands close by
     uint moved; // instances that have moved since the last frame
+    uint cut; // 1 in the first frame after a cut
 };
 
 /// How much of the light `dist` from the eye rays found, where they find any: out of doors none past their reach.

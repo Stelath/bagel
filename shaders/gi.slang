@@ -157,6 +157,8 @@ static const uint HELD_MOST = raw ? 2 : 8;
 static const float YOUNG = 8;
 /// Pixels a turn may move the picture in a frame, times the frames' worth of rays sent at once for what that brings into view.
 static const float EDGE_WORTH = 400;
+/// The frames' worth of rays each texel sends in the first frame after a cut.
+static const uint CUT_WORTH = 16;
 /// The share of rays sent where the lookouts found most light.
 static const float GUIDED = 0.6;
 /// How often brighter than what the lookouts see one ray's find may count: a rarer fluke would stand out as a speck. Much
@@ -631,6 +633,8 @@ void cs_rays(uint3 group : SV_GroupID, uint of : SV_GroupIndex) {
     // where rays cost most and the grain does not show.
     uint worth = 1;
     if (!open_air && !stirs(ids.Load(int3(px, 0))) && params.history != 0 && was.w > 0 && (any(uv < 0) || any(uv >= 1))) worth = uint(clamp(EDGE_WORTH / max(length(uv * params.scene - float2(px)), 1), 1, YOUNG));
+    // All of the first picture after a cut is new, but only once.
+    if (params.cut != 0) worth = CUT_WORTH;
     float sum = 0;
     float brings = 0;
     // Where light has been gathered for a while one ray a frame keeps it up.
