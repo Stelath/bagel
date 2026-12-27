@@ -200,13 +200,14 @@ float4 net(float2 rest, float closed, float3 fine, float frayed) {
     return o;
 }
 
-/// How much of `rest` rafts of loose bubbles cover where `much` foam lies: white clusters as large as a finger or a hand, the
-/// fewer the less there is. `seen` is 1 where a pixel shows them; further off the few there are would only turn the water brown.
+/// How much of `rest` a raft of loose bubbles covers where `much` foam lies: all of its middle, ever fewer bubbles outwards.
+/// `seen` is 1 where a pixel shows single bubbles.
 float raft(float2 rest, float much, float seen) {
     float2 bent = rest + 0.02 * noises(rest / 0.07).xy;
-    float grain = 0.45 * noises(bent / 0.11).x + 0.35 * noises(bent / 0.04).z + 0.2 * noises(bent / 0.014).w;
-    float bare = lerp(0.7, 0.42, saturate(much / 1.6));
-    return seen * smoothstep(bare, bare + 0.07, grain) * lerp(1, 2.4, noises(rest / 0.0065).y);
+    float2 fine = noises(rest / 0.0065).xy;
+    float grain = 0.35 * noises(bent / 0.05).z + 0.35 * noises(bent / 0.017).w + 0.3 * fine.x;
+    float held = smoothstep(0.58, 0.8, lerp(0.5, grain, seen) + 0.42 * saturate(much / 1.3));
+    return held * lerp(0.35, 1.1, saturate(much / 1.6)) * lerp(1, lerp(0.4, 1.6, fine.y), seen);
 }
 
 /// How high the bubbles stand at `rest`, 0 to 1: from 3 cm down to 5 mm, those as far as `finest` lets them be seen.
