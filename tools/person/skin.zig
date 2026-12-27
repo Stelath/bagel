@@ -463,7 +463,7 @@ pub const Painter = struct {
         // Oil lies on the forehead's middle and the nose; the furrows break the shine.
         const oil = s.look.skin.oil * std.math.clamp(0.15 + 0.75 * nose + 0.55 * forehead * smooth(0.14, 0.02, face[0]) + 0.3 * chin + 0.2 * wing, 0, 1);
         const patch = noise(q * splat(130), seed + 57);
-        var roughness = 0.44 - 0.30 * oil + 0.05 * patch + 0.045 * fleck + 0.05 * mottle + 0.10 * furrow + 0.16 * hole * open + 0.03 * cheek * (1 - oil);
+        var roughness = 0.40 - 0.14 * oil + 0.05 * patch + 0.045 * fleck + 0.05 * mottle + 0.10 * furrow + 0.16 * hole * open + 0.03 * cheek * (1 - oil);
         roughness += 0.16 * (@mod(net.id * 17.3, 1) - 0.5);
         roughness = std.math.lerp(roughness, 0.18, 0.8 * bead);
         roughness = std.math.lerp(roughness, 0.30 + 0.07 * fine_pleat + 0.14 * crack, lip);

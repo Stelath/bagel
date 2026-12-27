@@ -31,7 +31,7 @@ usual = dict(
     rise=0.012,  # within what way from its root a hair has come up to its layer; at the parting within a quarter of it
     lock=0.012, tuft=0.0045, gather=0.40, close=0.65,  # how large locks and tufts are at the root, and how far each draws together
     twist=3.5, over=0.16,  # how far locks turn aside, degrees, and lie over each other
-    lift=0.003,  # how far one lock stands up more than another where it rolls over, two centimetres from its root
+    lift=0.003,  # how far one lock stands up more than another where it rolls over, two centimetres from its root; not at the crown
     fly=0.035, line=0.007,  # the share that flies, and how wide the hairline's thin edge is
     locks=0.30, hairs=0.35,  # how far locks and hairs differ in how dark they are, as a logarithm
     front=0.030,  # how far behind the shoulders' middle hair still falls before them
@@ -87,12 +87,13 @@ class Head:
         np.maximum.at(s.inner, cell(t[k], v[k]), r[k])
         while (s.inner == 0).any():
             s.inner = np.where(s.inner == 0, ndimage.maximum_filter(s.inner, 3, mode=("nearest", "wrap")), s.inner)
-        # The shoulders come later (`shoulders`): here hair hangs past a neck.
+        # The shoulders come later (`shoulders`): here hair hangs past a neck, which itself is to be passed.
         neck = int((-0.105 - floor) / row)
-        s.inner[:neck] = np.minimum(s.inner[neck], 0.115)
+        s.inner[:neck] = np.minimum(s.inner[:neck], 0.115)
         s.inner = ndimage.gaussian_filter(s.inner, 1, mode=("nearest", "wrap"))
         s.bust = np.concatenate([parts[k][0][parts[k][1]].reshape(-1, 3) for k in ("body", "shirt", "jacket") if k in parts]) - s.eyes
         s.neck = s.skin[(s.skin[:, 1] < -0.115) & (np.abs(s.skin[:, 0]) < 0.02)]
+        s.bust = np.concatenate([s.bust, s.skin[s.skin[:, 1] < -0.13]])
         s.roots, s.wide = roots(path)
         s.roots -= s.eyes
         s.scalp = cKDTree(s.roots)
@@ -252,7 +253,8 @@ def shoulders(p, went, layer, bust, neck, front, lean=0.8):
     ahead, back = f + gap - p[..., 2], p[..., 2] - r + gap
     inside = (f > -8) & (p[..., 1] < -0.09) & (ahead > 0) & (back > 0)
     k, n = np.argmax(inside, 1), np.arange(len(p))
-    goes = np.where(p[n, k, 2] > 0.5 * (f[n, k] + r[n, k]) - front, 1, -1)
+    # What grows behind the ears falls down the back, or it would go through the neck.
+    goes = np.where((p[n, k, 2] > 0.5 * (f[n, k] + r[n, k]) - front) & (p[:, 0, 2] > -0.12), 1, -1)
     need = np.where(inside, np.where(goes[:, None] > 0, ahead, back), 0)
     for j in range(p.shape[1] - 2, -1, -1):
         need[:, j] = np.maximum(need[:, j], need[:, j + 1] - step * lean)
@@ -412,7 +414,7 @@ def grow(head, style, pictures=None):
         g = unit(np.stack([grid(k.reshape(tall, across), t, v) for k in unit(g).T], -1))
         same = np.abs((g * along).sum(2))
         height *= 1 - 0.9 * ndimage.gaussian_filter1d(grid(sure.reshape(tall, across), t, v) * np.clip((0.97 - same) / 0.12, 0, 1), 4, axis=1)
-    stands = (o["lift"] * np.clip(random.normal(0, 1, locks), -2, 2)[lock] + 0.4 * o["lift"] * random.normal(0, 1, tufts)[tuft])[:, None]
+    stands = (o["lift"] * np.clip(random.normal(0, 1, locks), -2, 2)[lock] + 0.4 * o["lift"] * random.normal(0, 1, tufts)[tuft])[:, None] * soft((root[:, 2:] + 0.10) / 0.05)
     p = solid(t, v, np.maximum(skin, skin * (1 - rise) + rise * (low + (top - low) * height) + stands * (went / 0.018) * np.exp(1 - went / 0.018)))
     for own, k, much, spread in ((tuft, tufts, "close", 0.18), (lock, locks, "gather", 0.12)):
         c = np.bincount(own).astype(float)
@@ -449,12 +451,13 @@ def check():
     t, v, r = np.meshgrid([0.3, 2.0, 5.0], [-0.2, 0.0, 0.1], [0.09, 0.12], indexing="ij")
     a, b, c = flat(solid(t, v, r))
     assert np.allclose(a % (2 * np.pi), t) and np.allclose(b, v) and np.allclose(c, r)
-    # Hair that hangs through a box of shoulders comes to lie before it or behind it.
+    # Hair that hangs through a box of shoulders comes to lie before it or behind it, and behind it if it grew at the back.
     y = -step * np.arange(60)
-    p = np.stack([np.stack([0 * y + 0.1, y, 0 * y + z], 1) for z in (-0.03, -0.07)])
+    p = np.stack([np.stack([0 * y + 0.1, y, 0 * y + z], 1) for z in (-0.03, -0.07, -0.03)])
+    p[2, :10, 2] = -0.14
     box = np.stack(np.meshgrid(np.linspace(-0.2, 0.2, 90), np.linspace(-0.4, -0.12, 60), [-0.1, 0.0]), -1).reshape(-1, 3)
-    out = shoulders(p, step * np.arange(60), np.ones(2), box, np.array([[0, -0.12, -0.02]]), np.zeros(2))
-    assert (out[0, 32:, 2] > 0.0).all() and (out[1, 32:, 2] < -0.1).all() and np.allclose(out[:, 0, 2], [-0.03, -0.07])
+    out = shoulders(p, step * np.arange(60), np.ones(3), box, np.array([[0, -0.12, -0.02]]), np.zeros(3))
+    assert (out[0, 32:, 2] > 0.0).all() and (out[1:, 32:, 2] < -0.1).all() and np.allclose(out[:, 0, 2], [-0.03, -0.07, -0.14])
 
 
 if __name__ == "__main__":
