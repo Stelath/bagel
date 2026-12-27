@@ -37,9 +37,11 @@ float2 thickAt(float3 p, float pixel) {
     float m = matter.SampleLevel(clamped, plumeUv(plume, p), 0).x;
     float puffed = lerp(torn.x, 0.6 * torn.x + 0.4 * finer.x, fine);
     if (m < 0.01) return float2(0, puffed);
-    // Thin edges are torn into bulges and wisps, a thick core stays whole and has its bulges within.
-    float whole = 1 - exp(-m / 4);
-    return float2(m * smoothstep(0, 0.3, whole - plume.clock.z * (1 - puffed)) * lerp(0.35, 2, smoothstep(0.3, 0.6, puffed)), puffed);
+    // Bulges and wisps are worn out of it where it is thin, but never all of it: a cloud ends in a long tail that one sees through,
+    // where to take the noise away from it would leave a row of knobs. A thick core stays whole and has its bulges within.
+    float whole = 1 - exp(-m / 4), least = 1 - whole;
+    float kept = lerp(1, saturate((puffed - 0.6 * least) / max(1 - 0.6 * least, 1e-3) * 1.6), plume.clock.z * lerp(0.75, 1, whole));
+    return float2(m * kept * lerp(0.35, 2, smoothstep(0.3, 0.6, puffed)), puffed);
 }
 
 struct Seen {
