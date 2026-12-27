@@ -475,7 +475,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
             if (moved) raw = clamp(raw, least, most);
             // What this frame's samples missed the history may still hold: where it is itself uneven, as leaves against the
             // sky are, it may differ by as much again. On even ground a shadow that moves on leaves nothing behind.
-            // Nor does it where something swayed past, whose edge lies in it: there it is young (`flutter` below).
+            // Nor does it where something swayed or went past, whose edge lies in it: there it is young (`age` below).
             hfloat3 uneven = (most - least) * hfloat(taa.valid == 2 ? (1 - 0.75 * speed) * smoothstep(1, 5, samples / max(confidence, 0.001)) : 0);
             hfloat3 h = clipToBox(raw, low - uneven, high + uneven);
             float change = smoothstep(1.1, 3.2, abs(float(raw.x-mean.x))/(0.04+2.5*float(sigma.x)));
@@ -489,7 +489,8 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
             responsive = max(responsive, 0.26*smoothstep(1.0,2.5,lighting));
             responsive = lerp(responsive, min(responsive, 0.09), strands);
             result = lerp(h, current, hfloat(max(responsive * exp(-taa.sharpness * apart), taa.accumulate)));
-            age = lerp(age, 1, flutter);
+            // Before a camera that stands still all motion is the thing's own: what it leaves is young too, or it kept its dots (`uneven`).
+            age = lerp(age, 1, taa.valid == 2 ? speed : flutter);
         }
     }
     return float4(expand(rgb(result)), packHistory(own,age));
