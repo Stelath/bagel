@@ -71,7 +71,7 @@ pub const Solid = struct {
     spin: math.Vec3 = @splat(0),
 };
 
-pub const max_kinds = 8;
+pub const max_kinds = 16;
 pub const max_sources = 64;
 pub const max_solids = 64;
 const max_births = 65536;
@@ -218,7 +218,7 @@ pub const Grains = struct {
         const source_rows = try d.createBuffer(.{ .size = max_sources * @sizeOf(SourceRow), .usage = storage });
         const grains = try d.createBuffer(.{ .size = @as(u64, @max(1, flight.total)) * @sizeOf(Grain), .usage = storage });
         const births = try d.createBuffer(.{ .size = max_births * @sizeOf(Grain), .usage = storage });
-        const tally = try d.createBuffer(.{ .size = 64, .usage = .{ .storage = true, .indirect = true, .copy_src = true, .copy_dst = true } });
+        const tally = try d.createBuffer(.{ .size = 4 * (8 + max_kinds), .usage = .{ .storage = true, .indirect = true, .copy_src = true, .copy_dst = true } });
         const born = try compute(d, @embedFile("shaders/grainborn"), 64, &.{ .uniform, .storage, .storage, .storage, .storage });
         const empty = try compute(d, @embedFile("shaders/grainempty"), 64, &.{ .uniform, .storage });
         const draw_bindings = [_]gpu.Binding{ .uniform, .uniform, .uniform, .texture, .storage, .storage, .storage, .storage, .storage, .storage, .uniform, .texture, .texture, .sampler, .storage };

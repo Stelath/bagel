@@ -43,7 +43,7 @@ struct GrainSolid {
     float4 spin;
 };
 
-static const uint GRAIN_KINDS = 8;
+static const uint GRAIN_KINDS = 16;
 
 struct Flight {
     GrainKind kinds[GRAIN_KINDS];
