@@ -75,7 +75,7 @@ pub fn corner(m: anytype, material: []const u8, at: V, uv: [2]f32) !void {
         const down = @as(f32, @floatFromInt(r)) / rings * std.math.pi;
         const a = @as(f32, @floatFromInt(k % sides)) / sides * std.math.tau;
         const way = V{ @sin(down) * @cos(a), @cos(down), @sin(down) * @sin(a) };
-        const size = V{ 0.0018, 0.0008, 0.0010 };
+        const size = V{ 0.0016, 0.0011, 0.0009 };
         _ = try m.vertex(at + way * size, vec.unit(way / size), .{ uv[0] + 0.004 * way[0], uv[1] - 0.002 * way[1] });
     };
     for (0..rings) |y| for (0..sides) |x| {

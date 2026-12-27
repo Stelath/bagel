@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const vec = @import("material").space;
+const Face = @import("face.zig").Face;
 const V = vec.V;
 const smooth = vec.smooth;
 
@@ -289,11 +290,10 @@ test "a corrected face stays alike on both sides, its eyes move whole, and what 
 /// About its middle, looking along z: how far its outside is from there at angles of 0 to 90 degrees from that way.
 pub const Eye = struct { middle: V, outside: [91]f32, iris: f32 };
 
-/// `numbers` are `head_numbers`, or `face_numbers` for a head that is known, which stays as they have it. `open` is how far the lids
-/// are, 0 as half asleep, or as they are known, and 1 as in surprise.
-pub fn shape(gpa: std.mem.Allocator, body: Npz, head: Npz, numbers: []const f32, frame: Frame, open: f32) !Body {
-    const known = numbers.len == face_numbers;
-    if (!known and numbers.len != head_numbers) return error.BadFace;
+/// `numbers` are `head_numbers`, or those of `face` for a head that is known, which stays as its file has it. `open` is how far the
+/// lids are, 0 as half asleep, or as they are known, and 1 as in surprise.
+pub fn shape(gpa: std.mem.Allocator, body: Npz, head: Npz, numbers: []const f32, face: ?Face, frame: Frame, open: f32) !Body {
+    const known = face != null;
     const points = try grown(gpa, body, "template_vertex_positions", "vertex_identity_basis", frame.flesh);
     const joints_of_body = try grown(gpa, body, "template_joint_positions", "joint_identity_basis", frame.flesh);
     {
@@ -316,6 +316,9 @@ pub fn shape(gpa: std.mem.Allocator, body: Npz, head: Npz, numbers: []const f32,
         const moves = try head.array(f32, "expression_basis");
         for (numbers[head_numbers..], 0..) |n, k| for (faces, 0..) |*p, i| {
             p.* += splatted(n, moves[(k * head_vertices + i) * 3 ..][0..3].*);
+        };
+        if (face) |f| for (faces, 0..) |*p, i| {
+            p.* += f.shift(i);
         };
         // Of the ways the model has a face move, those that open and close each eye.
         for ([_][]const u8{ "left_eye_region_001", "right_eye_region_001" }, &opened) |name, *by| {

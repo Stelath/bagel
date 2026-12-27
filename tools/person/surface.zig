@@ -77,6 +77,72 @@ pub const Surface = struct {
         return .{ .points = points, .regions = try between(Region, gpa, s.regions, s.quads, edges.keys()), .moves = try between(Move, gpa, s.moves, s.quads, edges.keys()), .follows = try mean(gpa, s.follows, s.quads, edges.keys()), .quads = quads, .uvs = uvs };
     }
 
+    /// As `finer`, but only where `wanted` has a quad, and the rest stays as it was, points included. What lies beside is cut so that
+    /// no edge is left open: into a quad and a triangle, whose last two points are one.
+    pub fn finerWhere(s: Surface, gpa: std.mem.Allocator, wanted: []bool) !Surface {
+        // Of two of its sides cut a quad is best cut whole.
+        var cuts: std.AutoHashMapUnmanaged([2]u32, void) = .empty;
+        while (true) {
+            for (s.quads, wanted) |q, w| if (w) for (0..4) |k| try cuts.put(gpa, key(q[k], q[(k + 1) % 4]), {});
+            var more = false;
+            for (s.quads, wanted) |q, *w| if (!w.*) {
+                var n: u32 = 0;
+                for (0..4) |k| n += @intFromBool(cuts.contains(key(q[k], q[(k + 1) % 4])));
+                // A triangle is not cut again, and lies too far off to be asked for.
+                if (n > 1) {
+                    if (q[2] == q[3]) return error.TooNear;
+                    w.* = true;
+                    more = true;
+                }
+            };
+            if (!more) break;
+        }
+        var part = s;
+        var quads: std.ArrayList([4]u32) = .empty;
+        var uvs: std.ArrayList([4][2]f32) = .empty;
+        for (s.quads, s.uvs, wanted) |q, uv, w| if (w) {
+            try quads.append(gpa, q);
+            try uvs.append(gpa, uv);
+        };
+        part.quads = quads.items;
+        part.uvs = uvs.items;
+        var out = try part.finer(gpa);
+        // Points at the seam stay in the smooth surface they were in.
+        const held = try gpa.alloc(bool, s.points.len);
+        @memset(held, false);
+        for (s.quads, wanted) |q, w| if (!w) for (q) |i| {
+            held[i] = true;
+        };
+        for (out.points[0..s.points.len], s.points, held) |*p, was, h| {
+            if (h) p.* = was;
+        }
+        // `finer` gives the middle of a side that only one quad has, which is what lies along the seam.
+        var middles: std.AutoHashMapUnmanaged([2]u32, u32) = .empty;
+        for (part.quads, 0..) |q, i| for (0..4) |k| try middles.put(gpa, key(q[k], q[(k + 1) % 4]), out.quads[i * 4 + k][1]);
+        quads = .empty;
+        uvs = .empty;
+        try quads.appendSlice(gpa, out.quads);
+        try uvs.appendSlice(gpa, out.uvs);
+        for (s.quads, s.uvs, wanted) |q, uv, w| if (!w) {
+            const side: ?usize = for (0..4) |k| {
+                if (q[k] != q[(k + 1) % 4] and middles.contains(key(q[k], q[(k + 1) % 4]))) break k;
+            } else null;
+            if (side) |k| {
+                const m = middles.get(key(q[k], q[(k + 1) % 4])).?;
+                const t = middleOf(uv[k], uv[(k + 1) % 4]);
+                const a = [3]usize{ (k + 1) % 4, (k + 2) % 4, (k + 3) % 4 };
+                try quads.appendSlice(gpa, &.{ .{ m, q[a[0]], q[a[1]], q[a[2]] }, .{ q[k], m, q[a[2]], q[a[2]] } });
+                try uvs.appendSlice(gpa, &.{ .{ t, uv[a[0]], uv[a[1]], uv[a[2]] }, .{ uv[k], t, uv[a[2]], uv[a[2]] } });
+            } else {
+                try quads.append(gpa, q);
+                try uvs.append(gpa, uv);
+            }
+        };
+        out.quads = quads.items;
+        out.uvs = uvs.items;
+        return out;
+    }
+
     fn mean(gpa: std.mem.Allocator, rows: []const Follow, quads: []const [4]u32, edges: []const [2]u32) ![]Follow {
         if (rows.len == 0) return &.{};
         const out = try gpa.alloc(Follow, rows.len + quads.len + edges.len);
@@ -359,6 +425,12 @@ test "a cube made finer closes, turns round and keeps its images" {
         try std.testing.expect(vec.length(p) > 0.8 and vec.length(p) < 1.05 and vec.dot(vec.unit(p), n) > 0.95);
         try std.testing.expectApproxEqAbs(1, r[0], 1e-5);
     }
+    // Finer in a corner alone it is still closed: every side is gone along both ways.
+    const wanted = try a.alloc(bool, s.quads.len);
+    for (wanted, s.quads) |*w, q| w.* = s.points[q[0]][0] > 0.5 and s.points[q[0]][1] > 0.5;
+    const some = try s.finerWhere(a, wanted);
+    try std.testing.expect(some.quads.len > s.quads.len);
+    for (try some.rim(a)) |open| try std.testing.expect(!open);
     // A slope across the image tilts its normals the other way.
     const flat: Surface = .{ .points = &points, .regions = &regions, .normals = &points, .quads = quads[1..2], .uvs = uvs[0..1] };
     const Ramp = struct {

@@ -7,6 +7,7 @@ const vec = @import("material").space;
 const model = @import("model.zig");
 const surface = @import("surface.zig");
 const skin = @import("skin.zig");
+const known_face = @import("face.zig");
 const cap = @import("cap.zig");
 const pose = @import("pose.zig");
 const wear = @import("wear.zig");
@@ -76,8 +77,9 @@ pub const Grower = struct {
     luck: std.Random,
     /// The area of the hairs that are painted on the skin as well as grown, by the skin's vertex nearest to them.
     painted: []f32,
+    brows: skin.Brows,
 
-    pub fn init(mesh: *@import("material").Mesh, look: Look, s: surface.Surface, eyes: V, luck: std.Random) !Grower {
+    pub fn init(mesh: *@import("material").Mesh, look: Look, s: surface.Surface, eyes: V, luck: std.Random, known: ?known_face.Face) !Grower {
         const used = try mesh.gpa.alloc(bool, s.points.len);
         @memset(used, false);
         for (s.quads) |q| for (q) |i| {
@@ -85,7 +87,7 @@ pub const Grower = struct {
         };
         const painted = try mesh.gpa.alloc(f32, s.points.len);
         @memset(painted, 0);
-        return .{ .mesh = mesh, .look = look, .s = s, .near = try .init(mesh.gpa, s, used, 0.006), .eyes = eyes, .luck = luck, .painted = painted };
+        return .{ .mesh = mesh, .look = look, .s = s, .near = try .init(mesh.gpa, s, used, 0.006), .eyes = eyes, .luck = luck, .painted = painted, .brows = try skin.brows(mesh.gpa, known) };
     }
 
     /// Has the vertices made next go with the skin nearest to `p`.
@@ -198,7 +200,7 @@ pub const Grower = struct {
             const middle = g.place(i, 0.5, 0.5);
             // The mouth's lining has its image among the scalp's.
             if (skin.mouth(middle.region) > 0.1) continue;
-            const here = much(skin.growth(middle.uv, skin.ragged(middle.p - g.eyes, g.look), g.look.sex));
+            const here = much(skin.growth(middle.uv, skin.ragged(middle.p - g.eyes, g.look), g.look.sex, g.brows));
             const want = area * density * here;
             var n: usize = @intFromFloat(want);
             if (g.luck.float(f32) < want - @floor(want)) n += 1;
@@ -328,13 +330,14 @@ pub const Grower = struct {
 
     fn onBrow(g: Grower, x: surface.Place, _: f32) !void {
         const side: f32 = if (x.uv[0] > 0.5) 1 else -1;
-        // Up at the nose, then out along the brow.
-        const t = smooth(0.030, 0.075, @abs(x.uv[0] - 0.5));
-        const under = smooth(0.318, 0.338, x.uv[1]);
-        var way = V{ side * std.math.lerp(0.25, 1.0, t), std.math.lerp(1.0, -0.30 + 0.55 * under, t), -0.25 * t };
+        const at = skin.inBrow(g.brows[if (side > 0) 0 else 1], .{ @abs(x.uv[0] - 0.5), x.uv[1] }) orelse return;
+        // Up at the nose, then out along the brow, where those from its lower edge meet those from the upper.
+        const t = smooth(0.02, 0.32, at.t);
+        const off = std.math.clamp(at.off, -1, 1);
+        var way = V{ side * std.math.lerp(0.35, 1.0, t), std.math.lerp(1.0, at.rise + 0.42 * off, t), -0.25 * t };
         way += V{ g.luck.floatNorm(f32), g.luck.floatNorm(f32), g.luck.floatNorm(f32) } * splat(0.16);
         way = vec.unit(way - x.n * splat(vec.dot(way, x.n)));
-        const long = 0.0086 * (0.6 + 0.5 * g.luck.float(f32)) * (1 - 0.45 * smooth(0.10, 0.145, @abs(x.uv[0] - 0.5)));
+        const long = std.math.lerp(0.0056, 0.0080, t) * (0.6 + 0.5 * g.luck.float(f32)) * (1 - 0.40 * smooth(0.65, 1, at.t));
         var points: [4]V = undefined;
         points[0] = x.p - x.n * splat(0.0002);
         for (points[1..], 1..) |*p, i| {
@@ -532,7 +535,7 @@ test "skin is painted with as much hair as grows over it" {
     }
     var mesh: @import("material").Mesh = .{ .gpa = arena.allocator() };
     var random: std.Random.DefaultPrng = .init(1);
-    const g: Grower = try .init(&mesh, .{ .seed = 1 }, .{ .points = &points, .normals = &normals, .regions = &regions, .quads = &quads, .uvs = &.{} }, @splat(0), random.random());
+    const g: Grower = try .init(&mesh, .{ .seed = 1 }, .{ .points = &points, .normals = &normals, .regions = &regions, .quads = &quads, .uvs = &.{} }, @splat(0), random.random(), null);
     for (0..across) |z| {
         var hair: [across]V = undefined;
         for (&hair, 0..) |*p, x| p.* = .{ 0.001 * @as(f32, @floatFromInt(x)), 0.0002, 0.001 * @as(f32, @floatFromInt(z)) };
