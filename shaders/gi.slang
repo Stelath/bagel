@@ -1342,7 +1342,7 @@ struct Clean {
     float4 mean() {
         float3 m = sum / total;
         float shared = 0.4 * sigma * (1 + luminance(m));
-        return float4(m, max(square / total - dot(m, m), 0.0025 * dot(m, m)) / max(total - 1, 1e-3) + shared * shared);
+        return float4(m, max(square / total - dot(m, m), 0.0225 * dot(m, m)) / max(total - 1, 1e-3) + shared * shared);
     }
 
     [mutating]
@@ -1518,7 +1518,7 @@ float4 fs_finish(float4 position : SV_Position) : SV_Target {
         near.rgb /= max(near.w, 1e-6);
         float age;
         float4 told = leaf || isGrass(id) ? 0 : lookLight(px, view.eye.xyz + local, n, dist, age);
-        near.rgb = lerp(near.rgb, told.rgb * open, told.w);
+        near.rgb = lerp(near.rgb, told.rgb * open, open_air ? 0 : told.w); // out of doors they know nothing of the dark in a gap
         if (found == 0) return float4(near.rgb, side * dist);
     }
     like /= all;
