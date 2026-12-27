@@ -720,12 +720,15 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
         n += share * facet;
     }
     float fresnel = mirror / max(seen, 1e-6);
-    reflected *= kept / max(mirror, 1e-6);
+    reflected /= max(mirror, 1e-6);
     n = normalize(n);
     float3 middle = reflect(-v, n);
     middle = normalize(float3(middle.x, max(middle.y, 0.02), middle.z));
-    // The clouds once, for the middle of them all: five times over they cost more than the waves.
-    reflected *= skyDiffuse(middle, false) / max(skyClear(middle), 1e-6);
+#ifdef WEATHER
+    // The clouds once, for the middle of them all, before the sky that the facets mirror: five times over they cost more than the waves.
+    reflected = cloudy(reflected, middle, false);
+#endif
+    reflected *= kept;
     float shows = smoothstep(TRACE_END, 0.6 * TRACE_END, away) * smoothstep(0.025, 0.045, fresnel);
     if (shows > 0) {
         float3 hit;
