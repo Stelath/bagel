@@ -1481,7 +1481,7 @@ float4 fs_finish(float4 position : SV_Position) : SV_Target {
         near.rgb /= max(near.w, 1e-6);
         float age;
         float4 told = leaf || isGrass(id) ? 0 : lookLight(px, view.eye.xyz + local, n, dist, age);
-        near.rgb = lerp(near.rgb, told.rgb * open, told.w);
+        near.rgb = lerp(near.rgb, told.rgb * open, open_air ? 0 : told.w); // out of doors they know nothing of the dark in a gap
         if (found == 0) return float4(near.rgb, side * dist);
     }
     like /= all;
