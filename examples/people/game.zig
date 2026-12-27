@@ -117,14 +117,17 @@ pub fn update(app: *bagel.App, dt: f32) !void {
     app.environment.weather = if (view.where == .front) .overcast else .clear;
     // A portrait's grade: white is the light on the face, and the curve is a little steeper than the engine's own.
     const portrait = view.fov != 0.5;
-    app.environment.grade = if (portrait) .{ .white = if (view.where == .studio) .{ 1.17, 1, 0.74 } else .{ 1.04, 1, 0.92 }, .slope = @splat(1.12), .power = @splat(1.16), .saturation = 1.12 } else .{};
+    app.environment.grade = if (portrait) .{ .white = switch (view.where) {
+        .studio => .{ 1.17, 1, 0.74 },
+        .front => .{ 0.96, 1, 1.06 },
+        else => .{ 1.04, 1, 0.92 },
+    }, .slope = @splat(1.12), .power = @splat(1.16), .saturation = 1.12 } else .{};
     // The meter reads the daylight outside; indoors it is several stops darker.
     app.environment.exposure = app.environment.meteredExposure() - @as(f32, switch (view.where) {
         .street => 0,
         .room => 4,
         .studio => 6.7,
-        // shortcut: worked out from the window's size and not yet seen; set it by the grey wall, which is to come out at 0.45.
-        .front => 1.9,
+        .front => 2.8,
     });
     // As a portrait lens at f/4 has it, sharp from the lashes back.
     app.environment.lens = if (view.fov < 0.5) .{ .aperture = if (view.away < 1) 0.007 else 0.021, .focus = view.away - 0.075, .grain = 0.006 } else .{};

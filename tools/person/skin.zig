@@ -255,7 +255,8 @@ pub const Painter = struct {
         melanin *= 1 + uneven * (0.13 * cloud + 0.10 * blotch + 0.07 * fleck + 0.10 * mottle);
         blood *= 1 + uneven * (0.12 * cloud + 0.15 * blotch + 0.15 * fleck + 0.24 * mottle);
         // What fat and food leave in it takes blue alone: the third of its colours, and the reason why no face is of one tone.
-        var yellow: f32 = 0.10 + uneven * (0.04 * cloud + 0.04 * noise(q * splat(70), seed + 59));
+        // Carotene, which everybody eats: blue comes back three quarters as strong as green.
+        var yellow: f32 = 0.32 + uneven * (0.04 * cloud + 0.04 * noise(q * splat(70), seed + 59));
         const flush = s.look.skin.blush;
         // It comes and goes in patches of a few centimetres.
         blood += flush * 0.05 * smooth(0.05, 0.8, noise(q * splat(48), seed + 58)) * (1 - orbit);
@@ -309,12 +310,12 @@ pub const Painter = struct {
         const pale = noise(q * splat(300), seed + 55);
         // Their colour ends less sharply than their shape.
         const red = smooth(0.12, 0.88, near_lip);
-        blood = std.math.lerp(blood, (if (s.head) std.math.lerp(1.12, 0.94, s.look.sex) * own(seed, 6, 0.2) else 0.92) + 0.45 * pale + 0.15 * fine_pleat, red);
+        blood = std.math.lerp(blood, (if (s.head) std.math.lerp(1.10, 0.98, s.look.sex) * own(seed, 6, 0.2) else 0.92) + 0.45 * pale + 0.15 * fine_pleat, red);
         yellow *= 1 - red;
-        melanin = std.math.lerp(melanin, std.math.lerp(0.15, 0.24, s.look.sex) + 0.65 * s.look.skin.melanin, red);
+        melanin = std.math.lerp(melanin, std.math.lerp(0.26, 0.31, s.look.sex) + 0.65 * s.look.skin.melanin, red);
         // Lids' rims are bare, wet and red, and so are the pocket between the eye and its corner, and the nose and mouth inside.
         const pocket = if (s.head) std.math.hypot((face[0] - 0.0505) / 0.0050, (face[1] - 0.3790) / 0.0042) else 9;
-        const rim = if (s.head) @max(smooth(0.05, 0.3, of(r, "eye_sockets")), smooth(1.2, 0.85, pocket)) else 0;
+        const rim = if (s.head) @max(smooth(0.05, 0.3, of(r, "eye_sockets")), 0.6 * smooth(1.2, 0.85, pocket)) else 0;
         const holes = if (s.head) smooth(0.075, 0.06, face[0]) * smooth(0.42, 0.44, face[1]) * smooth(0.57, 0.55, face[1]) else 0;
         const within = @max(inner, smooth(0.60, 0.35, x.open) * holes);
         blood = std.math.lerp(blood, 1.0, 0.7 * rim);
@@ -338,7 +339,7 @@ pub const Painter = struct {
         // Pores and furrows are deeper than they are wide, and hold some of the light.
         color *= splat(1 - (1 - lip) * (0.34 * hole * open + 0.10 * furrow + 0.10 * fold) * (1 - 0.5 * soft));
         // Moister than skin, so less light comes back, least where they meet and in their lines.
-        color *= splat((1 - 0.14 * red) * (1 - red * (0.45 * smooth(0.95, 0.60, x.open) + 0.26 * crack)));
+        color *= splat((1 - 0.24 * red) * (1 - red * (0.45 * smooth(0.95, 0.60, x.open) + 0.14 * crack)));
         color = vec.mix(color, color * V{ 0.55, 0.64, 0.73 }, 0.75 * hair.shade * (1 - lip) * s.look.hair.beard);
         color = vec.mix(color, of_hair * splat(0.8) + color * splat(0.12), 0.85 * shaved * dots);
         // Between hairs, which are finer than shadows are, little light reaches it.
@@ -347,7 +348,7 @@ pub const Painter = struct {
         const clipped = if (falls) 0 else hair.scalp * (1 - kept);
         color = vec.mix(color, color * V{ 0.70, 0.74, 0.78 }, 0.6 * clipped);
         color = vec.mix(color, of_hair * splat(0.8) + color * splat(0.12), 0.7 * clipped * dots);
-        color = vec.mix(color, of_hair * splat(0.7) + color * splat(0.06), 0.95 * (if (falls) smooth(0.62, 1.0, hair.scalp) else hair.scalp * hair.scalp) * kept);
+        color = vec.mix(color, of_hair * splat(0.7) + color * splat(0.06), 0.95 * (if (falls) smooth(0.25, 0.70, hair.scalp) else hair.scalp * hair.scalp) * kept);
         // Brows, and where the head's hair begins: hairs hide it, and keep as much light again from what lies between them.
         var dark = s.look.hair;
         if (hair.brow > 0) dark.melanin = @max(2.4 * dark.melanin, 1.1);

@@ -75,7 +75,7 @@ pub fn corner(m: anytype, material: []const u8, at: V, uv: [2]f32) !void {
         const down = @as(f32, @floatFromInt(r)) / rings * std.math.pi;
         const a = @as(f32, @floatFromInt(k % sides)) / sides * std.math.tau;
         const way = V{ @sin(down) * @cos(a), @cos(down), @sin(down) * @sin(a) };
-        const size = V{ 0.0016, 0.0011, 0.0011 };
+        const size = V{ 0.0018, 0.0008, 0.0010 };
         _ = try m.vertex(at + way * size, vec.unit(way / size), .{ uv[0] + 0.004 * way[0], uv[1] - 0.002 * way[1] });
     };
     for (0..rings) |y| for (0..sides) |x| {
@@ -168,7 +168,7 @@ pub fn paint(gpa: std.mem.Allocator, e: model.Eye, rim_of_lids: []const V, look:
         const inner: V = look.eyes.inner;
         const outer: V = look.eyes.outer;
         var iris = vec.mix(inner, outer, smooth(collar - 0.05, collar + 0.13, t + 0.10 * threads));
-        iris *= splat(@max(0.72 + 0.42 * threads, 0.15) * (1 - 0.55 * pits));
+        iris *= splat(@max(0.68 + 0.62 * threads, 0.12) * (1 - 0.55 * pits));
         // Light comes from above, and the cornea bends it to the iris's far side.
         iris *= splat(1.15 - 0.45 * at[1] / edge);
         // A dark border, out of focus as the clear tissue over it is.
@@ -176,7 +176,7 @@ pub fn paint(gpa: std.mem.Allocator, e: model.Eye, rim_of_lids: []const V, look:
         iris = vec.mix(splat(0.0015), iris, smooth(pupil * 0.96, pupil * 1.06, t));
         // The white is none: yellow, pink to the corners, its veins from there in.
         const away = smooth(1.0, 2.6, t);
-        var white = vec.mix(.{ 0.31, 0.275, 0.24 }, .{ 0.27, 0.185, 0.15 }, smooth(0.55, 1.0, @abs(at[0]) / radius) * 0.75 + 0.12 * away);
+        var white = vec.mix(.{ 0.40, 0.37, 0.345 }, .{ 0.34, 0.25, 0.215 }, smooth(0.55, 1.0, @abs(at[0]) / radius) * 0.75 + 0.12 * away);
         white *= splat(1 + 0.05 * vec.layers(at * splat(500), seed + 6, 3));
         const line = V{ at[0] * 260, at[1] * 900, 1 } + splat(1.1) * V{ 0, vec.noise(at * splat(420), seed + 7), 0 };
         const vein = smooth(0.075, 0.0, @abs(vec.noise(line, seed + 8))) * smooth(-0.1, 0.5, vec.noise(at * splat(330), seed + 9));
