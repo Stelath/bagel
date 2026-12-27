@@ -198,7 +198,7 @@ fn lay(s: *Stage, at: Loose) !void {
     const heights = try s.a.alloc(f32, pack_side * pack_side);
     const step = pack_wide / @as(f32, pack_side - 1);
     for (heights, 0..) |*h, i| h.* = at.at(@as(f32, @floatFromInt(i % pack_side)) * step - pack_wide / 2, @as(f32, @floatFromInt(i / pack_side)) * step - pack_wide / 2 - 10);
-    try s.app.layPack(.{ .corner = .{ -pack_wide / 2, -pack_wide / 2 - 10 }, .spacing = step, .size = @splat(pack_side), .heights = heights, .deep = loose - 0.05, .colour = .{ 0.86, 0.88, 0.9 }, .uneven = 0.004, .stands = 4, .flies = &.{
+    try s.app.layPack(.{ .corner = .{ -pack_wide / 2, -pack_wide / 2 - 10 }, .spacing = step, .size = @splat(pack_side), .heights = heights, .deep = loose - 0.05, .colour = .{ 0.86, 0.88, 0.9 }, .uneven = at.uneven, .stands = 4, .flies = &.{
         .{ .kind = 0, .part = 0.008, .size = sizes[0] },
         .{ .kind = 1, .part = 0.12, .size = sizes[1] },
         .{ .kind = 2, .part = 0.2, .size = sizes[2] },
@@ -208,6 +208,8 @@ fn lay(s: *Stage, at: Loose) !void {
 /// Loose snow over what lies there already, sunk into it towards its rim.
 const Loose = struct {
     spot: Spot,
+    /// How rough the wind left it.
+    uneven: f32 = 0.004,
     pub fn at(l: Loose, x: f32, z: f32) f32 {
         return l.spot.height(x, z) - 0.1 + (loose + 0.1) * smooth(30, 22, @abs(x)) * smooth(30, 24, @abs(z + 10));
     }
@@ -480,12 +482,12 @@ pub fn couloir(s: *Stage) !void {
 /// What goes through the snow in `snowTow`, throwing it up on his left, between him and the sun.
 const Tow = struct {
     /// Metres a frame, and to the machine that tows him.
-    const pace = 14.0 / 30.0;
-    const rope = 30.0;
+    const pace = 20.0 / 30.0;
+    const rope = 27.0;
     /// Where the wall of snow it throws up begins, to the left of its way.
-    const foot = -2.2;
+    const foot = -2.6;
     /// Where the camera on his helmet is, over the snow and ahead of what he sits on.
-    const eye: V = .{ 0, 1.05, -0.42 };
+    const eye: V = .{ 0, 1.05, 0.43 };
     var spot: Spot = undefined;
     var puller: ?usize = null;
     var last: f32 = 0;
@@ -508,17 +510,30 @@ const Tow = struct {
         const at = on(foot, z - rope);
         const moved: V = .{ 0, 0, -pace * frames };
         // It throws higher and higher, as he sees it two seconds later.
-        const up = 1 + smooth(-70, -34, t);
+        const up = 0.8 + 1.2 * smooth(-38, -8, t);
         // The wall stands as high as it is thrown from the first, for so fine a powder hardly flies; then what falls out of it, and lumps.
-        s.app.throwGrains(.{ .kind = 3, .count = @intFromFloat(1700 * frames), .at = at + V{ -1.1, 0.9 * up, 0 }, .along = .{ -0.6, 0.8 * up, 0 }, .round = 0.6, .moved = moved, .velocity = .{ -0.8, 1.6 * up, -3 }, .scatter = 1.2, .size = sizes[3], .uneven = 0.9 });
-        s.app.throwGrains(.{ .kind = 1, .count = @intFromFloat(4000 * frames), .at = at + V{ -1.4, 1.6 * up, 0 }, .along = .{ -0.8, 0.8 * up, 0 }, .round = 0.6, .moved = moved, .velocity = .{ -1, 3 * up, -4 }, .scatter = 1.5, .size = sizes[1], .uneven = 0.9 });
+        if (s.app.renderer.plume == null) try s.app.drawPlume(.{ .cells = .{ 112, 48, 352 }, .cell = 0.125, .from = .{ -12, -0.25, -33 }, .ground = on(0, z)[1], .forward = 0.8, .torn = 0.85 });
+        s.app.renderer.plume.?.box.ground = on(0, z)[1];
+        if (frames > 0) {
+            s.app.throwPlume(.{ .at = at + V{ -0.7, 0.9, 0 }, .along = .{ -0.35, 0.6, 0 }, .round = 0.55, .moved = moved, .velocity = .{ -1.5, 3.8 * up, -4 }, .turmoil = 3, .thick = 6, .uneven = 1 });
+            s.app.throwPlume(.{ .at = at + V{ -0.6, 0.6, 0.6 }, .along = .{ -1, 0.25, 0 }, .round = 0.7, .moved = moved, .velocity = .{ -0.4, 2, -3 }, .turmoil = 3, .thick = 6, .uneven = 0.5 });
+        }
         s.app.throwGrains(.{ .kind = 2, .count = @intFromFloat(4 * frames), .at = at + V{ -0.8, 0.6, 0 }, .along = .{ 0.4, 0.1, 0.3 }, .round = 0.2, .moved = moved, .velocity = .{ -1.5, 3, -6 }, .scatter = 1.2, .size = sizes[2], .uneven = 0.8 });
     }
 };
 
 // Towed over a snowed-in lake beside the wall of powder the machine throws up, and into it.
 pub fn snowTow(s: *Stage) !void {
-    s.sun(-121, 10.5, .{ .cirrus = 0.4, .cirrus_cover = 0.3, .wind_speed = 1.5, .wind_direction = std.math.pi });
+    s.sun(-92, 10, .{ .cirrus = 0.25, .cirrus_cover = 0.2, .wind_speed = 1.5, .wind_direction = std.math.pi });
+    // Two kilometres up and cold: a quarter less air, and hardly any haze.
+    s.environment.atmosphere.rayleigh_scattering *= @splat(0.76);
+    s.environment.atmosphere.mie_scattering = 1e-6;
+    s.environment.atmosphere.mie_absorption = 0.4e-6;
+    s.environment.grade.white = .{ 0.92, 1, 1.08 };
+    s.environment.tone_curve = .aces;
+    s.environment.grade.saturation = 1.1;
+    s.environment.grade.power = @splat(1.15);
+    s.environment.exposure -= 0.9;
     // The lake of assets/lake.py, which lies this far east of the range in the survey; and trees as thick on its hills as the survey has it so far south.
     const lake: V = .{ 20000, 0, 0 };
     const spot: Spot = .{ .at = lake, .turn = turned(-300, 0, 0) };
@@ -542,7 +557,7 @@ pub fn snowTow(s: *Stage) !void {
         k.* = .{ .frame = f, .at = .{ x, spot.height(x, z) + loose + Tow.eye[1], z }, .pitch = 1.92, .roll = 3.66 };
     }
     s.keys = keys;
-    try lay(s, Loose{ .spot = spot });
+    try lay(s, Loose{ .spot = spot, .uneven = 0.0012 });
     s.snows = true;
     Tow.spot = spot;
     Tow.last = -std.math.inf(f32);

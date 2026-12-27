@@ -19,6 +19,8 @@ pub const Shot = struct {
     /// 97 and 0.5 come out as an action camera's wide view, 130 and 0.65 as its widest.
     fov: f32 = 97,
     bend: f32 = 0.5,
+    /// Or drawn through a true wide lens (`Lens.wide`), for which `fov` is what the picture shows from bottom to top.
+    wide: f32 = 0,
     build: *const fn (*Stage) anyerror!void,
 };
 
@@ -54,7 +56,7 @@ pub const all = [_]Shot{
     .{ .name = "garden_train", .from = 2203, .fov = 85, .bend = 0.3, .build = land.gardenTrain },
     .{ .name = "bike_ridge", .from = 2248, .fov = 115, .bend = 0.5, .build = dirt.bikeRidge },
     .{ .name = "green_slope", .from = 2324, .fov = 140, .bend = 0.72, .build = land.greenSlope },
-    .{ .name = "snow_tow", .from = 2446, .fov = 115, .bend = 0.5, .build = snow.snowTow },
+    .{ .name = "snow_tow", .from = 2446, .fov = 110.5, .bend = 0, .wide = 1, .build = snow.snowTow },
     .{ .name = "kayak", .from = 2477, .fov = 105, .bend = 0.45, .build = sea.kayak },
     .{ .name = "night_run", .from = 2526, .fov = 115, .bend = 0.5, .build = dark.nightRun },
     .{ .name = "orca", .from = 2569, .fov = 85, .bend = 0.3, .build = sea.orca },

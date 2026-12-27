@@ -55,6 +55,7 @@ pub fn build(b: *std.Build) void {
         .root = b.path("src/game.zig"),
         .use = &.{ snow, bagel.varied, bagel.lamps, bagel.dust, bagel.haze },
         .clashes = .{ .air = .stack },
+        .extras = .{ .wide_lens = true, .plumes = true },
         .meshes = meshes.items,
         .ground = &.{bed.ground(b, "bed")},
         .world = made,

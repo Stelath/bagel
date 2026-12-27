@@ -293,7 +293,7 @@ pub const Stage = struct {
     /// The place `far` metres off that the picture shows `t` frames in, `x` of its width from the left and `y` of its height from the top.
     pub fn seen(s: *const Stage, t: f32, x: f32, y: f32, far: f32) V {
         const e = s.eye(t);
-        return e.at + math.rotate(e.turn, camera.towards(s.shot.fov, s.shot.bend, x, y)) * splat(far);
+        return e.at + math.rotate(e.turn, camera.towards(s.shot.fov, s.shot.bend, s.shot.wide, x, y)) * splat(far);
     }
 
     /// The sun `to_right` degrees from straight ahead of the shot's -z and `up` degrees high, under `weather`.
