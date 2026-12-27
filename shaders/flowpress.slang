@@ -42,8 +42,8 @@ float beyond(int3 c, uint k, float own) {
     int3 n = c + SIDES[k];
     if (any(n < 0) || any(n >= int3(FLOW_SIZE))) return 0;
 #ifdef BASIN
-    // The air and submerged layer exchange momentum via particles, not pressure across the free surface.
-    if ((c.y < 4) != (n.y < 4)) return 0;
+    // The air and submerged layer exchange momentum via particles, not pressure across the free surface: to air left to itself it is a floor.
+    if ((c.y < 4) != (n.y < 4)) return c.y < 4 ? 0 : basin.clear.w * own;
 #endif
     if (at(n).w < 0) return own;
     return pressure[flowAt(uint3(n))].x;
@@ -59,7 +59,7 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
         float plus = at(c + SIDES[2 * a])[a], minus = at(c + SIDES[2 * a + 1])[a];
 #ifdef BASIN
         if (a == 1 && c.y == 3) plus = at(c).y;
-        if (a == 1 && c.y == 4) minus = at(c).y;
+        if (a == 1 && c.y == 4) minus = (1 - 2 * basin.clear.w) * at(c).y;
 #endif
         apart += plus - minus;
     }
