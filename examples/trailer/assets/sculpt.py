@@ -167,10 +167,14 @@ def outside(mesh, boxes):
     v, n, uv, t, material = mesh; c = v[t].mean(1); return v, n, uv, t[~np.any([((c > low) & (c < high)).all(1) for low, high in boxes], 0)], material
 
 
-def strewn(mesh, high, tile, scales, much=1.0, turn=np.eye(3)):
-    """A mesh in four times the triangles, moved out by `much` of the snow's own unevenness, once for each of `scales`, so many times as large: broken snow is broken at every size. `turn`: the ways the pattern is laid on from, as columns, for one that lies aslant."""
-    v, n, _, t, material = mesh; v, n, t = halved(v @ turn, n @ turn, t); w = np.abs(n) ** 4; w /= w.sum(1, keepdims=True); m = len(high)
-    out = sum(z * w[:, k] * map_coordinates(high, np.mod(np.stack([flip * v[:, c] / (z * tile) + 0.61 * k, v[:, a] / (z * tile) + 0.37 * k]), 1) * m, order=1, mode='grid-wrap') for z in scales for k, (a, c, flip) in enumerate(((2, 1, -1), (0, 2, 1), (0, 1, -1))))
+def strewn(mesh, high, tile, scales, much=1.0, turn=np.eye(3), times=1):
+    """A mesh with its triangles cut in four `times` over, moved out by `much` of the snow's own unevenness, once for each of `scales`, so many times as large: broken snow is broken at every size. `turn`: the ways the pattern is laid on from, as columns, for one that lies aslant."""
+    v, n, _, t, material = mesh; v, n = v @ turn, n @ turn
+    for _ in range(times): v, n, t = halved(v, n, t)
+    w = np.abs(n) ** 4; w /= w.sum(1, keepdims=True); m = len(high)
+    # What the triangles are too large for would come out as threads across them.
+    edge = np.median(np.linalg.norm(v[t[:, 0]] - v[t[:, 1]], axis=1)); held = {z: gaussian_filter(high, 0.7 * edge / (z * tile) * m, mode='wrap') for z in scales}
+    out = sum(z * w[:, k] * map_coordinates(held[z], np.mod(np.stack([flip * v[:, c] / (z * tile) + 0.61 * k, v[:, a] / (z * tile) + 0.37 * k]), 1) * m, order=1, mode='grid-wrap') for z in scales for k, (a, c, flip) in enumerate(((2, 1, -1), (0, 2, 1), (0, 1, -1))))
     v = v + n * much * out[:, None]; q = np.zeros_like(v); face = np.cross(v[t[:, 1]] - v[t[:, 0]], v[t[:, 2]] - v[t[:, 0]]); [np.add.at(q, t[:, j], face) for j in range(3)]; v, n, uv, t, material = boxed(v, q / (np.linalg.norm(q, axis=1, keepdims=True) + 1e-9), t, material, tile); return v @ turn.T, n @ turn.T, uv, t, material
 
 
@@ -383,8 +387,9 @@ def crack(materials):
     # The bed and the heap, snow0 and 1, were trodden and dug; all else lies as it fell.
     # The bank and the hillside have their grain laid on square to the way they lean, the hillside a larger one, or it shows how often that is repeated.
     def aslant(n): n = n.mean(0); n /= np.linalg.norm(n); a = np.cross(n, (0, 0, 1)); a /= np.linalg.norm(a); return np.stack([a, n, np.cross(a, n)], 1)
-    white = lambda stuff, much, names: joined(*(strewn((*shapes[k][:2], None, shapes[k][2], stuff[0]), stuff[1], stuff[2] * (5 if k == 'snow7' else 1), (1, 4) if k == 'snow0' else (1,), much, aslant(shapes['bank0' if k[:4] == 'bank' else k][1]) if k[:4] == 'bank' or k == 'snow7' else np.eye(3)) for k in names)); v, n, t = shapes.pop('shade')
-    return [left, right, white(dug, 1, ['snow0', 'snow1']), joined(white(fallen, 1, sorted(set(shapes) - {'snow0', 'snow1'})), (v, n, v[:, :2], t, fallen[0]))]
+    white = lambda stuff, much, names: joined(*(strewn((*shapes[k][:2], None, shapes[k][2], stuff[0]), stuff[1], stuff[2] * (5 if k == 'snow7' else 1), (1, 4) if k == 'snow0' else (1,), much, aslant(shapes['bank0' if k[:4] == 'bank' else k][1]) if k[:4] == 'bank' or k == 'snow7' else np.eye(3), 2 if k == 'bank0' else 1) for k in names)); v, n, t = shapes.pop('shade')
+    # What keeps the sun off is as dark as rock: the snow's sides that look back at it are near black in the reel.
+    return [left, joined(right, (v, n, v[:, :2], t, shady[0])), white(dug, 1, ['snow0', 'snow1']), white(fallen, 1, sorted(set(shapes) - {'snow0', 'snow1'}))]
 
 
 def chute(textures):
