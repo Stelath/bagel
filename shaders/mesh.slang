@@ -30,7 +30,7 @@ VsOut vs_main(VsIn v, uint instance : SV_InstanceID) {
 }
 
 [shader("fragment")]
-float4 fs_main(VsOut input) : SV_Target {
+Shaded fs_main(VsOut input) : SV_Target {
     Surface s;
     s.position = input.world;
     s.normal = normalize(input.normal);
@@ -43,5 +43,5 @@ float4 fs_main(VsOut input) : SV_Target {
     s.geo = s.normal;
     s.round = s.normal;
     s.bend = 0;
-    return float4(shade(s, camera.eye.xyz), camera.color.w);
+    return shaded(shade(s, camera.eye.xyz), camera.color.w);
 }

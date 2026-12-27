@@ -214,6 +214,7 @@ So can people: `bagel.makePerson` makes a head and shoulders with skin, eyes and
 | `src/bagel.zig` | The public API a game imports |
 | `src/render` | The renderer; each `*test.zig` is a part of the `--smoke` self-test |
 | `src/gpu` | The Metal, Vulkan and WebGPU backends behind `src/gpu.zig` |
+| `packages` | Packages a game may add: DLSS, FSR and MetalFX ([docs/packages.md](docs/packages.md)) |
 | `src/world`, `src/platform`, `src/math`, `src/entry` | World streaming and scatter, windows and input, maths, the desktop and browser entry points |
 | `shaders` | Slang shaders for every backend, and Metal's mesh shaders |
 | `tools/bake` | The mesh, texture and ground baker, run at build time |

@@ -392,6 +392,12 @@ struct Far {
     uint seed; // shifts samples
     float beyond; // as `answer`'s
     float crown;
+
+    /// Which way what of it shows towards unit `v` faces, on the whole.
+    float3 facing(float3 v) {
+        float3x3 m = float3x3(md.x, mo.x, mo.y, mo.x, md.y, mo.z, mo.y, mo.z, md.z);
+        return normalize(rotate(q, mul(m, rotate(conjugate(q), v))) + 1e-4 * v);
+    }
 };
 
 /// How a surface answers light, as radiance towards unit `v`, its highlights times `gloss`. The engine finds the light and
@@ -423,10 +429,9 @@ interface ISurface {
     /// To all of it, for what is too far off to draw as surfaces. By default one surface facing as those seen do on
     /// average: a wall's own way, a crown's towards the eye.
     static float3 respondFar(Far f, float3 v) {
-        float3x3 m = float3x3(f.md.x, f.mo.x, f.mo.y, f.mo.x, f.md.y, f.mo.z, f.mo.y, f.mo.z, f.md.z);
         Surface s;
         s.position = f.position;
-        s.normal = normalize(rotate(f.q, mul(m, rotate(conjugate(f.q), v))) + 1e-4 * v);
+        s.normal = f.facing(v);
         s.base_color = f.albedo;
         s.metallic = 0;
         s.roughness = max(f.roughness, MIN_ROUGHNESS);
