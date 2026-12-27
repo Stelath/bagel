@@ -55,7 +55,7 @@ struct Sky {
     float4 cloud_frame; // rows of the 2x2 that takes metres on the layer to the cloud map's
     float4 cirrus; // x the opacity, y the cover, zw the drift in metres
     float4 haze; // x the haze's extinction per metre at sea level, y the height in metres over which it falls by e, z one over the clouds' size, w the open sky's illuminance on their tops, of the sun's outside
-    float4 snow; // x Weather.snow, the rest unused
+    float4 snow; // x Weather.snow, yzw Environment.sky_tint
     // What stands near the camera, for the packages that draw it.
     uint lamp_count;
     uint dust_count;
@@ -109,16 +109,17 @@ float3 airIrradiance(float3 normal) {
     return sky_tables.SampleLevel(sky_sampler, at, 0).rgb * sky.top_illuminance;
 }
 
-/// How much more the sky lights things from along `direction` than it seems to: `Environment.sky_light` straight up,
-/// nothing at the horizon and below. By the square of the height, so that its irradiance has a plain form.
-float skyBoost(float3 direction) {
-    return 1 + (sky.sun_illuminance.w - 1) * max(direction.y, 0) * max(direction.y, 0);
+/// How much more the sky lights things from along `direction` than it seems to: `Environment.sky_light` in the
+/// colour of `sky_tint` straight up, nothing at the horizon and below. By the square of the height, so that its irradiance
+/// has a plain form.
+float3 skyBoost(float3 direction) {
+    return 1 + (sky.sun_illuminance.w * sky.snow.yzw - 1) * max(direction.y, 0) * max(direction.y, 0);
 }
 
 /// Irradiance as it lights things. On a surface tilted from level ground, the boost of a sky as bright all over.
 float3 skyIrradiance(float3 normal) {
     float up = 0.5 + 0.5 * normal.y;
-    return airIrradiance(normal) + (sky.sun_illuminance.w - 1) * 0.5 * up * up * airIrradiance(float3(0, 1, 0));
+    return airIrradiance(normal) + (sky.sun_illuminance.w * sky.snow.yzw - 1) * 0.5 * up * up * airIrradiance(float3(0, 1, 0));
 }
 
 /// Radiance arriving at the camera from the sky along `direction` (unit, world space), but the sun's disc: the
