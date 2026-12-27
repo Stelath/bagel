@@ -1,13 +1,15 @@
 //! The baked mesh format: one little-endian blob, written by the bake tool (tools/bake) and read by
 //! the engine, usually straight from `@embedFile`. A header, then vertices, indices, clusters, materials,
-//! texture records, texture data, voxel levels, bricks and voxel records, packed in that order with no gaps. No GPU code and no imports
+//! texture records, texture data, voxel levels, bricks and voxel records, packed in that order with no gaps; then, only in a
+//! mesh with parts, how many there are and how many places, the parts and the places. No GPU code and no imports
 //! beyond std: the build makes this file its own module, so import it as `@import("baked")`, never by path.
 //!
 //! What a valid blob guarantees, because selection at run time relies on it:
 //! - every cluster has 1 to `max_triangles` triangles, contiguous in the index array, all of one material;
-//! - clusters are sorted by `parent_error`, largest first, so the selection walk can stop early;
+//! - clusters are sorted by `parent_error`, largest first, so the selection walk can stop early; each part's follow the
+//!   mesh's own, sorted by themselves;
 //! - `parent_error` is never below `self_error`, and the parent sphere contains the self sphere (up to rounding);
-//! - the header's sphere contains every vertex and every cluster's two spheres;
+//! - the header's sphere contains every vertex and every cluster's two spheres, of the parts at their places too;
 //! - voxel levels, if any, run from the finest to one voxel, each half the resolution of the one before, and
 //!   their bricks' records are packed in order with no gaps.
 //! `read` checks the parts a corrupt blob could use to read out of bounds, plus the sort order and the voxel levels.
@@ -340,6 +342,25 @@ pub const Voxel = extern struct {
     roughness: u8,
 };
 
+/// 24 bytes: a shape that a mesh shows in several places, with a hierarchy of clusters of its own.
+pub const Part = extern struct {
+    /// As `Header.bounds`, in the part's own space.
+    bounds: [4]f32,
+    /// Into `Mesh.part_clusters`.
+    first_cluster: u32,
+    cluster_count: u32,
+};
+
+/// 36 bytes: where a part stands: scaled, turned, then moved.
+pub const Place = extern struct {
+    position: [3]f32,
+    scale: f32,
+    /// A unit quaternion, xyzw.
+    rotation: [4]f32,
+    /// Into `Mesh.parts`.
+    part: u32,
+};
+
 /// Typed views into a blob. Not aligned, since `@embedFile` data is not.
 pub const Mesh = struct {
     bounds: [4]f32,
@@ -355,8 +376,12 @@ pub const Mesh = struct {
     voxel_levels: []align(1) const VoxelLevel = &.{},
     /// Every level's, in level order.
     bricks: []align(1) const Brick = &.{},
-    /// Every level's, in brick order, and within a brick by bit.
+    /// Every level's, in brick order, and within a brick by bit. The voxels are of the whole, with the parts at their places.
     voxels: []align(1) const Voxel = &.{},
+    /// Every part's, in part order. `clusters` are the mesh's own alone.
+    part_clusters: []align(1) const Cluster = &.{},
+    parts: []align(1) const Part = &.{},
+    places: []align(1) const Place = &.{},
 
     /// The texels or blocks of one level of one texture.
     pub fn textureLevel(m: Mesh, texture: u32, level: u32) []const u8 {
@@ -434,13 +459,37 @@ pub fn readDetailed(blob: []const u8) Error!Mesh {
     const brick_end = level_end + @as(u64, h.brick_count) * @sizeOf(Brick);
     const voxel_end = brick_end + @as(u64, h.voxel_count) * @sizeOf(Voxel);
     if (voxel_end > blob.len) return error.VoxelCountsPastEnd;
-    if (voxel_end != blob.len) return error.InvalidBakedMesh;
+    var parts: []align(1) const Part = &.{};
+    var places: []align(1) const Place = &.{};
+    if (voxel_end != blob.len) {
+        const counts_end = voxel_end + @sizeOf([2]u32);
+        if (counts_end > blob.len) return error.InvalidBakedMesh;
+        const counts = std.mem.bytesToValue([2]u32, blob[@intCast(voxel_end)..][0..@sizeOf([2]u32)]);
+        const part_end = counts_end + @as(u64, counts[0]) * @sizeOf(Part);
+        if (counts[0] == 0 or part_end + @as(u64, counts[1]) * @sizeOf(Place) != blob.len) return error.InvalidBakedMesh;
+        parts = std.mem.bytesAsSlice(Part, blob[@intCast(counts_end)..@intCast(part_end)]);
+        places = std.mem.bytesAsSlice(Place, blob[@intCast(part_end)..]);
+    }
+    var in_parts: u64 = 0;
+    for (parts) |p| {
+        if (p.first_cluster != in_parts or p.cluster_count == 0) return error.InvalidBakedMesh;
+        in_parts += p.cluster_count;
+    }
+    if (in_parts > h.cluster_count) return error.InvalidBakedMesh;
+    for (places) |p| {
+        if (p.part >= parts.len or !(p.scale > 0)) return error.InvalidBakedMesh;
+        for (p.position ++ p.rotation ++ [1]f32{p.scale}) |x| if (!std.math.isFinite(x)) return error.InvalidBakedMesh;
+    }
+    const own_end = cluster_end - in_parts * @sizeOf(Cluster);
 
     const mesh: Mesh = .{
         .bounds = h.bounds,
         .vertices = std.mem.bytesAsSlice(Vertex, blob[@sizeOf(Header)..@intCast(vertex_end)]),
         .indices = std.mem.bytesAsSlice(u32, blob[@intCast(vertex_end)..@intCast(index_end)]),
-        .clusters = std.mem.bytesAsSlice(Cluster, blob[@intCast(index_end)..@intCast(cluster_end)]),
+        .clusters = std.mem.bytesAsSlice(Cluster, blob[@intCast(index_end)..@intCast(own_end)]),
+        .part_clusters = std.mem.bytesAsSlice(Cluster, blob[@intCast(own_end)..@intCast(cluster_end)]),
+        .parts = parts,
+        .places = places,
         .materials = std.mem.bytesAsSlice(Material, blob[@intCast(cluster_end)..@intCast(material_end)]),
         .textures = textures,
         .texture_data = blob[@intCast(texture_end)..@intCast(data_end)],
@@ -468,15 +517,20 @@ pub fn readDetailed(blob: []const u8) Error!Mesh {
         while (at < data.len) : (at += 16) if (data[at] & 0x7f != 0x40) return error.TextureBlockNotMode6;
     };
     for (mesh.indices) |i| if (i >= h.vertex_count) return error.InvalidBakedMesh;
-    for (mesh.clusters, 0..) |c, n| {
-        const triangles = c.triangleCount();
-        if (triangles == 0 or triangles > max_triangles or c.material() >= h.material_count) return error.InvalidBakedMesh;
-        if (@as(u64, c.index_offset) + triangles * 3 > h.index_count) return error.InvalidBakedMesh;
-        // Also rejects NaN, which would break the early stop.
-        if (n > 0 and !(mesh.clusters[n - 1].parent_error >= c.parent_error)) return error.InvalidBakedMesh;
-    }
+    try checkClusters(mesh, mesh.clusters);
+    for (mesh.parts) |p| try checkClusters(mesh, mesh.part_clusters[p.first_cluster..][0..p.cluster_count]);
     try checkVoxels(mesh);
     return mesh;
+}
+
+fn checkClusters(mesh: Mesh, clusters: []align(1) const Cluster) Error!void {
+    for (clusters, 0..) |c, n| {
+        const triangles = c.triangleCount();
+        if (triangles == 0 or triangles > max_triangles or c.material() >= mesh.materials.len) return error.InvalidBakedMesh;
+        if (@as(u64, c.index_offset) + triangles * 3 > mesh.indices.len) return error.InvalidBakedMesh;
+        // Also rejects NaN, which would break the early stop.
+        if (n > 0 and !(clusters[n - 1].parent_error >= c.parent_error)) return error.InvalidBakedMesh;
+    }
 }
 
 fn checkVoxels(mesh: Mesh) Error!void {
@@ -538,7 +592,7 @@ pub fn write(gpa: std.mem.Allocator, mesh: Mesh) ![]u8 {
     const header: Header = .{
         .vertex_count = @intCast(mesh.vertices.len),
         .index_count = @intCast(mesh.indices.len),
-        .cluster_count = @intCast(mesh.clusters.len),
+        .cluster_count = @intCast(mesh.clusters.len + mesh.part_clusters.len),
         .material_count = @intCast(mesh.materials.len),
         .texture_count = @intCast(mesh.textures.len),
         .voxel_level_count = @intCast(mesh.voxel_levels.len),
@@ -546,13 +600,15 @@ pub fn write(gpa: std.mem.Allocator, mesh: Mesh) ![]u8 {
         .voxel_count = @intCast(mesh.voxels.len),
         .bounds = mesh.bounds,
     };
-    const parts = [_][]const u8{
-        std.mem.asBytes(&header),            std.mem.sliceAsBytes(mesh.vertices),     std.mem.sliceAsBytes(mesh.indices),
-        std.mem.sliceAsBytes(mesh.clusters), std.mem.sliceAsBytes(mesh.materials),    std.mem.sliceAsBytes(mesh.textures),
-        mesh.texture_data,                   std.mem.sliceAsBytes(mesh.voxel_levels), std.mem.sliceAsBytes(mesh.bricks),
-        std.mem.sliceAsBytes(mesh.voxels),
+    const counts = [_]u32{ @intCast(mesh.parts.len), @intCast(mesh.places.len) };
+    const sections = [_][]const u8{
+        std.mem.asBytes(&header),            std.mem.sliceAsBytes(mesh.vertices),      std.mem.sliceAsBytes(mesh.indices),
+        std.mem.sliceAsBytes(mesh.clusters), std.mem.sliceAsBytes(mesh.part_clusters), std.mem.sliceAsBytes(mesh.materials),
+        std.mem.sliceAsBytes(mesh.textures), mesh.texture_data,                        std.mem.sliceAsBytes(mesh.voxel_levels),
+        std.mem.sliceAsBytes(mesh.bricks),   std.mem.sliceAsBytes(mesh.voxels),        if (mesh.parts.len > 0) std.mem.sliceAsBytes(&counts) else "",
+        std.mem.sliceAsBytes(mesh.parts),    std.mem.sliceAsBytes(mesh.places),
     };
-    return std.mem.concat(gpa, u8, &parts);
+    return std.mem.concat(gpa, u8, &sections);
 }
 
 /// A BC7 mode 6 block for the tests: red, green and blue from 0 to 255, alpha 0 to 255, both shared bits 1,
@@ -657,6 +713,22 @@ test "round trip, and read rejects truncated and corrupt blobs" {
     const short = try write(gpa, plain);
     defer gpa.free(short);
     try std.testing.expectError(error.TextureDataPastEnd, readDetailed(short));
+
+    // One with a part that stands in two places.
+    var parted = original;
+    const places = [_]Place{ .{ .position = .{ 1, 2, 3 }, .scale = 2, .rotation = .{ 0, 0, 0, 1 }, .part = 0 }, .{ .position = .{ 0, 0, 0 }, .scale = 1, .rotation = .{ 0, 1, 0, 0 }, .part = 0 } };
+    parted.part_clusters = &clusters;
+    parted.parts = &.{.{ .bounds = sphere, .first_cluster = 0, .cluster_count = 2 }};
+    parted.places = &places;
+    const parted_blob = try write(gpa, parted);
+    defer gpa.free(parted_blob);
+    const whole = try read(parted_blob);
+    try std.testing.expectEqual(@as(usize, 2), whole.clusters.len);
+    try std.testing.expectEqual(clusters[1], whole.part_clusters[1]);
+    try std.testing.expectEqual(places[1], whole.places[1]);
+    for (0..parted_blob.len) |len| if (read(parted_blob[0..len])) |_| return error.TestUnexpectedResult else |_| {};
+    std.mem.writeInt(u32, parted_blob[parted_blob.len - 4 ..][0..4], 1, .little); // a part past the table
+    try std.testing.expectError(error.InvalidBakedMesh, read(parted_blob));
 
     for (0..blob.len) |len| if (read(blob[0..len])) |_| return error.TestUnexpectedResult else |_| {};
     try std.testing.expectError(error.InvalidBakedMesh, read(shifted)); // one byte too many, and shifted

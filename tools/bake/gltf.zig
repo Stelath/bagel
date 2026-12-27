@@ -69,7 +69,12 @@ pub const Options = struct {
     made: []const Made = &.{},
     /// A folder with one of those for every other material, by its name.
     made_in: ?[]const u8 = null,
+    /// Meshes that several nodes show are baked once and placed (`bake.Input.parts`), where they are worth it.
+    parts: bool = false,
 };
+
+/// A smaller mesh costs less written out at each node than as something to draw by itself.
+const part_triangles = 1024;
 
 /// Textures from code (tools/material) for a material, in place of any it has: color.png, normal.png and roughness.png in
 /// `folder`, and metal.png if there is one. The material keeps its base colour factor and sides, and its alpha test unless
@@ -151,13 +156,14 @@ pub fn load(arena: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, path: []const
         if (world[12] != 0 or world[14] != 0) try r.note("moved: node {s} by ({d:.3}, 0, {d:.3}) to stand at the origin", .{ name, 0 - world[12], 0 - world[14] });
         try r.node(index, mul(trs(.{ -world[12], 0, -world[14] }, .{ 0, 0, 0, 1 }, .{ 1, 1, 1 }), parent));
     } else for (scene.nodes) |n| try r.node(n, identity);
+    try r.build(options.parts);
     if (r.indices.items.len == 0) return error.MalformedGltf;
     for (options.alpha_masks) |mask| try r.alphaMask(mask);
     for (r.materials.items, r.names.items) |m, name| if (m.alpha_cutoff > 0 and m.base_color_factor[3] == 1 and allOpaque(r.textureImage(m.base_color_texture))) {
         try r.note("warning: {s} is alpha-tested, but its base colour is opaque everywhere (give it an alpha mask)", .{name});
     };
     return .{
-        .input = .{ .vertices = r.vertices.items, .indices = r.indices.items, .triangle_materials = r.triangle_materials.items, .materials = r.materials.items, .needles = r.needles.items, .textures = r.textures.items },
+        .input = .{ .vertices = r.vertices.items, .indices = r.indices.items, .triangle_materials = r.triangle_materials.items, .materials = r.materials.items, .needles = r.needles.items, .textures = r.textures.items, .parts = r.parts.items, .places = r.places.items },
         .files = r.files.items,
         .notes = r.notes.keys(),
         .material_names = r.names.items,
@@ -225,6 +231,10 @@ const Reader = struct {
     files: std.ArrayList([]const u8) = .empty,
     notes: std.StringArrayHashMapUnmanaged(void) = .empty,
     visited: []bool = &.{},
+    /// Every node with a mesh, in the order they were met.
+    shown: std.ArrayList(struct { mesh: u32, world: Mat4 }) = .empty,
+    parts: std.ArrayList(bake.Part) = .empty,
+    places: std.ArrayList(baked.Place) = .empty,
     vertices: std.ArrayList(baked.Vertex) = .empty,
     indices: std.ArrayList(u32) = .empty,
     triangle_materials: std.ArrayList(u32) = .empty,
@@ -474,12 +484,57 @@ const Reader = struct {
         if (n.mesh) |m| {
             if (m >= r.doc.meshes.len) return error.MalformedGltf;
             if (r.doc.meshes[m].weights != null) return error.MorphTargetsUnsupported;
-            for (r.doc.meshes[m].primitives, 0..) |p, i| {
-                r.detail.* = try std.fmt.allocPrint(r.arena, "meshes[{d}].primitives[{d}]", .{ m, i });
-                try r.primitive(p, world);
-            }
+            try r.shown.append(r.arena, .{ .mesh = m, .world = world });
         }
         for (n.children) |c| try r.node(c, world);
+    }
+
+    /// The geometry of the nodes met: written out where they stand, or with `parts` once for all of a mesh's.
+    fn build(r: *Reader, parts: bool) Error!void {
+        const part_of = try r.arena.alloc(?u32, r.doc.meshes.len);
+        @memset(part_of, null);
+        var once: std.ArrayList(u32) = .empty;
+        if (parts) {
+            const places = try r.arena.alloc(u32, r.doc.meshes.len);
+            @memset(places, 0);
+            for (r.shown.items) |s| if (place(s.world) != null) {
+                places[s.mesh] += 1;
+                if (places[s.mesh] != 2 or r.triangles(s.mesh) < part_triangles) continue;
+                part_of[s.mesh] = @intCast(once.items.len);
+                try once.append(r.arena, s.mesh);
+            };
+        }
+        for (r.shown.items) |s| {
+            if (part_of[s.mesh]) |part| if (place(s.world)) |at| {
+                var p = at;
+                p.part = part;
+                try r.places.append(r.arena, p);
+                continue;
+            };
+            try r.geometry(s.mesh, s.world);
+        }
+        for (once.items) |m| {
+            const first = r.indices.items.len;
+            try r.geometry(m, identity);
+            try r.parts.append(r.arena, .{ .triangles = (r.indices.items.len - first) / 3 });
+        }
+    }
+
+    fn geometry(r: *Reader, mesh: u32, world: Mat4) Error!void {
+        for (r.doc.meshes[mesh].primitives, 0..) |p, i| {
+            r.detail.* = try std.fmt.allocPrint(r.arena, "meshes[{d}].primitives[{d}]", .{ mesh, i });
+            try r.primitive(p, world);
+        }
+    }
+
+    /// As the file says; whether it can be is `primitive`'s to check.
+    fn triangles(r: *Reader, mesh: u32) usize {
+        var n: usize = 0;
+        for (r.doc.meshes[mesh].primitives) |p| {
+            const a = p.indices orelse p.attributes.map.get("POSITION") orelse continue;
+            if (a < r.doc.accessors.len) n += r.doc.accessors[a].count / 3;
+        }
+        return n;
     }
 
     fn primitive(r: *Reader, p: Primitive, world: Mat4) Error!void {
@@ -748,6 +803,28 @@ fn trs(t: [3]f32, q: [4]f32, s: [3]f32) Mat4 {
         2 * (x * z + y * w) * s[2],       2 * (y * z - x * w) * s[2],       (1 - 2 * (x * x + y * y)) * s[2], 0,
         t[0],                             t[1],                             t[2],                             1,
     };
+}
+
+/// `m` as a scale, a turn and a move; null if it mirrors, or stretches one way more than another.
+fn place(m: Mat4) ?baked.Place {
+    const x, const y, const z = .{ column(m, 0), column(m, 1), column(m, 2) };
+    const scale = @sqrt(@reduce(.Add, x * x));
+    const close = 1e-4 * scale * scale;
+    for ([_]V{ y, z }) |c| if (!(@abs(@reduce(.Add, c * c) - scale * scale) < close)) return null;
+    for ([_]V{ x * y, y * z, z * x }) |c| if (!(@abs(@reduce(.Add, c)) < close)) return null;
+    if (!(determinant(m) > 0)) return null;
+    // From the largest of its four parts, which keeps the others exact (Shepperd 1978).
+    const d = [4]f32{ x[0] - y[1] - z[2], y[1] - x[0] - z[2], z[2] - x[0] - y[1], x[0] + y[1] + z[2] };
+    const most = std.mem.findMax(f32, &d);
+    var q: [4]f32 = switch (most) {
+        0 => .{ scale + d[0], x[1] + y[0], z[0] + x[2], y[2] - z[1] },
+        1 => .{ x[1] + y[0], scale + d[1], y[2] + z[1], z[0] - x[2] },
+        2 => .{ z[0] + x[2], y[2] + z[1], scale + d[2], x[1] - y[0] },
+        else => .{ y[2] - z[1], z[0] - x[2], x[1] - y[0], scale + d[3] },
+    };
+    const long = @sqrt(@reduce(.Add, @as(@Vector(4, f32), q) * q));
+    for (&q) |*c| c.* /= long;
+    return .{ .position = m[12..15].*, .scale = scale, .rotation = q, .part = 0 };
 }
 
 fn transformPoint(m: Mat4, p: [3]f32) [3]f32 {
@@ -1071,6 +1148,69 @@ test "one node, in its own frame" {
     try testing.expectError(error.NodeNotFound, load(gpa, io, tmp.dir, "t.gltf", .{ .node = "tree" }, &detail));
     try testing.expectEqualStrings("tree", detail);
     try testing.expectError(error.AmbiguousNodeName, load(gpa, io, tmp.dir, "t.gltf", .{ .node = "twin" }, &detail));
+}
+
+test "a mesh that several nodes show is a part, and written out it is what it was" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    // A sheet of 2 x 24 x 24 triangles, waved so that it has a hierarchy; mesh 1 is one triangle of it.
+    const n = 24;
+    var vertices: [(n + 1) * (n + 1)][3]f32 = undefined;
+    for (&vertices, 0..) |*v, i| {
+        const x: f32 = @floatFromInt(i % (n + 1));
+        const z: f32 = @floatFromInt(i / (n + 1));
+        v.* = .{ x / n, 0.1 * @sin(x) * @cos(z), z / n };
+    }
+    const normals: [vertices.len][3]f32 = @splat(.{ 0, 1, 0 });
+    var indices: [n * n][6]u32 = undefined;
+    for (&indices, 0..) |*q, i| {
+        const a: u32 = @intCast(i / n * (n + 1) + i % n);
+        q.* = .{ a, a + n + 1, a + 1, a + 1, a + n + 1, a + n + 2 };
+    }
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "t.bin", .data = try std.mem.concat(gpa, u8, &.{ std.mem.sliceAsBytes(&vertices), std.mem.sliceAsBytes(&normals), std.mem.sliceAsBytes(&indices) }) });
+    // The first node stretches, the last two are too small to be a part.
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "t.gltf", .data = try std.fmt.allocPrint(gpa,
+        \\{{"asset": {{"version": "2.0"}}, "scenes": [{{"nodes": [0, 1, 3, 4]}}], "nodes": [{{"mesh": 0, "scale": [1, 2, 1]}},
+        \\ {{"mesh": 1, "translation": [5, 0, 0]}}, {{"mesh": 0, "rotation": [0, 0.6, 0, 0.8]}},
+        \\ {{"translation": [1, 2, 3], "rotation": [0.6, 0, 0, 0.8], "scale": [2, 2, 2], "children": [2]}}, {{"mesh": 0, "rotation": [0.5, 0.5, 0.5, -0.5], "translation": [-3, 0, 0]}}],
+        \\ "meshes": [{{"primitives": [{{"attributes": {{"POSITION": 0, "NORMAL": 1}}, "indices": 2}}]}}, {{"primitives": [{{"attributes": {{"POSITION": 0, "NORMAL": 1}}, "indices": 3}}]}}],
+        \\ "accessors": [{{"bufferView": 0, "componentType": 5126, "count": {d}, "type": "VEC3"}}, {{"bufferView": 0, "byteOffset": {d}, "componentType": 5126, "count": {d}, "type": "VEC3"}},
+        \\  {{"bufferView": 0, "byteOffset": {d}, "componentType": 5125, "count": {d}, "type": "SCALAR"}}, {{"bufferView": 0, "byteOffset": {d}, "componentType": 5125, "count": 3, "type": "SCALAR"}}],
+        \\ "bufferViews": [{{"buffer": 0, "byteLength": {d}}}], "buffers": [{{"uri": "t.bin", "byteLength": {d}}}]}}
+    , .{ vertices.len, @sizeOf(@TypeOf(vertices)), vertices.len, 2 * @sizeOf(@TypeOf(vertices)), 6 * indices.len, 2 * @sizeOf(@TypeOf(vertices)), 2 * @sizeOf(@TypeOf(vertices)) + @sizeOf(@TypeOf(indices)), 2 * @sizeOf(@TypeOf(vertices)) + @sizeOf(@TypeOf(indices)) }) });
+    var detail: []const u8 = "";
+    const flat = (try load(gpa, testing.io, tmp.dir, "t.gltf", .{}, &detail)).input;
+    const parted = (try load(gpa, testing.io, tmp.dir, "t.gltf", .{ .parts = true }, &detail)).input;
+    try testing.expectEqual(@as(usize, 0), flat.parts.len);
+    try testing.expectEqual(@as(usize, 1), parted.parts.len);
+    try testing.expectEqual(@as(usize, 2 * n * n), parted.parts[0].triangles);
+    try testing.expectEqual(@as(usize, 2), parted.places.len);
+    const whole = try bake.unfolded(gpa, parted);
+    try testing.expectEqual(flat.indices.len, whole.indices.len);
+    for (flat.indices, whole.indices) |i, j| {
+        const v, const w = .{ flat.vertices[i], whole.vertices[j] };
+        for (v.position ++ v.normal, w.position ++ w.normal) |x, y| try testing.expectApproxEqAbs(x, y, 1e-5);
+    }
+    // Baked, the sheet's clusters are there once, and at full detail they are all of its triangles; bounds and voxels are of the whole.
+    const once = try baked.read((try bake.bake(gpa, parted)).blob);
+    const thrice = try baked.read((try bake.bake(gpa, flat)).blob);
+    var finest: [2]usize = .{ 0, 0 };
+    for (once.clusters) |c| if (c.self_error == 0) {
+        finest[0] += c.triangleCount();
+    };
+    for (once.part_clusters) |c| if (c.self_error == 0) {
+        finest[1] += c.triangleCount();
+    };
+    try testing.expectEqual([2]usize{ 2 * n * n + 1, 2 * n * n }, finest);
+    try testing.expectEqual(thrice.voxel_levels.len, once.voxel_levels.len);
+    try testing.expectApproxEqAbs(thrice.voxel_levels[0].voxel_size, once.voxel_levels[0].voxel_size, 1e-5);
+    for (whole.vertices) |v| {
+        const d = @as(V, v.position) - @as(V, once.bounds[0..3].*);
+        try testing.expect(@sqrt(@reduce(.Add, d * d)) <= once.bounds[3]);
+    }
 }
 
 test "an alpha mask becomes the alpha of a material's base colour" {

@@ -31,5 +31,6 @@ pub fn main(init: std.process.Init) !void {
     try recipe.make(&p);
     var sheets: std.ArrayList([]const u8) = .empty;
     inline for (names) |name| if (@hasDecl(@field(recipe.materials, name), "shape")) try sheets.append(arena, name);
+    p.mesh.pieces = p.pieces;
     try p.mesh.write(init.io, dir, "plant", sheets.items);
 }

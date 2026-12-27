@@ -34,6 +34,10 @@ pub const Input = struct {
     /// Which of `materials` are single needles, of which `foliage_error` is at most `needle_error`; none if empty.
     needles: []const bool = &.{},
     textures: []const Texture = &.{},
+    /// Shapes that stand in several places, each the next `triangles` of `indices`, in its own space; the last is at the end
+    /// of `indices`, and before the first are the triangles the mesh has once. Each gets a hierarchy of its own.
+    parts: []const Part = &.{},
+    places: []const baked.Place = &.{},
     /// Textures wider or taller than this are halved with the mip chain's filter until they fit.
     max_texture_size: u32 = default_max_texture_size,
     /// A mesh with more triangles is simplified to about this many before its hierarchy is built; see `simplify`.
@@ -49,7 +53,25 @@ pub const Input = struct {
     io: ?std.Io = null,
     /// Keeps base colours' alpha though no alpha test reads it: a ground set's height (ground.zig).
     keep_alpha: bool = false,
+
+    /// The triangles the mesh has once, or for `k` above 0 those of part `k - 1`.
+    fn shape(input: Input, k: usize) Input {
+        var in_parts: usize = 0;
+        for (input.parts) |p| in_parts += p.triangles;
+        var first: usize = 0;
+        var end = input.indices.len / 3 - in_parts;
+        for (input.parts[0..k]) |p| {
+            first = end;
+            end += p.triangles;
+        }
+        var only = input;
+        only.indices = input.indices[3 * first .. 3 * end];
+        if (input.triangle_materials.len > 0) only.triangle_materials = input.triangle_materials[first..end];
+        return only;
+    }
 };
+
+pub const Part = struct { triangles: usize };
 
 pub const Result = struct {
     blob: []u8,
@@ -120,8 +142,11 @@ pub const opaque_share = 0.995;
 
 /// Bakes `input` into a blob that `baked.read` accepts. Deterministic: the same input gives the same bytes.
 /// The caller frees the result with `Result.deinit`.
-pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
-    try validate(source);
+pub fn bake(gpa: std.mem.Allocator, given: Input) !Result {
+    try validate(given);
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const source = if (given.triangle_budget != null) try unfolded(arena.allocator(), given) else given;
     var config = meshopt.clodDefaultConfig(baked.max_triangles);
     // Leaves share no vertices: 64 quads need 256 vertices, twice the default, to fill a cluster.
     config.max_vertices = meshopt.max_vertices_limit;
@@ -134,8 +159,10 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
         input.indices = budget.?.indices;
         input.triangle_materials = budget.?.triangle_materials;
     };
+    // As it is seen: what areas, bounds and voxels are measured on.
+    var whole = try unfolded(arena.allocator(), input);
     const vertices = input.vertices;
-    const triangles = input.indices.len / 3;
+    const triangles = whole.indices.len / 3;
 
     var subset: std.ArrayList(u32) = .empty;
     defer subset.deinit(gpa);
@@ -147,9 +174,9 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
     for (materials, alpha_shares, 0..) |*m, *share, i| {
         share.* = null;
         if (m.alpha_cutoff == 0) continue;
-        try materialTriangles(gpa, input, i, &subset);
+        try materialTriangles(gpa, whole, i, &subset);
         if (subset.items.len == 0) continue;
-        const area = keptArea(vertices, subset.items, m.*, input.textures);
+        const area = keptArea(whole.vertices, subset.items, m.*, input.textures);
         share.* = @floatCast(area[1] / area[0]);
         // Negated rather than 0: nothing tests alpha below 0, and `dilates` still knows it for foliage.
         if (area[1] >= opaque_share * area[0]) m.alpha_cutoff = -m.alpha_cutoff;
@@ -159,11 +186,12 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
         m.error_scale = if (!dilates(m.*)) input.wood_error else if (needles) @min(input.foliage_error, needle_error) else input.foliage_error;
     }
     input.materials = materials;
+    whole.materials = materials;
 
     // From the triangles the hierarchy starts from, the budget's if there is one: what the clusters show
     // nearest, before dilation moves any vertex.
     const voxel_start = if (input.io) |io| std.Io.Timestamp.now(io, .awake) else null;
-    const voxels = try voxel.build(gpa, input);
+    const voxels = try voxel.build(gpa, whole);
     defer voxels.deinit(gpa);
     const voxel_seconds = if (voxel_start) |s| @as(f64, @floatFromInt(s.untilNow(input.io.?, .awake).toNanoseconds())) / 1e9 else 0;
 
@@ -176,16 +204,22 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
     var out: Output = .{ .gpa = gpa, .original = vertices, .work = work };
     defer out.deinit();
     try out.vertices.appendSlice(gpa, vertices);
-    for (input.materials, 0..) |material, m| {
-        try materialTriangles(gpa, input, m, &subset);
-        if (subset.items.len == 0) continue;
-        @memcpy(work, vertices);
-        config.simplify_dilate_borders = dilates(material);
-        const weights = attributeWeights(vertices, subset.items);
-        out.material = @intCast(m);
-        const build = if (dilates(material)) &meshopt.clodBuildFoliage else if (weights[0] > 0) &meshopt.clodBuildTextured else &meshopt.clodBuild;
-        build(config, clodMesh(work, subset.items, locks, &weights), &out, Output.callback);
-        if (out.failed) return error.OutOfMemory;
+    // Where the clusters of the mesh's own triangles end, then those of each part.
+    const ends = try arena.allocator().alloc(usize, input.parts.len + 1);
+    for (ends, 0..) |*end, k| {
+        const shape = input.shape(k);
+        for (input.materials, 0..) |material, m| {
+            try materialTriangles(gpa, shape, m, &subset);
+            if (subset.items.len == 0) continue;
+            @memcpy(work, vertices);
+            config.simplify_dilate_borders = dilates(material);
+            const weights = attributeWeights(vertices, subset.items);
+            out.material = @intCast(m);
+            const build = if (dilates(material)) &meshopt.clodBuildFoliage else if (weights[0] > 0) &meshopt.clodBuildTextured else &meshopt.clodBuild;
+            build(config, clodMesh(work, subset.items, locks, &weights), &out, Output.callback);
+            if (out.failed) return error.OutOfMemory;
+        }
+        end.* = out.clusters.items.len;
     }
     // Moving triangles keeps these, so they are found once.
     const fractions = try passingFractions(gpa, input, &out);
@@ -210,7 +244,7 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
         };
     }
     // Stable, so equal errors keep clodBuild's order and the bytes stay deterministic.
-    std.mem.sort(baked.Cluster, clusters, {}, struct {
+    for (ends, 0..) |end, k| std.mem.sort(baked.Cluster, clusters[if (k == 0) 0 else ends[k - 1]..end], {}, struct {
         fn greater(_: void, a: baked.Cluster, b: baked.Cluster) bool {
             return a.parent_error > b.parent_error;
         }
@@ -224,7 +258,6 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
         c.index_offset = next;
         next += n;
     }
-
     // Only what is drawn: a file's primitives share vertices that each brings along whole, and dilation replaces some by
     // copies.
     const kept = try gpa.alloc(u32, out.vertices.items.len);
@@ -258,7 +291,7 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
         try textures.append(gpa, .{ .width = i.width, .height = i.height, .mip_count = mip_count, .format = format, .offset = texels.items.len });
         // At a sixteenth of the texels, which is fine enough to tell an atlas's parts apart and quick to rasterise.
         const usage_level = @min(2, mip_count - 1);
-        const usage = if (use.encoding.alpha_threshold != null) try alphaUsage(gpa, input, @intCast(index), @max(1, i.width >> usage_level), @max(1, i.height >> usage_level)) else try gpa.alloc(f32, 0);
+        const usage = if (use.encoding.alpha_threshold != null) try alphaUsage(gpa, whole, @intCast(index), @max(1, i.width >> usage_level), @max(1, i.height >> usage_level)) else try gpa.alloc(f32, 0);
         defer gpa.free(usage);
         // A texture no triangle tests is weighed evenly.
         if (std.mem.allEqual(f32, usage, 0)) @memset(usage, 1);
@@ -288,11 +321,27 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
     for (materials) |*m| if (m.two_sided == 0) {
         m.alpha_cutoff = @max(m.alpha_cutoff, 0);
     };
+    const own = clusters[0..ends[0]];
+    const parts = try arena.allocator().alloc(baked.Part, input.parts.len);
+    for (parts, ends[0..parts.len], ends[1..]) |*p, start, end| {
+        var corners: std.ArrayList(baked.Vertex) = .empty;
+        for (clusters[start..end]) |c| for (sorted_indices[c.index_offset..][0 .. c.triangleCount() * 3]) |i| try corners.append(arena.allocator(), drawn.items[i]);
+        p.* = .{ .bounds = bounds(corners.items, clusters[start..end]), .first_cluster = @intCast(start - ends[0]), .cluster_count = @intCast(end - start) };
+    }
+    var sphere_of_all = bounds(if (parts.len == 0) drawn.items else whole.vertices, own);
+    for (input.places) |p| {
+        const b = parts[p.part].bounds;
+        const centre = @as(@Vector(3, f32), placed(p, b[0..3].*));
+        sphere_of_all[3] = @max(sphere_of_all[3], 1.0001 * (length(centre - @as(@Vector(3, f32), sphere_of_all[0..3].*)) + p.scale * b[3]));
+    }
     return .{ .blob = try baked.write(gpa, .{
-        .bounds = bounds(drawn.items, clusters),
+        .bounds = sphere_of_all,
         .vertices = drawn.items,
         .indices = sorted_indices,
-        .clusters = clusters,
+        .clusters = own,
+        .part_clusters = clusters[own.len..],
+        .parts = parts,
+        .places = input.places,
         .materials = input.materials,
         .textures = textures.items,
         .texture_data = texels.items,
@@ -602,6 +651,13 @@ fn validate(input: Input) !void {
     for (indices) |i| if (i >= vertices.len) return error.InvalidMesh;
     for (vertices) |v| for (v.position ++ v.normal ++ [2]f32{ v.u, v.v }) |x| if (!std.math.isFinite(x)) return error.InvalidMesh;
     if (input.triangle_materials.len != 0 and input.triangle_materials.len != triangles) return error.InvalidMesh;
+    var in_parts: usize = 0;
+    for (input.parts) |p| {
+        if (p.triangles == 0) return error.InvalidMesh;
+        in_parts += p.triangles;
+    }
+    if (in_parts > triangles) return error.InvalidMesh;
+    for (input.places) |p| if (p.part >= input.parts.len) return error.InvalidMesh;
     if (input.materials.len == 0 or input.materials.len > 1 << 24) return error.InvalidMesh;
     for (input.triangle_materials) |m| if (m >= input.materials.len) return error.InvalidMesh;
     for (input.materials) |m| if (!(m.alpha_cutoff >= 0 and m.alpha_cutoff <= 1)) return error.InvalidMesh;
@@ -616,6 +672,53 @@ fn validate(input: Input) !void {
         if (i.pixels.len != @as(usize, i.width) * i.height * 4) return error.InvalidTexture;
     }
     if (input.max_texture_size == 0 or input.triangle_budget == 0 or !(input.foliage_error > 0 and std.math.isFinite(input.foliage_error)) or !(input.wood_error > 0 and std.math.isFinite(input.wood_error))) return error.InvalidMesh;
+}
+
+/// `p` where `at` puts it.
+fn placed(at: baked.Place, p: [3]f32) [3]f32 {
+    return @as(@Vector(3, f32), at.position) + @as(@Vector(3, f32), turned(at.rotation, p)) * @as(@Vector(3, f32), @splat(at.scale));
+}
+
+fn turned(q: [4]f32, p: [3]f32) [3]f32 {
+    const V = @Vector(3, f32);
+    const u: V = q[0..3].*;
+    const t = cross(u, p) * @as(V, @splat(2));
+    return @as(V, p) + t * @as(V, @splat(q[3])) + cross(u, t);
+}
+
+fn cross(a: @Vector(3, f32), b: @Vector(3, f32)) @Vector(3, f32) {
+    return .{ a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
+}
+
+/// `input` with its parts written out at each of their places; `input` itself if it has none.
+pub fn unfolded(arena: std.mem.Allocator, input: Input) !Input {
+    if (input.parts.len == 0) return input;
+    var vertices: std.ArrayList(baked.Vertex) = .empty;
+    var indices: std.ArrayList(u32) = .empty;
+    var triangle_materials: std.ArrayList(u32) = .empty;
+    for (0..input.places.len + 1) |n| {
+        const shape = input.shape(if (n == 0) 0 else input.places[n - 1].part + 1);
+        if (shape.indices.len == 0) continue;
+        const lo, const hi = std.mem.minMax(u32, shape.indices);
+        const first: u32 = @intCast(vertices.items.len);
+        for (input.vertices[lo .. hi + 1]) |given| {
+            var v = given;
+            if (n > 0) {
+                v.position = placed(input.places[n - 1], v.position);
+                v.normal = turned(input.places[n - 1].rotation, v.normal);
+            }
+            try vertices.append(arena, v);
+        }
+        for (shape.indices) |i| try indices.append(arena, i - lo + first);
+        for (0..shape.indices.len / 3) |t| try triangle_materials.append(arena, materialOf(shape, t));
+    }
+    var all = input;
+    all.vertices = vertices.items;
+    all.indices = indices.items;
+    all.triangle_materials = triangle_materials.items;
+    all.parts = &.{};
+    all.places = &.{};
+    return all;
 }
 
 fn materialOf(input: Input, triangle: usize) u32 {

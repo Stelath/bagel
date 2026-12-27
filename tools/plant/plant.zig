@@ -192,6 +192,7 @@ pub const Plant = struct {
     gpa: std.mem.Allocator,
     random: std.Random,
     mesh: material.Mesh,
+    pieces: std.ArrayList(material.Mesh.Piece) = .empty,
     skins: std.StringArrayHashMapUnmanaged(Skin) = .empty,
     /// 1 for grown, less for young, more for old: the recipe makes of it what it likes.
     age: f32 = 1,
@@ -315,6 +316,24 @@ pub const Plant = struct {
             }
         }
         return places.items;
+    }
+
+    /// What `draw` draws with `with`, once, for `put` to show in several places: it grows from the origin along x, y is up.
+    pub fn once(p: *Plant, with: anytype, draw: fn (*Plant, @TypeOf(with)) anyerror!void) !u32 {
+        const rest = p.mesh;
+        p.mesh = .{ .gpa = p.gpa };
+        defer p.mesh = rest;
+        try draw(p, with);
+        try p.pieces.append(p.gpa, .{ .mesh = p.mesh });
+        return @intCast(p.pieces.items.len - 1);
+    }
+
+    /// Shows a piece at `at`, growing along `way` and facing about `face`, `size` times as large as it was drawn.
+    pub fn put(p: *Plant, which: u32, at: V, way: V, face: V, size: f32) !void {
+        const x = unit(way);
+        const z = unit(cross(x, face));
+        const y = cross(z, x);
+        try p.pieces.items[which].places.append(p.gpa, .{ size * x[0], size * x[1], size * x[2], 0, size * y[0], size * y[1], size * y[2], 0, size * z[0], size * z[1], size * z[2], 0, at[0], at[1], at[2], 1 });
     }
 
     pub fn crown(p: *Plant, c: Crown) !Tree {
