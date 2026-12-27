@@ -92,11 +92,11 @@ fn root(parents: []u32, start: u32) u32 {
     return i;
 }
 
-const JointGrid = std.AutoHashMapUnmanaged([3]i32, u32);
+const JointGrid = std.AutoHashMapUnmanaged([4]i32, u32);
 
-fn bin(p: [3]f32) [3]i32 {
-    var cell: [3]i32 = undefined;
-    for (p, &cell) |x, *i| i.* = @intFromFloat(@floor(std.math.clamp(x * 2, -1e6, 1e6)));
+fn bin(p: [3]f32, part: i32) [4]i32 {
+    var cell: [4]i32 = .{ 0, 0, 0, part };
+    for (p, cell[0..3]) |x, *i| i.* = @intFromFloat(@floor(std.math.clamp(x * 2, -1e6, 1e6)));
     return cell;
 }
 
@@ -112,6 +112,7 @@ fn packedJoint(p: [3]f32) f32 {
 
 /// Infer the inboard end of each connected piece once per prototype. A reduced
 /// cluster can join unrelated leaves, so only use original triangles to link them.
+/// The vertices of the mesh's parts are the last, each part's in its own space, where its joints are too.
 pub fn attachments(a: std.mem.Allocator, m: baked.Mesh, responses: []const Response) ![]shared.FoliageVertex {
     const vertices = try a.alloc(shared.FoliageVertex, m.vertices.len);
     errdefer a.free(vertices);
@@ -139,25 +140,35 @@ pub fn attachments(a: std.mem.Allocator, m: baked.Mesh, responses: []const Respo
         const cost = p[0] * p[0] + p[2] * p[2] + 0.1 * p[1] * p[1] + 1;
         if (joint[3] == 0 or cost < joint[3]) joint.* = p ++ [1]f32{cost};
     }
+    // Parts lie over each other in here: what is of two never touches.
+    const part = try a.alloc(i32, vertices.len);
+    defer a.free(part);
+    @memset(part, 0);
+    var end = vertices.len;
+    for (1..m.parts.len + 1) |back| {
+        const first = end - m.parts[m.parts.len - back].vertex_count;
+        @memset(part[first..end], @intCast(back));
+        end = first;
+    }
     // Each disconnected spray inherits the rotation of the wood it touches.
     var wood: JointGrid = .empty;
     defer wood.deinit(a);
     for (m.clusters) |c| {
         if (c.self_error != 0 or responses[c.material()].flutter != 0) continue;
         for (m.indices[c.index_offset..][0 .. 3 * c.triangleCount()]) |i| {
-            const entry = try wood.getOrPut(a, bin(vertices[i].position));
+            const entry = try wood.getOrPut(a, bin(vertices[i].position, part[i]));
             if (!entry.found_existing) entry.value_ptr.* = i;
         }
     }
     for (vertices, 0..) |*v, i| {
         if (parents[i] != i) continue;
         const point = v.pivot[0..3].*;
-        const cell = bin(point);
+        const cell = bin(point, part[i]);
         var best: f32 = 0.65 * 0.65;
         var parent = point;
         if (wood.count() != 0) {
             for ([_]i32{ 0, -1, 1 }) |y| for ([_]i32{ 0, -1, 1 }) |x| for ([_]i32{ 0, -1, 1 }) |z| {
-                const j = wood.get(.{ cell[0] + x, cell[1] + y, cell[2] + z }) orelse continue;
+                const j = wood.get(.{ cell[0] + x, cell[1] + y, cell[2] + z, cell[3] }) orelse continue;
                 const delta = @as(math.Vec3, vertices[j].position) - @as(math.Vec3, point);
                 const distance = math.dot(delta, delta);
                 if (distance >= best) continue;

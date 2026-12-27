@@ -160,6 +160,71 @@ static float3 wind_rest = 0;
 static bool wind_rested = false;
 #endif
 
+#ifdef WEATHER
+static const float GRAIN = 0.005; // radius of the largest, metres
+static const float GRAIN_CELL = 0.012; // each has one at most
+static const float GRAIN_MOST = 0.196; // of level ground that they hide where each has: their mean area over the cell's
+
+/// The weather's fresh snow on what looks up: grains that lie apart, each a ball half sunk, so they hide the more of the
+/// ground the flatter one looks along it. Where they are smaller than a pixel, as many of the pixels are whiter as have one.
+void snowOn(inout Surface s, float3 eye) {
+    float3 p = s.position;
+#ifdef WIND
+    if (wind_rested) p = wind_rest;
+#endif
+    float drift = 0.6 * valueNoise(p.xz / 1.7, 4096, 71) + 0.4 * valueNoise(p.xz / 0.35, 4096, 72);
+    float share = min(sky.snow.x * 3.4 * drift * drift * smoothstep(0.35, 0.85, s.normal.y) * (s.foliage ? 0.2 : 1), GRAIN_MOST);
+    if (share <= 0) return;
+    float3 to = eye - s.position;
+    float away = length(to);
+    float3 v = to / away;
+    float slope = max(dot(s.normal, v), 0.06);
+    float cover = 1 - pow(1 - share, (1 + slope) / (2 * slope));
+    float3 n = s.normal;
+    float pixel = 2 * away / (shadow.screen.y * length(sky.view_proj[1].xyz));
+    float near = 1 - smoothstep(0.6, 1.6, pixel / GRAIN);
+    if (near < 1) {
+        // Cells about a pixel wide, whiter the fewer of them have any.
+        float level = log2(max(pixel / GRAIN_CELL, 1));
+        float found = 0;
+        for (int k = 0; k < 2; k++) {
+            float wide = exp2(floor(level) + k);
+            float have = min(share / GRAIN_MOST * wide * wide, 1);
+            if (hash01(uint2(int2(floor(p.xz / (GRAIN_CELL * wide))) + (1 << 20)), 77 + k) < have)
+                found += min(cover / have, 1) * (k == 0 ? 1 - frac(level) : frac(level));
+        }
+        cover = found;
+    }
+    if (near > 0) {
+        float best = 0;
+        int2 cell = int2(floor(p.xz / GRAIN_CELL));
+        for (int i = 0; i < 9; i++) {
+            int2 c = cell + int2(i % 3, i / 3) - 1;
+            uint2 id = uint2(c + (1 << 20));
+            if (hash01(id, 73) * GRAIN_MOST >= share) continue;
+            float size = hash01(id, 74);
+            float r = GRAIN * (0.35 + 0.65 * size * size);
+            float3 lump = float3(hash01(id, 79), hash01(id, 80), hash01(id, 81)) * 2 - 1;
+            float2 at = (float2(c) + float2(hash01(id, 75), hash01(id, 76))) * GRAIN_CELL - p.xz;
+            // From its middle to where the way to the eye passes it closest.
+            float3 q = v * max(at.x * v.x + at.y * v.z, 0) - float3(at.x, 0, at.y);
+            r *= 0.8 + 0.25 * sin(5 * dot(q / r, lump) + 6 * lump.x);
+            float wide = max(r, 0.5 * pixel);
+            float hides = saturate((wide - length(q)) / pixel + 0.5) * (r * r) / (wide * wide);
+            if (hides <= best) continue;
+            best = hides;
+            n = normalize(q + v * sqrt(max(r * r - dot(q, q), 1e-9)));
+        }
+        cover = lerp(cover, best, near);
+        n = normalize(lerp(s.normal, n, near));
+    }
+    s.base_color = lerp(s.base_color, float3(0.80, 0.82, 0.86), cover);
+    s.roughness = lerp(s.roughness, 0.7, cover);
+    s.metallic *= 1 - cover;
+    s.normal = normalize(lerp(s.normal, n, cover));
+}
+#endif
+
 // The same tilted layers continue through exposed terrain and rock meshes.
 float3 mineralTint(float3 position, float footprint) {
     float bedding = position.y - dot(position.xz,float2(0.065,-0.035)) - 1.7*sin(dot(position.xz,float2(0.044,0.016)));

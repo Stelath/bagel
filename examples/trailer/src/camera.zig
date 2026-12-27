@@ -28,6 +28,12 @@ pub const Eye = struct { at: V, turn: Quat };
 
 /// `t` frames in, on top of what `turns` holds, frame by frame, if anything.
 pub fn eye(k: []const Key, turns: []const [4]f32, t: f32) Eye {
+    if (t < 0) {
+        // It comes into the shot as fast as it goes on, from a frame before it, where it waits.
+        const first = eye(k, turns, 0);
+        const next = eye(k, turns, @min(-t, 1));
+        return .{ .at = first.at + first.at - next.at, .turn = times(times(first.turn, next.turn * Quat{ -1, -1, -1, 1 }), first.turn) };
+    }
     var i: usize = 0;
     while (i + 2 < k.len and t >= k[i + 1].frame) i += 1;
     const j = @min(i + 1, k.len - 1);
@@ -86,6 +92,11 @@ test "the camera passes through its keys and looks where they say" {
     const b = eye(&keys, &.{}, 99);
     try std.testing.expectEqual(V{ 4, 5, 6 }, b.at);
     try expectNear(.{ 0, 1, 0 }, math.rotate(b.turn, V{ 0, 0, -1 }));
+    // Before the shot it is on its way already, a frame's way back.
+    const d = eye(&keys, &.{}, 1);
+    try expectNear(a.at + a.at - d.at, eye(&keys, &.{}, -1).at);
+    try expectNear(eye(&keys, &.{}, -1).at, eye(&keys, &.{}, -7).at);
+    try std.testing.expect(math.rotate(eye(&keys, &.{}, -1).turn, V{ 0, 0, -1 })[1] < 0);
     // A quarter turn to the left on top of the right one.
     const left = [_][4]f32{ .{ 0, 0, 0, 1 }, turned(-90, 0, 0) };
     try expectNear(.{ 0, 0, -1 }, math.rotate(eye(keys[0..1], &left, 1).turn, V{ 0, 0, -1 }));

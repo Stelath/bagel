@@ -55,6 +55,7 @@ struct Sky {
     float4 cloud_frame; // rows of the 2x2 that takes metres on the layer to the cloud map's
     float4 cirrus; // x the opacity, y the cover, zw the drift in metres
     float4 haze; // x the haze's extinction per metre at sea level, y the height in metres over which it falls by e, z one over the clouds' size, w the open sky's illuminance on their tops, of the sun's outside
+    float4 snow; // x Weather.snow, the rest unused
     // What stands near the camera, for the packages that draw it.
     uint lamp_count;
     uint dust_count;
@@ -188,8 +189,8 @@ float3 ridges(float3 behind, float3 dir) {
 
 /// The haze and the weather's fog before `world_position`, at `uv` across the view: in rgb the light they add on the way
 /// to the camera, in a the share of what is behind that gets through. The haze volume's layers there are blended by hand
-/// by distance, fading to nothing at the eye. `shade` is `fogAlong`'s.
-float4 hazeUpTo(float3 world_position, float2 uv, float shade = 0) {
+/// by distance, fading to nothing at the eye. `shade` and `open` are `fogAlong`'s.
+float4 hazeUpTo(float3 world_position, float2 uv, float shade = 0, float open = 1) {
     // Layer k holds the haze over HAZE_KM ((k + 1) / HAZE_LAYERS)^2 km, so s is k + 1 there.
     float3 to = world_position - sky.eye.xyz;
     float d = length(to);
@@ -200,7 +201,7 @@ float4 hazeUpTo(float3 world_position, float2 uv, float shade = 0) {
     // Short of the first layer, haze grows linearly with distance, as in the reference.
     float4 h = s < 1 ? lerp(float4(0, 0, 0, 1), near, s * s) : lerp(near, far, saturate(s - 1 - k));
 #ifdef WEATHER
-    float4 fog = fogAlong(to / max(d, 1e-6), d, shade);
+    float4 fog = fogAlong(to / max(d, 1e-6), d, shade, open);
     return float4(underCloud(h.rgb * sky.top_illuminance, h.a) * fog.a + fog.rgb, h.a * fog.a);
 #else
     return float4(h.rgb * sky.top_illuminance, h.a);
@@ -230,8 +231,8 @@ float3 underCloud(float3 inscattered, float transmittance) {
 
 /// The fog and the mist over `length` metres along unit `dir` from the eye, as `hazeUpTo` gives them: the sun lights them
 /// by its share through the clouds, half evenly and half through a forward lobe, and the even field the rest.
-/// `shade` is the fraction of the scattering path in shadow.
-float4 fogAlong(float3 dir, float length, float shade = 0) {
+/// `shade` is the fraction of the scattering path in shadow, `open` how much of the open sky's light reaches it.
+float4 fogAlong(float3 dir, float length, float shade = 0, float open = 1) {
     if (sky.fog.x <= 0 && sky.mist.x <= 0) return float4(0, 0, 0, 1);
     float mist = fogDepth(sky.mist, sky.eye.xyz, dir, length);
     if (mist > 0 && sky.fog_shadow_range > 0) {
@@ -251,7 +252,7 @@ float4 fogAlong(float3 dir, float length, float shade = 0) {
     // Under a closed layer the light on the air is the clouds' grey.
     hue = lerp(hue, lerp(float3(0.70, 1, 1.12), 1, smoothstep(2500, 15000, length)), smoothstep(0.5, 1, sky.cloud.x));
     float3 air = lerp(sky.even.rgb, airIrradiance(float3(0,1,0)) / PI * hue, haze * 0.95);
-    return float4((1 - t) * (air * (1 - 0.45 * shade) + sun * (1 - 0.79 * haze) * (1 - shade)), t);
+    return float4((1 - t) * (air * open + sun * (1 - 0.79 * haze) * (1 - shade)), t);
 }
 
 /// The cloud map at `at` metres in the tile's frame, wrapped: r the shape, g the detail.

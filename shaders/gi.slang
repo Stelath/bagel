@@ -344,10 +344,11 @@ float3 lightMet(float3 from, float past, float3 d, float spread, float3 u, out f
 /// tell by. Where the wind or bones have moved it away from there, `n`, its depth's.
 float3 faceOf(uint id, float3 local, float dist, float3 n) {
     Pair pair = draws[id >> 7];
-    uint first = clusters[pair.cluster & CLUSTER_MASK].index_offset + 3 * (id & 127);
+    Cluster c = clusters[pair.cluster & CLUSTER_MASK];
+    uint first = c.index_offset + 3 * (id & 127);
     Instance i = instances[pair.instance];
-    float3 a = vertices[indices[first]].position;
-    float3 across = cross(vertices[indices[first + 1]].position - a, vertices[indices[first + 2]].position - a);
+    float3 a = standing(c, vertices[indices[first]]).position;
+    float3 across = cross(standing(c, vertices[indices[first + 1]]).position - a, standing(c, vertices[indices[first + 2]]).position - a);
     float square = dot(across, across);
     if (square == 0) return n;
     float3 plane = rotate(i.rotation, across * rsqrt(square));
@@ -1006,7 +1007,7 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
     float4 near = float4(heldLight(gp, p, n, foliage), open_air ? raysFind(params, length(local)) : 1);
     blend = lerp(blend, 1 / float(max(heldAge(held[heldAt(params.frame & 1, gp)]), 1)), near.w);
     const bool fine = false; // rays see a leaf as it is
-    if (!foliage && !isGrass(id)) near.rgb /= unfolded(px, local, planeNormal(depth, view, px, local), FOLD_LINES, uint2(gp));
+    if ((!foliage || params.last_eye.w != 0) && !isGrass(id)) near.rgb /= unfolded(px, local, planeNormal(depth, view, px, local), FOLD_LINES, uint2(gp));
 #else
     float4 near = (cloth || !foliage) && !isGrass(id) ? lookLight(px, p, n, length(local), age) : 0;
     // As young as the lookouts' light is this: the first guess must not stay in it for longer than in theirs.
@@ -1036,7 +1037,7 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
     if (foliage) e += gather(cells, params, p, -n, uint2(px), 13);
     if (params.inverse_world>0 && (id==TERRAIN_ID || isGrass(id)))
         e=lerp(e,groundTransfer(p,n),lerp(0.22,0.56,smoothstep(28,180,length(local))));
-    if (params.probe_origin.w != 0) e=volumeLight(p,n,foliage,e);
+    if (params.probe_origin.w == 1) e=volumeLight(p,n,foliage,e);
 #ifdef ROOMS
     if (fine && !isGrass(id)) {
         float4 about = roomLightAbout(kept, rooms, p);
@@ -1094,7 +1095,7 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
                 float3 prev = sum/confidence;
                 float change = abs(log2((1+luminance(e))/(1+luminance(prev))));
                 float keep = (1-blend) * smoothstep(0,0.24,confidence);
-                if (params.probe_origin.w != 0)
+                if (params.probe_origin.w == 1)
                     keep *= 1 - 0.43*smoothstep(0.72,2.4,change);
                 e = lerp(e,prev,keep);
             }
@@ -1171,7 +1172,7 @@ float4 fs_filter(float4 position : SV_Position) : SV_Target {
     float3 ray = lastRay(i * int(params.factor) + params.at);
     const int2 taps[4]={int2(1,0),int2(-1,0),int2(0,1),int2(0,-1)};
     // Widen only where the log moments still show noise after reprojection.
-    int rings = params.probe_origin.w!=0 && sigma>0.055 ? 2 : 1;
+    int rings = params.probe_origin.w == 1 && sigma>0.055 ? 2 : 1;
     [loop] for(int k=0;k<4*rings;k++) {
         int2 q=clamp(i+taps[k%4]*(1+k/4),int2(0),int2(params.size)-1);
         float4 light=history.Load(int3(q,0));
@@ -1315,7 +1316,7 @@ float4 fs_finish(float4 position : SV_Position) : SV_Target {
     float dist = length(local);
     uint id = ids.Load(int3(px, 0));
     float kind = surfaceClass(id, leaf);
-    float open = leaf || isGrass(id) ? 1 : unfolded(px, local, planeNormal(depth, view, px, local), FOLD_LINES, uint2(position.xy));
+    float open = (leaf && params.last_eye.w == 0) || isGrass(id) ? 1 : unfolded(px, local, planeNormal(depth, view, px, local), FOLD_LINES, uint2(position.xy));
     float4 light[9];
     float weights[9];
     float4 near = 0;
@@ -1417,7 +1418,7 @@ bool mirrors(uint id, float3 local, float dist, inout float3 n, out float alpha)
     if (isLeaf(m)) return false;
     Instance i = instances[pair.instance];
     Vertex v[3];
-    for (uint k = 0; k < 3; k++) v[k] = vertices[indices[c.index_offset + 3 * (id & 127) + k]];
+    for (uint k = 0; k < 3; k++) v[k] = standing(c, vertices[indices[c.index_offset + 3 * (id & 127) + k]]);
     float3 across = rotate(i.rotation, v[1].position - v[0].position) * i.scale, up = rotate(i.rotation, v[2].position - v[0].position) * i.scale;
     float3 at = local - (i.position - view.eye.xyz) - rotate(i.rotation, v[0].position) * i.scale;
     float3 plane = cross(across, up);

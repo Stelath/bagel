@@ -335,14 +335,13 @@ uint walkParts(uint clusters) {
     return min((clusters + PART_CLUSTERS - 1) / PART_CLUSTERS, 32);
 }
 
-/// The layouts of src/render/baked.zig.
 struct Cluster {
-    float4 self_sphere;
-    float4 parent_sphere;
-    float self_error;
-    float parent_error; // FLT_MAX when nothing replaces the cluster's group
+    float3 position; // where the part it is of stands in the mesh (see `standing`), as an `Instance`
+    float scale; // 0 for a cluster of the mesh's own
+    float4 rotation;
     uint index_offset;
     uint triangle_count_material; // triangles in the low 8 bits, the material index in the high 24
+    uint2 _pad;
 };
 
 static const float PI = 3.14159265358979;
@@ -451,12 +450,18 @@ float3 rotate(float4 q, float3 v) {
     return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
 }
 
+/// Cell `c` of a tile that repeats every `period` cells, up to 1024 tiles below 0: what the remainder of less than 0 is Vulkan leaves
+/// to the card.
+uint2 cellOf(int2 c, uint period) {
+    return uint2(c + int(1024 * period)) % period;
+}
+
 /// Value noise on a lattice tiling every `period` cells, 0 to 1.
 float valueNoise(float2 p, uint period) {
     float2 i = floor(p);
     float2 f = p - i;
     f = f * f * (3 - 2 * f);
-    uint2 c = uint2(int2(i) % int(period) + int(period)) % period;
+    uint2 c = cellOf(int2(i), period);
     uint2 n = (c + 1) % period;
     float a = hash01(c, 3);
     float b = hash01(uint2(n.x, c.y), 3);
@@ -582,6 +587,16 @@ float3 branchRoot(float code) {
     return (float3(bits >> 20, (bits >> 10) & 1023u, bits & 1023u) - float3(512,128,512)) * 0.04;
 }
 
+/// `v` of `cl` in its mesh's space, where a part's own is scaled, turned and moved to its place.
+Vertex standing(Cluster cl, Vertex v) {
+    if (cl.scale == 0) return v;
+    v.position = cl.position + rotate(cl.rotation, v.position) * cl.scale;
+    v.normal = rotate(cl.rotation, v.normal);
+    uint3 joint = uint3(clamp(round((cl.position + rotate(cl.rotation, branchRoot(v.pivot.w)) * cl.scale) * 25) + float3(512, 128, 512), 0, 1023));
+    v.pivot = float4(cl.position + rotate(cl.rotation, v.pivot.xyz) * cl.scale, asfloat((joint.x << 20 | joint.y << 10 | joint.z) + 0x10000000u));
+    return v;
+}
+
 /// Where a leaf and its twig hinge (src/render/wind.zig, `attachments`) and how they turn there, at strength 1: what all of
 /// a leaf shares.
 struct WindJoint {
@@ -651,6 +666,16 @@ float windReach(float s, float4 mw, float top) {
     float most = s * (mw.x + mw.y) * LEAN_MOST;
     float peak = clamp(top, 0, 2 * GUST_HEIGHT);
     return most * bendAt(max(top, 0)) + dropAt(most * bendAt(peak), peak) + s * (mw.z * BRANCH_MOST + mw.w * FLUTTER_MOST);
+}
+
+/// How often a second the fastest point goes the way it can be moved, at a response of 1: its bend's `bendAt`, its boughs'
+/// and its leaves' BRANCH. Half of them go a fifth as fast or less. Not worked out from the beats, whose peaks seldom meet,
+/// but measured up to 20 m/s; the wind's self-test fails where a point goes faster (shaders/windprobe.slang).
+static const float3 FASTEST = float3(2.5, 15, 3);
+
+/// Metres a second that `windOffset` moves nothing faster than at height `h`, at strength `s`.
+float windSpeed(float s, float4 r, float h) {
+    return s * (FASTEST.x * r.x * bendAt(h) + (FASTEST.y * r.y + FASTEST.z * r.z) * BRANCH);
 }
 
 /// A cluster's sphere under the wind: centre `c` in its mesh's axes times the instance's scale, radius `r`, its centre
@@ -901,7 +926,7 @@ struct Lens {
 
 struct Gi {
     float4x4 last_view_proj; // last jittered projection from eye-relative coordinates
-    float4 last_eye; // xyz
+    float4 last_eye; // xyz; w 1 where leaves too lose light to what stands close by
     int4 origin[GI_LEVELS]; // xyz each level's cell (0, 0, 0) in its world cells, as last built; w 1 once built
     int4 old_origin; // level `level`'s before this frame's build; w 0 when it is built whole
     float4 planes[6]; // the frame's view, as `View.planes`: the build lights by the sun's cascades only what it sees
@@ -919,7 +944,7 @@ struct Gi {
     uint screen_bounce;
     float inverse_world;
     float2 jitter; // current scene sample offset in pixels
-    int4 probe_origin; // xyz first probe in cells two of the finest wide, w enabled
+    int4 probe_origin; // xyz first probe in cells two of the finest wide, w 1 for the shading and the fog, 2 for the fog alone, 0 for none
     float4 cell; // x metres a side of the finest level's cells, y 1 / x, z how far off rays find the light out of doors, 0 indoors
     uint tile; // least pixels along each side of a lookout's tile
     uint turns; // frames in which a lookout looks each of its ways once
@@ -993,7 +1018,7 @@ float3 sidesOn(Sides s, float3x3 axes, float3 n) {
 
 /// value noise on a lattice of `period` cells, 0 to 1, smooth.
 float hashCell(int2 c, uint period, uint salt) {
-    uint2 p = uint2(c % int(period) + int(period)) % period;
+    uint2 p = cellOf(c, period);
     uint h = p.x * 0x8da6b343u ^ p.y * 0xd8163841u ^ salt * 0xcb1ab31fu;
     h ^= h >> 16;
     h *= 0x7feb352du;

@@ -43,7 +43,7 @@ pub const all = [_]Shot{
     .{ .name = "great_falls", .from = 1103, .fov = 95, .bend = 0.4, .build = sea.greatFalls },
     .{ .name = "flower_trail", .from = 1167, .fov = 110, .bend = 0.5, .build = land.flowerTrail },
     .{ .name = "dolphin_surf", .from = 1284, .fov = 97, .bend = 0.45, .build = sea.dolphinSurf },
-    .{ .name = "dog_trail", .from = 1412, .fov = 115, .bend = 0.5, .build = land.dogTrail },
+    .{ .name = "dog_trail", .from = 1412, .fov = 114, .bend = 0, .build = land.dogTrail },
     .{ .name = "steep_face", .from = 1479, .fov = 138, .bend = 0.7, .build = snow.steepFace },
     .{ .name = "tower", .from = 1714, .fov = 115, .bend = 0.5, .build = land.tower },
     .{ .name = "ochre_ridge", .from = 1818, .fov = 115, .bend = 0.5, .build = dirt.ochreRidge },

@@ -12,12 +12,14 @@ pub const Look = struct {
     /// Metres the image covers, round the trunk and up it.
     size: [2]f32 = .{ 1, 2 },
     texels: u32 = 2048,
+    /// Metres between the corners of the mesh near the ground, which has the relief too: a third of a plate shows it.
+    cell: f32 = 0.018,
     /// Metres from ridge to ridge and along one, and how deep the furrows between them are.
-    ridge: [2]f32 = .{ 0.036, 0.2 },
+    ridge: [2]f32 = .{ 0.036, 0.14 },
     deep: f32 = 0.0095,
     /// Metres across and along a plate, and how far they stand off each other.
     plate: [2]f32 = .{ 0.027, 0.052 },
-    lift: f32 = 0.004,
+    lift: f32 = 0.0055,
     /// In the furrows, on the way up and on the crests. Linear.
     furrow: Color = .{ 0.030, 0.019, 0.011 },
     side: Color = .{ 0.108, 0.073, 0.036 },
@@ -31,6 +33,7 @@ pub fn Bark(comptime b: Look) type {
     return struct {
         pub const size = b.size;
         pub const texels = b.texels;
+        pub const cell = b.cell;
 
         pub fn make(m: material.Maker) !material.Surface {
             return paint(m, b);

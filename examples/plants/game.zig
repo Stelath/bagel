@@ -1,12 +1,13 @@
 //! Plants made from code, in a row. Keys 1 to 9 pick one; the arrows go round it and nearer, W and S look up and down it;
 //! Q and E move the sun, Z and X the wind. `--view 0` and on do the same, three views of each: all of it, from three metres
 //! at eye height, and from afar.
+const std = @import("std");
 const bagel = @import("bagel");
 const V = bagel.math.Vec3;
 
 /// Where one stands, and the sphere about it.
 const Bed = struct { x: f32, middle: V, radius: f32 };
-var beds: [bagel.mesh_names.len]Bed = undefined;
+var beds: [bagel.mesh_names.len - 1]Bed = undefined;
 
 var shown: ?u32 = null;
 var bed: usize = 0;
@@ -19,28 +20,27 @@ var hour: f32 = 10.5;
 var wind: f32 = 5;
 
 pub fn init(app: *bagel.App) !void {
-    const ground = try app.addMesh(.{
-        .vertices = &.{
-            .{ .position = .{ -400, 0, -400 }, .normal = .{ 0, 1, 0 } }, .{ .position = .{ -400, 0, 400 }, .normal = .{ 0, 1, 0 } },
-            .{ .position = .{ 400, 0, 400 }, .normal = .{ 0, 1, 0 } },   .{ .position = .{ 400, 0, -400 }, .normal = .{ 0, 1, 0 } },
-        },
-        .indices = &.{ 0, 1, 2, 0, 2, 3 },
-        .color = .{ 0.10, 0.115, 0.05 },
-    });
-    _ = try app.addInstance(ground, .{ .position = @splat(0), .scale = 1, .rotation = .{ 0, 0, 0, 1 } });
+    var turf: [71 * 71]bagel.Instance = undefined;
+    for (&turf, 0..) |*t, i| t.* = .{ .position = .{ 6.4 * (@as(f32, @floatFromInt(i % 71)) - 35), 0, 6.4 * (@as(f32, @floatFromInt(i / 71)) - 35) }, .scale = 1, .rotation = .{ 0, 0, 0, 1 } };
+    try app.addInstances(try app.addBakedMesh(bagel.mesh_names[0]), &turf);
     var x: f32 = 0;
-    for (bagel.mesh_names, &beds, 0..) |name, *b, i| {
+    for (bagel.mesh_names[1..], &beds, 0..) |name, *b, i| {
         const mesh = try app.addBakedMesh(name);
         const baked = app.renderer.baked.items[app.renderer.meshes.items[mesh].baked];
         const s = baked.bounds;
         if (i > 0) x += s[3];
         b.* = .{ .x = x, .middle = .{ s[0], s[1], s[2] }, .radius = s[3] };
         x += s[3] + 1;
-        // The leaves flutter, and the wood bends as they do.
-        for (baked.materials, 0..) |m, k| if (m.two_sided == 0) app.renderer.setWind(mesh, @intCast(k), .{ .bend = 1, .branch = 1 });
+        // All of a plant bends together, a small one further for its height, and its leaves flutter as well. A stone has none.
+        const bend = std.math.clamp(8 / (s[1] + s[3]), 1, 6);
+        const grows = for (baked.materials) |m| {
+            if (m.two_sided != 0) break true;
+        } else false;
+        if (grows) app.setWind(mesh, .{ .bend = bend, .branch = 1 }, .{ .bend = bend, .branch = 1, .flutter = 1 });
         _ = try app.addInstance(mesh, .{ .position = .{ b.x, 0, 0 }, .scale = 1, .rotation = .{ 0, 0, 0, 1 } });
     }
     app.environment.latitude = 50;
+    app.environment.exposure_compensation = 1.2;
     app.camera.fov_y = 0.8;
     app.camera.near = 0.03;
     look(0);
@@ -52,7 +52,7 @@ fn look(view: u32) void {
     at = b.middle;
     switch (view % 3) {
         0 => {
-            away = 2.4 * b.radius;
+            away = 1.9 * b.radius;
             up = 0;
         },
         1 => {

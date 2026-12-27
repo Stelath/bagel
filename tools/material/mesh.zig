@@ -18,8 +18,19 @@ pub const Mesh = struct {
     normals: std.ArrayList([3]f32) = .empty,
     uvs: std.ArrayList([2]f32) = .empty,
     parts: std.ArrayList(Part) = .empty,
+    /// Shapes drawn once and shown in several places.
+    pieces: std.ArrayList(Piece) = .empty,
+
+    /// Ends the name of a part whose material is what stands before it, on sheets without holes: its image may be cut out, but
+    /// must be left 0.02 opaque there.
+    pub const solid = "/solid";
+    /// The same for single needles, which the bake keeps thinner than leaves far off.
+    pub const needles = "/needles";
 
     const Part = struct { material: []const u8, triangles: std.ArrayList([3]u32) = .empty };
+
+    /// Each place a glTF node's matrix.
+    pub const Piece = struct { mesh: Mesh, places: std.ArrayList([16]f32) = .empty };
 
     /// Radians to corner `k` of `sides` round a thing. The last is the first again to the bit: a hair's breadth between
     /// them, and the bake takes the seam for two open edges, which draw apart with distance.
@@ -111,10 +122,12 @@ pub const Mesh = struct {
         for (0..profile.len - 1) |y| for (0..sides) |x| try m.cell(material, first, sides, @intCast(x), @intCast(y));
     }
 
-    /// A closed stone about the origin, `cells` by `cells` cells on each of a cube's six sides, over which the image, `tile`
-    /// metres large, is laid as round a ball.
+    /// A closed stone about the origin, `cells` by `cells` cells on each of a cube's six sides. The image, `tile` metres
+    /// large, is laid over it from the top as one sheet, so that no seam shows: larger on top than on the sides, unstretched
+    /// down to the widest part and gathered under the flat underside.
     pub fn boulder(m: *Mesh, material: []const u8, shape: Boulder, cells: u32, tile: [2]f32) !void {
-        const r = 0.25 * std.math.pi * @reduce(.Add, shape.half) / 3;
+        // The image has its own size, by area, over the upper half as a whole.
+        const r = 1.44 * @reduce(.Add, shape.half) / 3;
         for (0..6) |f| {
             const axis = f / 2;
             const e = [3]V{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } };
@@ -131,7 +144,9 @@ pub const Mesh = struct {
                 const way = face + across * splat(turned(a)) + down * splat(turned(b));
                 const h = splat(1e-3);
                 const slope = cross(shape.at(way + across * h) - shape.at(way - across * h), shape.at(way + down * h) - shape.at(way - down * h));
-                _ = try m.vertex(shape.at(way), slope, .{ a * r / tile[0], b * r / tile[1] });
+                const d = unit(way);
+                const out = if (d[1] >= 0) 1 / (1 + d[1]) else (1 + std.math.asin(@min(-d[1], 1))) / @max(std.math.hypot(d[0], d[2]), 1e-3);
+                _ = try m.vertex(shape.at(way), slope, .{ d[2] * out * r / tile[0], d[0] * out * r / tile[1] });
             };
             for (0..cells) |y| for (0..cells) |x| try m.cell(material, first, cells, @intCast(x), @intCast(y));
         }
@@ -145,42 +160,82 @@ pub const Mesh = struct {
     /// `sheets` names the materials seen from both sides.
     pub fn write(m: Mesh, io: std.Io, dir: std.Io.Dir, name: []const u8, sheets: []const []const u8) !void {
         const a = m.gpa;
-        var lo: V = splat(std.math.inf(f32));
-        var hi: V = splat(-std.math.inf(f32));
-        for (m.positions.items) |p| {
-            lo = @min(lo, @as(V, p));
-            hi = @max(hi, @as(V, p));
-        }
-        const count = m.positions.items.len;
         var bytes: std.ArrayList(u8) = .empty;
-        try bytes.appendSlice(a, std.mem.sliceAsBytes(m.positions.items));
-        try bytes.appendSlice(a, std.mem.sliceAsBytes(m.normals.items));
-        try bytes.appendSlice(a, std.mem.sliceAsBytes(m.uvs.items));
-        var prims: std.ArrayList(u8) = .empty;
+        var nodes: std.ArrayList(u8) = .empty;
+        var roots: std.ArrayList(u8) = .empty;
+        var meshes: std.ArrayList(u8) = .empty;
         var materials: std.ArrayList(u8) = .empty;
         var views: std.ArrayList(u8) = .empty;
         var accessors: std.ArrayList(u8) = .empty;
-        for (m.parts.items, 0..) |p, i| {
-            const comma: []const u8 = if (i == 0) "" else ", ";
+        // An accessor is all of the view of its number.
+        var next: usize = 0;
+        var root: usize = 0;
+        var names: std.StringArrayHashMapUnmanaged(void) = .empty;
+        for (0..m.pieces.items.len + 1) |k| {
+            const s = if (k == 0) m else m.pieces.items[k - 1].mesh;
+            var lo: V = splat(std.math.inf(f32));
+            var hi: V = splat(-std.math.inf(f32));
+            for (s.positions.items) |p| {
+                lo = @min(lo, @as(V, p));
+                hi = @max(hi, @as(V, p));
+            }
+            const count = s.positions.items.len;
+            if (count == 0) lo, hi = .{ splat(0), splat(0) };
+            const first = next;
+            try accessors.print(a, "{s}{{\"bufferView\": {d}, \"componentType\": 5126, \"count\": {d}, \"type\": \"VEC3\", \"min\": [{d}, {d}, {d}], \"max\": [{d}, {d}, {d}]}}", .{ comma(k), first, count, lo[0], lo[1], lo[2], hi[0], hi[1], hi[2] });
+            try accessors.print(a, ", {{\"bufferView\": {d}, \"componentType\": 5126, \"count\": {d}, \"type\": \"VEC3\"}}, {{\"bufferView\": {d}, \"componentType\": 5126, \"count\": {d}, \"type\": \"VEC2\"}}", .{ first + 1, count, first + 2, count });
+            for ([_][]const u8{ std.mem.sliceAsBytes(s.positions.items), std.mem.sliceAsBytes(s.normals.items), std.mem.sliceAsBytes(s.uvs.items) }) |data| {
+                try view(a, &views, &bytes, next, data);
+                next += 1;
+            }
+            try meshes.print(a, "{s}{{\"primitives\": [", .{comma(k)});
+            for (s.parts.items, 0..) |p, i| {
+                const material = (try names.getOrPut(a, p.material)).index;
+                try meshes.print(a, "{s}{{\"attributes\": {{\"POSITION\": {d}, \"NORMAL\": {d}, \"TEXCOORD_0\": {d}}}, \"indices\": {d}, \"material\": {d}}}", .{ comma(i), first, first + 1, first + 2, next, material });
+                try accessors.print(a, ", {{\"bufferView\": {d}, \"componentType\": 5125, \"count\": {d}, \"type\": \"SCALAR\"}}", .{ next, p.triangles.items.len * 3 });
+                try view(a, &views, &bytes, next, std.mem.sliceAsBytes(p.triangles.items));
+                next += 1;
+            }
+            try meshes.appendSlice(a, "]}");
+            const once = [_][16]f32{.{ 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 }};
+            for (if (k == 0) &once else m.pieces.items[k - 1].places.items) |at| {
+                try nodes.print(a, "{s}{{\"mesh\": {d}, \"matrix\": [", .{ comma(root), k });
+                for (at, 0..) |x, i| try nodes.print(a, "{s}{d}", .{ comma(i), x });
+                try nodes.appendSlice(a, "]}");
+                try roots.print(a, "{s}{d}", .{ comma(root), root });
+                root += 1;
+            }
+        }
+        for (names.keys(), 0..) |given, i| {
+            const slim = std.mem.endsWith(u8, given, needles);
+            const whole = std.mem.endsWith(u8, given, solid);
+            const material = given[0 .. given.len - if (slim) needles.len else if (whole) solid.len else 0];
             const sheet = for (sheets) |s| {
-                if (std.mem.eql(u8, s, p.material)) break true;
+                if (std.mem.eql(u8, s, material)) break true;
             } else false;
-            try prims.print(a, "{s}{{\"attributes\": {{\"POSITION\": 0, \"NORMAL\": 1, \"TEXCOORD_0\": 2}}, \"indices\": {d}, \"material\": {d}}}", .{ comma, 3 + i, i });
-            try materials.print(a, "{s}{{\"name\": \"{s}\", \"doubleSided\": {}}}", .{ comma, p.material, sheet });
-            try views.print(a, ", {{\"buffer\": 0, \"byteOffset\": {d}, \"byteLength\": {d}}}", .{ bytes.items.len, p.triangles.items.len * 12 });
-            try accessors.print(a, ", {{\"bufferView\": {d}, \"componentType\": 5125, \"count\": {d}, \"type\": \"SCALAR\"}}", .{ 3 + i, p.triangles.items.len * 3 });
-            try bytes.appendSlice(a, std.mem.sliceAsBytes(p.triangles.items));
+            // The bake drops a test that all of a sheet passes.
+            const test_of: []const u8 = if (whole or slim) ", \"alphaMode\": \"MASK\", \"alphaCutoff\": 0.01" else "";
+            const extras: []const u8 = if (slim) ", \"extras\": {\"needles\": true}" else "";
+            try materials.print(a, "{s}{{\"name\": \"{s}\", \"doubleSided\": {}{s}{s}}}", .{ comma(i), material, sheet, test_of, extras });
         }
         const json = try std.fmt.allocPrint(a,
-            \\{{"asset": {{"version": "2.0"}}, "scene": 0, "scenes": [{{"nodes": [0]}}], "nodes": [{{"mesh": 0}}],
-            \\ "meshes": [{{"primitives": [{s}]}}], "materials": [{s}],
+            \\{{"asset": {{"version": "2.0"}}, "scene": 0, "scenes": [{{"nodes": [{s}]}}], "nodes": [{s}],
+            \\ "meshes": [{s}], "materials": [{s}],
             \\ "buffers": [{{"uri": "{s}.bin", "byteLength": {d}}}],
-            \\ "bufferViews": [{{"buffer": 0, "byteOffset": 0, "byteLength": {d}}}, {{"buffer": 0, "byteOffset": {d}, "byteLength": {d}}}, {{"buffer": 0, "byteOffset": {d}, "byteLength": {d}}}{s}],
-            \\ "accessors": [{{"bufferView": 0, "componentType": 5126, "count": {d}, "type": "VEC3", "min": [{d}, {d}, {d}], "max": [{d}, {d}, {d}]}},
-            \\  {{"bufferView": 1, "componentType": 5126, "count": {d}, "type": "VEC3"}}, {{"bufferView": 2, "componentType": 5126, "count": {d}, "type": "VEC2"}}{s}]}}
-        , .{ prims.items, materials.items, name, bytes.items.len, count * 12, count * 12, count * 12, count * 24, count * 8, views.items, count, lo[0], lo[1], lo[2], hi[0], hi[1], hi[2], count, count, accessors.items });
+            \\ "bufferViews": [{s}],
+            \\ "accessors": [{s}]}}
+        , .{ roots.items, nodes.items, meshes.items, materials.items, name, bytes.items.len, views.items, accessors.items });
         try dir.writeFile(io, .{ .sub_path = try std.fmt.allocPrint(a, "{s}.bin", .{name}), .data = bytes.items });
         try dir.writeFile(io, .{ .sub_path = try std.fmt.allocPrint(a, "{s}.gltf", .{name}), .data = json });
+    }
+
+    fn comma(i: usize) []const u8 {
+        return if (i == 0) "" else ", ";
+    }
+
+    fn view(a: std.mem.Allocator, views: *std.ArrayList(u8), bytes: *std.ArrayList(u8), i: usize, data: []const u8) !void {
+        try views.print(a, "{s}{{\"buffer\": 0, \"byteOffset\": {d}, \"byteLength\": {d}}}", .{ comma(i), bytes.items.len, data.len });
+        try bytes.appendSlice(a, data);
     }
 };
 

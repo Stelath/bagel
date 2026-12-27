@@ -12,7 +12,9 @@
 //! (n6), after (n3): the shadows two cards cast on a wall that stands still, one card giving way to the wind and one not:
 //! by still air's light the first's moves by `min_shade_moved` of it on average, the second's by at most a tenth of that.
 //! (n5) Still air: a frame back at no wind after all that is bit for bit the scene's light of the first, drawn with
-//! the variants without wind.
+//! the variants without wind. (n7) Speed: of `probes` times 512 points in crowns at `strong` m/s none goes faster than
+//! shaders/shared.slang's `windSpeed`, below which the history does not follow a point, and the fastest of the bend, of the
+//! boughs and of the leaves goes at least half that: far too high a speed costs time in every windy frame.
 
 const std = @import("std");
 const baked = @import("baked");
@@ -76,7 +78,10 @@ const edge = 2;
 const max_wind_difference = 0.8;
 const quads_per_cluster = 64;
 
-const Step = enum { first, culled, unculled, rest_still, rest_wind, shade_still, shade_wind, reference, single, windy, again, done };
+/// (n7): what shaders/windprobe.slang answers, the fastest of 512 points each.
+const probes = 1536;
+
+const Step = enum { first, culled, unculled, rest_still, rest_wind, shade_still, shade_wind, reference, single, windy, again, speed, done };
 
 pub const WindTest = struct {
     allocator: std.mem.Allocator,
@@ -105,10 +110,12 @@ pub const WindTest = struct {
     reference: []u8 = &.{},
     edges: []bool = &.{},
     single: f64 = 0,
+    /// (n7)
+    probe: struct { pipeline: gpu.ComputePipeline, group: gpu.BindGroup, results: gpu.Buffer },
 
     /// In place, as the self-test is: the renderers are large.
     pub fn init(self: *WindTest, allocator: std.mem.Allocator, device: *gpu.Device, tree: baked.Mesh) !void {
-        self.* = .{ .allocator = allocator, .device = device, .forest = undefined, .bars = undefined };
+        self.* = .{ .allocator = allocator, .device = device, .forest = undefined, .bars = undefined, .probe = undefined };
         self.forest = try render.Renderer.init(device);
         errdefer self.forest.deinit(allocator);
         const f = &self.forest;
@@ -151,6 +158,10 @@ pub const WindTest = struct {
         b.setWind(bars_id, 0, .foliage);
         try b.addInstances(allocator, bars_id, &.{.{ .position = .{ 0, eye_height - barHeight(device.size()) / 2, 0 }, .scale = 1, .rotation = .{ 0, 0, 0, 1 } }});
         self.checkBindings();
+
+        const probe = try device.createComputePipeline(.{ .module = try device.createShaderModule(@embedFile("shaders/windprobe")), .entry = "cs_main", .workgroup_size = 64, .bindings = &.{.storage} });
+        const results = try device.createBuffer(.{ .size = probes * 4, .usage = .{ .storage = true, .copy_src = true } });
+        self.probe = .{ .pipeline = probe, .group = try device.createBindGroup(probe, &.{.{ .buffer = results }}), .results = results };
     }
 
     pub fn deinit(self: *WindTest) void {
@@ -172,6 +183,16 @@ pub const WindTest = struct {
         };
         if (self.step == .done) return !self.failed;
         if (self.pending) return null;
+        if (self.step == .speed) {
+            var pass = f.beginComputePass();
+            pass.setPipeline(self.probe.pipeline);
+            pass.setBindGroup(self.probe.group);
+            pass.dispatch(probes / 64);
+            pass.end();
+            f.readBuffer(self.probe.results, 0, probes * 4);
+            self.pending = true;
+            return null;
+        }
         const r = if (self.onBars()) &self.bars else &self.forest;
         if (self.index == 0) switch (self.step) {
             .reference, .single => r.taa.on = false,
@@ -211,7 +232,7 @@ pub const WindTest = struct {
             .rest_wind, .shade_wind => .{ .seconds = start_seconds, .weather = .{ .wind_speed = strong, .wind_direction = std.math.atan2(-sun[2], -sun[0]) } },
             .reference, .single => .{ .seconds = end_seconds, .weather = .{ .wind_speed = strong } },
             .windy => .{ .seconds = end_seconds - @as(f64, @floatFromInt(frames - 1 - self.index)) * barStep(self.device.size()), .weather = .{ .wind_speed = strong } },
-            .done => .{},
+            .speed, .done => .{},
         };
     }
 
@@ -338,6 +359,12 @@ pub const WindTest = struct {
                 const n = differing(bytes, self.first);
                 const variants = wind.on(self.forest.wind_now);
                 self.report(n == 0 and !variants, "wind (n5): back in still air after wind, {d} pixels of the scene's light differ from the first still frame's (none allowed), drawn with the {s} variants", .{ n, if (variants) "wind" else "still" });
+                self.step = .speed;
+            },
+            .speed => {
+                var most: [3]f32 = @splat(0);
+                for (std.mem.bytesAsSlice(f32, bytes), 0..) |x, i| most[i % 3] = @max(most[i % 3], x);
+                self.report(std.mem.max(f32, &most) <= 1 and std.mem.min(f32, &most) >= 0.5, "wind (n7): the fastest of {d} points at {d} m/s, as shares of the bound the anti-aliasing takes: {d:.2} by the bend, {d:.2} by the boughs, {d:.2} by the leaves (0.5 to 1 allowed)", .{ probes * 512, strong, most[0], most[1], most[2] });
                 self.step = .done;
             },
             .done => unreachable,

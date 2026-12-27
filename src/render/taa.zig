@@ -69,6 +69,8 @@ pub const Taa = struct {
     /// Last frame's view without jitter; null for no history. And its wind, all zero for none.
     last: ?math.Mat4 = null,
     last_eye: math.Vec3 = @splat(0),
+    /// Where the camera was a frame before the first after a cut, for that one's motion blur; it leaves no history.
+    came: ?struct { math.Mat4, math.Vec3 } = null,
     last_wind: shared.Wind = .{},
     pipeline: gpu.RenderPipeline,
     /// shaders/taa.slang built with WIND, for frames with wind, made with the first: it reads the ids and the stream
@@ -221,10 +223,13 @@ pub const Taa = struct {
         const near = view.lod.near;
         // (ndc x, ndc y, depth, 1) to the point's position times its depth: eye * depth + near * ray, w the depth.
         const from_screen: math.Mat4 = .{ vec4(r[0] * splat(near), 0), vec4(r[1] * splat(near), 0), vec4(view.lod.eye, 1), vec4(r[2] * splat(near), 0) };
-        var previous = self.last orelse view.unjittered;
+        const came = if (self.last == null) self.came else null;
+        self.came = null;
+        const last, const last_eye = came orelse .{ self.last orelse view.unjittered, self.last_eye };
+        var previous = last;
         previous[3] = .{ 0, 0, previous[3][2], 0 };
         var relative = from_screen;
-        relative[2] = vec4(view.lod.eye - self.last_eye, 1);
+        relative[2] = vec4(view.lod.eye - last_eye, 1);
         const o = self.jitter();
         d.writeBuffer(self.uniform, 0, std.mem.asBytes(&shared.Taa{
             .reproject = @bitCast(math.mul(previous, relative)),
@@ -238,10 +243,10 @@ pub const Taa = struct {
             .sharpness = if (std.meta.eql(size, out)) 0 else upsample_sharpness,
             .valid = if (self.last == null or self.fixed != null) 0 else if (std.meta.eql(self.last.?, view.unjittered)) 2 else 1,
             .from_screen = @bitCast(from_screen),
-            .last_view_proj = @bitCast(self.last orelse view.unjittered),
+            .last_view_proj = @bitCast(last),
             .wind = if (wind) |w| w.wind else .{},
-            .last_wind = self.last_wind,
-            .motion_count = .{ self.transform_count, 0, 0, 0 },
+            .last_wind = if (came != null and wind != null) wind.?.wind else self.last_wind,
+            .motion_count = .{ self.transform_count, @intFromBool(came != null), 0, 0 },
             .water = if (wind) |w| w.water else @splat(0),
         }));
         if (self.native != null or self.wants_motion) try self.drawMotion(d, frame, size, depth, wind.?);

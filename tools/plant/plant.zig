@@ -5,7 +5,8 @@
 //!
 //! `bagel.makePlant` in a build.zig runs it on the build machine and bakes the mesh. Everything is an `Axis`, from a trunk
 //! to the rib of a fern: `Plant.grow` makes one, `along` gives the places on it where the next ones or the leaves go,
-//! `wood` and `leaf` draw them, and `crown` makes a whole tree's worth at once. Nothing here is in the game that ships.
+//! `over` those on what is drawn already, `wood` and `leaf` draw them, and `crown` makes a whole tree's worth at once.
+//! Nothing here is in the game that ships.
 //!
 //! How a limb's foot is fitted onto what bears it, and the ridges of a trunk's foot, follow ProcThreeTree's junction.js
 //! and grow.js (licenses/ProcThreeTree.txt).
@@ -32,6 +33,7 @@ pub const Bark = @import("bark.zig").Bark;
 pub const Leaf = leaves.Leaf;
 pub const Shape = leaves.Shape;
 pub const Tone = leaves.Tone;
+pub const dead = leaves.dead;
 pub const Crown = crowns.Crown;
 pub const Tree = crowns.Tree;
 
@@ -46,6 +48,8 @@ pub const Axis = struct {
     gnarl: f32 = 0,
     foot: ?Foot = null,
     phase: V = @splat(0),
+    /// Its tip is left open, for the break or the cut that is drawn there.
+    open: bool = false,
 
     /// A trunk's foot, spread over the ground on ridges that go down into its roots.
     pub const Foot = struct {
@@ -159,6 +163,13 @@ pub const Along = struct {
     start: ?f32 = null,
 };
 
+pub const Over = struct {
+    /// Metres from each to the next, at least.
+    apart: f32,
+    /// How far up it must face there: 1 only on what is level, -1 underneath as well.
+    up: f32 = -1,
+};
+
 pub const Shoot = struct {
     at: V = @splat(0),
     way: V = up,
@@ -181,15 +192,22 @@ pub const Plant = struct {
     gpa: std.mem.Allocator,
     random: std.Random,
     mesh: material.Mesh,
+    pieces: std.ArrayList(material.Mesh.Piece) = .empty,
     skins: std.StringArrayHashMapUnmanaged(Skin) = .empty,
+    /// 1 for grown, less for young, more for old: the recipe makes of it what it likes.
+    age: f32 = 1,
+    /// How far gone the leaves drawn from here on are, 0 for green to 1 for dead: about so many, no two alike, take on the
+    /// `fading` of their shape, curl up and hang. A recipe may set it for each frond or branch.
+    wilt: f32 = 0,
 
     /// What a mesh has to know of a material of the recipe's.
     const Skin = struct {
         size: [2]f32,
         /// A leaf's, its sheet and the shape on it.
         sheet: ?leaves.Sheet = null,
-        /// A bark's relief, coarse, for the mesh to have too.
+        /// A bark's relief, for the mesh to have too, and the metres between corners near the ground that show it.
         relief: ?struct { maker: material.Maker, height: material.Field } = null,
+        cell: f32 = 0.018,
     };
 
     /// `materials` is the recipe's.
@@ -198,10 +216,11 @@ pub const Plant = struct {
         inline for (@typeInfo(@TypeOf(materials)).@"struct".field_names) |name| {
             const M = @field(materials, name);
             var skin: Skin = .{ .size = M.size };
-            if (@hasDecl(M, "shape")) skin.sheet = leaves.sheet(M.shape) else {
-                const m: material.Maker = .{ .gpa = gpa, .side = 256, .size = M.size };
+            if (@hasDecl(M, "shape")) skin.sheet = try leaves.sheet(gpa, name, M.shape) else {
+                if (@hasDecl(M, "cell")) skin.cell = M.cell;
+                const m: material.Maker = .{ .gpa = gpa, .side = std.math.clamp(std.math.ceilPowerOfTwoAssert(u32, @intFromFloat(2.2 * @max(M.size[0], M.size[1]) / skin.cell)), 256, 2048), .size = M.size };
                 const s = try M.make(m);
-                const h = try m.blur(s.height, 0.006);
+                const h = try m.blur(s.height, skin.cell / 3);
                 var mean: f32 = 0;
                 for (h) |x| mean += x / @as(f32, @floatFromInt(h.len));
                 for (h) |*x| x.* -= mean;
@@ -254,6 +273,69 @@ pub const Plant = struct {
         return places;
     }
 
+    /// The places all over what is drawn so far in the material `name` where things grow, moss on a stone or grass on a bank:
+    /// `way` is straight out of it, `out` any way along it.
+    pub fn over(p: *Plant, name: []const u8, o: Over) ![]Place {
+        const triangles = for (p.mesh.parts.items) |part| {
+            if (std.mem.eql(u8, part.material, name)) break part.triangles.items;
+        } else return error.NothingToGrowOn;
+        var places: std.ArrayList(Place) = .empty;
+        // Those near each other, by cells as wide as they are apart: at most a few in one.
+        var near: std.AutoHashMapUnmanaged([3]i32, std.ArrayList(u32)) = .empty;
+        // Thrown five times as thick as they may lie, which leaves few gaps.
+        var owed: f32 = 0;
+        for (triangles) |t| {
+            const a: V = p.mesh.positions.items[t[0]];
+            const b = @as(V, p.mesh.positions.items[t[1]]) - a;
+            const c = @as(V, p.mesh.positions.items[t[2]]) - a;
+            const face = cross(b, c);
+            owed += 5 * 0.5 * length(face) / (o.apart * o.apart);
+            while (owed > p.random.float(f32)) : (owed -= 1) {
+                var u = p.random.float(f32);
+                var v = p.random.float(f32);
+                if (u + v > 1) {
+                    u = 1 - u;
+                    v = 1 - v;
+                }
+                var way: V = @splat(0);
+                for (t, [3]f32{ 1 - u - v, u, v }) |k, w| way += @as(V, p.mesh.normals.items[k]) * splat(w);
+                way = unit(way);
+                if (way[1] < o.up) continue;
+                const at = a + b * splat(u) + c * splat(v);
+                const home: [3]i32 = @as(@Vector(3, i32), @intFromFloat(@floor(at / splat(o.apart))));
+                const free = search: for (0..27) |k| {
+                    const cell = near.get(.{ home[0] + @as(i32, @intCast(k % 3)) - 1, home[1] + @as(i32, @intCast(k / 3 % 3)) - 1, home[2] + @as(i32, @intCast(k / 9)) - 1 }) orelse continue;
+                    for (cell.items) |i| if (length(places.items[i].at - at) < o.apart) break :search false;
+                } else true;
+                if (!free) continue;
+                const cell = try near.getOrPutValue(p.gpa, home, .empty);
+                try cell.value_ptr.append(p.gpa, @intCast(places.items.len));
+                const turn = p.between(0, std.math.tau);
+                const right = level(way);
+                try places.append(p.gpa, .{ .at = at, .way = way, .out = right * splat(@cos(turn)) + cross(right, way) * splat(@sin(turn)), .thick = 0, .t = 0 });
+            }
+        }
+        return places.items;
+    }
+
+    /// What `draw` draws with `with`, once, for `put` to show in several places: it grows from the origin along x, y is up.
+    pub fn once(p: *Plant, with: anytype, draw: fn (*Plant, @TypeOf(with)) anyerror!void) !u32 {
+        const rest = p.mesh;
+        p.mesh = .{ .gpa = p.gpa };
+        defer p.mesh = rest;
+        try draw(p, with);
+        try p.pieces.append(p.gpa, .{ .mesh = p.mesh });
+        return @intCast(p.pieces.items.len - 1);
+    }
+
+    /// Shows a piece at `at`, growing along `way` and facing about `face`, `size` times as large as it was drawn.
+    pub fn put(p: *Plant, which: u32, at: V, way: V, face: V, size: f32) !void {
+        const x = unit(way);
+        const z = unit(cross(x, face));
+        const y = cross(z, x);
+        try p.pieces.items[which].places.append(p.gpa, .{ size * x[0], size * x[1], size * x[2], 0, size * y[0], size * y[1], size * y[2], 0, size * z[0], size * z[1], size * z[2], 0, at[0], at[1], at[2], 1 });
+    }
+
     pub fn crown(p: *Plant, c: Crown) !Tree {
         return crowns.crown(p, c);
     }
@@ -269,13 +351,13 @@ pub const Plant = struct {
         const skin = p.skins.get(name).?;
         const n_ends = a.points.len - 1;
         const thick = a.radii[0];
-        const rough = skin.relief != null and thick > 0.05;
+        const rough = skin.relief != null and thick > 2.8 * skin.cell;
         const round = std.math.tau * thick / skin.size[0];
         // Too thin for one tile: half round and back again, so that no seam shows.
         const twice = round < 0.6;
         const repeats = if (twice) 0.5 * round / 0.35 else @round(@max(round, 1));
 
-        var sides = sidesFor(a, 0, rough);
+        var sides = sidesFor(a, 0, rough, skin);
         var t: f32 = 0;
         var v: f32 = 0;
         var frame = level(a.way(0));
@@ -291,7 +373,7 @@ pub const Plant = struct {
             const piece = @max(length(a.points[i + 1] - a.points[i]), 1e-5);
             const speed = piece * @as(f32, @floatFromInt(n_ends));
             // Thin wood bends no more than its points say.
-            var step = if (rough and r > 0.035) 1.15 * cellAt(a, t) else @min(@max(9 * r, piece), 0.2);
+            var step = if (rough and r > 2 * skin.cell) 1.15 * cellAt(a, t, skin) else @min(@max(9 * r, piece), 0.2);
             // Nor does it cut a bend so short that what grows there would hang beside it.
             const now = a.way(t);
             while (step * length(a.way(@min(t + step / speed, 1)) - now) / 8 > 0.6 * r) step *= 0.5;
@@ -300,13 +382,14 @@ pub const Plant = struct {
             v -= (next - t) * speed / (shrunk * skin.size[1]);
             t = next;
             frame = turned(frame, a.way(t));
-            const wanted = sidesFor(a, t, rough);
+            const wanted = sidesFor(a, t, rough, skin);
             const after = if (sides % 2 == 0 and sides / 2 >= wanted) sides / 2 else sides;
             const new = try p.ring(a, t, frame, after, repeats, twice, v, skin, rough);
             try p.stitch(name, rim, new);
             rim = new;
             sides = after;
         }
+        if (a.open) return;
         // Its tip.
         const tip = try p.mesh.vertex(a.at(1) + a.way(1) * splat(1.5 * a.thick(1)), a.way(1), .{ 0.5 * repeats, v });
         for (0..sides) |k| try p.mesh.triangle(name, .{ rim.first + @as(u32, @intCast(k)), rim.first + @as(u32, @intCast(k + 1)), tip });
@@ -321,14 +404,14 @@ pub const Plant = struct {
     }
 
     /// Triangles about this long where one can tell the bark's plates, and longer the further up they are.
-    fn cellAt(a: Axis, t: f32) f32 {
-        return 0.018 * @max(1, a.at(t)[1] / 1.5);
+    fn cellAt(a: Axis, t: f32, skin: Skin) f32 {
+        return skin.cell * @max(1, a.at(t)[1] / 1.5);
     }
 
-    fn sidesFor(a: Axis, t: f32, rough: bool) u32 {
+    fn sidesFor(a: Axis, t: f32, rough: bool, skin: Skin) u32 {
         const r = a.thick(t) * if (a.foot) |f| 1 + 0.5 * f.reach * @exp(-1.5 * a.at(t)[1] / f.high) else 1;
         const smoothly = std.math.pi / std.math.acos(1 - @min((0.0007 + 0.02 * r) / r, 0.5));
-        const wanted: u32 = @intFromFloat(@ceil(if (rough and r > 0.035) @max(std.math.tau * r / cellAt(a, t), smoothly) else smoothly));
+        const wanted: u32 = @intFromFloat(@ceil(if (rough and r > 2 * skin.cell) @max(std.math.tau * r / cellAt(a, t, skin), smoothly) else smoothly));
         // Even as far as it is likely to be halved.
         return if (wanted > 48) (wanted + 15) / 16 * 16 else if (wanted > 12) (wanted + 7) / 8 * 8 else if (wanted > 6) 8 else if (r > 0.003) 4 else 3;
     }
@@ -366,7 +449,7 @@ pub const Plant = struct {
             const above = a.reach(@min(t + 0.01, 1), n);
             const run = @max(length(a.at(@min(t + 0.01, 1)) - a.at(@max(t - 0.01, 0))), 1e-5);
             const facing = n - across * splat((after - before) / (2 * e * r)) - way * splat(std.math.clamp((above - below) / run, -2, 2));
-            const bumps = if (rough and skin.relief != null) relief(skin, where, shrunk) * smooth(0.02, 0.05, r) else 0;
+            const bumps = if (rough and skin.relief != null) relief(skin, where, shrunk) * smooth(1.1 * skin.cell, 2.8 * skin.cell, r) else 0;
             _ = try p.mesh.vertex(at + n * splat(r + bumps), facing, where);
         }
         return .{ .first = first, .sides = sides };
@@ -465,7 +548,7 @@ const Sapling = struct {
     fn grow(gpa: std.mem.Allocator, seed: u64) !Plant {
         var random: std.Random.DefaultPrng = .init(seed);
         var p: Plant = try .init(gpa, random.random(), materials);
-        const tree = try p.crown(.{ .high = 5, .wide = 4, .clear = 1.2, .leafy = 1, .trunk = 0.12, .mass = 0.8 });
+        const tree = try p.crown(.{ .high = 3, .wide = 2.2, .clear = 0.8, .leafy = 0.7, .trunk = 0.07, .mass = 0.5 });
         for (tree.wood) |limb| try p.wood("bark", limb);
         for (tree.branches) |b| {
             try p.wood("bark", b);
@@ -517,7 +600,7 @@ test "wood is closed but for its foot, no leaf floats off its twig, and neither 
         for (q ++ n) |x| try std.testing.expect(std.math.isFinite(x));
         high = @max(high, q[1]);
     }
-    try std.testing.expectApproxEqAbs(5, high, 0.6);
+    try std.testing.expectApproxEqAbs(3, high, 0.6);
 
     // Corners less edges and with triangles come to 1 for a sheet with no hole in it: a limb that is open at its foot alone.
     const Edge = [2][3]u32;
@@ -540,7 +623,7 @@ test "wood is closed but for its foot, no leaf floats off its twig, and neither 
     // Two triangles walk the edge between them once each way.
     var it = edges.valueIterator();
     while (it.next()) |n| try std.testing.expect(@abs(n.*) <= 1);
-    try std.testing.expect(limbs.count() > 100);
+    try std.testing.expect(limbs.count() > 25);
     try std.testing.expectEqual(limbs.count(), corners.count() + wood.len - edges.count());
 
     const leaf_of = try pieces(gpa, m, 1);
@@ -561,5 +644,28 @@ test "wood is closed but for its foot, no leaf floats off its twig, and neither 
     while (all.next()) |g| try std.testing.expect(g.* < 0.008);
 
     try std.testing.expect(sheets.len <= 20 * gap.count());
-    try std.testing.expect(wood.len < 60000);
+    try std.testing.expect(wood.len < 20000);
+}
+
+test "what grows over a stone stands on it, apart, and where it faces up" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var random: std.Random.DefaultPrng = .init(1);
+    var p: Plant = .{ .gpa = arena.allocator(), .random = random.random(), .mesh = .{ .gpa = arena.allocator() } };
+    try std.testing.expectError(error.NothingToGrowOn, p.over("rock", .{ .apart = 0.1 }));
+    // A ball a metre across.
+    var profile: [33][2]f32 = undefined;
+    for (&profile, 0..) |*q, i| {
+        const a = std.math.pi * (@as(f32, @floatFromInt(i)) / 32 - 0.5);
+        q.* = .{ 0.5 * @cos(a), 0.5 * @sin(a) };
+    }
+    try p.mesh.lathe("rock", &profile, 64, .{ 1, 1 });
+    const places = try p.over("rock", .{ .apart = 0.05, .up = 0.5 });
+    // A quarter of it faces up as far as that, and discs that size thrown at random fill a little over half of it.
+    try std.testing.expect(places.len > 200 and places.len < 400);
+    for (places, 0..) |a, i| {
+        try std.testing.expectApproxEqAbs(0.5, length(a.at), 0.002);
+        try std.testing.expect(a.way[1] >= 0.5 and @abs(dot(a.way, a.out)) < 1e-4);
+        for (places[0..i]) |b| try std.testing.expect(length(a.at - b.at) >= 0.05);
+    }
 }

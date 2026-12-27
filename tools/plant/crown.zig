@@ -24,6 +24,8 @@ pub const Crown = struct {
     /// Heavy limbs off the trunk, and how far up into the crown it stays one trunk.
     limbs: u32 = 5,
     leader: f32 = 0.12,
+    /// How crooked the trunk is.
+    wander: f32 = 0.09,
     /// Radians off upright of the lowest limbs and of the highest.
     spread: [2]f32 = .{ 1.15, 0.3 },
     /// Radius of the masses its leaves stand in, how flat those are, and how far apart, 1 for touching.
@@ -78,19 +80,30 @@ pub fn crown(p: *plant.Plant, c: Crown) !Tree {
     const high: V = .{ 0.6 * c.wide, c.high, 0.6 * c.wide };
 
     // The masses, just under the surface, so that the crown's outline swells and shade gathers between them.
-    const Mass = struct { at: V, r: f32 };
+    const Mass = struct {
+        at: V,
+        r: f32,
+        phase: V,
+
+        /// Its surface from its middle, towards `d`: swollen here and there, and flat underneath, where it is dark.
+        fn side(m: @This(), d: V) V {
+            const swell = 1 + 0.17 * (@sin(3.1 * d[0] + m.phase[0] + 1.2 * @sin(2.3 * d[2] + m.phase[1])) + @sin(3.7 * d[2] + m.phase[2] + 1.1 * @sin(2.9 * d[1] + m.phase[0])));
+            return d * splat(m.r * swell) * V{ 1, if (d[1] < 0) 0.5 else 1, 1 };
+        }
+    };
     var masses: std.ArrayList(Mass) = .empty;
     const squash: V = .{ 1, 1 / c.flat, 1 };
-    for (0..6000) |_| {
+    for (0..6000) |k| {
         const q = low + (high - low) * V{ p.random.float(f32), p.random.float(f32), p.random.float(f32) };
-        const r = c.mass * p.between(0.75, 1.25);
+        // The large ones first, then ever smaller ones into the gaps between them, or the sky shows through.
+        const r = c.mass * lerp(1.35, 0.6, @as(f32, @floatFromInt(k)) / 6000) * p.between(0.8, 1);
         const wide = @max(0.5 * c.wide * c.outline((q[1] - c.leafy) / (c.high - c.leafy)), 0.01);
         const inside = depth(c, q, lean) + 0.75 * r / wide;
         if (inside > 1.05 or (inside < 0.72 and q[1] + r * c.flat < c.high - 0.3)) continue;
         if (q[1] + 0.8 * r * c.flat > c.high) continue;
         for (masses.items) |m| {
             if (length((m.at - q) * squash) < c.gap * (m.r + r)) break;
-        } else try masses.append(gpa, .{ .at = q, .r = r });
+        } else try masses.append(gpa, .{ .at = q, .r = r, .phase = p.stray(3) });
     }
     if (masses.items.len == 0) return error.CrownTooSmall;
 
@@ -101,8 +114,9 @@ pub fn crown(p: *plant.Plant, c: Crown) !Tree {
     for (0..200000) |_| {
         const m = masses.items[p.random.uintLessThan(usize, masses.items.len)];
         const d = unit(p.stray(1));
-        const r = p.between(0.62, 1);
-        const q = m.at + d * splat(r * m.r) / squash;
+        // One in twelve strays into the sky between them.
+        const r = if (p.random.uintLessThan(u32, 12) == 0) p.between(1, 1.5) else p.between(0.62, 1);
+        const q = m.at + m.side(d) * splat(r) / squash;
         if (q[1] < 0.8 * c.leafy or q[1] < 0.25) continue;
         // Nothing grows in the shade inside a mass.
         const shaded = for (masses.items) |o| {
@@ -120,7 +134,7 @@ pub fn crown(p: *plant.Plant, c: Crown) !Tree {
     var top = try s.add(gpa, @splat(0), 0);
     const leader = c.clear + c.leader * (c.high - c.clear);
     while (s.at.items[top][1] < leader) {
-        way = unit(way + p.stray(0.09) + V{ 0, 0.12, 0 });
+        way = unit(way + p.stray(c.wander) + V{ 0, 0.12, 0 });
         top = try s.add(gpa, s.at.items[top] + way * splat(step), top);
     }
     var turn = p.between(0, std.math.tau);
@@ -150,16 +164,27 @@ pub fn crown(p: *plant.Plant, c: Crown) !Tree {
     const waiting = try gpa.alloc(bool, n);
     @memset(waiting, true);
     @memset(far, std.math.inf(f32));
+    // No node forks more than once, nor does the next one on either side: a limb goes on and gives off another now and then,
+    // and does not end in a bunch of spokes.
+    var children: std.ArrayList(u8) = .empty;
+    try children.appendNTimes(gpa, 0, s.at.items.len);
+    for (s.parent.items[1..]) |on| children.items[on] += 1;
     var seen: usize = 0;
     while (true) {
-        for (ends.items, near, far) |e, *b, *d| for (s.at.items[seen..], seen..) |q, i| {
-            const off = length(e.at - q);
-            // The trunk stays bare.
-            if (off < d.* and (i > top or q[1] > 0.9 * c.clear)) {
-                d.* = off;
-                b.* = @intCast(i);
+        for (ends.items, near, far, waiting) |e, *b, *d, w| {
+            // Its nearest is taken: it asks all of them again.
+            const again = w and seen > 0 and children.items[b.*] > 1;
+            if (again) d.* = std.math.inf(f32);
+            const from = if (again) 0 else seen;
+            for (s.at.items[from..], children.items[from..], from..) |q, taken, i| {
+                const off = length(e.at - q);
+                // The trunk stays bare.
+                if (off < d.* and taken < 2 and (i > top or q[1] > c.clear)) {
+                    d.* = off;
+                    b.* = @intCast(i);
+                }
             }
-        };
+        }
         seen = s.at.items.len;
         const pull = try gpa.alloc(V, seen);
         @memset(pull, @splat(0));
@@ -172,7 +197,15 @@ pub fn crown(p: *plant.Plant, c: Crown) !Tree {
         for (pull, 0..) |x, i| if (length(x) > 0) {
             // Two that pull as hard each way would hold it for ever; the stray decides.
             const back = unit(s.at.items[i] - s.at.items[s.parent.items[i]]);
-            _ = try s.add(gpa, s.at.items[i] + unit(unit(x) + back * splat(0.35) + p.stray(0.16) + V{ 0, 0.05, 0 }) * splat(step), @intCast(i));
+            _ = try s.add(gpa, s.at.items[i] + unit(unit(x) + back * splat(0.35) + p.stray(0.2) + V{ 0, 0.05, 0 }) * splat(step), @intCast(i));
+            children.items[i] += 1;
+            try children.append(gpa, 0);
+            if (children.items[i] == 2) {
+                children.items[s.parent.items[i]] = 2;
+                for (s.parent.items[1..], 1..) |on, k| if (on == i and children.items[k] == 1) {
+                    children.items[k] = 2;
+                };
+            }
         };
         if (s.at.items.len == seen) break;
         if (s.at.items.len > 200000) return error.CrownNeverFilled;
@@ -196,7 +229,7 @@ pub fn crown(p: *plant.Plant, c: Crown) !Tree {
     }
     const thin = 0.0075;
     const power = @log(c.trunk / thin) / @log(@as(f32, @floatFromInt(n)));
-    for (0..4) |_| for (1..count) |k| if (main[k] != 0) {
+    for (0..2) |_| for (1..count) |k| if (main[k] != 0) {
         s.at.items[k] = splat(0.5) * s.at.items[k] + splat(0.25) * (s.at.items[s.parent.items[k]] + s.at.items[main[k]]);
     };
 
@@ -240,8 +273,9 @@ pub fn crown(p: *plant.Plant, c: Crown) !Tree {
         const middle = s.at.items[e.on];
         const from = middle + unit(e.at - middle) * splat(@min(0.8 * thin * std.math.pow(f32, fed[e.on], power), 0.6 * length(e.at - middle)));
         const reach = e.at - from;
+        const long = @max(length(reach), 0.45 * c.branch) + 0.3 * c.branch;
         // Off the limb at an angle, then round to the light.
-        b.* = try p.grow(.{ .at = from, .way = unit(reach) + e.out * splat(0.25), .long = @max(length(reach), 0.45 * c.branch) + 0.3 * c.branch, .thick = .{ thin, 0.0028 }, .wander = 0.3, .pull = e.out * splat(0.9), .steps = 7, .on = &wood.items[owner[e.on]] });
+        b.* = try p.grow(.{ .at = from, .way = unit(reach) + e.out * splat(0.25), .long = long, .thick = .{ thin, 0.0028 }, .wander = 0.3, .pull = e.out * splat(0.9), .steps = @intFromFloat(@max(3, long / 0.16)), .on = &wood.items[owner[e.on]] });
     }
     return .{ .wood = wood.items, .branches = branches };
 }

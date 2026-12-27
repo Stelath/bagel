@@ -27,15 +27,15 @@ struct Taa {
     float4x4 last_view_proj; // last frame's, unjittered
     Wind wind; // this frame's and last frame's
     Wind last_wind;
-    uint4 motion_count;
+    uint4 motion_count; // y 1 where there is motion though no history
     float4 water; // the live water's window: xy its corner, z 1 / its side in metres, w seconds since last frame, 0 where there is none
 };
 
 ConstantBuffer<Taa> taa;
 /// At least this of the current frame where the wind moves the surface.
 static const float SWAY_BLEND = 0.25;
-/// Output pixels a frame.
-static const float SLOW = 0.25;
+/// Output pixels a frame up to which the fastest point of a plant may go without its history following it.
+static const float SLOW = 0.6;
 Texture2D<float4> scene; // this frame, linear scene-referred light
 Texture2D<float> depth; // this frame's, reversed
 #ifndef MOTION
@@ -114,17 +114,16 @@ float4 windMotion(int2 p, float2 ndc, float d, out bool is_grass) {
     float4 r = materials[materialIndex(clusters[pair.cluster & CLUSTER_MASK])].wind;
     if (!movedInstance && !any(r > 0)) return 0;
     float3 at = q.xyz / max(d, 1e-12) - (inst.position - eye);
-    // Nothing on it goes faster than about its reach a second: where that is under SLOW pixels a frame the history may
-    // stay where it is.
-    float reach = max(taa.wind.field.y, taa.last_wind.field.y) * (r.x * bendAt(max(at.y, 0)) + (r.y + 0.1 * r.z) * BRANCH);
+    float speed = windSpeed(max(taa.wind.field.y, taa.last_wind.field.y), r, max(at.y, 0));
     float seconds = frac(taa.wind.drift.z - taa.last_wind.drift.z + 1) * 64;
     float focal = length(taa.last_view_proj[1].xyz) * taa.size.y * 0.5;
-    if (!movedInstance && reach * seconds * focal * d < SLOW * taa.near) return 0;
+    if (!movedInstance && speed * seconds * focal * d < SLOW * taa.near) return 0;
     WindAt now = windAt(taa.wind, inst.position);
     WindAt old = windAt(taa.last_wind, previous.position);
     // The point itself, not its triangle's three corners: where it stood at rest, by the bend and the boughs, which are
     // smooth, and then what each wind adds to that. A leaf's corners all hinge at one place.
-    float4 pivot = wind_vertices[wind_indices[clusters[pair.cluster & CLUSTER_MASK].index_offset + (id & 127) * 3]].pivot;
+    Cluster cl = clusters[pair.cluster & CLUSTER_MASK];
+    float4 pivot = standing(cl, wind_vertices[wind_indices[cl.index_offset + (id & 127) * 3]]).pivot;
     float3 rest = at - windOffsetAt(taa.wind, now, r, (WindJoint)0, at);
     float3 was = rest;
     if (movedInstance) was = rotate(previous.rotation, rotate(float4(-inst.rotation.xyz, inst.rotation.w), rest)) * (previous.scale / inst.scale);
@@ -144,7 +143,7 @@ float4 vs_main(uint vid : SV_VertexID) : SV_Position {
 // Current to previous, in render pixels. Remove raster jitter before reprojection.
 [shader("fragment")]
 float2 fs_main(float4 position : SV_Position) : SV_Target {
-    if (taa.valid == 0) return 0;
+    if (taa.valid == 0 && taa.motion_count.y == 0) return 0;
     int2 p = int2(position.xy);
     float2 uv = (position.xy + taa.jitter) / taa.scene_size;
     float2 ndc = uv * float2(2,-2) + float2(-1,1);
@@ -301,7 +300,8 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     }
     hfloat3 mean = m1 * hfloat(1.0 / 9.0);
     hfloat3 sigma = sqrt(max(m2 * hfloat(1.0 / 9.0) - mean * mean, hfloat3(0)));
-    hfloat3 result = current;
+    // What something moving off has just uncovered has no history: its neighbours' mean, or one sample that met the sky shines.
+    hfloat3 result = taa.valid == 0 ? current : mean;
     float age = 1;
     float4 last = mul(taa.reproject, float4(uv.x * 2 - 1, 1 - uv.y * 2, nearest, 1));
     float leafMotion = 0;

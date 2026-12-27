@@ -207,6 +207,17 @@ pub const List = extern struct {
     _pad: u32 = 0,
 };
 
+/// What drawing reads of one cluster: its triangles, and where the part it is of stands in the mesh, of scale 0 for the mesh's own.
+pub const Cluster = extern struct {
+    position: [3]f32 = @splat(0),
+    scale: f32 = 0,
+    rotation: [4]f32 = @splat(0),
+    index_offset: u32,
+    /// As in `baked.Cluster`, with the material's place among every mesh's.
+    triangle_count_material: u32,
+    _pad: [2]u32 = @splat(0),
+};
+
 /// What selection reads of one cluster: the baked cluster's level-of-detail fields, then `lod.Bounds` and its list.
 pub const Selectable = extern struct {
     self_sphere: [4]f32,
@@ -339,6 +350,8 @@ pub const Sky = extern struct {
     /// x the haze's extinction per metre at sea level, y the height in metres over which it falls by e, z
     /// `Weather.cloudScale` across the wind, w the open sky's illuminance on the clouds' tops, of the sun's outside the air.
     haze: [4]f32 = .{ 0, 1, 0, 0 },
+    /// x `Weather.snow`.
+    snow: [4]f32 = @splat(0),
     lamp_count: u32 = 0,
     dust_count: u32 = 0,
     /// The weather's clock, wrapped every hour.
@@ -391,6 +404,7 @@ pub const Probe = extern struct {
 pub const Gi = extern struct {
     /// Column-major: last jittered view relative to last_eye.
     last_view_proj: [4][4]f32,
+    /// w 1 where leaves too lose light to what stands close by.
     last_eye: [4]f32,
     /// Each level's cell (0, 0, 0) in its world cells, w 1 once built.
     origin: [6][4]i32,
@@ -607,7 +621,7 @@ test "layouts match slangc's reflection" {
         defer visibility.deinit();
         try expectLayout(List, visibility.value, "list");
         try expectLayout(FoliageVertex, visibility.value, "vertices");
-        try expectLayout(baked.Cluster, visibility.value, "clusters");
+        try expectLayout(Cluster, visibility.value, "clusters");
         try expectLayout(Material, visibility.value, "materials");
         const pyramid = try parse("pyramid", format);
         defer pyramid.deinit();

@@ -77,11 +77,11 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     if (moves) {
         a = windAt(view.wind, inst.position);
         // Its first corner's leaf for all three: only a reduced triangle joins two, and those are drawn far off.
-        joint = windJoint(view.wind, a, m.wind, inst.rotation, inst.scale, vertices[indices[first]].pivot);
+        joint = windJoint(view.wind, a, m.wind, inst.rotation, inst.scale, standing(cl, vertices[indices[first]]).pivot);
     }
 #endif
     for (int k = 0; k < 3; k++) {
-        v[k] = vertices[indices[first + k]];
+        v[k] = standing(cl, vertices[indices[first + k]]);
         w[k] = (inst.position - view.eye.xyz) + rotate(inst.rotation, v[k].position) * inst.scale;
 #ifdef WIND
         rest[k] = w[k];

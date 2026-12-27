@@ -116,7 +116,7 @@ void cs_fill(uint3 id : SV_DispatchThreadID) {
         float3 p[3];
         float2 uv[3];
         for (uint k = 0; k < 3; k++) {
-            Vertex v = vertices[indices[cluster.index_offset + 3 * triangle + k]];
+            Vertex v = standing(cluster, vertices[indices[cluster.index_offset + 3 * triangle + k]]);
             p[k] = roomAt(params.level, inst.position + rotate(inst.rotation, v.position) * inst.scale);
             uv[k] = float2(v.u, v.v);
         }

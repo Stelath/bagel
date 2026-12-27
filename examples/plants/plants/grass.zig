@@ -1,4 +1,5 @@
-//! A tuft of meadow grass, some of it dry, with a few heads of seed.
+//! A tuft of meadow grass, some of it dry, with a few heads of seed. `-Dwilt=1` is last year's, bleached and laid over,
+//! and `-Dage=2` how it grows in shade: loose, thin and limp.
 
 const plant = @import("plant");
 
@@ -7,18 +8,22 @@ pub const materials = .{
     .blade = plant.Leaf(.{ .long = 0.3, .texels = 1024, .wide = 0.022, .widest = 0.3, .foot = 0.25, .tip = 1.1, .stalk = 0, .veins = 0.6, .slant = 0.035, .fold = 0.35, .curl = 1.5, .roll = 0, .stray = 1.3, .wave = 0, .rows = 6, .tones = &.{
         .{ .young = .{ 0.060, 0.110, 0.018 }, .old = .{ 0.095, 0.155, 0.028 }, .dry = 0 },
         .{ .young = .{ 0.050, 0.095, 0.018 }, .old = .{ 0.080, 0.130, 0.026 }, .dry = 0 },
-        .{ .young = .{ 0.105, 0.135, 0.028 }, .old = .{ 0.19, 0.185, 0.055 }, .dry = 0.002, .spots = 0.2 },
-        .{ .young = .{ 0.26, 0.20, 0.085 }, .old = .{ 0.38, 0.29, 0.13 }, .vein = .{ 0.42, 0.33, 0.17 }, .edge = .{ 0.25, 0.17, 0.08 }, .dry = 0.002, .spots = 0.3 },
+        .{ .young = .{ 0.066, 0.104, 0.022 }, .old = .{ 0.125, 0.148, 0.042 }, .dry = 0.002, .spots = 0.2 },
+        .{ .young = .{ 0.110, 0.095, 0.050 }, .old = .{ 0.160, 0.138, 0.078 }, .vein = .{ 0.18, 0.155, 0.095 }, .edge = .{ 0.14, 0.10, 0.052 }, .dry = 0.002, .spots = 0.3 },
+    }, .fading = &.{
+        .{ .young = .{ 0.089, 0.070, 0.042 }, .old = .{ 0.134, 0.103, 0.065 }, .vein = .{ 0.141, 0.110, 0.079 }, .edge = .{ 0.082, 0.055, 0.034 }, .dry = 0.002, .spots = 0.4 },
+        .{ .young = .{ 0.063, 0.046, 0.032 }, .old = .{ 0.100, 0.077, 0.059 }, .vein = .{ 0.104, 0.081, 0.065 }, .edge = .{ 0.052, 0.033, 0.025 }, .dry = 0.002, .spots = 0.5 },
     } }),
 };
 
 pub fn make(p: *plant.Plant) !void {
-    for (0..150) |i| {
-        const f = @sqrt(@as(f32, @floatFromInt(i)) / 150);
+    const blades: u32 = @intFromFloat(150 / p.age);
+    for (0..blades) |i| {
+        const f = @sqrt(@as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(blades)));
         const turn = plant.golden * @as(f32, @floatFromInt(i));
         const out: plant.V = .{ @cos(turn), 0, @sin(turn) };
-        const at = out * plant.splat(0.07 * f) + p.stray(0.006) * plant.V{ 1, 0, 1 };
-        const way = plant.up + out * plant.splat(0.75 * f) + p.stray(0.14);
+        const at = out * plant.splat(0.07 * p.age * p.age * f) + p.stray(0.006 * p.age * p.age) * plant.V{ 1, 0, 1 };
+        const way = plant.up + out * plant.splat(0.75 * f + 0.9 * p.wilt) + p.stray(0.14 * p.age * p.age + 0.25 * p.wilt);
         try p.leaf("blade", at - plant.V{ 0, 0.01, 0 }, way, plant.up * plant.splat(0.5) - out + p.stray(0.3), p.between(0.2, 0.46));
     }
     for (0..7) |_| {
