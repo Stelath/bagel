@@ -584,31 +584,39 @@ const Tow = struct {
 
 // Towed over a snowed-in lake beside the wall of powder the machine throws up, and into it.
 pub fn snowTow(s: *Stage) !void {
-    s.sun(-98, 10, .{ .cirrus = 0.25, .cirrus_cover = 0.2, .wind_speed = 1.5, .wind_direction = std.math.pi });
+    // Behind the wall, as far in as leaves his shadow in the picture: the reel's lens sees both farther round than this one does.
+    s.sun(-84, 11, .{ .cirrus = 0.25, .cirrus_cover = 0.2, .wind_speed = 1.5, .wind_direction = std.math.pi });
     // Two kilometres up and cold: a quarter less air, and hardly any haze.
     s.environment.atmosphere.rayleigh_scattering = .{ 4.4e-6, 10.3e-6, 25e-6 };
     s.environment.atmosphere.mie_scattering = 1e-6;
     s.environment.atmosphere.mie_absorption = 0.4e-6;
     s.environment.ground_albedo = @splat(0.8);
     // Sunlit snow is white to the reel's camera.
-    s.environment.grade.white = .{ 0.758, 1, 1.27 };
+    s.environment.grade.white = .{ 0.78, 1, 1.27 };
     // Its blues are deep in the sky alone, and its shade nearly grey.
-    s.environment.sky_tint = .{ 2.3, 1.1, 0.42 };
+    s.environment.sky_tint = .{ 2.24, 1.1, 0.44 };
     s.environment.tone_curve = .aces;
     s.environment.grade.saturation = 1.3;
-    s.environment.grade.power = @splat(1.15);
+    // Its camera burns out what is bright, and yellow first.
+    s.environment.grade.slope = .{ 1.03, 1.03, 0.98 };
+    s.environment.grade.power = .{ 1.25, 1.25, 1.14 };
     s.environment.exposure -= 0.9;
     // Snow melted on the camera's glass.
     s.environment.lens.droplets = 0.08;
-    s.environment.lens.droplet_blur = 0.026;
+    s.environment.lens.droplet_blur = 0.022;
+    s.environment.lens.droplet_odd = 1;
+    s.environment.lens.glare = 0.05;
     // The lake of assets/lake.py, which lies this far east of the range in the survey; and trees as thick on its hills as the survey has it so far south.
     const lake: V = .{ 20000, 0, 0 };
     // Where on it, and which way, the hills stand as they do in the reel: within a degree all along.
     const spot: Spot = .{ .at = lake + V{ -700, 0, -700 }, .turn = turned(-272, 0, 0) };
     if (try stands(s, spot, lake, &.{ "lake", "lake_far" })) {
-        for (saplings) |name| if (try s.model(name)) |mesh| for (0..3) |m| try s.app.setFinish(mesh, @intCast(m), settled(0.05));
+        // Dry brush, olive for its many pale twigs.
+        var brush = settled(0.05);
+        brush.cloth = .{ 0.12, 0.10, 0.035 };
+        for (saplings) |name| if (try s.model(name)) |mesh| for (0..3) |m| try s.app.setFinish(mesh, @intCast(m), brush);
         // Thickest on the ridge at the right, the one that is near.
-        try forest(s, spot, .{ 500, 0, -350 }, 700, 90_000, saplings, 1.5, 0.3, 4);
+        try forest(s, spot, .{ 500, 0, -350 }, 700, 60_000, saplings, 1.4, 0.22, 4);
         try forest(s, spot, @splat(0), 1500, 50_000, saplings, 1.6, 0.8, 4);
     } else {
         var flat = s.shape();
