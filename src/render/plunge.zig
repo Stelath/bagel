@@ -62,6 +62,8 @@ pub const Plunge = struct {
     /// Units to the surface, less than 0 in the water, and which water the nearest point of the surface is.
     gap: gpu.Texture,
     label: gpu.Texture,
+    /// Units along the surface from there to the lip's edge.
+    hem: gpu.Texture,
     clamp: gpu.Sampler,
     fill: gpu.ComputePipeline,
     fill_group: gpu.BindGroup,
@@ -70,17 +72,16 @@ pub const Plunge = struct {
     /// For the scene it was made with.
     view: ?gpu.BindGroup = null,
 
-    /// shortcut: two seconds of one core where it is first asked for, bake the table when a game asks for one as it runs.
-    pub fn init(d: *gpu.Device, allocator: std.mem.Allocator) !Plunge {
-        const table = try breaker.Table.make(allocator, shape);
-        defer allocator.destroy(table);
+    pub fn init(d: *gpu.Device) !Plunge {
+        const table = std.mem.bytesAsValue(breaker.Table, @embedFile("wave"));
         const rows = try d.createBuffer(.{ .size = @sizeOf(@TypeOf(table.points)), .usage = .{ .storage = true, .copy_dst = true } });
         d.writeBuffer(rows, 0, std.mem.asBytes(&table.points));
         var volume: gpu.TextureDesc = .{ .width = cells[0], .height = cells[1], .layers = cells[2], .dimension = .@"3d", .format = .r32_float, .usage = .{ .sampled = true, .storage = true } };
         const label = try d.createTexture(volume);
+        const hem = try d.createTexture(volume);
         volume.layers = slices;
         const gap = try d.createTexture(volume);
-        const fill = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/plungefill")), .entry = "cs_main", .workgroup_size = 256, .bindings = &.{ .storage, .image, .image } });
+        const fill = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/plungefill")), .entry = "cs_main", .workgroup_size = 256, .bindings = &.{ .storage, .image, .image, .image } });
         var views: [2]gpu.RenderPipeline = undefined;
         inline for (&views, .{ "", "_weather" }) |*p, suffix| p.* = try d.createRenderPipeline(.{
             .module = try d.createShaderModule(@embedFile("shaders/plungeview" ++ suffix)),
@@ -89,7 +90,7 @@ pub const Plunge = struct {
             .color_format = .rgba16_float,
             .depth = .{ .compare = .greater, .write = true },
             .cull_mode = .none,
-            .bindings = &([_]gpu.Binding{ .uniform, .uniform, .uniform, .texture, .texture, .sampler, .texture, .sampler, .texture } ++ sky.bindings),
+            .bindings = &([_]gpu.Binding{ .uniform, .uniform, .uniform, .texture, .texture, .texture, .sampler, .texture, .sampler, .texture } ++ sky.bindings),
         });
         return .{
             .landed = table.landed,
@@ -97,9 +98,10 @@ pub const Plunge = struct {
             .rows = rows,
             .gap = gap,
             .label = label,
+            .hem = hem,
             .clamp = try d.createSampler(.{ .address_mode = .clamp_to_edge }),
             .fill = fill,
-            .fill_group = try d.createBindGroup(fill, &.{ .{ .buffer = rows }, .{ .texture = gap }, .{ .texture = label } }),
+            .fill_group = try d.createBindGroup(fill, &.{ .{ .buffer = rows }, .{ .texture = gap }, .{ .texture = label }, .{ .texture = hem } }),
             .views = views,
         };
     }
@@ -108,6 +110,7 @@ pub const Plunge = struct {
         d.destroyBuffer(self.rows);
         d.destroyTexture(self.gap);
         d.destroyTexture(self.label);
+        d.destroyTexture(self.hem);
     }
 
     /// Where the wave of `s` is after `seconds`, on a sea `level` metres high.
@@ -125,7 +128,7 @@ pub const Plunge = struct {
         const sea = &r.water.?.sea.?;
         if (!self.filled) flow.run(frame, r, "wave", self.fill, self.fill_group, cells[0] * cells[1] * slices / 256);
         self.filled = true;
-        if (self.view == null) self.view = try r.device.createBindGroup(self.views[0], &([_]R{ .{ .buffer = r.view_buffer }, .{ .buffer = sea.medium }, .{ .buffer = sea.uniform }, .{ .texture = self.gap }, .{ .texture = self.label }, .{ .sampler = self.clamp }, .{ .texture = sea.speckle }, .{ .sampler = sea.bands_sampler }, .{ .texture = scene_depth } } ++ r.sky.resources()));
+        if (self.view == null) self.view = try r.device.createBindGroup(self.views[0], &([_]R{ .{ .buffer = r.view_buffer }, .{ .buffer = sea.medium }, .{ .buffer = sea.uniform }, .{ .texture = self.gap }, .{ .texture = self.label }, .{ .texture = self.hem }, .{ .sampler = self.clamp }, .{ .texture = sea.speckle }, .{ .sampler = sea.bands_sampler }, .{ .texture = scene_depth } } ++ r.sky.resources()));
         r.label("wave");
         var pass = frame.beginRenderPass(.{ .color = .{ .texture = colour, .load = .load }, .depth = .{ .texture = depth, .load = .load } });
         pass.setPipeline(self.views[@intFromBool(weather)]);

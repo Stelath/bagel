@@ -1179,7 +1179,7 @@ pub const Renderer = struct {
             try self.cascade.?.advance(self, frame, c, v.eye, view.ray[2], self.water.?.sea.?.settings.level, self.water.?.sea.?.settings.wind(), environment.seconds, environment.sunDirection(), targets.size, targets.scene, targets.depth, targets.water.?.sea.?);
         } else if (self.cascade) |*c| c.fresh = true;
         if (cascade == null) if (self.water) |*w| if (w.sea) |*s| if (s.settings.plunge) |wave| {
-            if (self.plunge == null) self.plunge = try .init(d, allocator);
+            if (self.plunge == null) self.plunge = try .init(d);
             s.plunge = self.plunge.?.place(wave, s.settings.level, environment.seconds);
         };
         const wet = if (cascade != null) true else if (self.water) |*w| w.prepare(d, view, environment.seconds) else false;

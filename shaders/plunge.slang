@@ -28,7 +28,7 @@ float2 crestWay(Plunge w) { return float2(w.way.y, -w.way.x); }
 /// By how many ages the wave is ahead at `y` units along its crest: no crest is as high all along. Its wall hardly changes from
 /// one age to the next, its lip falls, so that hangs uneven.
 float ahead(float y) {
-    return 1.5 * sin(1.9 * y) + 1.1 * sin(4.7 * y + 2 * sin(1.3 * y)) + 0.7 * sin(11.3 * y + 3 * sin(2.9 * y)) + 0.4 * sin(29 * y + 4 * sin(5.1 * y)) + 0.35 * sin(67 * y + 5 * sin(8.3 * y));
+    return 1.5 * sin(1.9 * y) + 1.1 * sin(4.7 * y + 2 * sin(1.3 * y)) + 0.5 * sin(11.3 * y + 3 * sin(2.9 * y));
 }
 
 /// `p` in the wave: units along and up, and its age there.

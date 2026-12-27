@@ -228,7 +228,8 @@ pub const apart = 0.05;
 
 /// A wave's whole life in a frame that goes with it: the surface at each age, from a swell to its lip on the water, then the
 /// tube it leaves standing while the water goes on round it.
-pub const Table = struct {
+/// Written by tools/wave.zig, read by plunge.zig.
+pub const Table = extern struct {
     /// Along and up from the foot of the wave, and the marker that is there: where the water at that place lay when all was still.
     points: [ages][count][4]f32,
     /// When the lip comes down, in ages, and how high the wave stands then.

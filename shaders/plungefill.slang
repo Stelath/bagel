@@ -1,11 +1,12 @@
 // A plunging wave's ages as textures: for each cell of a slice across it how far the surface is, less than 0 in the water, and
-// the mark of the water there. Once, from the points of src/render/breaker.zig.
+// the mark of the water there, and how far it is along the surface from the lip's edge. Once, from the points of src/render/breaker.zig.
 import shared;
 import plunge;
 
 StructuredBuffer<float4> points; // MARKERS an age: along, up, mark
 [format("r32f")] WTexture3D<float> gap;
 [format("r32f")] WTexture3D<float> label;
+[format("r32f")] WTexture3D<float> hem;
 
 /// Point `i` at `age`, which may lie between two.
 float3 pointAt(float age, int i) {
@@ -32,12 +33,12 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     uint above = 0;
     uint flown = clamp(c.z, FLIES.x, FLIES.x + (FLIES.y - FLIES.x) * FINER) - FLIES.x;
     float age = float(c.z - flown) + float(flown) / float(FINER);
-    float2 a = pointAt(age, -1).xy;
+    float3 a = pointAt(age, -1);
     [loop] for (int i = 0; i <= int(MARKERS); i++) {
-        float2 b = pointAt(age, i).xy;
-        float2 ab = b - a;
-        float t = saturate(dot(q - a, ab) / max(dot(ab, ab), 1e-12));
-        float2 off = q - a - t * ab;
+        float3 b = pointAt(age, i);
+        float2 ab = b.xy - a.xy;
+        float t = saturate(dot(q - a.xy, ab) / max(dot(ab, ab), 1e-12));
+        float2 off = q - a.xy - t * ab;
         if (dot(off, off) < best) {
             best = dot(off, off);
             near = i - 1;
@@ -56,5 +57,21 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     }
     float3 on = between(p, at);
     gap.Store(c, length(on.xy - q) * ((above & 1) != 0 ? -1.0 : 1.0));
-    if (flown % FINER == 0) label.Store(uint3(c.xy, c.z - flown + flown / FINER), on.z);
+    if (flown % FINER != 0) return;
+    uint3 cell = uint3(c.xy, c.z - flown + flown / FINER);
+    label.Store(cell, on.z);
+    // Along the surface to the water that goes first in the lip.
+    float along = 0;
+    float here = 0;
+    float edge = 0;
+    a = pointAt(age, 0);
+    [loop] for (int j = 0; j < int(MARKERS); j++) {
+        float3 b = pointAt(age, j + 1);
+        float step = length(b.xy - a.xy);
+        if (j == near) here = along + at * step;
+        if (a.z <= THROWN_MARK && b.z > THROWN_MARK) edge = along + (THROWN_MARK - a.z) / (b.z - a.z) * step;
+        along += step;
+        a = b;
+    }
+    hem.Store(cell, abs(here - edge));
 }
