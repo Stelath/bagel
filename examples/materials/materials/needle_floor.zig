@@ -8,7 +8,7 @@ const mix = material.mix;
 const shade = material.shade;
 
 pub const size = .{ 2, 2 };
-pub const finish: material.Finish = .{ .vary = 1.3, .specular = 0.35 };
+pub const finish: material.Finish = .{ .vary = 1.3, .specular = 0.15 };
 
 // Rain has taken the red out of them.
 const wet: [4]material.Color = .{ .{ 0.040, 0.029, 0.021 }, .{ 0.092, 0.066, 0.050 }, .{ 0.165, 0.122, 0.092 }, .{ 0.26, 0.21, 0.155 } };

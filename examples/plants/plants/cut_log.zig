@@ -8,7 +8,7 @@ const broken = @import("broken.zig");
 const moss = @import("moss.zig");
 
 pub const materials = .{
-    .bark = plant.Bark(.{ .cell = 0.007, .ridge = .{ 0.02, 0.09 }, .deep = 0.003, .plate = .{ 0.02, 0.03 }, .lift = 0.003, .furrow = .{ 0.07, 0.06, 0.05 }, .side = .{ 0.33, 0.31, 0.28 }, .crest = .{ 0.48, 0.46, 0.43 }, .algae = 0.1, .lichen = 0.5 }),
+    .bark = plant.Bark(.{ .cell = 0.007, .ridge = .{ 0.02, 0.09 }, .deep = 0.003, .plate = .{ 0.02, 0.03 }, .lift = 0.003, .furrow = .{ 0.04, 0.036, 0.031 }, .side = .{ 0.13, 0.122, 0.11 }, .crest = .{ 0.225, 0.215, 0.2 }, .algae = 0.1, .lichen = 0.5 }),
     .heart = broken.Heart,
     .snow = struct {
         pub const size = .{ 0.3, 0.3 };

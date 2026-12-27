@@ -33,5 +33,6 @@ Keys 1 to 9 pick a plant, the arrows go round it and nearer, W and S look up and
 | `ground_ivy` | lay a creeper on the ground, in another file's leaves |
 | `cut_log`, `split_log` | saw a trunk to lengths, and split them |
 | `sticks`, `litter`, `crumbs` | strew what has fallen, and what feet leave of it |
+| `windfall` | throw down dead boughs, twigs and all, that hold each other off the ground |
 
 To write one, copy the file nearest to it, change its numbers and run again.
