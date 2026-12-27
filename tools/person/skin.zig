@@ -478,10 +478,10 @@ pub const Painter = struct {
         }
         // How thin it is, for the sun behind it: ears and the wings of the nose.
         const wings = if (s.head) @exp(-square((face[0] - 0.044) / 0.014) - square((face[1] - 0.462) / 0.018)) else 0;
-        // The upper lid's fold is shut only while the eye is open; what is painted there would stay as it closes.
+        // The upper lid's fold is shut only while the eye is open: what is drawn out loses its shade (people.slang), but not all of it.
         const lid = if (s.head) @min(1.5 * orbit, 1) * smooth(0.375, 0.365, face[1]) else 0;
         // Nor does the wet edge between the lips see any light.
-        const shut = @max((1 - x.open) * (1 - 0.7 * lid), 0.95 * smooth(0.1, 0.5, inner));
+        const shut = @max((1 - x.open) * (1 - 0.25 * lid), 0.95 * smooth(0.1, 0.5, inner));
         return .{ .color = color, .height = height, .roughness = roughness, .mask = std.math.clamp(ear * (0.75 + 0.35 * noise(q * splat(110), seed + 65)) + 0.55 * wings, 0, 1), .shut = shut };
     }
 };

@@ -21,7 +21,7 @@ const splat = vec.splat;
 const Stroke = struct { path: []const Spot, wide: f32, deep: f32, lip: f32 = 0, age: f32 = 0, man: f32 = 0, ends: f32 = 0.2, below: f32 = 1, image: f32 = 0, varies: f32 = 0.3, stays: bool = false, way: ?known_face.Fold = null };
 const strokes = [_]Stroke{
     // The upper lid folds in under the brow's skin, along the crease the model has there: beside it this would be a second one.
-    .{ .path = &.{ .{ 0.047, 0.3620 }, .{ 0.054, 0.3525 }, .{ 0.067, 0.3478 }, .{ 0.076, 0.3462 }, .{ 0.086, 0.3480 }, .{ 0.096, 0.3551 }, .{ 0.106, 0.3640 } }, .wide = 0.0008, .deep = 0.0013, .lip = 0.0007, .below = 0.5, .ends = 0.3, .image = 0.45, .way = .crease },
+    .{ .path = &.{ .{ 0.047, 0.3620 }, .{ 0.054, 0.3525 }, .{ 0.067, 0.3478 }, .{ 0.076, 0.3462 }, .{ 0.086, 0.3480 }, .{ 0.096, 0.3551 }, .{ 0.106, 0.3640 } }, .wide = 0.0013, .deep = 0.0014, .lip = 0.0009, .below = 0.6, .ends = 0.3, .image = 0.45, .way = .crease },
     // The lower one's bulge ends in a finer fold, and the socket below in a furrow.
     .{ .path = &.{ .{ 0.050, 0.3910 }, .{ 0.070, 0.3985 }, .{ 0.090, 0.3915 }, .{ 0.102, 0.3800 } }, .wide = 0.0016, .deep = 0.00016, .ends = 0.5 },
     .{ .path = &.{ .{ 0.041, 0.3860 }, .{ 0.052, 0.4020 }, .{ 0.072, 0.4160 }, .{ 0.095, 0.4120 } }, .wide = 0.0032, .deep = 0.0008, .age = 40, .ends = 0.45 },
