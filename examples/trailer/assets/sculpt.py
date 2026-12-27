@@ -287,12 +287,12 @@ def gap(b, blown):
     """What the wind scoured out between the bank and the rock: the bank ends in a wall that hangs over a little, before it a level floor, and one tongue of snow reaches over to the rock, whose thin end is `tongue`'s."""
     from scipy.interpolate import RBFInterpolator
     line = np.interp(-b.z, (0.5, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.6, 1.8, 2.0, 2.2, 2.4, 2.6, 3.5), (-0.6, -1.42, -1.60, -1.68, -1.73, -1.80, -1.86, -1.91, -1.95, -2.05, -2.18, -2.32, -2.41, -2.55, -3.1)); hang = 0.10 + np.interp(b.y, (-0.4, -0.2, 0.0, 0.3, 0.6, 0.9, 1.3, 2.0), (-0.04, -0.03, 0.0, 0.03, 0.03, -0.03, -0.18, -0.5))
-    wall = (line + hang + 0.022 * b.noise(0.24, 18) + 0.010 * b.noise((0.10, 0.07, 0.10), 19, 2) - b.x) / 1.1
+    wall = (line + hang + 0.010 * b.noise(0.24, 18) + 0.003 * b.noise((0.10, 0.07, 0.10), 19, 2) - b.x) / 1.1
     q = np.array([(-1.3, -0.24, -0.8), (-1.6, -0.27, -1.0), (-1.3, -0.29, -1.1), (-1.7, -0.29, -1.2), (-1.3, -0.33, -1.35), (-1.8, -0.31, -1.45), (-1.5, -0.38, -1.6), (-1.9, -0.36, -1.75), (-1.4, -0.37, -1.8), (-2.0, -0.42, -2.0), (-1.4, -0.43, -2.0), (-2.2, -0.50, -2.4), (-1.4, -0.52, -2.4), (-2.4, -0.60, -3.0), (-1.4, -0.65, -3.0)])
     floor = RBFInterpolator(q[:, [0, 2]], q[:, 1], smoothing=0.01)(np.stack([g.ravel() for g in np.broadcast_arrays(b.x[0], b.z[:, 0])], 1)).reshape(b.shape[0], 1, b.shape[2]) + 0.006 * b.noise((0.15, 9, 0.15), 20)
     a, c = np.array([-1.82, 0.44, -1.24]), np.array([-1.40, 0.27, -1.15]); t = np.clip(((b.x - a[0]) * (c - a)[0] + (b.y - a[1]) * (c - a)[1] + (b.z - a[2]) * (c - a)[2]) / ((c - a) @ (c - a)), 0, 1)
     tongue = 0.085 * (1 - t) ** 1.3 + 0.012 - np.sqrt(sum((g - (o + t * (e - o))) ** 2 * k for g, o, e, k in zip((b.x, b.y, b.z), a, c, (1, 2.2, 1)))); inside = np.clip((-0.75 - b.x) / 0.2, 0, 1)
-    return smax(smax(smin(blown, wall, 0.20), np.where(inside > 0, (floor - 1.1 * smax(line + 0.08 - b.x, 0, 0.16) - b.y) / 1.25 - 0.5 * (1 - inside), -1), 0.14), tongue, 0.04).astype(np.float32)
+    return smax(smax(smin(blown, wall, 0.42), np.where(inside > 0, (floor - 1.1 * smax(line + 0.08 - b.x, 0, 0.16) - b.y) / 1.25 - 0.5 * (1 - inside), -1), 0.24), tongue, 0.04).astype(np.float32)
 
 
 def tongue():
@@ -315,14 +315,14 @@ def crack_shapes():
     ground = gaussian_filter(RBFInterpolator(q[:, [0, 2]], q[:, 1], kernel='linear', smoothing=0.02)(np.stack([g.ravel() for g in np.broadcast_arrays(b.x[0], b.z[:, 0])], 1)).reshape(b.shape[0], 1, b.shape[2]), (4, 0, 4)).astype(np.float32); steep = 1 / np.sqrt(1 + sum(g ** 2 for g in np.gradient(ground, b.d, axis=(0, 2))))
     ground = smax(np.minimum(ground, 2.2), -0.9, 0.25); bank = np.clip((-1.05 - 0.25 * np.clip((-0.6 - b.z) / 0.3, 0, 1) + 0.12 * b.noise((0.7, 50, 0.7), 16) - b.x) / 1.0, 0, 1); bank = bank * bank * (3 - 2 * bank); ground = ground - 2 * bank
     side = np.clip((-0.13 - b.x) / 0.35, 0, 1); ground = ground - 0.30 * side * np.clip(1 - 2 * bank, 0, 1) - 0.26 * np.exp(-((b.x - at(1090, 800, 2.45)[0]) / 0.17) ** 2) * np.exp(-((b.z - at(1090, 800, 2.45)[2]) / 0.9) ** 2); still = np.clip((b.x + 0.80) / 0.35, 0, 1) # nobody trod below the bank
-    snow = (ground - b.y) * steep + 0.012 * lump + still * (0.055 * (0.8 - np.abs(b.noise((0.30, 0.5, 0.22), 14))) + 0.026 * (np.abs(b.noise(0.11, 15)) - 0.7) + 0.009 * (np.abs(b.noise(0.05, 17)) - 0.7))
+    snow = (ground - b.y) * steep + 0.012 * still * lump + still * (0.055 * (0.8 - np.abs(b.noise((0.30, 0.5, 0.22), 14))) + 0.026 * (np.abs(b.noise(0.11, 15)) - 0.7) + 0.009 * (np.abs(b.noise(0.05, 17)) - 0.7))
     def heap(p, size): return 1 - np.sqrt(((b.x - p[0]) / size[0]) ** 2 + ((b.y - p[1]) / size[1]) ** 2 + ((b.z - p[2]) / size[2]) ** 2)
     dug = np.maximum.reduce([s[1] * heap(at(*p), s) for p, s in (((820, 1010, 1.95), (0.40, 0.52, 0.42)), ((790, 880, 1.82), (0.25, 0.27, 0.27)), ((935, 960, 2.15), (0.34, 0.36, 0.36)), ((700, 1085, 1.62), (0.25, 0.30, 0.28)), ((1010, 1050, 2.24), (0.30, 0.28, 0.38)))])
     # Thrown up in lumps with creases between them, large and small.
     burst = 0.075 * (np.abs(b.noise((0.24, 0.34, 0.24), 21)) - 0.7) + 0.050 * (np.abs(b.noise((0.10, 0.15, 0.10), 22)) - 0.7) + 0.012 * (np.abs(b.noise(0.05, 23)) - 0.7) + 0.004 * grain; snow = smax(snow, dug + still * burst, 0.03) + 0.003 * still * grain
     # Close by the bank is part of the same volume, and runs down into what was trodden: as a heightfield about the eye its steep side is long thin triangles, and the grain of the snow combs them into hair.
     a, l, h = drift(); x, z = b.x[0], b.z[:, 0]; far = np.log(np.clip(np.hypot(x, z), 0.35, 24)); top = map_coordinates(h, [(np.arctan2(x, -z) + np.pi) / (2 * np.pi) * (a.shape[0] - 1), (far - np.log(0.35)) / np.log(24 / 0.35) * (a.shape[1] - 1)], order=1, mode='nearest')[:, None, :]
-    blown = gap(b, ((top - b.y) / np.sqrt(1 + sum(g ** 2 for g in np.gradient(top, b.d, axis=(0, 2))))).astype(np.float32)); blown += 0.012 * (np.abs(b.noise(0.10, 31)) - 0.7) + 0.004 * b.noise(0.055, 32); trodden = snow; white = smax(snow, blown, 0.2).astype(np.float32)
+    blown = gap(b, ((top - b.y) / np.sqrt(1 + sum(g ** 2 for g in np.gradient(top, b.d, axis=(0, 2))))).astype(np.float32)); blown += 0.003 * (np.abs(b.noise(0.10, 31)) - 0.7) + 0.002 * b.noise(0.055, 32); trodden = snow; white = smax(snow, blown, 0.2).astype(np.float32)
     # What is near is finer: the heap, and pillows on the ledge of the left one, thick in the middle, thin at the rim and nearly flat below.
     def window(some, d):
         # The room those lumps take up, in finer steps, and the snow that is there.

@@ -730,19 +730,19 @@ pub fn rockGully(s: *Stage) !void {
         s.environment.atmosphere.mie_absorption *= 0.25;
         s.environment.atmosphere.ozone_absorption *= @splat(1.7);
         // Bright cloud stands overhead, out of the picture: its shade is whiter than the sky one sees.
-        s.environment.sky_light = 1;
+        s.environment.sky_light = 0.5;
         s.environment.sky_tint = .{ 2.2, 1, 0.45 };
-        // And white slopes in the sun behind the eye, never in the picture: without them what is round looks flat.
+        // And white slopes in the sun behind the eye, never in the picture, low: they light a bank and leave the ground at its foot dark, where the sky overhead would light both.
         var slopes: [3]Stage.Glow = undefined;
-        for (&slopes, [_]f32{ 190, 220, 250 }) |*part, round| part.* = .{ .at = bagel.math.rotate(turned(round, 24, 0), .{ 0, 0, -80 }), .size = 45, .turn = turned(round, 24, 0) };
+        for (&slopes, [_]f32{ 190, 220, 250 }) |*part, round| part.* = .{ .at = bagel.math.rotate(turned(round, 12, 0), .{ 0, 0, -80 }), .size = 45, .turn = turned(round, 12, 0) };
         try s.glow(.box, 0, .{ 6500, 6500, 6500 }, &slopes);
         // The reel's camera takes snow in the shade for white.
-        s.environment.grade = .{ .white = .{ 1.03, 1.15, 1.08 }, .power = @splat(1.6), .saturation = 1.2 };
+        s.environment.grade = .{ .white = .{ 0.97, 1.15, 0.95 }, .power = @splat(1.6), .saturation = 1.2 };
         s.environment.exposure = 10.1; // most of it lies in the shade, and the camera opens as the bright slope leaves its picture
         s.move = struct {
             /// The reel's camera sets itself anew all the while: frames, stops darker than 72 frames in, and how much of `start`'s white balance there still is.
-            const settings = [_][3]f32{ .{ 0, 2.55, 1 }, .{ 8, 1.92, 1 }, .{ 16, 1.36, 0.85 }, .{ 28, 1, 0.6 }, .{ 32, 0.9, 0.5 }, .{ 40, 0.6, 0.35 }, .{ 48, 0.4, 0.25 }, .{ 60, 0.15, 0.1 }, .{ 72, 0.08, 0 }, .{ 80, 0.1, 0 }, .{ 88, 0.25, 0 }, .{ 104, 0.5, 0 }, .{ 142, 0.87, 0 } };
-            const start: V = .{ 1.10, 1.15, 0.96 };
+            const settings = [_][3]f32{ .{ 0, 2.16, 1 }, .{ 8, 1.6, 1 }, .{ 16, 1, 0.6 }, .{ 28, 0.6, 0.4 }, .{ 32, 0.5, 0.3 }, .{ 40, 0.2, 0.2 }, .{ 48, 0, 0.1 }, .{ 60, -0.3, 0 }, .{ 72, -0.4, 0 }, .{ 80, -0.38, 0 }, .{ 88, -0.25, 0 }, .{ 104, 0.05, 0 }, .{ 142, 0.42, 0 } };
+            const start: V = .{ 1.10, 1.15, 0.88 };
             fn move(st: *Stage, t: f32) !void {
                 var i: usize = 0;
                 while (i + 2 < settings.len and t > settings[i + 1][0]) i += 1;
