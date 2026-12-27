@@ -22,9 +22,8 @@ const horizon_radius = 12_000;
 pub fn init(app: *bagel.App) !void {
     const world = try app.openWorld(if (app.canopy) world_radius else horizon_radius);
     const reference = world.populated("pasture_oak");
-    // The boughs of a broad crown leave their place by a hand's breadth in a fresh wind and by two in a gale.
-    const boughs = 4;
-    const broad: @FieldType(bagel.WorldKind, "wind") = .{ .wood = .{ .bend = 1, .branch = boughs }, .foliage = .{ .bend = 1, .branch = boughs, .flutter = 1 } };
+    // Set by films of trees in a storm: at 20 m/s a crown goes some 20 cm as a whole and its boughs as far again against it.
+    const broad: @FieldType(bagel.WorldKind, "wind") = .{ .wood = .{ .bend = 2, .branch = 4 }, .foliage = .{ .bend = 2, .branch = 4, .flutter = 1 } };
     const kinds = [_]bagel.WorldKind{
         .{ .kind = "broadleaf", .mesh = "tree", .wind = broad },
         // Needles flutter less than leaves, and the trunk is stiffer.
