@@ -55,9 +55,11 @@ void cs_shape(uint3 id : SV_DispatchThreadID) {
     }
     // A lid slides round the eye, where the straight way would go through it.
     // Nor does it ever go into the white.
-    far = max(far, min(before, 1.04 * eye.w));
+    far = max(far, min(before, 1.10 * eye.w));
     float slides = 1 - smoothstep(1.15, 1.4, before / eye.w);
     float3 way = at - eye.xyz;
+    // The cornea stands out under a shut one.
+    far += 0.0012 * smoothstep(0.003, 0.008, distance(at, rest)) * exp(-dot(way.xy, way.xy) / 3e-5);
     float now = max(length(way), 1e-4);
     shaped[id.x] = float4(at + way * ((far - now) / now * slides), 0);
 }
@@ -118,7 +120,9 @@ void cs_move(uint3 id : SV_DispatchThreadID) {
             b_now = cross(c_now, a_now);
             area = 1;
         }
-        c_now *= sqrt(area / max(dot(c_now, c_now), 1e-20));
+        // A lid that shuts is drawn smooth over the eye.
+        float shut = hair ? 0 : smoothstep(0.0005, 0.003, distance(now, p.rest)) * (1 - smoothstep(1.5, 1.8, distance(p.rest, eye.xyz) / eye.w));
+        c_now *= sqrt(area / max(dot(c_now, c_now), 1e-20)) * (1 - 0.9 * shut);
         // Points that lay folded on each other come far apart, as in a lid that shuts: their own places say so, and more here
         // would throw what lies between them out.
         a_now *= min(1, 2 * length(a) / max(length(a_now), 1e-9));

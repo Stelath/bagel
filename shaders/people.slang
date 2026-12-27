@@ -103,19 +103,35 @@ struct People<Base : ISurface> : ISurface {
         sent *= light.colour;
         if (n_dot_l > 0) {
             float3 h = normalize(v + light.to);
-            float n_dot_h = saturate(dot(s.normal, h));
-            float n_dot_v = max(dot(s.normal, v), 1e-4);
-            float rough = s.roughness * s.roughness;
-            float broad = sqrt(rough * rough + unseen);
-            float tight = sqrt(0.09 * rough * rough + 0.3 * unseen);
-            // Two lobes, as wide near and far as Graham et al. 2013 measured them on foreheads and cheeks.
-            float lobes = 0.75 * distributionGGX(n_dot_h, broad) * visibilitySmithGGX(n_dot_v, n_dot_l, broad)
-                + 0.25 * distributionGGX(n_dot_h, tight) * visibilitySmithGGX(n_dot_v, n_dot_l, tight);
-            float3 shine = lobes * fresnelSchlick(saturate(dot(v, h)), SKIN_F0) * gloss * in_reach * light.colour * n_dot_l;
+            float3 shine = lobes(s.normal, light.to, v, s.roughness, 0) * fresnelSchlick(saturate(dot(v, h)), SKIN_F0) * gloss * in_reach * light.colour * n_dot_l;
             mirrored += dot(shine, float3(1.0 / 3));
             sent += shine;
         }
         return sent;
+    }
+
+    /// Two lobes, as wide near and far as Graham et al. 2013 measured them on foreheads and cheeks, of a light that is itself as
+    /// wide as `source`, a roughness to the fourth, makes a mirror look.
+    static float lobes(float3 n, float3 to, float3 v, float roughness, float source) {
+        float3 h = normalize(v + to);
+        float n_dot_h = saturate(dot(n, h)), n_dot_v = max(dot(n, v), 1e-4), n_dot_l = saturate(dot(n, to));
+        float rough = roughness * roughness;
+        float broad = sqrt(rough * rough + unseen + source);
+        float tight = sqrt(0.09 * rough * rough + 0.3 * unseen + source);
+        return 0.75 * distributionGGX(n_dot_h, broad) * visibilitySmithGGX(n_dot_v, n_dot_l, broad)
+            + 0.25 * distributionGGX(n_dot_h, tight) * visibilitySmithGGX(n_dot_v, n_dot_l, tight);
+    }
+
+    /// Which way light comes from more than from across there, as long as its share of all that `found` has.
+    static float3 leaning(float3 at, float2 uv, float3 n, float4 found) {
+        float3 way = 0;
+        for (uint i = 0; i < 3; i++) {
+            float3 axis = 0;
+            axis[i] = 1;
+            float2 to_and_fro = giTurned(at, uv, float3x3(n, axis, -axis), found);
+            way += axis * (to_and_fro.x - to_and_fro.y);
+        }
+        return way;
     }
 
     static float3 respondAround(Surface s, Around around, float3 v, float gloss) {
@@ -137,13 +153,7 @@ struct People<Base : ISurface> : ISurface {
                 shine = found.rgb * dot(turned, turned) / max(turned.x + turned.y, 1e-3);
                 // What comes from one side more than from the other is a light there, a window's width across, and draws its bands
                 // over the hair as the sun does.
-                float3 way = 0;
-                for (uint i = 0; i < 3; i++) {
-                    float3 axis = 0;
-                    axis[i] = 1;
-                    float2 to_and_fro = giTurned(s.position, uv, float3x3(s.normal, axis, -axis), found);
-                    way += axis * (to_and_fro.x - to_and_fro.y);
-                }
+                float3 way = leaning(s.position, uv, s.normal, found);
                 float much = length(way);
                 if (much > 0.02) {
                     way /= much;
@@ -177,6 +187,18 @@ struct People<Base : ISurface> : ISurface {
         float n_dot_v = max(max(dot(s.normal, v), 0.7 * dot(s.round, v)), 0.3);
         float broad = pow(s.roughness * s.roughness * s.roughness * s.roughness + unseen, 0.25);
         float3 shine = specularAlbedo(SKIN_F0, broad, n_dot_v) * gloss * kept * around.open / PI;
+        if (gi.on == 3) {
+            // Rays found it for several pixels together, which leaves pores without a glint: each gets its share of what the
+            // brightest light about sends, a window's width across, against the skin without its bumps.
+            float2 uv = screenUv(s.position);
+            float3 way = leaning(s.position, uv, s.round, giOn(s.position, uv, false, 0));
+            float much = length(way);
+            if (much > 0.02) {
+                way /= much;
+                float facing = saturate(dot(s.normal, way)), before = saturate(dot(s.round, way));
+                shine *= clamp((lobes(s.normal, way, v, s.roughness, 0.02) * facing * much + 0.02) / (lobes(s.round, way, v, s.roughness, 0.02) * before * much + 0.02), 0.3, 4);
+            }
+        }
         mirrored += dot(shine, float3(1.0 / 3));
         return s.base_color * inFold(kept, s.base_color) * around.light / PI + shine;
     }

@@ -176,7 +176,7 @@ pub fn paint(gpa: std.mem.Allocator, e: model.Eye, rim_of_lids: []const V, look:
         iris = vec.mix(splat(0.0015), iris, smooth(pupil * 0.96, pupil * 1.06, t));
         // The white is none: yellow, pink to the corners, its veins from there in.
         const away = smooth(1.0, 2.6, t);
-        var white = vec.mix(.{ 0.38, 0.335, 0.29 }, .{ 0.34, 0.235, 0.19 }, smooth(0.55, 1.0, @abs(at[0]) / radius) * 0.75 + 0.12 * away);
+        var white = vec.mix(.{ 0.31, 0.275, 0.24 }, .{ 0.27, 0.185, 0.15 }, smooth(0.55, 1.0, @abs(at[0]) / radius) * 0.75 + 0.12 * away);
         white *= splat(1 + 0.05 * vec.layers(at * splat(500), seed + 6, 3));
         const line = V{ at[0] * 260, at[1] * 900, 1 } + splat(1.1) * V{ 0, vec.noise(at * splat(420), seed + 7), 0 };
         const vein = smooth(0.075, 0.0, @abs(vec.noise(line, seed + 8))) * smooth(-0.1, 0.5, vec.noise(at * splat(330), seed + 9));
@@ -189,7 +189,7 @@ pub fn paint(gpa: std.mem.Allocator, e: model.Eye, rim_of_lids: []const V, look:
             const from = p - e.middle;
             const d = V{ at[0] - from[0], at[1] - from[1], 0 };
             const upper = smooth(-0.003, 0.001, from[1]);
-            shade = @min(shade, vec.length(d) / std.math.lerp(0.0020, 0.0082, upper));
+            shade = @min(shade, vec.length(d) / std.math.lerp(0.0028, 0.0105, upper));
         }
         color *= splat(0.14 + 0.86 * smooth(-0.1, 1, shade));
         heights[i] = if (t < 1) 0.00007 * threads - 0.00016 * pits - 0.0003 * smooth(collar, collar + 0.4, t) - 0.0002 * smooth(pupil * 1.15, pupil, t) else 0;
