@@ -196,6 +196,7 @@ struct Face {
     float3 n; // the way out of the water, with its ripples
     float3 still; // and without
     float torn; // 0 to 1, how full of air the water there is
+    float under; // 0 to 1, where it goes under at the lip's foot
     float film; // and how much of a clear film it is, all in wrinkles
     float old; // how much foam lies there from the wave before, as `Froth.amount`
     float lean; // how far its ripples turn it to the light, about 0
@@ -261,6 +262,7 @@ Face faceAt(float3 p, float pixel) {
     turns = (turns < 0 ? -1 : 1) * max(abs(turns), 0.1);
     o.lies = float2x2(of_across.y, -of_along.y, -of_across.x, of_along.x) / turns;
     // Where it is pushed together at the lip's foot that foam goes under.
+    o.under = smoothstep(2, 4, abs(of_along.x)) * smoothstep(-2, 1, q.z - w.way.w);
     o.old -= 4 * smoothstep(2.5, 5, abs(of_along.x));
     // The wind drives long ones along the crest, which the wall draws out into ribs from its foot to its lip; others lie all ways, the
     // steeper the more level the water.
@@ -534,6 +536,10 @@ Out fs_main(float4 position : SV_Position) {
     // The water throws most light on nearly the way it went, but many times over, which evens out where each ripple bends the sight to.
     float3 inward = normalize(n + 4 * (1 - face.torn) * (1 - face.film) * face.still);
     float3 colour = (1 - f) * within(p, refract(ray, inward, 1 / IOR), face, pixel, 48, 8) + f * inTube(p + 0.01 * face.still, mirrored);
+    // Where it goes under its back faces every way, the brightest of the sky too. Foam lies there, and nothing is brighter than that.
+    float3 foam = 0.36 / PI * skyIrradiance(float3(0, 1, 0)) + 0.85 * inScattered(water, 100, sky.sun_illuminance.rgb);
+    static const float3 SEEN = float3(0.2126, 0.7152, 0.0722);
+    colour *= lerp(1, min(1, dot(foam, SEEN) / max(dot(colour, SEEN), 1e-6)), face.under);
     float bubbles = specks(face.mark, face.lies, pixel) * smoothstep(0.5, 0, face.torn) * (1 - f);
     if (bubbles > 0) colour = lerp(colour, 0.5 / PI * skyIrradiance(normalize(face.still + float3(0, 0.7, 0))) + 1.6 * inScattered(water, 100, sky.sun_illuminance.rgb), bubbles);
     if (face.old > -3.2) {
