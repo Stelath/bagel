@@ -727,9 +727,9 @@ pub fn rockGully(s: *Stage) !void {
         s.environment.atmosphere.mie_scattering = 5e-6;
         s.environment.ground_albedo = @splat(0.05); // the snow that sends light up here is there for the rays to meet, and more would fill the hollows
         // The reel's camera takes snow in the shade for white, and the sky for a deep blue.
-        s.environment.atmosphere.rayleigh_scattering = .{ 1.2e-6, 4.8e-6, 17e-6 };
-        s.environment.grade = .{ .white = .{ 1.38, 1.17, 0.62 }, .power = @splat(1.6), .saturation = 1 };
-        s.environment.exposure = 8.5; // most of it lies in the shade, and the camera opens as the bright slope leaves its picture
+        s.environment.atmosphere.rayleigh_scattering = .{ 0.5e-6, 4.2e-6, 19e-6 };
+        s.environment.grade = .{ .white = .{ 1.46, 1.20, 0.58 }, .power = @splat(1.6), .saturation = 0.75 };
+        s.environment.exposure = 8.4; // most of it lies in the shade, and the camera opens as the bright slope leaves its picture
         s.move = struct {
             /// The reel's camera sets itself anew all the while: frames, and stops darker than 72 frames in.
             const stops = [_][2]f32{ .{ 0, 2.4 }, .{ 8, 1.7 }, .{ 16, 1.2 }, .{ 28, 1.0 }, .{ 32, 0.8 }, .{ 40, 0.3 }, .{ 48, 0.07 }, .{ 60, -0.07 }, .{ 72, 0 }, .{ 80, 0.05 }, .{ 88, 0.15 }, .{ 104, 0.3 }, .{ 142, 0.4 } };
