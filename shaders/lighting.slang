@@ -161,8 +161,8 @@ static bool wind_rested = false;
 #endif
 
 #ifdef WEATHER
-static const float GRAIN = 0.005; // radius of the largest, metres
-static const float GRAIN_CELL = 0.012; // each has one at most
+static const float GRAIN = 0.0035; // radius of the largest, metres
+static const float GRAIN_CELL = 0.0084; // each has one at most
 static const float GRAIN_MOST = 0.196; // of level ground that they hide where each has: their mean area over the cell's
 
 /// The weather's fresh snow on what looks up: grains that lie apart, each a ball half sunk, so they hide the more of the
@@ -172,8 +172,10 @@ void snowOn(inout Surface s, float3 eye) {
 #ifdef WIND
     if (wind_rested) p = wind_rest;
 #endif
-    float drift = 0.6 * valueNoise(p.xz / 1.7, 4096, 71) + 0.4 * valueNoise(p.xz / 0.35, 4096, 72);
-    float share = min(sky.snow.x * 3.4 * drift * drift * smoothstep(0.35, 0.85, s.normal.y) * (s.foliage ? 0.2 : 1), GRAIN_MOST);
+    // The less there is of it, the more it lies in patches, with next to none between them; 3.3 is 1 over their mean.
+    float drift = 3.3 * smoothstep(0.4, 0.8, 0.7 * valueNoise(p.xz / 2.4, 4096, 71) + 0.3 * valueNoise(p.xz / 0.4, 4096, 72));
+    drift = lerp(drift, 1, smoothstep(0.02, 0.06, sky.snow.x));
+    float share = min(sky.snow.x * drift * smoothstep(0.35, 0.85, s.normal.y) * (s.foliage ? 0.2 : 1), GRAIN_MOST);
     if (share <= 0) return;
     float3 to = eye - s.position;
     float away = length(to);

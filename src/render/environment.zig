@@ -180,7 +180,8 @@ pub const Weather = struct {
     /// How wet surfaces are, 0 to 1.
     wetness: f32 = 0,
     /// The share of open, level ground that grains of fresh snow hide, seen from above, on average: 0.05 is a dusting. They
-    /// lie in patches, hide more the flatter one looks, and stay off what is steep. No drifts: at most a fifth anywhere.
+    /// lie in patches, the more so the less there is, hide more the flatter one looks, and stay off what is steep. No drifts:
+    /// at most a fifth anywhere.
     /// shortcut: things drawn as voxels far off stay bare, and so does what rays see; give them its mean for thicker snow.
     snow: f32 = 0,
     /// Metres a second, and the direction it blows towards in radians from +x towards +z. The clouds drift with it.
