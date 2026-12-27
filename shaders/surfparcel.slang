@@ -152,10 +152,15 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             // On a front that breaks it goes on as fast as that does, and so stays before it; behind, with the water.
             float breaks=smoothstep(0.08,0.4,under.air), fast=length(flow);
             float runs=min(frontSpeed(under.h,fast)/max(fast,1e-3),2.5);
+            // So it does on the steep face below, which has no air of its own, until it lies at its foot.
+            float2 down=-shape.SampleLevel(linearClamp,uv,0).gb;
+            float lean=length(down), face=dot(down,v.xz)>0 ? smoothstep(0.08,0.25,lean) : 0;
+            flow=lerp(flow*lerp(1,runs,breaks),down/max(lean,1e-3)*(sqrt(9.81*under.h)+0.5*fast),face);
+            breaks=max(breaks,face);
             float3 stir=eddy(float3(at.xz*3.1,now*2.3)).xyz;
-            float3 with=float3(flow.x,0.1,flow.y)*lerp(1,runs,breaks)+fast*breaks*(float3(1.1,1.6,1.1)*stir);
+            float3 with=float3(flow.x,0.1,flow.y)+fast*breaks*(float3(1.1,1.6,1.1)*stir);
             // And down the face.
-            with.xz-=1.2*breaks*shape.SampleLevel(linearClamp,uv,0).gb;
+            with.xz+=1.2*breaks*down;
             v=lerp(with,v,exp(-14*dt));
             at.y=lerp(top,at.y,exp(-20*dt));
             // Where nothing breaks any more it is foam, which shaders/livefoam.slang carries on.
