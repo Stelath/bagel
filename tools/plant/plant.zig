@@ -729,6 +729,7 @@ fn turned(right: V, way: V) V {
 test {
     _ = leaves;
     _ = joints;
+    _ = crowns;
 }
 
 const Sapling = struct {
