@@ -7,9 +7,9 @@ const plant = @import("plant");
 pub const materials = .{
     .bark = plant.Bark(.{
         .size = .{ 0.8, 1.6 },
-        .ridge = .{ 0.05, 0.09 },
-        .deep = 0.003,
-        .plate = .{ 0.022, 0.028 },
+        .ridge = .{ 0.02, 0.035 },
+        .deep = 0.0015,
+        .plate = .{ 0.008, 0.010 },
         .furrow = .{ 0.035, 0.024, 0.018 },
         .side = .{ 0.100, 0.078, 0.062 },
         .crest = .{ 0.175, 0.153, 0.132 },
@@ -17,33 +17,33 @@ pub const materials = .{
         .lichen = 0.45,
     }),
     .young = young,
-    .shoot = Shoot(288),
+    .shoot = Shoot(190),
 };
 
 /// The skin of its boughs and twigs: smooth beside the trunk's, and warmer.
-pub const young = plant.Bark(.{ .size = .{ 0.08, 0.16 }, .texels = 512, .ridge = .{ 0.005, 0.012 }, .deep = 0.0002, .plate = .{ 0.004, 0.006 }, .lift = 0.0002, .furrow = .{ 0.070, 0.042, 0.026 }, .side = .{ 0.135, 0.082, 0.050 }, .crest = .{ 0.175, 0.118, 0.078 }, .algae = 0.1, .lichen = 0.35 });
+pub const young = plant.Bark(.{ .size = .{ 0.08, 0.16 }, .texels = 512, .ridge = .{ 0.005, 0.012 }, .deep = 0.0002, .plate = .{ 0.004, 0.006 }, .lift = 0.0002, .furrow = .{ 0.070, 0.042, 0.026 }, .side = .{ 0.175, 0.090, 0.046 }, .crest = .{ 0.225, 0.125, 0.068 }, .algae = 0.1, .lichen = 0.35 });
 
-/// A shoot of so many needles, 18 mm long: of 320 each is a millimetre wide, as a living one's are, of fewer wider.
+/// A shoot of so many needles, 15 mm long: of 320 each is a millimetre wide, as a living one's are, of fewer wider.
 pub fn Shoot(comptime needles: u32) type {
     return plant.Leaf(.{
         .long = 0.16,
         .texels = 1024,
-        .wide = 0.19,
+        .wide = 0.165,
         .foot = 0.3,
         .tip = 0.35,
         .stalk = 0.03,
         .needles = 58,
         .needle = 0.00625 * std.math.pow(f32, @max(1, 320 / @as(f32, needles)), 0.7),
         .round = needles,
-        .slant = 0.9,
+        .slant = 1.05,
         .curl = 0.25,
         .roll = 0,
         .fold = 0,
         .wave = 0,
         .through = .{ 1, 0.85, 0.3 },
         .tones = &.{
-            .{ .young = .{ 0.035, 0.076, 0.015 }, .old = .{ 0.044, 0.088, 0.016 }, .vein = .{ 0.12, 0.07, 0.035 } },
-            .{ .young = .{ 0.042, 0.086, 0.016 }, .old = .{ 0.054, 0.102, 0.018 }, .vein = .{ 0.13, 0.08, 0.04 } },
+            .{ .young = .{ 0.033, 0.072, 0.021 }, .old = .{ 0.042, 0.084, 0.024 }, .vein = .{ 0.27, 0.12, 0.045 } },
+            .{ .young = .{ 0.040, 0.082, 0.022 }, .old = .{ 0.052, 0.098, 0.026 }, .vein = .{ 0.31, 0.15, 0.06 } },
         },
     });
 }

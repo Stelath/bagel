@@ -66,7 +66,7 @@ pub const Shape = struct {
     /// Under two thirds of the sheet covered, `needles` times `needle`, a tree of them is seen through from afar.
     needles: f32 = 0,
     needle: f32 = 0.008,
-    /// For a shoot looked at from near by: so many needles all round it, each of them drawn, those below it swept to its sides.
+    /// For a shoot looked at from near by: so many needles all round it, each of them drawn, those over and under it swept to its sides.
     /// The image gives them their colours alone, and one leaf is the whole shoot.
     round: u32 = 0,
     /// Side shoots on each side, for a sheet that is a whole flat spray, `wide` from the tip of one to another's.
@@ -83,8 +83,8 @@ pub const Shape = struct {
     across: u32 = 2,
     tones: []const Tone = &.{.{}},
     /// The light it lets through for each part it sends back. By the green leaves measured for ANGERS (2003) and LOPEX93, whose
-    /// medians are 1.24, 1.14, 0.01 and 0.84, 0.92, 0.04. `dead` for one that is dry from the start. Null for 1.3, 1.25, 0.04, which is
-    /// their mean beside its colour without its `gloss`, and for a tenth where they are needles, which are thick.
+    /// medians are 1.24, 1.14, 0.01 and 0.84, 0.92, 0.04. `dead` for one that is dry from the start. Null for 1, 1, 0.03, and for a
+    /// tenth where they are needles, which are thick.
     through: ?Color = null,
     /// Its lower side beside the upper, `Finish.under`: a broad leaf's of the woods by eye, paler and with the
     /// ribs. 1 for a leaf that is the same on both. More blue than this turns a dead leaf's pink.
@@ -143,7 +143,7 @@ pub const Shape = struct {
             const small = @max(@round(s.teeth / large), 1) * at + 0.15 * @sin(5 * at + odd);
             // No two are as deep.
             const deep = 0.8 + 0.35 * @sin(5.3 * @floor(at) + odd + side);
-            const bitten = 0.8 * deep * notch(at) + if (large < s.teeth) 0.7 * notch(small) else 0.4 * deep * notch(at);
+            const bitten = 0.8 * deep * notch(at) + if (large < s.teeth) (0.62 + 0.33 * @sin(7.1 * @floor(small) + 3 * odd)) * notch(small) else 0.4 * deep * notch(at);
             out -= s.bite * w * 1.4 * bitten * @min((1 - from) * 8, 1) * @min(6 * from + 0.2, 1);
         }
         return @max(out - @abs(y), stalk);
@@ -190,8 +190,6 @@ pub const Shape = struct {
 /// The image holds a few leaves side by side, tips up, each of its own tone and outline.
 const Cells = struct { across: u32, down: u32, wide: f32 };
 const tall = 1.02;
-/// Tones are what an eye sees of a leaf, and this much of each colour in them is its wax's gloss, which the light adds by itself.
-const gloss = 0.024;
 /// From one rung between two side veins to the next, of the leaf's length.
 const rungs = 0.024;
 
@@ -230,7 +228,7 @@ fn through(comptime s: Shape) [3]f32 {
     var most: Color = splat(0);
     for (s.tones ++ s.fading) |t| most = @max(most, t.young, t.old, t.vein, t.edge);
     // A petal that sends back nearly all it gets has little left to let through.
-    return @min(s.through orelse if (s.needles > 0) splat(0.1) else Color{ 1.3, 1.25, 0.04 }, splat(0.9) / most - splat(1));
+    return @min(s.through orelse if (s.needles > 0) splat(0.1) else Color{ 1, 1, 0.03 }, splat(0.9) / most - splat(1));
 }
 
 fn paint(m: material.Maker, s: Shape, grid: Cells) !material.Surface {
@@ -324,7 +322,7 @@ fn paint(m: material.Maker, s: Shape, grid: Cells) !material.Surface {
         // The stalk: like the twig at its foot, like the rib where the blade begins.
         const foot = s.stalk - s.heart;
         if (x < foot and @abs(y) < 0.04) color = shade(mix(tone.edge, tone.vein, smooth(0, 0.7, x / @max(foot, 0.01))), 1 + 0.15 * grain[i]);
-        c.* = @max(color - splat(gloss), shade(color, 0.3), splat(0.002));
+        c.* = @max(color, splat(0.002));
         // Up between its veins, one field more than the next, sunk along them, and the whole of it in broad swells.
         const swell = (1 - pow(f32, 1 - @min(2 * forked / apart, 1), 2.0)) * (1 + 0.6 * any * @sin(2.7 * field));
         h.* = s.long * (s.pleat * (swell * smooth(0, 0.05, @abs(y)) - 0.25 * main + 1.3 * any * slow[i]) + (if (s.lobes == 0) 0.065 * s.pleat * (1 - pow(f32, 1 - 2 * between, 2.0)) else 0) - 0.0009 * fine - 0.0003 * thin + 0.00012 * grain[i]);
@@ -704,11 +702,13 @@ const Placed = struct {
             // Each a golden turn on from the one before.
             const turn = 2.39996 * @as(f32, @floatFromInt(i)) + 0.3 * p.random.floatNorm(f32);
             const up = @sin(turn);
-            const side = plant.unit(l.axes[1] * splat(@cos(turn)) + l.axes[2] * splat(if (up < 0) 0.35 * up else up));
+            const side = plant.unit(l.axes[1] * splat(@cos(turn)) + l.axes[2] * splat((if (up < 0) @as(f32, 0.35) else 0.45) * up));
             // The last of them close round the bud, as in the image.
             const lean = s.slant * (1 + 0.16 * p.random.floatNorm(f32)) * lerp(0.4, 1, smooth(0, 0.16, 1 - x));
             const long = 0.5 * s.wide / @sin(s.slant) * p.between(0.8, 1.1) * lerp(0.65, 1, smooth(0, 0.12, x));
             const along = plant.unit(way * splat(@cos(lean)) + side * splat(@sin(lean)));
+            // It bends forward as it goes.
+            const bent = [_]V{ plant.unit(way * splat(@cos(lean + 0.3)) + side * splat(@sin(lean + 0.3))), plant.unit(way * splat(@cos(lean - 0.3)) + side * splat(@sin(lean - 0.3))) };
             const roll = p.between(0, std.math.pi);
             const flat = plant.unit(plant.cross(along, side));
             const across = flat * splat(@cos(roll)) + plant.cross(along, flat) * splat(@sin(roll));
@@ -725,11 +725,18 @@ const Placed = struct {
                 try m.triangle(part, .{ a, b, try m.vertex(tip, face, end) });
                 continue;
             }
-            const narrow = 0.5 * half * l.long;
-            const c = try m.vertex(tip + across * splat(narrow), face + across, end);
-            const d = try m.vertex(tip - across * splat(narrow), face - across, end);
-            try m.triangle(part, .{ a, b, c });
-            try m.triangle(part, .{ a, c, d });
+            var foot = [_]u32{ a, b };
+            var to = at;
+            for (bent, [_]f32{ 0.95, 0.5 }, [_]f32{ 0.5, 1 }) |on, share, t| {
+                to += on * splat(0.5 * long * l.long);
+                const narrow = share * half * l.long;
+                const where = l.uv(.{ x + t * long * @cos(lean), hand * t * long * @sin(lean) });
+                const c = try m.vertex(to + across * splat(narrow), face + across, where);
+                const d = try m.vertex(to - across * splat(narrow), face - across, where);
+                try m.triangle(part, .{ foot[0], foot[1], c });
+                try m.triangle(part, .{ foot[0], c, d });
+                foot = .{ d, c };
+            }
         }
     }
 };
@@ -738,7 +745,7 @@ test "a leaf sends on no more light than falls on it, the brightest petal too" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     const green = Leaf(.{});
-    try std.testing.expectEqual([3]f32{ 1.3, 1.25, 0.04 }, green.finish.through);
+    try std.testing.expectEqual([3]f32{ 1, 1, 0.03 }, green.finish.through);
     inline for (.{ green, Leaf(.{ .tones = &.{.{ .young = .{ 0.78, 0.56, 0.012 }, .old = .{ 0.85, 0.66, 0.02 } }} }) }) |leaf| {
         try std.testing.expect(leaf.finish.valid());
         const made = try leaf.make(.{ .gpa = arena.allocator(), .side = 64, .size = leaf.size });
@@ -814,7 +821,7 @@ test "a shoot of single needles has them all, blunt, 1 mm wide and up to 2 cm lo
     var random: std.Random.DefaultPrng = .init(1);
     const shoot = Leaf(.{ .long = 0.16, .wide = 0.19, .needles = 58, .needle = 0.00625, .slant = 0.9, .round = 320, .stray = 0 });
     // The second as a piece that will stand out of reach.
-    for ([_]f32{ 0, in_reach }, [_]usize{ 2, 1 }, [_]usize{ 320, 40 }, [_]f32{ 0.001, 0.0072 }) |high, each, count, wide| {
+    for ([_]f32{ 0, in_reach }, [_]usize{ 4, 1 }, [_]usize{ 320, 40 }, [_]f32{ 0.001, 0.0072 }) |high, each, count, wide| {
         var p: plant.Plant = try .init(arena.allocator(), random.random(), .{ .shoot = shoot });
         p.high = high;
         try p.leaf("shoot", .{ 0, 0.1, 0 }, .{ 1, 0, 0 }, plant.up, 0.16);
@@ -824,7 +831,7 @@ test "a shoot of single needles has them all, blunt, 1 mm wide and up to 2 cm lo
             const foot = needles[i * each];
             const a: V, const b: V = .{ p.mesh.positions.items[foot[0]], p.mesh.positions.items[foot[1]] };
             const last = needles[i * each + each - 1];
-            const tip: V = (@as(V, p.mesh.positions.items[last[3 - each]]) + @as(V, p.mesh.positions.items[last[2]])) * splat(0.5);
+            const tip: V = (@as(V, p.mesh.positions.items[last[if (each > 1) 1 else 2]]) + @as(V, p.mesh.positions.items[last[2]])) * splat(0.5);
             const long = plant.length(tip - (a + b) * splat(0.5));
             try std.testing.expect(long > 0.008 and long < 0.022);
             try std.testing.expectApproxEqRel(wide, plant.length(a - b), 0.01);
