@@ -268,9 +268,11 @@ float3 hairPasses(float3 c, float3 t, float3 l, float3 v, float seen) {
     return sqrt(c) * around * pow(c / dot(c, float3(0.2126, 0.7152, 0.0722)), 0.5 * (1 - seen));
 }
 
-/// The light left past `hairs` of colour `c`: each passes some of it on ahead, the more the paler (after Zinke et al. 2008).
+/// The light left past `hairs` of colour `c`: each passes on ahead what its two surfaces and its pigment leave (Zinke et al.
+/// 2008), a sixth less behind a blond one and two thirds less behind a black. The pigment is Chiang et al. 2016's for that colour.
 float3 getsPast(float hairs, float3 c) {
-    return exp(-hairs * (1 - 0.9 * sqrt(c)));
+    float3 absorbs = log(max(c, 1e-3)) / 5.9;
+    return exp(-hairs * (1 - 0.9 * exp(-2 * absorbs * absorbs)));
 }
 
 float lengthwise(float b, float x) {

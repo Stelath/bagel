@@ -9,8 +9,8 @@ const shared = @import("shared.zig");
 const V = @Vector(3, f32);
 /// Cells along the longest side of the hair's box.
 const across = 96;
-/// Hairs in the way past which it is dark.
-const most = 6;
+/// Hairs in the way past which it is dark, for pale ones.
+const most = 12;
 
 fn splat(x: f32) V {
     return @splat(x);

@@ -14,7 +14,7 @@ const splat = vec.splat;
 
 /// Points along each hair.
 const along = 36;
-/// Metres across a lock and a strand.
+/// Metres across a usual lock and a strand.
 const lock_size = 0.026;
 const strand_size = 0.0045;
 /// Longer than this it is not cut to stand but falls.
@@ -42,20 +42,25 @@ const Tresses = struct {
         return @truncate(t.g.look.seed +% 1300);
     }
 
-    /// Combed away from the parting, and back past the crown.
+    /// Combed away from the parting: forward over the temples in front, and back past the crown.
     fn comb(q: V, side: f32) V {
         const back = smooth(-0.04, -0.12, q[2]);
-        return .{ side * std.math.lerp(1.0, 0.35, back), 0, std.math.lerp(-0.38, -1.0, back) };
+        return .{ side * std.math.lerp(1.0, 0.35, back), 0, std.math.lerp(std.math.lerp(-0.38, 0.35, smooth(-0.055, -0.015, q[2])), -1.0, back) };
     }
 
-    /// The way of a hair from the skin at `from`, `id` of all there are, 0 to 1.
-    fn lead(t: *const Tresses, from: V, side: f32, id: f32) Led {
+    /// How near to the face's middle it falls at the height `y` from the eyes: it covers the forehead's sides and leaves the cheeks.
+    fn frames(y: f32) f32 {
+        return std.math.lerp(0.066, 0.020, smooth(-0.030, 0.085, y));
+    }
+
+    /// The way of a hair from the skin at `from`, `id` of all there are, 0 to 1. It lies `higher` than most, as a share.
+    fn lead(t: *const Tresses, from: V, side: f32, id: f32, higher: f32) Led {
         const eyes = t.g.eyes;
         const start = t.body.vertex(from).?;
         const step = 0.004;
         const long = t.g.look.hair.length * (0.88 + 0.14 * id);
         // Hair that grows together lies at one height, in sheets.
-        const lies = 0.80 + 0.70 * vec.noise((from - eyes) * splat(24), t.seed() + 12) + 0.16 * (id - 0.5);
+        const lies = 0.80 + 0.70 * vec.noise((from - eyes) * splat(24), t.seed() + 12) + 0.16 * (id - 0.5) + higher;
         // From the temples forward it comes to lie on the breast, and what grows further back stays there.
         const ahead = std.math.lerp(-1.1, 0.5, smooth(-0.108, -0.100, from[2] - eyes[2] + 0.012 * (id - 0.5)));
         var out: Led = .{ .points = undefined, .long = long, .tone = undefined, .low = 0 };
@@ -71,7 +76,8 @@ const Tresses = struct {
             // Combed as long as it lies on the head; off it, it falls.
             var to = V{ 0, -1, 0 } + comb(q, side) * splat(2.4 * smooth(0.015, 0.085, q[1]) * smooth(0.030, 0.014, above));
             // Not into the face, and out over the shoulders.
-            to[0] += side * 2.2 * smooth(0.070, 0.050, side * q[0]) * smooth(-0.02, 0.03, q[2]) * smooth(0.085, 0.045, q[1]);
+            const edge = frames(q[1]);
+            to[0] += side * 2.6 * smooth(edge + 0.008, edge - 0.008, side * q[0]) * smooth(-0.03, 0.01, q[2]) * smooth(0.100, 0.070, q[1]);
             // And down before or behind them, not along the arm.
             to[0] -= side * (if (ahead > 0) @as(f32, 1.1) else 2.2) * smooth(0.085, 0.130, side * q[0]) * smooth(-0.11, -0.16, q[1]);
             to[2] += 1.3 * ahead * smooth(-0.10, -0.15, q[1]) * (if (ahead > 0) 1 else smooth(-0.205, -0.165, q[2]));
@@ -126,10 +132,11 @@ const Tresses = struct {
     }
 
     fn lock(t: *Tresses, q: V, side: f32) !Led {
-        const cell = vec.cells(q * splat(1.0 / lock_size), t.seed());
+        // Of every width, from a finger's to a hand's.
+        const cell = vec.cells(q * splat(1.0 / lock_size) + V{ vec.noise(q * splat(24), t.seed() + 14), vec.noise(q * splat(24), t.seed() + 15), vec.noise(q * splat(24), t.seed() + 16) } * splat(0.55), t.seed());
         const got = try t.locks.getOrPut(t.g.mesh.gpa, key(cell.at, side));
         if (!got.found_existing) {
-            got.value_ptr.* = t.lead(t.heart(cell.at * splat(lock_size), side), side, cell.id);
+            got.value_ptr.* = t.lead(t.heart(cell.at * splat(lock_size), side), side, cell.id, 0);
             got.value_ptr.tone = @mod(cell.id * 7.7, 1);
         }
         return got.value_ptr.*;
@@ -140,15 +147,16 @@ const Tresses = struct {
         const got = try t.strands.getOrPut(t.g.mesh.gpa, key(cell.at, side));
         if (got.found_existing) return got.value_ptr.*;
         const from = t.heart(cell.at * splat(strand_size), side);
-        var led = t.lead(from, side, cell.id);
         const its = try t.lock(from - t.g.eyes, side);
+        // Locks lie over and under one another.
+        var led = t.lead(from, side, cell.id, 0.7 * (its.tone - 0.5));
         const look = t.g.look;
         const about = from * splat(26);
         const s = t.seed();
         for (&led.points, its.points, 0..) |*p, to, i| {
             const u = @as(f32, @floatFromInt(i)) / (along - 1);
             // A lock closes up on its way down.
-            p.* = vec.mix(p.*, to, (0.25 + 0.35 * its.tone) * smooth(0.30, 0.95, u));
+            p.* = vec.mix(p.*, to, (0.35 + 0.45 * its.tone) * smooth(0.14, 0.80, u));
             const ahead = its.points[@min(i + 1, along - 1)] - its.points[i -| 1];
             const flat = vec.unit(vec.cross(ahead, V{ 0, 0.01, 1 }));
             // Hair that grows close together waves together, in sweeps of its own length and width.
@@ -198,7 +206,7 @@ const Tresses = struct {
             const u = cut * @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(n - 1));
             const f = u * (along - 1);
             const k: usize = @min(@as(usize, @intFromFloat(f)), along - 2);
-            const spread = std.math.lerp(1, 0.60, smooth(0.25, 0.85, u));
+            const spread = std.math.lerp(1, 0.42, smooth(0.12, 0.65, u));
             p.* = vec.mix(led.points[k], led.points[k + 1], f - @as(f32, @floatFromInt(k))) + from * splat(spread);
             p.* += thick * splat(0.0014 * smooth(0, 0.15, u)) + (a * splat(@sin(pace * u + phase)) + b * splat(@sin(2.7 * pace * u + phase) * 0.35)) * splat(0.0011 * @sqrt(u));
             if (u * led.long < 0.12) p.* = g.near.outside(p.*, 0.0003);
@@ -263,8 +271,11 @@ test "long hair falls past the skin it grows on and stays out of it" {
     const used: [points.len]bool = @splat(true);
     const t: Tresses = .{ .g = g, .body = try .init(gpa, ball, &used, 0.014) };
     for ([_]f32{ 1, -1 }) |side| {
-        const led = t.lead(middle + V{ side * 0.02, @sqrt(r * r - 0.0004), 0 }, side, 0.5);
+        const led = t.lead(middle + V{ side * 0.02, @sqrt(r * r - 0.0004), 0 }, side, 0.5, 0);
         for (led.points) |p| try std.testing.expect(vec.length(p - middle) > r - 0.001);
         try std.testing.expect(led.points[along - 1][1] < 1.42 and side * led.points[along - 1][0] > 0.05);
+        // What grows in front frames the face: beside the eyes, not over them.
+        const front = t.lead(middle + V{ side * 0.015, 0.070, 0.0545 }, side, 0.5, 0);
+        for (front.points) |p| if (@abs(p[1] - 1.6) < 0.015) try std.testing.expect(side * p[0] > 0.045 and side * p[0] < 0.115 and p[2] > 0.01);
     }
 }
