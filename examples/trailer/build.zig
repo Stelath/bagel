@@ -49,13 +49,13 @@ pub fn build(b: *std.Build) void {
         .optimize = .ReleaseSafe,
         .imports = &.{.{ .name = "material", .module = bagel.materialModule(b) }},
     }) })).addOutputDirectoryArg("craft");
-    // The module wears the first fifteen, the capsule all from the ninth on.
+    // The module wears the first seventeen, the capsule all from the eleventh on.
     const looks = ours(b, "materials", &.{
-        "grey_panel",  "warm_panel",   "tank_skin",  "primer",     "scorched_band", "thermal_cloth", "foil",        "black_foil",  "dull_panel",
-        "white_panel", "bare_metal",   "dark_metal", "old_brass",  "soot",          "yellow_tape",   "satin_metal", "slate_panel", "mirror_tape",
-        "dark_tape",   "turned_metal", "dark_tiles", "blue_tiles", "navy_tiles",    "grey_tiles",    "murky_tiles", "teal_tiles",  "black_glass",
+        "grey_panel",   "warm_panel", "tank_skin",  "primer",     "scorched_band", "thermal_cloth", "foil",        "black_foil",  "dull_panel",  "rose_cloth",
+        "white_panel",  "bare_metal", "dark_metal", "old_brass",  "soot",          "yellow_tape",   "satin_metal", "slate_panel", "mirror_tape", "dark_tape",
+        "turned_metal", "dark_tiles", "blue_tiles", "navy_tiles", "grey_tiles",    "murky_tiles",   "teal_tiles",  "black_glass",
     }, 2048);
-    for ([_][]const u8{ "module", "capsule", "globe" }, [_][]const bagel.MeshSource.MaterialUse{ looks[0..16], looks[9..], ours(b, "materials", &.{"globe"}, 2048) }) |name, worn|
+    for ([_][]const u8{ "module", "capsule", "globe" }, [_][]const bagel.MeshSource.MaterialUse{ looks[0..17], looks[10..], ours(b, "materials", &.{"globe"}, 2048) }) |name, worn|
         meshes.append(b.allocator, .{ .name = name, .source = craft.path(b, b.fmt("{s}.gltf", .{name})), .materials = worn }) catch @panic("OOM");
 
     const world = b.createModule(.{ .root_source_file = b.path("tools/world.zig"), .target = b.graph.host, .imports = &.{.{ .name = "world_format", .module = bagel.worldFormatModule(b) }} });

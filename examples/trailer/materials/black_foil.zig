@@ -6,5 +6,5 @@ const foil = @import("foil.zig");
 pub const size = foil.size;
 
 pub fn make(m: material.Maker) !material.Surface {
-    return foil.crumpled(m, .{ 0.2, 0.195, 0.185 }, 0.36);
+    return foil.crumpled(m, .{ 0.34, 0.335, 0.32 }, 0.42);
 }

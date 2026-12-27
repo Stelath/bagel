@@ -54,10 +54,12 @@ fn module(m: *Mesh) !void {
     }
     // On the bulkhead a pale cover, low and to the right, where the sun gets in; on that smooth tanks, each of which throws it
     // back from one spot. The rest is dark: boxes and pipes.
-    try turned(m, "satin_metal", .along(.{ -0.62, -0.42, 0.1 }, .{ 1, 0, 0 }, .{ 0, 1, 0 }), &.{ .{ .x = 0, .r = 1.45 }, .{ .x = 0.1, .r = 1.4, .round = 0.08 }, .{ .x = 0.2, .r = 0 } }, .{ .sides = 192, .tile = .{ 0.4, 0.4 }, .cell = 0.03, .relief = lining });
+    try turned(m, "bare_metal", .along(.{ -0.62, -0.62, 0.16 }, .{ 1, 0, 0 }, .{ 0, 1, 0 }), &.{ .{ .x = 0, .r = 1.22 }, .{ .x = 0.1, .r = 1.17, .round = 0.08 }, .{ .x = 0.2, .r = 0 } }, .{ .sides = 192, .tile = .{ 0.4, 0.4 }, .cell = 0.03, .relief = lining });
     for ([_][3]f32{ .{ -0.23, 0.04, 0.17 }, .{ -0.34, 0.72, 0.2 }, .{ -0.86, 0.3, 0.32 }, .{ 0.7, 1.2, 0.2 }, .{ 0.2, -0.9, 0.16 } }) |t| {
         try turned(m, "foil", .along(.{ -0.55, t[0], t[1] }, .{ 1, 0, 0 }, .{ 0, 1, 0 }), &.{ .{ .x = 0, .r = t[2] }, .{ .x = 0.12 + t[2], .r = t[2], .round = 0.98 * t[2] }, .{ .x = 0.12 + t[2], .r = 0 } }, .{ .sides = 96, .tile = .{ 0.6, 0.6 } });
     }
+    // One wide and dull among them: the soft sheen round the bright spots.
+    try turned(m, "bare_metal", .along(.{ -0.55, -0.98, 0.12 }, .{ 1, 0, 0 }, .{ 0, 1, 0 }), &.{ .{ .x = 0, .r = 0.72 }, cap.arc(-0.39, 0, 0.9, std.math.pi - 0.9273, std.math.pi), .{ .x = 0.51, .r = 0 } }, .{ .sides = 128, .tile = .{ 0.4, 0.4 } });
     for (0..6) |i| {
         const a = scatter(i, 31, 0.2, 2.9);
         const away = scatter(i, 32, 0.9, 1.7);
@@ -195,7 +197,7 @@ fn module(m: *Mesh) !void {
         }
         const wide = tank.stand(.{ 4.06, a - 0.11 }, 0);
         try plate(m, "dark_metal", tank, .{ 4.06, a - 0.1 }, .{ .size = .{ 0.5, 0.34 }, .thick = 0.06, .corner = 0.03, .bevel = 0.01 });
-        try turned(m, "thermal_cloth", wide, &.{ .{ .x = 0, .r = 0.1 }, .{ .x = 0.12, .r = 0.1, .round = 0.05 }, .{ .x = 0.38, .r = 0.22 } }, .{ .sides = 96, .tile = .{ 0.4, 0.4 }, .cell = 0.01, .relief = sleeve });
+        try turned(m, "rose_cloth", wide, &.{ .{ .x = 0, .r = 0.1 }, .{ .x = 0.12, .r = 0.1, .round = 0.05 }, .{ .x = 0.38, .r = 0.22 } }, .{ .sides = 96, .tile = .{ 0.4, 0.4 }, .cell = 0.01, .relief = sleeve });
         try turned(m, "yellow_tape", wide, &.{ .{ .x = 0.37, .r = 0.221 }, .{ .x = 0.405, .r = 0.234, .round = 0.004 }, .{ .x = 0.405, .r = 0.215 } }, .{ .sides = 96, .tile = .{ 0.2, 0.2 } });
         try turned(m, "soot", wide, &.{ .{ .x = 0.405, .r = 0.215 }, .{ .x = 0.15, .r = 0.08, .round = 0.05 }, .{ .x = 0.15, .r = 0 } }, .{ .sides = 48 });
     }
@@ -355,7 +357,7 @@ fn capsule(m: *Mesh) !void {
         const a = std.math.tau * @as(f32, @floatFromInt(i)) / 174;
         const p = cap.on(cap.rim_x, cap.widest - cap.rim, cap.rim, 1.4);
         const facing = Skin{ .round = .{ .from = .{ .x = p.x - @sin(1.4), .r = p.r - @cos(1.4) }, .to = p } };
-        try plate(m, "satin_metal", facing, .{ 1, a }, .{ .size = .{ 0.026, 0.044 }, .thick = 0.007, .corner = 0.003, .bevel = 0.001 });
+        try plate(m, "bare_metal", facing, .{ 1, a }, .{ .size = .{ 0.026, 0.028 }, .thick = 0.007, .corner = 0.003, .bevel = 0.001 });
     }
     // Along its joints small dark plugs on either side, and pairs of screws down the hoops.
     for (0..6) |i| {
@@ -488,17 +490,17 @@ fn scatter(i: usize, of: u32, lo: f32, hi: f32) f32 {
 fn folds(p: [2]f32) f32 {
     const along = V{ p[1], 0, 0 };
     var high: f32 = 1;
-    for ([_][3]f32{ .{ -0.125, 0.012, 0.5 }, .{ -0.072, 0.02, 0.35 }, .{ -0.012, 0.035, 0.85 }, .{ 0.05, 0.02, 0.6 }, .{ 0.1, 0.014, 0.5 }, .{ 0.148, 0.01, 0.6 } }, 0..) |pleat, i| {
+    for ([_][3]f32{ .{ -0.118, 0.03, 0.55 }, .{ -0.02, 0.06, 1 }, .{ 0.062, 0.04, 0.6 }, .{ 0.135, 0.016, 0.6 } }, 0..) |pleat, i| {
         const n: u32 = @intCast(i);
         const wander = pleat[1] * (space.noise(along * space.splat(1.7), 20 + n) + 0.3 * space.noise(along * space.splat(6), 30 + n) + 0.1 * space.noise(along * space.splat(19), 40 + n));
         const off = p[0] - pleat[0] - wander;
         const deep = pleat[2] * material.smooth(-0.5, 0.35, space.noise(along * space.splat(1.3), 50 + n));
         // Steeper on one side, as cloth falls over a fold.
-        high *= 1 - deep * @exp(-@abs(off) / @as(f32, if (off < 0) 0.022 else 0.009));
+        high *= 1 - deep * @exp(-@abs(off) / @as(f32, if (off < 0) 0.034 else 0.011));
     }
     // Along the pull the creases are long and fine, and most where it is pinched.
     const pinched = 1.2 - high;
-    return 0.03 * high + pinched * (0.012 * @abs(space.noise(.{ p[0] * 34 + 3 * p[1], p[1] * 7, 0 }, 61)) + 0.007 * @abs(space.noise(.{ p[0] * 21, p[1] * 38 + 9 * p[0], 0 }, 62))) + 0.16 * crumple(.{ p[0] * 7, p[1] * 3, 0 }, 3);
+    return 0.034 * high + pinched * (0.009 * @abs(space.noise(.{ p[0] * 34 + 3 * p[1], p[1] * 7, 0 }, 61)) + 0.007 * @abs(space.noise(.{ p[0] * 21, p[1] * 38 + 9 * p[0], 0 }, 62))) + 0.1 * crumple(.{ p[0] * 7, p[1] * 3, 0 }, 3);
 }
 
 fn folded(p: V) f32 {
@@ -514,7 +516,7 @@ fn sleeve(p: V) f32 {
 }
 
 fn lump(p: [2]f32) f32 {
-    return crumple(.{ p[0] * 6, p[1] * 6, 0 }, 9);
+    return 0.5 * crumple(.{ p[0] * 9, p[1] * 9, 0 }, 9);
 }
 
 /// Flat pieces between sharp creases, as film that was crushed and pulled out again.
