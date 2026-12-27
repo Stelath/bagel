@@ -42,6 +42,13 @@ pub fn build(b: *std.Build) void {
         }.less);
     }
 
+    // Whoever tools/person makes; without its model he is one of `made/`.
+    const model = b.option([]const u8, "model", "The folder with the head model's files, an absolute path (docs/people.md): the rider at the ramp and the man in the tube are then ours");
+    if (model) |from| for ([_]bagel.MeshSource{
+        someone(b, "rider", .{ .cwd_relative = from }, &on_the_ramp),
+        someone(b, "tuber", .{ .cwd_relative = from }, &in_the_tube),
+    }) |he| meshes.append(b.allocator, he) catch @panic("OOM");
+
     const world = b.createModule(.{ .root_source_file = b.path("tools/world.zig"), .target = b.graph.host, .imports = &.{.{ .name = "world_format", .module = bagel.worldFormatModule(b) }} });
     const made = b.addRunArtifact(b.addExecutable(.{ .name = "world", .root_module = world })).addOutputDirectoryArg("world");
     const bed = bagel.makeMaterial(b, b.path("../squirrel/materials/humus.zig"), 256);
@@ -50,11 +57,12 @@ pub fn build(b: *std.Build) void {
     const earth: std.Build.LazyPath = if (assets) |root| .{ .cwd_relative = b.pathJoin(&.{ root, "made", "earth.bin" }) } else written.add("level", "");
     const fjord: std.Build.LazyPath = if (assets) |root| .{ .cwd_relative = b.pathJoin(&.{ root, "made", "fjord.bin" }) } else written.add("roadless", "");
     const snow: bagel.Package = .{ .part = .surface, .name = "Snowy", .module = "snow", .file = b.path("snow.slang") };
+    const crew: bagel.Package = .{ .part = .surface, .name = "Crew", .module = "crew", .file = b.path("crew.slang"), .spreads = true };
     bagel.addGame(b, .{
         .name = "trailer",
         .root = b.path("src/game.zig"),
-        .use = &.{ snow, bagel.varied, bagel.lamps, bagel.dust, bagel.haze },
-        .clashes = .{ .air = .stack },
+        .use = if (model != null) &.{ snow, crew, bagel.varied, bagel.lamps, bagel.dust, bagel.haze } else &.{ snow, bagel.varied, bagel.lamps, bagel.dust, bagel.haze },
+        .clashes = .{ .air = .stack, .surface = .last },
         .extras = .{ .wide_lens = true, .plumes = true },
         .meshes = meshes.items,
         .ground = &.{bed.ground(b, "bed")},
@@ -74,6 +82,38 @@ fn ours(b: *std.Build, names: []const []const u8) []const bagel.MeshSource.Mater
     for (all, names) |*m, name| m.* = .{ .material = name, .textures = bagel.makeMaterial(b, b.path(b.fmt("../materials/materials/{s}.zig", .{name})), 4096) };
     return all;
 }
+
+/// What somebody wears: the name of its material there, a recipe, and how many texels a side.
+const Worn = struct { []const u8, []const u8, u32 };
+const recipes = "../materials/materials/";
+
+/// Somebody of ../people/looks/ in his clothes.
+fn someone(b: *std.Build, name: []const u8, model: std.Build.LazyPath, wears: []const Worn) bagel.MeshSource {
+    var made = bagel.makePerson(b, name, b.path(b.fmt("../people/looks/{s}.zig", .{name})), model, 4096);
+    var all: std.ArrayList(bagel.MeshSource.MaterialUse) = .empty;
+    all.appendSlice(b.allocator, made.materials) catch @panic("OOM");
+    for (wears) |m| all.append(b.allocator, .{ .material = m[0], .textures = bagel.makeMaterial(b, b.path(m[1]), m[2]) }) catch @panic("OOM");
+    made.materials = all.items;
+    return made;
+}
+
+const on_the_ramp = [_]Worn{
+    .{ "jacket", recipes ++ "shirt_cotton.zig", 4096 },
+    .{ "trousers", recipes ++ "work_trousers.zig", 2048 },
+    .{ "gaiter", recipes ++ "gaiter_jersey.zig", 1024 },
+    .{ "cap", recipes ++ "cap_twill.zig", 2048 },
+    .{ "badge", "../people/materials/plaster.zig", 256 },
+    .{ "buttons", recipes ++ "sole_rubber.zig", 256 },
+    .{ "shoes", recipes ++ "shoe_leather.zig", 1024 },
+    .{ "soles", recipes ++ "sole_rubber.zig", 1024 },
+};
+const in_the_tube = [_]Worn{
+    .{ "jacket", recipes ++ "shell_cloth.zig", 4096 },
+    .{ "trousers", recipes ++ "ski_trousers.zig", 2048 },
+    .{ "gloves", recipes ++ "glove_leather.zig", 1024 },
+    .{ "shoes", recipes ++ "shoe_leather.zig", 1024 },
+    .{ "soles", recipes ++ "sole_rubber.zig", 1024 },
+};
 
 /// Models used as they come, where the assets' folder has them.
 const Scan = struct { name: []const u8, folder: []const u8, file: []const u8, node: ?[]const u8 = null, leaves: []const u8 = "", twigs: []const u8 = "", mask: ?[]const u8 = null, budget: ?u32 = null };

@@ -10,6 +10,8 @@ Space stops and starts the film; the arrows go a shot back or on. `--view N` is 
 
 `src/shots.zig` lists the shots: when each starts, its lens, and the function that sets it up, in one file for each kind of place. `src/stage.zig` is what they are set up with, `src/kit.zig` what more than one needs. A shot whose models are missing is blocked out in plain shapes, or shows no more than its sky if it is on dirt, on ramps or by the fjord.
 
+`-Dmodel` with the folder of the [head model](../../docs/people.md) puts a man from [examples/people](../people/README.md), who breathes, blinks and looks at the lens, on the motorbike at the ramp's foot.
+
 ## Models
 
 `-Dassets` names a folder with `made/`, which the scripts in `assets/` fill, `polyhaven/`, and `turns.bin`: how the camera turns, four floats for each frame, if there is such a file. They need Python with numpy, scipy and opencv, and Blender 5.3 for `gear.py`, `rider.py`, `close.py` and `man.py`.

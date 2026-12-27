@@ -62,6 +62,11 @@ pub const settled_frames = @import("render/rooms.zig").settled + 16;
 pub const Glass = @import("render/glass.zig").Glass;
 /// A piece added with `App.addGlass`, for `App.moveGlass`.
 pub const GlassId = @import("render/glass.zig").GlassId;
+/// Somebody made by the build's `makePerson`: `App.addPerson`. What keeps him alive, and what he does in a frame.
+pub const Person = struct { mesh: MeshId, rig: baked.rigged.Header, bend: usize };
+pub const Life = @import("world/life.zig").Life;
+pub const Mood = @import("world/life.zig").Mood;
+pub const Stance = @import("render/bend.zig").Stance;
 /// What lies on, in and under a material: coat, cloth, skin, glow. A material made from code brings its own; see `App.setFinish`.
 pub const Finish = baked.Finish;
 /// A mesh added with `App.addMesh` or `App.addBakedMesh`.
@@ -591,6 +596,23 @@ pub const App = struct {
         return id;
     }
 
+    /// The same for somebody `makePerson` made, whom `stand` then moves. `reach` is how far any point of him ever goes from
+    /// where he was made, metres.
+    pub fn addPerson(self: *App, mesh_name: []const u8, reach: f32) !Person {
+        const bytes = try files.loadRig(self.io, self.allocator, mesh_name);
+        defer self.allocator.free(bytes);
+        const rig: baked.rigged.Rig = try .read(bytes);
+        const id = try self.addBakedMesh(mesh_name);
+        return .{ .mesh = id, .rig = rig.header, .bend = try self.renderer.bend(self.allocator, id, .{ .person = rig }, reach) };
+    }
+
+    /// Has every instance of `person` stand so from the next frame on: `Life.advance` gives what one who breathes, blinks and
+    /// looks about does.
+    /// shortcut: all instances of a mesh do the same; a mesh of his own for each who does not, until crowds matter.
+    pub fn stand(self: *App, person: Person, stance: Stance) void {
+        self.renderer.bender.?.stand(self.renderer.device, person.bend, stance);
+    }
+
     /// Uses the light the build baked (`.baked_light` in `addGame`) from the next frame on. Called by the entry point.
     pub fn loadLight(self: *App) !void {
         const bytes = try files.loadLight(self.io, self.allocator);
@@ -918,6 +940,15 @@ pub const App = struct {
         }
     }
 
+    /// Whether its mesh is bent in the frame to come.
+    fn isBent(self: *const App, slot: Slot) bool {
+        const bender = if (self.renderer.bender) |*b| b else return false;
+        return switch (self.renderer.meshes.items[slot.mesh]) {
+            .plain => false,
+            .baked => |mesh_index| if (bender.of(mesh_index)) |x| x.due > 0 else false,
+        };
+    }
+
     pub fn updateInstance(self: *App, id: InstanceId, value: Instance) !void {
         const slot = try self.instanceSlot(id);
         self.writeInstance(slot, value);
@@ -937,11 +968,13 @@ pub const App = struct {
         if (r.streamed != null) r.applyWorld(try self.world.?.update(self.camera.position));
         for (self.cover.items) |*layer| layer.update(self.world.?.ground, self.world.?.index.texels, self.camera.position, r);
         self.motion.clearRetainingCapacity();
+        for (self.slots.items) |slot| if (slot.active and slot.current.scale != 0 and self.isBent(slot)) r.stirInstance(slot.index);
         if (r.taa.on and r.taa.last != null) for (self.slots.items) |slot| {
-            if (!slot.active or slot.current.scale == 0 or std.meta.eql(slot.current, slot.previous)) continue;
+            const bent = self.isBent(slot);
+            if (!slot.active or slot.current.scale == 0 or (std.meta.eql(slot.current, slot.previous) and !bent)) continue;
             const plain = r.meshes.items[slot.mesh] == .plain;
             const key: u32 = @intCast(slot.index);
-            try self.motion.append(self.allocator, .{ .key = if (plain) key | 0x80000000 else key, .current = slot.current, .previous = slot.previous });
+            try self.motion.append(self.allocator, .{ .key = if (plain) key | 0x80000000 else key, .bent = @intFromBool(bent), .current = slot.current, .previous = slot.previous });
         };
         std.mem.sort(shared.Motion, self.motion.items, {}, shared.Motion.lessThan);
         try r.taa.setMotion(device, self.motion.items);

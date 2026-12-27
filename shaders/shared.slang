@@ -439,6 +439,12 @@ bool isLeaf(Material m) {
     return m.two_sided == 1 && m.alpha_cutoff != 0;
 }
 
+/// `Finish.hair`. What hair keeps from hair is counted where it is lit (`among`): light and the sun look past this many metres of it.
+bool isHair(Material m) {
+    return m.vary.z == 2;
+}
+static const float HAIR_DEEP = 0.035;
+
 /// The texel of material texture `texture` at `uv`, from its class's array; `none` without a texture. The gradients
 /// are explicit since the class varies from pixel to pixel.
 float4 materialTexel(uint texture, float4 none, Texture2DArray<float4> c0, Texture2DArray<float4> c1, Texture2DArray<float4> c2,
@@ -459,6 +465,28 @@ struct Vertex {
     float3 normal;
     float v;
     float4 pivot;
+};
+
+/// Hairs in the way of light at `v` of a mesh with hairs (src/render/hairs.zig): `ISurface.among`'s.
+float4 hairsOf(Vertex v) {
+    uint2 h = asuint(v.pivot.xy);
+    return float4(f16tof32(h.x), f16tof32(h.x >> 16), f16tof32(h.y), f16tof32(h.y >> 16));
+}
+
+/// Of a vertex of a bent mesh (bend.slang): by how many powers of two its surface is larger than at rest, below 0 where it is pressed together.
+float drawnOut(Vertex v) { return f16tof32(asuint(v.pivot.w) >> 16); }
+
+/// Of a vertex of a bent mesh (bend.slang): from where it is to where it was a frame before, in the mesh's space.
+float3 wayBack(Vertex v) {
+    uint2 h = asuint(v.pivot.zw);
+    return float3(f16tof32(h.x), f16tof32(h.x >> 16), f16tof32(h.y));
+}
+
+/// Where a point goes, as rows: a turn and then a shift.
+struct Move {
+    float4 x;
+    float4 y;
+    float4 z;
 };
 
 /// What selection reads of one cluster: the baked cluster's level-of-detail fields, then what the renderer computes
@@ -957,6 +985,9 @@ float foldShare(float3 left, float y) {
     return slope / max(y + slope * (1 - left.x), 1e-6);
 }
 
+/// Skin shines twice (Graham et al. 2013): its own rough surface, and from this share of it, the more the smoother it is, the
+/// film of oil or water on that, whose shine is 0.3 as wide.
+float filmShare(float roughness) { return clamp(1.15 - 2.1 * roughness, 0.15, 0.6); }
 /// Of the light about a crown, what leaves deep in it get.
 static const float DEEP_LEAF = 0.19;
 /// Where below the reflections the lookouts' light lies (shaders/lookouts.slang), 2 by 2 texels each, a tile's second ones below its first.
