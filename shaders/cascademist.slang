@@ -50,9 +50,10 @@ float spray(float3 p,float3 drift) {
         float whole=1-exp(-3*plain), least=0.6*(1-whole);
         float old=plain*lerp(1,saturate((n-least)/(1-least)*1.6),0.7*lerp(0.75,1,whole))*lerp(0.35,2,smoothstep(0.3,0.6,n));
         // Fresh by the foot it stands in bulges: they move its face, not only its edge, and the face is crisp where it is dense.
-        float fresh=1-smoothstep(12,45,(lipAt(b,alongRim(b,off))-b.grid.y*b.pool.y-length(off))/size);
-        // Haze hangs about them low down: higher up the falling water draws clear air along with it.
-        float haze=min(old,0.3*(1-smoothstep(0.25,0.55,(p.y-b.pool.x)/(54*size))));
+        float foot=(lipAt(b,alongRim(b,off))-b.grid.y*b.pool.y-length(off))/size, fresh=1-smoothstep(12,45,foot);
+        // Haze hangs low down, close to where the water lands: farther out it would fill the gaps between the bulges, and higher up the
+        // falling water draws clear air along with it.
+        float haze=min(old,0.3*(1-smoothstep(4,8,foot))*(1-smoothstep(0.25,0.55,(p.y-b.pool.x)/(54*size))));
         plain=lerp(old,max(haze,smoothstep(0,lerp(0.3,0.1,smoothstep(1,6,plain)),1-exp(-0.35*plain)-1.1*(1-n))*(0.1*plain+8)),fresh);
     }
     plain+=wisps;
