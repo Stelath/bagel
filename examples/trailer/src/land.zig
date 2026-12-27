@@ -208,7 +208,7 @@ pub fn flowerTrail(s: *Stage) !void {
 }
 
 pub fn dogTrail(s: *Stage) !void {
-    s.sun(40, 35, .{ .cloud_cover = 1, .cloud_depth = 16, .fog_density = 0.0008, .fog_falloff = 80, .wetness = 0.5, .snow = 0.018, .wind_speed = 1 });
+    s.sun(40, 35, .{ .cloud_cover = 1, .cloud_depth = 16, .fog_density = 0.003, .fog_falloff = 80, .fog_shadow_range = 60, .wetness = 0.5, .snow = 0.018, .wind_speed = 1 });
     // The wood's own light, not that over it: the sky between the crowns goes white.
     s.environment.exposure -= 3.2;
     s.environment.lens.shutter = 1.0 / 100.0; // darker under the trees than the exposure says, for the grade lifts it
@@ -325,11 +325,11 @@ const Wood = struct {
     }
     /// The wood is a belt along the dam, with the sky behind it.
     fn belt(s: bagel.Site) f32 {
-        return if (s.x < 0) smooth(19, 12, -s.x) else smooth(9.5, 5.5, s.x);
+        return if (s.x < 0) smooth(26, 18, -s.x) else smooth(14, 9, s.x);
     }
-    /// Where light comes in from the side they keep their boughs down to the ground.
+    /// Where light comes in from the side they keep their boughs down to the ground, and far off they shut out the sky.
     fn outer(s: bagel.Site) f32 {
-        return (if (s.x < 0) 0.25 * smooth(9, 12, -s.x) * smooth(36, 32, -s.x) else smooth(4.5, 6.5, s.x) * smooth(18, 15, s.x)) * smooth(0.5, 1.2, s.clear);
+        return @max(0.6 * across(s), if (s.x < 0) 0.25 * smooth(9, 12, -s.x) * smooth(36, 32, -s.x) else smooth(4.5, 6.5, s.x) * smooth(18, 15, s.x)) * smooth(0.5, 1.2, s.clear);
     }
     /// The thin ones are those that got too little light.
     fn squeezed(s: bagel.Site) f32 {
