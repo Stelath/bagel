@@ -19,6 +19,7 @@
 
 const std = @import("std");
 const gpu = @import("../gpu.zig");
+const steps = @import("../steps.zig");
 const math = @import("../math/math.zig");
 const shared = @import("shared.zig");
 const render = @import("renderer.zig");
@@ -59,6 +60,8 @@ const cones = 2;
 /// The passes that find the light by rays, built for the open air or for rooms.
 const Tracing = struct {
     open: bool,
+    /// The light goes into the picture with its grain, for a package (src/steps.zig): `smooth` is left out.
+    raw: bool,
     rays: gpu.ComputePipeline,
     share: gpu.ComputePipeline,
     gather: gpu.RenderPipeline,
@@ -71,11 +74,13 @@ const Tracing = struct {
     /// The sun close by, into the shadow maps' last layer, which it therefore does not bind.
     sun: gpu.RenderPipeline,
 
-    fn init(d: *gpu.Device, open: bool) !Tracing {
-        const module = try d.createShaderModule(if (open) @embedFile("shaders/gi_open") else @embedFile("shaders/gi_rays"));
+    fn init(d: *gpu.Device, open: bool, raw: bool) !Tracing {
+        const grainy = if (steps.raw and raw) (if (open) @embedFile("shaders/gi_open_raw") else @embedFile("shaders/gi_rays_raw")) else null;
+        const module = try d.createShaderModule(grainy orelse if (open) @embedFile("shaders/gi_open") else @embedFile("shaders/gi_rays"));
         const all = Clipmap.gather_bindings[0..Clipmap.gather_own].* ++ Rooms.bindings ++ Lookouts.bindings ++ Rays.bindings ++ [_]gpu.Binding{.storage} ++ Clipmap.gather_bindings[Clipmap.gather_own..].* ++ @import("shadow.zig").bindings;
         return .{
             .open = open,
+            .raw = raw,
             .rays = try d.createComputePipeline(.{ .module = module, .entry = "cs_rays", .workgroup_size = 64, .bindings = &all }),
             .share = try d.createComputePipeline(.{ .module = module, .entry = "cs_share", .workgroup_size = 64, .bindings = &all }),
             .gather = try d.createRenderPipeline(.{ .module = module, .vertex_entry = "vs_main", .fragment_entry = "fs_gather", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &all }),
@@ -320,6 +325,7 @@ pub const Clipmap = struct {
             c.moments = .{ try d.createTexture(desc), try d.createTexture(desc) };
         }
         const open = !r.gi.rooms and r.gi.rays > 0 and @import("build_options").gpu == .vulkan and d.supportsRays();
+        const raw = r.taa.guides != null;
         if ((r.gi.rooms or open) and c.rooms == null) {
             const bindings = gather_bindings[0..gather_own].* ++ Rooms.bindings ++ Lookouts.bindings ++ gather_bindings[gather_own..].*;
             const module = try d.createShaderModule(@embedFile("shaders/gi_rooms"));
@@ -334,7 +340,7 @@ pub const Clipmap = struct {
             if (@import("build_options").gpu == .vulkan and r.gi.rays > 0 and d.supportsRays()) {
                 const half: gpu.TextureDesc = .{ .width = light_size[0] / 2, .height = light_size[1], .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true } };
                 c.rooms.?.traced = .{
-                    .passes = try .init(d, open),
+                    .passes = try .init(d, open, raw),
                     .uniform = try d.createBuffer(.{ .size = @sizeOf(shared.Gi), .usage = .{ .uniform = true, .copy_dst = true } }),
                     .light = .{ try d.createTexture(half), try d.createTexture(half), try d.createTexture(half) },
                     .held = try d.createBuffer(.{ .size = 2 * (light_size[0] / 2) * light_size[1] * Rays.held_size, .usage = .{ .storage = true, .copy_dst = true } }),
@@ -343,11 +349,13 @@ pub const Clipmap = struct {
             }
             c.groups = null;
         }
-        if (@import("build_options").gpu == .vulkan) if (c.rooms) |*x| if (x.traced) |*y| if (y.passes.open != open) {
-            // The game has gone indoors or out: what rays meet is as fine as that asks (rays.zig).
-            y.passes = try .init(d, open);
-            if (x.rays) |*old| old.deinit(allocator);
-            x.rays = null;
+        if (@import("build_options").gpu == .vulkan) if (c.rooms) |*x| if (x.traced) |*y| if (y.passes.open != open or y.passes.raw != raw) {
+            if (y.passes.open != open) {
+                // The game has gone indoors or out: what rays meet is as fine as that asks (rays.zig).
+                if (x.rays) |*old| old.deinit(allocator);
+                x.rays = null;
+            }
+            y.passes = try .init(d, open, raw);
             c.groups = null;
         };
         try c.bind(r, allocator);
@@ -518,14 +526,14 @@ pub const Clipmap = struct {
         pass.setBindGroup(if (traced != null) groups.clean[slot][0] else groups.stats[slot]);
         pass.draw(3, 1);
         pass.end();
-        if (traced) |x| {
+        if (traced) |x| if (!raw) {
             pass = frame.beginRenderPass(.{ .color = .{ .texture = x.light[2] } });
             r.label("gi smooth");
             pass.setPipeline(x.passes.smooth);
             pass.setBindGroup(groups.clean[slot][1]);
             pass.draw(3, 1);
             pass.end();
-        }
+        };
         pass = frame.beginRenderPass(.{ .color = .{ .texture = r.sky.gi.texture } });
         r.label("gi filter");
         pass.setPipeline(if (traced) |x| x.passes.finish else c.filter_pipeline);
@@ -682,7 +690,7 @@ pub const Clipmap = struct {
                 clean[2] = .{ .texture = c.moments.?[slot] };
                 g.clean[slot][1] = try d.createBindGroup(y.passes.smooth, clean[0..4]);
                 var finish = all;
-                finish[0] = .{ .texture = y.light[2] };
+                finish[0] = .{ .texture = y.light[if (y.passes.raw) slot else 2] };
                 finish[2] = .{ .texture = c.moments.?[slot] };
                 g.clean[slot][2] = try d.createBindGroup(y.passes.finish, &finish);
             };

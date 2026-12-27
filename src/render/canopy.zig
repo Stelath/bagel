@@ -7,6 +7,7 @@
 
 const std = @import("std");
 const gpu = @import("../gpu.zig");
+const Shading = @import("shading.zig").Shading;
 const math = @import("../math/math.zig");
 const format = @import("world_format");
 const shared = @import("shared.zig");
@@ -38,9 +39,9 @@ pub const Canopy = struct {
     tops: []f32,
     args: gpu.Buffer,
     indices: gpu.Buffer,
-    pipeline: gpu.RenderPipeline,
+    pipeline: Shading,
     /// `pipeline` under weather (shaders/canopy.slang built with WEATHER), with the same group.
-    weather_pipeline: gpu.RenderPipeline,
+    weather_pipeline: Shading,
     group: gpu.BindGroup,
     id_pipeline: gpu.RenderPipeline,
     id_group: gpu.BindGroup,
@@ -90,7 +91,7 @@ pub const Canopy = struct {
         c.indices = try d.createBuffer(.{ .size = indices.len * 4, .usage = .{ .index = true, .copy_dst = true } });
         d.writeBuffer(c.indices, 0, std.mem.sliceAsBytes(indices));
         const module = try d.createShaderModule(@embedFile("shaders/canopy"));
-        var shading: gpu.RenderPipelineDesc = .{
+        const shading: gpu.RenderPipelineDesc = .{
             .module = module,
             .vertex_entry = "vs_main",
             .fragment_entry = "fs_main",
@@ -100,9 +101,8 @@ pub const Canopy = struct {
             .blend = .over,
             .bindings = &(bindings ++ sky),
         };
-        c.pipeline = try d.createRenderPipeline(shading);
-        shading.module = try d.createShaderModule(@embedFile("shaders/canopy_weather"));
-        c.weather_pipeline = try d.createRenderPipeline(shading);
+        c.pipeline = try .init(d, shading, "canopy");
+        c.weather_pipeline = try .init(d, shading, "canopy_weather");
         c.id_pipeline = try d.createRenderPipeline(.{
             .module = module,
             .vertex_entry = "vs_main",
@@ -113,7 +113,7 @@ pub const Canopy = struct {
             .bindings = bindings[0..id_bindings],
         });
         const own = [bindings.len]gpu.Resource{ .{ .buffer = view_buffer }, .{ .buffer = c.uniform_buffer }, .{ .buffer = c.patch_buffer }, .{ .texture = t.heights }, .{ .texture = c.shape }, .{ .sampler = c.sampler }, .{ .texture = c.look } };
-        c.group = try d.createBindGroup(c.pipeline, &(own ++ sky_resources));
+        c.group = try d.createBindGroup(c.pipeline.light, &(own ++ sky_resources));
         c.id_group = try d.createBindGroup(c.id_pipeline, own[0..id_bindings]);
         return c;
     }
