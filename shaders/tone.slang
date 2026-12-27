@@ -67,6 +67,39 @@ float3 bead(float2 p, float seconds, float wet) {
     return float3(-d * amount, radius * amount);
 }
 
+/// Drops on the glass far out of focus, at `p` in heights of the picture: each covers its share of the lens (a) all over a disc of `radius`
+/// and sends in there what it gathers from far round about, upside down (rgb, times that share).
+float4 discs(float2 p, float2 size, float seconds, float wet, float radius) {
+    float4 sum = 0;
+    float side = 3.2 * radius;
+    int2 at = int2(floor(p / side));
+    [unroll] for (int k = 0; k < 9; k++) {
+        int2 cell = at + int2(k % 3, k / 3) - 1;
+        if (hashCell(cell, 4096, 31) > wet) continue;
+        float life = frac(seconds * 0.125 + hashCell(cell, 4096, 33));
+        float drop = hashCell(cell, 4096, 35);
+        // The largest stand well over the rest, and are no circles.
+        float large = drop * drop * drop;
+        float2 d = p - (float2(cell) + float2(hashCell(cell, 4096, 37), hashCell(cell, 4096, 39) + 0.12 * life * life * large)) * side;
+        float turn = 2 * PI * hashCell(cell, 4096, 41);
+        float along = dot(d, float2(cos(turn), sin(turn)));
+        float out = length(d) / (radius * (0.85 + 0.5 * large)) * (1 + 0.25 * large * (along * along / max(dot(d, d), 1e-9) - 0.5));
+        if (out >= 1.1) continue;
+        float share = lerp(0.12, 0.8, large) * smoothstep(1.1, 0.8, out) * smoothstep(0, 0.12, min(life, 1 - life));
+        float3 light = 0, weights = 0;
+        [unroll] for (uint i = 0; i < 4; i++) {
+            float2 from = (p - 5 * d + 0.28 * float2(cos(1.57 * i + turn), sin(1.57 * i + turn))) * float2(size.y / size.x, 1);
+            float3 c = glare.SampleLevel(lens_sampler, saturate(from), 0).rgb;
+            // What is bright shines through it all over.
+            float w = dot(c, float3(0.2126, 0.7152, 0.0722)) + 1e-4;
+            light += w * c;
+            weights += w;
+        }
+        sum = sum * (1 - share) + share * float4(light / weights, 1);
+    }
+    return sum;
+}
+
 /// Display values through the grade, then the grain.
 float3 finish(float3 c, float2 pixel) {
     const float3 luma = float3(0.2126, 0.7152, 0.0722);
@@ -166,14 +199,18 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     // Of the way to the corners, squared.
     float out2 = dot(ndc, ndc) * 0.5;
     float radius = lerp(lens.softness, lens.corner_softness, out2);
-    if (lens.ray_x.w > 0) {
+    if (lens.ray_x.w > 0 && lens.mix_g.w == 0) {
         float2 p = position.xy / lens_size.y;
         float3 drop = bead(p * 4.5, lens.ray_y.w, lens.ray_x.w) / 4.5 + bead(p * 13, lens.ray_y.w, lens.ray_x.w) / 13;
         uv = saturate(uv + drop.xy * lens_size.y / lens_size);
         radius += 0.48 * drop.z * lens_size.y;
     }
-    if ((lens.bend.x != 0 || lens.ray_x.w > 0) && radius < 0.7) c = between(uv, lens_size) * (tone.exposure * exp2(-adapted[0]));
+    if ((lens.bend.x != 0 || (lens.ray_x.w > 0 && lens.mix_g.w == 0)) && radius < 0.7) c = between(uv, lens_size) * (tone.exposure * exp2(-adapted[0]));
     if (radius > 0) c = lerp(c, softened(uv, lens_size, float2(ndc.x, -ndc.y), radius) * (tone.exposure * exp2(-adapted[0])), saturate(radius / 0.7));
+    if (lens.mix_g.w > 0) {
+        float4 drops = discs(position.xy / lens_size.y, lens_size, lens.ray_y.w, lens.ray_x.w, lens.mix_g.w);
+        c = c * (1 - drops.a) + drops.rgb * (tone.exposure * exp2(-adapted[0]));
+    }
     // What reaches the film: the share not scattered, and what is scattered here from elsewhere.
     float3 direct = lens.white.rgb * ((1 - lens.glare) * exp2(-lens.vignette * out2));
     float3 to_sun = normalize(lensRay(lens.ray_z.w, lens.ray_z.xyz, lens.ray_z.xyz + ndc.x * lens.ray_x.xyz + ndc.y * lens.ray_y.xyz)) - lens.sun.xyz;

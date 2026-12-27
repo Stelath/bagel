@@ -40,7 +40,10 @@ fn pour(s: *Stage, lip: bagel.falling.Lip, level: f32, drops: u32, mist: f32, se
 
 fn barrel(s: *Stage, bright: bool) void {
     s.environment.lens.droplets = 0.38;
-    if (bright) s.environment.exposure_compensation = 0.8;
+    if (bright) {
+        s.environment.exposure_compensation = 0.8;
+        s.environment.lens.droplet_blur = 0.036;
+    }
     s.sea = .{
         .level = -1.2,
         .wind_speed = 5.5,
