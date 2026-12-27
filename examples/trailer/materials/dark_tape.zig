@@ -1,4 +1,4 @@
-//! The same tape, dark, for a rim: rougher, so that the sun lies on it as a broad band.
+//! The same tape, dark, for a rim: the sun lies on it as one hard band.
 
 const material = @import("material");
 const mirror = @import("mirror_tape.zig");
@@ -6,5 +6,5 @@ const mirror = @import("mirror_tape.zig");
 pub const size = mirror.size;
 
 pub fn make(m: material.Maker) !material.Surface {
-    return mirror.taped(m, .{ 0.46, 0.48, 0.57 }, 0.3, 0.25);
+    return mirror.taped(m, .{ 0.46, 0.48, 0.57 }, 0.2, 0.25);
 }
