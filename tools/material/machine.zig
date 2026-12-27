@@ -267,6 +267,19 @@ pub const Lever = struct {
     /// Rings along it.
     rows: u32 = 48,
     tile: [2]f32 = .{ 1, 1 },
+
+    const Section = struct { half: [2]f32, square: f32 };
+
+    /// Its section `along` metres of `long`: the ends are rounded off over their own thickness, and the ball swells out of the blade.
+    fn section(how: Lever, along: f32, long: f32) Section {
+        const from_end = @min(along, long - along) / @min(how.root[0], how.root[1]);
+        const closed = @sqrt(@max(1 - std.math.pow(f32, 1 - std.math.clamp(from_end, 0, 1), 2), 0.05));
+        const off = @abs(long - how.ball - along);
+        const ball = if (off < how.ball) @sqrt(how.ball * how.ball - off * off) else 0;
+        var half: [2]f32 = undefined;
+        for (&half, how.root, how.tip) |*h, root, tip| h.* = @max(closed * std.math.lerp(root, tip, along / long), ball);
+        return .{ .half = half, .square = if (ball > 0) std.math.lerp(how.square, 2, @min(ball / @max(how.tip[0], 1e-6), 1)) else how.square };
+    }
 };
 
 /// A blade along a smooth curve through `points`, its flat side towards `up`, closed at both ends: a brake's or a clutch's
@@ -278,28 +291,33 @@ pub fn lever(m: *Mesh, material: []const u8, points: []const V, up: V, how: Leve
     var long: f32 = 0;
     for (line[0 .. line.len - 1], line[1..]) |a, b| long += space.length(b - a);
     const first: u32 = @intCast(m.positions.items.len);
-    const cap = @min(how.root[0], how.root[1]);
     var along: f32 = 0;
     // A ring at each point, and before the first and after the last one that closes it.
     for (0..how.rows + 2) |row| {
         const i = std.math.clamp(row, 1, how.rows) - 1;
         if (row > 1 and row <= how.rows) along += space.length(line[i] - line[i - 1]);
-        const t = along / long;
         const way = unit(line[@min(i + 1, line.len - 1)] - line[i -| 1]);
         const side = unit(cross(way, up));
         const high = cross(side, way);
-        // Its ends are rounded off over their own thickness, and the ball swells out of the blade.
-        const from_end = @min(along, long - along);
-        const closed: f32 = if (row == 0 or row > how.rows) 0 else @sqrt(@max(1 - std.math.pow(f32, 1 - @min(from_end / cap, 1), 2), 0.05));
-        const off = @abs(long - how.ball - along);
-        const ball = if (off < how.ball) @sqrt(how.ball * how.ball - off * off) else 0;
-        const half = [2]f32{ @max(closed * std.math.lerp(how.root[0], how.tip[0], t), ball), @max(closed * std.math.lerp(how.root[1], how.tip[1], t), ball) };
-        const p = if (ball > 0) std.math.lerp(how.square, 2, @min(ball / @max(how.tip[0], 1e-6), 1)) else how.square;
+        const closes = row == 0 or row > how.rows;
+        const here = how.section(along, long);
+        const p = here.square;
+        const half = if (closes) @as([2]f32, @splat(0)) else here.half;
+        // How it widens along its way, which its faces lean by.
+        const before = @max(along - 0.01 * long, 0);
+        const after = @min(along + 0.01 * long, long);
+        const thin = how.section(before, long).half;
+        const wide = how.section(after, long).half;
         for (0..how.sides + 1) |k| {
             const a = Mesh.around(k, how.sides);
             const c = [2]f32{ @cos(a), @sin(a) };
             const at = [2]f32{ std.math.sign(c[0]) * std.math.pow(f32, @abs(c[0]), 2 / p), std.math.sign(c[1]) * std.math.pow(f32, @abs(c[1]), 2 / p) };
-            const n = if (row == 0) -way else if (row > how.rows) way else unit(side * splat(std.math.sign(c[0]) * std.math.pow(f32, @abs(at[0]), p - 1) / @max(half[0], 1e-6)) + high * splat(std.math.sign(c[1]) * std.math.pow(f32, @abs(at[1]), p - 1) / @max(half[1], 1e-6)));
+            var out: V = @splat(0);
+            for ([2]V{ side, high }, c, at, here.half, thin, wide) |axis, turn, u, h, h0, h1| {
+                const steep = std.math.pow(f32, @abs(u), p - 1) / @max(h, 1e-6);
+                out += axis * splat(std.math.sign(turn) * steep) - way * splat(@abs(u) * steep * (h1 - h0) / (after - before));
+            }
+            const n = if (row == 0) -way else if (closes) way else unit(out);
             _ = try m.vertex(line[i] + side * splat(half[0] * at[0]) + high * splat(half[1] * at[1]), n, .{ (half[0] * at[0]) / how.tile[0], along / how.tile[1] });
         }
     }
