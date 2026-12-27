@@ -192,23 +192,26 @@ float3 srgbEncode(float3 c) {
     return select(c <= 0.0031308, c * 12.92, 1.055 * pow(c, 1 / 2.4) - 0.055);
 }
 
-/// How much brighter `c` is to be drawn, in stops, for the detail that shaders/taa.slang lost at `p` by reading its history between the
-/// pixels: none in its first frames, nor where it is old and so was hardly moved. Never past the pixels beside it.
-float regained(float3 c, int2 p, float exposure) {
-    // The frames in the history, as `packHistory` there leaves them.
-    float age = floor(log2(max(scene.Load(int3(p, 0)).a, 0.03125))) + 6;
-    float amount = tone.regain * smoothstep(1, 4, age) * (1 - smoothstep(6, 12, age));
-    if (amount <= 0) return 0;
+/// How much brighter `c`, the picture at `at` in pixels, is to be drawn, in stops, for the detail that shaders/taa.slang lost by reading
+/// its history between the pixels. Never past the pixels beside it.
+float regained(float3 c, float2 at, float exposure) {
+    float2 size;
+    scene.GetDimensions(size.x, size.y);
     const float3 luma = float3(0.2126, 0.7152, 0.0722);
     const int2 beside[4] = { int2(-1,0), int2(1,0), int2(0,-1), int2(0,1) };
     float l = log2(0.004 + dot(c, luma)), low = l, high = l, around = 0;
     [unroll] for (uint i = 0; i < 4; i++) {
-        float n = log2(0.004 + exposure * dot(scene.Load(int3(p + beside[i], 0)).rgb, luma));
+#ifdef LENS
+        float3 there = scene.SampleLevel(lens_sampler, (at + beside[i]) / size, 0).rgb;
+#else
+        float3 there = scene.Load(int3(clamp(int2(at) + beside[i], int2(0, 0), int2(size) - 1), 0)).rgb;
+#endif
+        float n = log2(0.004 + exposure * dot(there, luma));
         low = min(low, n);
         high = max(high, n);
         around += 0.25 * n;
     }
-    return clamp(l + amount * (l - around), low, high) - l;
+    return clamp(l + tone.regain * (l - around), low, high) - l;
 }
 
 [shader("vertex")]
@@ -220,7 +223,7 @@ float4 vs_main(uint vid : SV_VertexID) : SV_Position {
 float4 fs_main(float4 position : SV_Position) : SV_Target {
     float3 c = scene.Load(int3(int2(position.xy), 0)).rgb * (tone.exposure * exp2(-adapted[0]));
 #ifndef LENS
-    if (tone.regain > 0) c *= exp2(regained(c, int2(position.xy), tone.exposure * exp2(-adapted[0])));
+    if (tone.regain > 0) c *= exp2(regained(c, position.xy, tone.exposure * exp2(-adapted[0])));
 #else
     float2 lens_size;
     scene.GetDimensions(lens_size.x, lens_size.y);
@@ -241,7 +244,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     }
     if ((lens.bend.x != 0 || (lens.ray_x.w > 0 && lens.mix_g.w == 0)) && radius < 0.7) c = between(uv, lens_size) * (tone.exposure * exp2(-adapted[0]));
     if (radius > 0) c = lerp(c, softened(uv, lens_size, float2(ndc.x, -ndc.y), radius) * (tone.exposure * exp2(-adapted[0])), saturate(radius / 0.7));
-    if (tone.regain > 0) c *= exp2(saturate(1 - radius) * regained(c, int2(uv * lens_size), tone.exposure * exp2(-adapted[0])));
+    if (tone.regain > 0) c *= exp2(saturate(1 - radius) * regained(c, uv * lens_size, tone.exposure * exp2(-adapted[0])));
     if (lens.white.w > 0) c *= exp2(sharpened(c, uv, lens_size, tone.exposure * exp2(-adapted[0])));
     if (lens.mix_g.w > 0) {
         float4 drops = discs(position.xy / lens_size.y, lens_size, lens.ray_y.w, lens.ray_x.w, lens.mix_g.w);

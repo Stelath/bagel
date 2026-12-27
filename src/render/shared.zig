@@ -484,7 +484,7 @@ pub const Tone = extern struct {
     follow: f32,
     rate: f32,
     most: f32,
-    /// `Taa.worn` where the pass reads the anti-aliasing's own output, whose alpha holds the age of its history; else 0.
+    /// `Taa.worn`; 0 without its history, or with a shutter, which softens what moves.
     regain: f32 = 0,
     _pad: [2]u32 = @splat(0),
 };

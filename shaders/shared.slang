@@ -1152,7 +1152,7 @@ struct Tone {
     float follow; // `Environment.follow_scene`, or 0 with the renderer's meter off
     float rate; // of the meter's new reading, the share taken this frame
     float most; // `Environment.follow_most`
-    float regain; // `Taa.worn` in src/render/taa.zig where the pass reads what shaders/taa.slang wrote, else 0
+    float regain; // `Taa.worn` in src/render/taa.zig; 0 without its history, or with a shutter, which softens what moves
     uint _pad0, _pad1;
 };
 

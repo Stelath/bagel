@@ -38,8 +38,8 @@ pub fn halton(index: usize, base: usize) f32 {
     return r;
 }
 
-/// The current frame's weight once the history holds ten frames; before, every frame since the cut weighs the same, so
-/// a still camera converges in as many.
+/// The current frame's weight once the history holds ten frames, where the picture hardly moves: shaders/taa.slang takes more of
+/// it where it does, and less at rest. Before, every frame since the cut weighs the same, so a still camera converges in as many.
 const blend = 0.1;
 /// With the scene smaller than the surface, a sample counts for less the further it is from the pixel's centre:
 /// exp(-sharpness d^2), d in output pixels, the fit of a Blackman-Harris window of one pixel (Karis 2014).
@@ -72,8 +72,8 @@ pub const Taa = struct {
     share: f32 = 1,
     /// Frames since the last cut: this frame's jitter is `offsets[index % 8]`. The self-test sets it after a cut.
     index: u32 = 0,
-    /// How far the moving camera has worn the history, 0 to 1: up and down again within 8 frames, so that what the tone pass gives
-    /// back comes and goes unseen.
+    /// How far the moving camera has worn the history, 0 to 1 where the picture goes a quarter of a pixel a frame: by an eighth a
+    /// frame at most, so that what the tone pass gives back comes and goes unseen.
     worn: f32 = 0,
     /// How many jitters a package is given before they come round again.
     phases: u32 = 8,
@@ -286,9 +286,10 @@ pub const Taa = struct {
         }
         const o = self.jitter();
         const valid: u32 = if (self.last == null or self.fixed != null) 0 else if (std.meta.eql(self.last.?, view.unjittered) and @reduce(.And, @as(@Vector(3, f32), self.ball[0][0..3].*) == @as(@Vector(3, f32), @splat(0))) and self.ball[1][3] == 0) 2 else 1;
-        self.worn = std.math.clamp(self.worn + @as(f32, if (valid == 1) 0.125 else -0.125), 0, 1);
+        const back = math.mul(previous, relative);
+        self.worn += std.math.clamp((if (valid == 1) @min(4 * travel(back, near, out), 1) else 0) - self.worn, -0.125, 0.125);
         d.writeBuffer(self.uniform, 0, std.mem.asBytes(&shared.Taa{
-            .reproject = @bitCast(math.mul(previous, relative)),
+            .reproject = @bitCast(back),
             .jitter = o,
             .scene_size = .{ @floatFromInt(size[0]), @floatFromInt(size[1]) },
             .size = .{ @floatFromInt(out[0]), @floatFromInt(out[1]) },
@@ -481,6 +482,62 @@ fn across(view_proj: math.Mat4, ray: [3]math.Vec3, near: f32, offset: math.Vec3)
     var to = view_proj;
     to[3] = .{ 0, 0, to[3][2], 0 };
     return @bitCast(math.mul(to, .{ vec4(ray[0], 0), vec4(ray[1], 0), vec4(offset / splat(near), 1 / near), vec4(ray[2], 0) }));
+}
+
+/// Pixels of `size` the picture went since last frame, whose clip space `back` leads to: the mean of the points half way to its
+/// four corners, ten metres off.
+fn travel(back: math.Mat4, near: f32, size: [2]u32) f32 {
+    var sum: f32 = 0;
+    for ([_][2]f32{ .{ -0.5, -0.5 }, .{ 0.5, -0.5 }, .{ -0.5, 0.5 }, .{ 0.5, 0.5 } }) |at| {
+        const was = math.mulVec(back, .{ at[0], at[1], near / 10, 1 });
+        const x = (was[0] / was[3] - at[0]) * @as(f32, @floatFromInt(size[0]));
+        const y = (was[1] / was[3] - at[1]) * @as(f32, @floatFromInt(size[1]));
+        sum += 0.125 * @sqrt(x * x + y * y);
+    }
+    return sum;
+}
+
+test "how far the picture goes" {
+    const size: [2]u32 = .{ 1920, 1080 };
+    const a: View = .init(size, .{ 0, 2, 0 }, .{ 0, 2, -10 }, std.math.pi / 3.0, 0.1);
+    const aside: View = .init(size, .{ 0.01, 2, 0 }, .{ 0.01, 2, -10 }, std.math.pi / 3.0, 0.1);
+    try std.testing.expectApproxEqAbs(0, travel(@bitCast(across(a.unjittered, a.ray, 0.1, @splat(0))), 0.1, size), 1e-3);
+    // A centimetre aside, ten metres off, where a pixel spans 2 * 10 * tan(30 degrees) / 1080 metres.
+    try std.testing.expectApproxEqRel(0.935, travel(@bitCast(across(a.unjittered, aside.ray, 0.1, aside.lod.eye - a.lod.eye)), 0.1, size), 0.01);
+}
+
+// The weights of `lanczos` in shaders/taa.slang: what one reading makes stronger, the next readings build up.
+test "reading the history between its pixels strengthens no pattern" {
+    const Way = struct {
+        /// Of the texels from two before to three after: their weights for a point `f` past the third.
+        fn weights(f: f32) [6]f32 {
+            var w: [6]f32 = undefined;
+            for (&w, 0..) |*x, i| {
+                const d = std.math.pi * (@as(f32, @floatFromInt(i)) - 2 - f);
+                x.* = 3 * @sin(d) * @sin(d / 3) / (d * d);
+            }
+            return w;
+        }
+    };
+    var most: f32 = 0;
+    for (0..10) |i| for (0..10) |j| {
+        const x = Way.weights((@as(f32, @floatFromInt(i)) + 0.5) / 10);
+        const y = Way.weights((@as(f32, @floatFromInt(j)) + 0.5) / 10);
+        for (0..11) |k| for (0..21) |l| {
+            const wave: [2]f32 = .{ std.math.tau * @as(f32, @floatFromInt(k)) / 20, std.math.tau * (@as(f32, @floatFromInt(l)) / 20 - 0.5) };
+            var sum: [3]f32 = @splat(0);
+            for (x, 0..) |a, m| for (y, 0..) |b, n| {
+                const off = .{ @abs(@as(f32, @floatFromInt(m)) - 2.5), @abs(@as(f32, @floatFromInt(n)) - 2.5) };
+                if (@max(off[0], off[1]) > 2 and @min(off[0], off[1]) > 1) continue; // the outer corners
+                const phase = wave[0] * @as(f32, @floatFromInt(m)) + wave[1] * @as(f32, @floatFromInt(n));
+                sum[0] += a * b * @cos(phase);
+                sum[1] += a * b * @sin(phase);
+                sum[2] += a * b;
+            };
+            most = @max(most, @sqrt(sum[0] * sum[0] + sum[1] * sum[1]) / sum[2]);
+        };
+    };
+    try std.testing.expect(most < 1.05);
 }
 
 test "a point goes to the last frame's clip space and back" {

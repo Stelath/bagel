@@ -3,12 +3,12 @@
 // Each pixel takes the scene's sample nearest its centre (the scene may be smaller than the surface, and every frame
 // is drawn with its projection moved within a pixel, src/render/taa.zig), finds where its surface was last frame from
 // depth and the two cameras, reads the history there with a five-tap Catmull-Rom filter (Jimenez 2016, "Filmic
-// SMAA"), or where it moved with a wider Lanczos one (as AMD's FSR 2), clips it to the range of the sample's 3x3
-// neighbourhood in YCoCg, narrowed to its variance while the camera moves (Salvi 2016, "An Excursion in Temporal
-// Supersampling"), and blends. Light is compressed by x / (1 + x) of its exposed luminance throughout, so the blend
-// weights every sample by its inverse luminance (Karis 2014) and a lone glint does not flicker. Built again with WIND,
-// which adds to the motion from depth how the wind moved the nearest surface since last frame, recomputed from its id
-// (`windMotion`).
+// SMAA"), or where it moved with a wider Lanczos one, held to the four texels about it (as AMD's FSR 2 holds its
+// narrower one), clips it to the range of the sample's 3x3 neighbourhood in YCoCg, narrowed to its variance while the
+// camera moves (Salvi 2016, "An Excursion in Temporal Supersampling"), and blends. Light is compressed by x / (1 + x)
+// of its exposed luminance throughout, so the blend weights every sample by its inverse luminance (Karis 2014) and a
+// lone glint does not flicker. Built again with WIND, which adds to the motion from depth how the wind moved the
+// nearest surface since last frame, recomputed from its id (`windMotion`).
 import shared;
 
 /// Mirrored by `shared.Taa` in src/render/shared.zig.
@@ -19,7 +19,7 @@ struct Taa {
     float2 size; // the surface's, which the history has
     float near;
     float exposure; // `Environment.exposureScale()` times `light_unit`, as the tone pass's
-    float blend; // the current frame's weight in motion, times exp(-sharpness d^2) for the sample's distance d from the pixel's centre in output pixels
+    float blend; // the current frame's weight where nothing asks for more of it, times exp(-sharpness d^2) for the sample's distance d from the pixel's centre in output pixels
     float accumulate; // but at least this: 1 / (frames since the cut), so a still camera's first frames weigh the same
     float sharpness;
     uint valid; // 0 for no history, 2 for history from the same view, 1 for another
@@ -77,9 +77,9 @@ float4 besides(float3 shift) {
     float3 to = came_from + shift;
     return throughLens(taa.last_view_proj, mul(taa.last_view_proj, float4(to, 0)), to) - throughLens(taa.last_view_proj, mul(taa.last_view_proj, float4(came_from, 0)), came_from);
 }
-/// At least this of the current frame where the wind moves the surface, however little: every leaf goes and turns by itself, so
-/// that a crown's fine detail is another by a twentieth each frame, and one frame's samples err by twice its variance. The
-/// steady gain a that follows it best has a^2 / (1 - a) = 0.05 (Kalman 1960).
+/// At least this of the current frame where a surface moves by itself: every leaf goes and turns alone, so that a crown's fine
+/// detail is another by a twentieth each frame, and one frame's samples err by twice its variance. The steady gain a that
+/// follows it best has a^2 / (1 - a) = 0.05 (Kalman 1960). Plants under `SLOW` are not followed and count as standing.
 static const float SWAY_BLEND = 0.2;
 /// Output pixels a frame up to which the fastest point of a plant may go without its history following it.
 static const float SLOW = 0.6;
@@ -261,8 +261,9 @@ float3 catmullRom(float2 px) {
     return c.rgb / (w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y);
 }
 
-/// The history at `px` by the nine heaviest taps of a Lanczos filter three lobes wide: read between its pixels again every frame, it
-/// keeps the fine detail that Catmull-Rom's four texels lose.
+/// The history at `px` by a Lanczos filter three lobes wide: read between its pixels again every frame, it keeps the fine detail that
+/// Catmull-Rom's four texels lose. Thirteen taps, all but the outer corners: with nine, one reading strengthens some patterns by a
+/// ninth, which the next frames build up to twice their contrast (the test in src/render/taa.zig).
 float3 lanczos(float2 px) {
     float2 t1 = floor(px - 0.5) + 0.5;
     float2 f = clamp(px - t1, 0.001, 0.999);
@@ -277,6 +278,9 @@ float3 lanczos(float2 px) {
     [unroll] for (int i = 0; i < 4; i++) {
         sum += float4(history.SampleLevel(history_sampler, float2(far[i].x, at.y) * inv_size, 0).rgb, 1) * (w[i].x * near.y);
         sum += float4(history.SampleLevel(history_sampler, float2(at.x, far[i].y) * inv_size, 0).rgb, 1) * (near.x * w[i].y);
+        int2 corner = 1 + int2(i & 1, i >> 1);
+        float2 there = float2(far[corner.x].x, far[corner.y].y) * inv_size;
+        sum += float4(history.SampleLevel(history_sampler, there, 0).rgb, 1) * (w[corner.x].x * w[corner.y].y);
     }
     return sum.rgb / sum.w;
 }
@@ -372,7 +376,12 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
         }
     }
     // Rough ground is nearer in one neighbour or another: only what stands before it takes its edge along.
-    if (nearest < own * 1.05) nearest = own;
+    if (nearest < own * 1.05) {
+        nearest = own;
+#ifdef WIND
+        nearest_at = i;
+#endif
+    }
     hfloat3 mean = m1 * hfloat(1.0 / 9.0);
     hfloat3 sigma = sqrt(max(m2 * hfloat(1.0 / 9.0) - mean * mean, hfloat3(0)));
     // What something moving off has just uncovered has no history: its neighbours' mean, or one sample that met the sky shines.
@@ -382,6 +391,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     float leafMotion = 0;
 #ifdef WIND
     bool is_grass = false;
+    bool wet = responsive > 0;
     float4 swaying = windMotion(nearest_at, ((float2(nearest_at) + 0.5 + taa.jitter) / taa.scene_size) * float2(2,-2) + float2(-1,1), nearest, is_grass);
     if (is_grass && nearest > 0) {
         // A distant blade travels a fraction of a pixel. Keep more of its history than fluttering blades near the eye.
@@ -393,7 +403,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
         leafMotion = length(shift * taa.size * 0.5);
         responsive = max(responsive, SWAY_BLEND * smoothstep(0, 0.03, leafMotion));
     }
-    if (responsive > 0 && taa.water.w > 0) {
+    if (wet && taa.water.w > 0) {
         // What floats on water goes with it.
         float3 at_water = mul(taa.from_screen, float4(uv.x * 2 - 1, 1 - uv.y * 2, own, 1)).xyz / own;
         float2 in_window = (at_water.xz - taa.water.xy) * taa.water.z;
@@ -403,7 +413,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
             leafMotion = length(((last.xy + swaying.xy) / (last.w + swaying.w) - last.xy / last.w) * taa.size * 0.5);
         }
     }
-    if (responsive > 0 && taa.water.w < 0) {
+    if (wet && taa.water.w < 0) {
         swaying = fellFrom(i, own);
         leafMotion = length(((last.xy + swaying.xy) / (last.w + swaying.w) - last.xy / last.w) * taa.size * 0.5);
     }
@@ -459,9 +469,12 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
         // Mixed coverage at twigs must survive jitter. Trust depth-matched
         // taps gradually and retain the clipped reconstruction at thin edges.
         if ((taa.valid == 2 && leafMotion < 0.05) || strands > 0.5 || farthest <= expected * (1 + DEPTH_TOLERANCE) + 1e-7) {
-            float3 prev = lerp(motion > 0 || leafMotion > 0 ? lanczos(last_px) : catmullRom(last_px), matched/max(0.001,confidence),
+            bool moved = motion > 0 || leafMotion > 0;
+            float3 prev = lerp(moved ? lanczos(last_px) : catmullRom(last_px), matched/max(0.001,confidence),
                                0.22 * speed * smoothstep(0.12,0.6,confidence) * (1-confidence));
             hfloat3 raw = ycocg(hfloat3(compress(prev)));
+            // Its outer lobes would leave black specks between bright leaves.
+            if (moved) raw = clamp(raw, least, most);
             // What this frame's samples missed the history may still hold: where it is itself uneven, as leaves against the
             // sky are, it may differ by as much again. On even ground a shadow that moves on leaves nothing behind.
             // Nor does it where something swayed past, whose edge lies in it: there it is young (`flutter` below).
