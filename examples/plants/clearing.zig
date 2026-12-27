@@ -15,32 +15,32 @@ var hour: f32 = 15;
 var wind: f32 = 2.5;
 
 /// A thing's model, the pixels under which it is left out if it is small, and how far it bends in the wind.
-const Kind = struct { []const u8, ?f32, f32, bagel.Settler };
+const Kind = struct { []const u8, ?f32, bagel.WindResponse, bagel.Settler };
 
 /// The large ones first, then what grows in their shade, at their feet or in the gaps.
 const kinds = [_]Kind{
-    .{ "oak", null, 1, .{ .by_hand = &.{on(-10.5, -9, 0, 1.2)}, .tries = 0.012, .grows = broad, .apart = 8, .foot = 0.6, .crown = 5, .shade = 0.6, .scale = .{ 1, 1.4 } } },
-    .{ "oak_other", null, 1, .{ .by_hand = &.{on(12.5, 4.5, 100, 1.15)}, .tries = 0.012, .grows = broad, .apart = 8, .foot = 0.6, .crown = 5, .shade = 0.6, .scale = .{ 1, 1.4 } } },
-    .{ "pole", null, 1, .{ .by_hand = &.{ on(-7.4, -1.8, 0, 1), on(2.2, -8.8, 90, 0.9), on(-9.8, -3.4, 200, 1.1) }, .tries = 0.05, .grows = trees, .apart = 2.4, .foot = 0.3, .crown = 1.6, .shade = 0.3, .scale = .{ 0.85, 1.1 } } },
-    .{ "spruce", null, 1, .{ .by_hand = &.{on(6.5, -8.5, 40, 0.55)}, .tries = 0.07, .grows = dark, .apart = 3, .foot = 0.8, .crown = 2.4, .shade = 0.6, .scale = .{ 0.4, 1 } } },
-    .{ "hazel", null, 2, .{ .tries = 0.05, .grows = shrubs, .apart = 2.2, .foot = 0.3, .crown = 1.6, .shade = 0.4, .scale = .{ 0.8, 1.2 } } },
-    .{ "hazel_other", null, 2, .{ .tries = 0.05, .grows = shrubs, .apart = 2.2, .foot = 0.3, .crown = 1.6, .shade = 0.4, .scale = .{ 0.8, 1.2 } } },
-    .{ "snag", null, 0, .{ .by_hand = &.{on(-1.5, -7.6, 0, 1)}, .tries = 0.003, .grows = trees, .apart = 9, .foot = 0.4 } },
-    .{ "log", null, 0, .{ .by_hand = &.{on(0.6, -0.7, 24, 1)}, .tries = 0.01, .grows = trees, .apart = 5, .foot = 0.35, .lies = true, .sink = 0.05 } },
-    .{ "mossy_stone", null, 0, .{ .by_hand = &.{ on(-2.3, 0.5, 0, 0.8), on(-2.75, 0.05, 130, 0.45), on(2.6, -2.7, 200, 1.3) }, .tries = 0.03, .grows = edge, .apart = 1.5, .foot = 0.25, .sink = 0.06, .scale = .{ 0.4, 1 } } },
+    .{ "oak", null, .{ .bend = 1 }, .{ .by_hand = &.{on(-10.5, -9, 0, 1.2)}, .tries = 0.012, .grows = broad, .apart = 8, .foot = 0.6, .crown = 5, .shade = 0.6, .scale = .{ 1, 1.4 } } },
+    .{ "oak_other", null, .{ .bend = 1 }, .{ .by_hand = &.{on(12.5, 4.5, 100, 1.15)}, .tries = 0.012, .grows = broad, .apart = 8, .foot = 0.6, .crown = 5, .shade = 0.6, .scale = .{ 1, 1.4 } } },
+    .{ "pole", null, .{ .bend = 1 }, .{ .by_hand = &.{ on(-7.4, -1.8, 0, 1), on(2.2, -8.8, 90, 0.9), on(-9.8, -3.4, 200, 1.1) }, .tries = 0.05, .grows = trees, .apart = 2.4, .foot = 0.3, .crown = 1.6, .shade = 0.3, .scale = .{ 0.85, 1.1 } } },
+    .{ "spruce", null, .{ .bend = 1 }, .{ .by_hand = &.{on(6.5, -8.5, 40, 0.55)}, .tries = 0.07, .grows = dark, .apart = 3, .foot = 0.8, .crown = 2.4, .shade = 0.6, .scale = .{ 0.4, 1 } } },
+    .{ "hazel", null, .{ .bend = 2 }, .{ .tries = 0.05, .grows = shrubs, .apart = 2.2, .foot = 0.3, .crown = 1.6, .shade = 0.4, .scale = .{ 0.8, 1.2 } } },
+    .{ "hazel_other", null, .{ .bend = 2 }, .{ .tries = 0.05, .grows = shrubs, .apart = 2.2, .foot = 0.3, .crown = 1.6, .shade = 0.4, .scale = .{ 0.8, 1.2 } } },
+    .{ "snag", null, .still, .{ .by_hand = &.{on(-1.5, -7.6, 0, 1)}, .tries = 0.003, .grows = trees, .apart = 9, .foot = 0.4 } },
+    .{ "log", null, .still, .{ .by_hand = &.{on(0.6, -0.7, 24, 1)}, .tries = 0.01, .grows = trees, .apart = 5, .foot = 0.35, .lies = true, .sink = 0.05 } },
+    .{ "mossy_stone", null, .still, .{ .by_hand = &.{ on(-2.3, 0.5, 0, 0.8), on(-2.75, 0.05, 130, 0.45), on(2.6, -2.7, 200, 1.3) }, .tries = 0.03, .grows = edge, .apart = 1.5, .foot = 0.25, .sink = 0.06, .scale = .{ 0.4, 1 } } },
     // Sawn and stacked by somebody, as long as an arm.
-    .{ "cut_log", null, 0, .{ .by_hand = &pile(0), .foot = 0.4 } },
-    .{ "cut_log_other", null, 0, .{ .by_hand = &pile(1), .foot = 0.4 } },
-    .{ "split_log", null, 0, .{ .by_hand = &pile(2), .foot = 0.4 } },
-    .{ "windfall", 4, 0, .{ .tries = 0.03, .grows = edge, .apart = 2, .foot = 0.1, .lies = true, .scale = .{ 0.7, 1.1 } } },
-    .{ "fern", 4, 5, .{ .by_hand = &.{ on(0.2, 2.5, 0, 0.8), on(2.1, 1.7, 70, 1), on(3, 0.35, 160, 0.75), on(-0.9, 2, 220, 0.65) }, .tries = 1.1, .grows = ferns, .apart = 0.55, .foot = 0.12, .crown = 0.6, .shade = 0.5, .clump = 2.4, .scale = .{ 0.6, 1.2 } } },
-    .{ "fern_other", 4, 5, .{ .tries = 0.6, .grows = ferns, .apart = 0.6, .foot = 0.12, .crown = 0.6, .shade = 0.5, .clump = 2.4, .scale = .{ 0.6, 1.2 } } },
-    .{ "archangel", 6, 3, .{ .tries = 7, .grows = carpet, .apart = 0.2, .lies = true, .clump = 2, .scale = .{ 0.8, 1.4 } } },
-    .{ "ground_ivy", 6, 1, .{ .tries = 0.5, .grows = edge, .apart = 0.8, .lies = true } },
-    .{ "grass", 6, 3, .{ .tries = 22, .grows = turf, .clump = 1.6, .scale = .{ 0.35, 0.85 } } },
-    .{ "grass_dry", 6, 3, .{ .tries = 8, .grows = turf, .clump = 1.1, .scale = .{ 0.4, 0.9 } } },
-    .{ "sticks", 6, 0, .{ .tries = 1.6, .grows = litter, .lies = true } },
-    .{ "litter", 8, 0, .{ .tries = 9, .grows = litter, .lies = true, .clump = 1.2, .scale = .{ 0.55, 0.95 } } },
+    .{ "cut_log", null, .still, .{ .by_hand = &pile(0), .foot = 0.4 } },
+    .{ "cut_log_other", null, .still, .{ .by_hand = &pile(1), .foot = 0.4 } },
+    .{ "split_log", null, .still, .{ .by_hand = &pile(2), .foot = 0.4 } },
+    .{ "windfall", 4, .still, .{ .tries = 0.03, .grows = edge, .apart = 2, .foot = 0.1, .lies = true, .scale = .{ 0.7, 1.1 } } },
+    .{ "fern", 4, .{ .limp = 0.35 }, .{ .by_hand = &.{ on(0.2, 2.5, 0, 0.8), on(2.1, 1.7, 70, 1), on(3, 0.35, 160, 0.75), on(-0.9, 2, 220, 0.65) }, .tries = 1.1, .grows = ferns, .apart = 0.55, .foot = 0.12, .crown = 0.6, .shade = 0.5, .clump = 2.4, .scale = .{ 0.6, 1.2 } } },
+    .{ "fern_other", 4, .{ .limp = 0.35 }, .{ .tries = 0.6, .grows = ferns, .apart = 0.6, .foot = 0.12, .crown = 0.6, .shade = 0.5, .clump = 2.4, .scale = .{ 0.6, 1.2 } } },
+    .{ "archangel", 6, .{ .limp = 0.3 }, .{ .tries = 7, .grows = carpet, .apart = 0.2, .lies = true, .clump = 2, .scale = .{ 0.8, 1.4 } } },
+    .{ "ground_ivy", 6, .{ .limp = 0.05 }, .{ .tries = 0.5, .grows = edge, .apart = 0.8, .lies = true } },
+    .{ "grass", 6, .{ .limp = 0.8 }, .{ .tries = 22, .grows = turf, .clump = 1.6, .scale = .{ 0.35, 0.85 } } },
+    .{ "grass_dry", 6, .{ .limp = 0.7 }, .{ .tries = 8, .grows = turf, .clump = 1.1, .scale = .{ 0.4, 0.9 } } },
+    .{ "sticks", 6, .still, .{ .tries = 1.6, .grows = litter, .lies = true } },
+    .{ "litter", 8, .still, .{ .tries = 9, .grows = litter, .lies = true, .clump = 1.2, .scale = .{ 0.55, 0.95 } } },
 };
 
 fn on(x: f32, z: f32, degrees: f32, scale: f32) bagel.Instance {
@@ -117,7 +117,7 @@ pub fn init(app: *bagel.App) !void {
     const reach = ground.wide - 8;
     for (kinds, try bagel.settle(arena.allocator(), .{ -reach, -reach }, .{ reach, reach }, {}, height, &settlers, 3)) |k, found| {
         const mesh = try if (k[1]) |px| app.addDetailMesh(k[0], .{ .minimum_px = px }) else app.addBakedMesh(k[0]);
-        if (k[2] > 0) app.setWind(mesh, .{ .bend = k[2], .branch = 1 }, .{ .bend = k[2], .branch = 1, .flutter = 1 });
+        if (k[2].bend + k[2].limp > 0) app.setWind(mesh, .{ .bend = k[2].bend, .limp = k[2].limp, .branch = 1 }, .{ .bend = k[2].bend, .limp = k[2].limp, .branch = 1, .flutter = 1 });
         try app.addInstances(mesh, found);
     }
 

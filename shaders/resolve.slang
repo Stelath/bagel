@@ -4,7 +4,7 @@
 // Deferred Shading"; as in The Forge's visibility buffer), interpolates, reads the material with explicit
 // gradients and lights the pixel. Voxel splats are shaded from their record (`shadeVoxel`), found from their id
 // through the far list. Pixels with no id get the sky; the terrain's are left to its forward draw. Built again with
-// WIND, which moves the triangle as the visibility pass did and lights it where it stands without wind (`wind_rest`).
+// WIND, which moves the triangle as the visibility pass did, and looks its shadow up where it stood when that was drawn (`wind_stood`).
 import shared;
 import lighting;
 import shading;
@@ -45,7 +45,12 @@ float3 voxel(uint splat) {
     uint index = far_list[FAR_HEADER + far_list[lo] + local / l.count];
     Instance inst = instances[index];
     uint record = l.first + local % l.count;
-    float3 world = voxelCentre(l, inst, voxels[view.far_positions + record / 4][record % 4]);
+    uint at = voxels[view.far_positions + record / 4][record % 4];
+    float3 world = voxelCentre(l, inst, at);
+#ifdef WIND
+    // Where it stood when its shadow map was drawn: less than a texel of that from where it is seen.
+    world = voxelIn(windThen(world), l, inst, at);
+#endif
     // By instance and record, not by splat: culling renumbers the splats.
     return shadeVoxel(voxels[FAR_RECORDS + record], record + index * 7919u, inst.rotation, world, view.eye.xyz, float4(inst.position, inst.scale));
 }
@@ -71,13 +76,14 @@ Shaded fs_main(float4 position : SV_Position) : SV_Target {
     float4 c[3];
 #ifdef WIND
     float3 rest[3];
-    bool moves = any(m.wind > 0) && windStrength(view.wind, inst.position) > 0;
+    bool moves = any(m.wind > 0) && view.wind.field.y > 0;
     WindAt a = (WindAt)0;
     WindJoint joint = (WindJoint)0;
+    // Its first corner's leaf for all three: only a reduced triangle joins two, and those are drawn far off.
+    Feet feet = feetOf(cl, vertices[indices[first]].joints);
     if (moves) {
-        a = windAt(view.wind, inst.position);
-        // Its first corner's leaf for all three: only a reduced triangle joins two, and those are drawn far off.
-        joint = windJoint(view.wind, a, m.wind, inst.rotation, inst.scale, feetOf(cl, vertices[indices[first]].joints));
+        a = windAt(view.wind, inst.position, m.wind.x);
+        joint = windJoint(view.wind, a, m.wind, inst.rotation, inst.scale, feet);
     }
 #endif
     for (int k = 0; k < 3; k++) {
@@ -107,9 +113,14 @@ Shaded fs_main(float4 position : SV_Position) : SV_Target {
     bool back = dot(cross(w[1] - w[0], w[2] - w[0]), -local) < 0;
 #ifdef WIND
     wind_rest = view.eye.xyz + (rest[0] + b.at.y*(rest[1]-rest[0]) + b.at.z*(rest[2]-rest[0]));
+    wind_stood = wind_rest;
     wind_rested = true;
-    shadows_sway = !moves;
     if (moves) {
+        Wind then = windThen(wind_rest);
+        if (then.field.y > 0) {
+            WindAt was = windAt(then, inst.position, m.wind.x);
+            wind_stood += windOffsetAt(then, was, m.wind, windJoint(then, was, m.wind, inst.rotation, inst.scale, feet), wind_rest - inst.position);
+        }
         float3 before = cross(rest[1]-rest[0], rest[2]-rest[0]);
         float3 after = cross(w[1]-w[0], w[2]-w[0]);
         if (min(dot(before,before), dot(after,after)) > 1e-14) {

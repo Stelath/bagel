@@ -56,7 +56,7 @@ void ms_voxel(
         uint index = far_list[FAR_HEADER + far_list[slot] + iid];
         Instance inst = instances[index];
         uint4 r = voxels[FAR_RECORDS + record];
-        float3 world = voxelCentre(l, inst, voxels[view.far_positions + record / 4][record & 3]);
+        float3 world = voxelIn(view.wind, l, inst, voxels[view.far_positions + record / 4][record & 3]);
         float3 to_eye = view.eye.xyz - world;
         float d2 = dot(to_eye, to_eye);
         float inv_dist = rsqrt(max(d2, 1e-12));

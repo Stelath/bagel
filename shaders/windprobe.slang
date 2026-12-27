@@ -7,9 +7,9 @@ RWStructuredBuffer<float> results; // a whole number of workgroups of them: in t
 static const float STRENGTH = 2; // 20 m/s, as the test's other checks
 static const float STEP = 1.0 / 60;
 
-/// The wind along x, `scroll` metres and `clock` of a round in, as src/render/wind.zig gives it, that fades nowhere.
+/// The wind along x, `scroll` metres and `clock` of a round in, as src/render/wind.zig gives it, with the eye so near that all of it shows.
 Wind windOf(float scroll, float clock) {
-    Wind w = { float4(1, STRENGTH, 0, 1), float4(scroll, 0, frac(clock), 0), float4(0, 0, 0, 1e6) };
+    Wind w = { float4(1, STRENGTH, 0, 0), float4(scroll, 0, frac(clock), 0), float4(0, 0, 0, 1e9) };
     return w;
 }
 
@@ -33,7 +33,7 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
         Wind last = windOf(scroll, x[9]);
         Wind now = windOf(scroll + 10 * STRENGTH * STEP, x[9] + STEP / 64);
         float4 turn = float4(0, sin(PI * x[10]), 0, cos(PI * x[10]));
-        float3 moved = windOffset(now, windAt(now, base), r, turn, 1, m, feet) - windOffset(last, windAt(last, base), r, turn, 1, m, feet);
+        float3 moved = windOffset(now, windAt(now, base, r.x), r, turn, 1, m, feet) - windOffset(last, windAt(last, base, r.x), r, turn, 1, m, feet);
         most = max(most, length(moved) / STEP / windSpeed(STRENGTH, r, m.y));
     }
     results[id.x] = most;

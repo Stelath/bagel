@@ -141,7 +141,7 @@ float4 windMotion(int2 p, float2 ndc, float d, out bool is_grass) {
     bool movedInstance = index != taa.motion_count.x;
     Instance previous = inst;
     if (movedInstance) previous = objects[index].previous;
-    if (!movedInstance && windStrength(taa.wind, inst.position) <= 0 && windStrength(taa.last_wind, inst.position) <= 0) return 0;
+    if (!movedInstance && taa.wind.field.y <= 0 && taa.last_wind.field.y <= 0) return 0;
     float4 r = materials[materialIndex(clusters[pair.cluster & CLUSTER_MASK])].wind;
     if (!movedInstance && !any(r > 0)) return 0;
     float3 at = q.xyz / max(d, 1e-12) - (inst.position - eye);
@@ -149,8 +149,8 @@ float4 windMotion(int2 p, float2 ndc, float d, out bool is_grass) {
     float seconds = frac(taa.wind.drift.z - taa.last_wind.drift.z + 1) * 64;
     float focal = length(taa.last_view_proj[1].xyz) * taa.size.y * 0.5;
     if (!movedInstance && speed * seconds * focal * d < SLOW * taa.near) return 0;
-    WindAt now = windAt(taa.wind, inst.position);
-    WindAt old = windAt(taa.last_wind, previous.position);
+    WindAt now = windAt(taa.wind, inst.position, r.x);
+    WindAt old = windAt(taa.last_wind, previous.position, r.x);
     // The point itself, not its triangle's three corners, which all turn about the same: where it stands at rest, found in two
     // steps, for a bough turns too far for one, and then what each wind adds to that.
     Cluster cl = clusters[pair.cluster & CLUSTER_MASK];

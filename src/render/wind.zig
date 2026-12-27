@@ -11,45 +11,62 @@ pub const Response = struct {
     bend: f32 = 0,
     branch: f32 = 0,
     flutter: f32 = 0,
+    /// For what is no tree, in place of `bend`, which is a tree's of 10 m: the share of its own height that its top goes over in
+    /// 10 m/s. Grass gives about a half, a stiff herb a tenth.
+    limp: f32 = 0,
 
     pub const still: Response = .{};
     /// Trunks and branches: they bend and bob but do not flutter.
     pub const wood: Response = .{ .bend = 1, .branch = 1 };
     pub const foliage: Response = .{ .bend = 1, .branch = 1, .flutter = 1 };
 
+    /// `r` for a plant `tall` metres high, its `limp` turned into the `bend` that takes its top so far.
+    pub fn of(r: Response, tall: f32) Response {
+        var own = r;
+        own.limp = 0;
+        if (r.limp > 0 and tall > 0) own.bend += r.limp / (bend_at_10 / 100.0 * tall);
+        return own;
+    }
+
+    pub fn moves(r: Response) bool {
+        return r.bend != 0 or r.branch != 0 or r.flutter != 0;
+    }
+
     pub fn vector(r: Response) [4]f32 {
         return .{ r.bend, r.branch, r.flutter, 0 };
     }
 };
 
+/// shaders/shared.slang's BEND: metres that a top 10 m up goes over at strength 1 and a response of 1, less by the square below.
+const bend_at_10 = 0.4;
 /// Metres per second the bend's strength is 1 at.
 const unit_speed = 10;
 /// Seconds of the clock's round: every beat in the shader is a whole number of cycles of it.
 const round = 64;
 /// shaders/shared.slang's GUST_CELL times GUST_PERIOD: the gust field's tile, which its scroll wraps by.
 const gust_tile = 40 * 64;
-/// The share of the fade distance over which the wind dies away.
-const fade_band = 0.25;
-/// Pixels a unit's focal length spans at 1080 pixels tall and 60 degrees, the fade distance's reference.
-const reference_px = 935.3;
 
-/// The wind of `e` for a view from `eye` whose focal length spans `proj_px` pixels, fading to nothing by `fade`
-/// metres at 1080 pixels tall (further on taller views, as detail is); all zero, no wind, when it is still.
-pub fn of(e: Environment, eye: math.Vec3, proj_px: f32, fade: f32) shared.Wind {
+/// The wind of `e` for a view from `eye` whose focal length spans `proj_px` pixels, by which what would move too little to be
+/// seen keeps still; all zero, no wind, when it is still.
+pub fn of(e: Environment, eye: math.Vec3, proj_px: f32) shared.Wind {
     const w = e.weather;
-    if (!(w.wind_speed > 0) or !(fade > 0)) return .{};
-    const end = fade * proj_px / reference_px;
+    if (!(w.wind_speed > 0)) return .{};
     const scroll = e.cloudOffset(gust_tile);
     return .{
-        .field = .{ @cos(w.wind_direction), w.wind_speed / unit_speed, @sin(w.wind_direction), 1 / (end * fade_band) },
+        .field = .{ @cos(w.wind_direction), w.wind_speed / unit_speed, @sin(w.wind_direction), 0 },
         .drift = .{ scroll[0], scroll[1], @floatCast(@mod(e.seconds, round) / round), 0 },
-        .eye = .{ eye[0], eye[1], eye[2], end },
+        .eye = .{ eye[0], eye[1], eye[2], proj_px },
     };
 }
 
 /// Whether `w` moves anything, and so whether the wind variants draw.
 pub fn on(w: shared.Wind) bool {
     return w.field[1] > 0;
+}
+
+/// Metres, about, that what the wind moves goes from `was` to `now`: a tall top or a bough's end, one a second at strength 1.
+pub fn way(was: shared.Wind, now: shared.Wind) f32 {
+    return @max(was.field[1], now.field[1]) * @mod(now.drift[2] - was.drift[2], 1) * round + @abs(now.field[1] - was.field[1]);
 }
 
 /// `shared.BakedMesh.wind` of a mesh whose materials respond as `responses`: the bend's middle and half its range,
@@ -70,14 +87,21 @@ pub fn meshWind(responses: []const Response) [4]f32 {
 }
 
 test "still air is no wind, and phases stay exact far into a run" {
-    try std.testing.expect(!on(of(.{}, @splat(0), reference_px, 100)));
+    try std.testing.expect(!on(of(.{}, @splat(0), 935)));
     var e: Environment = .{ .weather = .{ .wind_speed = 10 } };
     e.seconds = 1e9 + 1;
-    const w = of(e, @splat(0), reference_px, 100);
+    const w = of(e, @splat(0), 935);
     try std.testing.expect(on(w));
     // A billion seconds is a whole number of rounds, so one second on is one second in.
     try std.testing.expectEqual(@as(f32, 1.0 / 64.0), w.drift[2]);
     try std.testing.expectEqual(@as(f32, 1), w.field[1]);
+    // Of a tuft 0.4 m tall whose top goes over by half of that, and of a tree, which keeps its own.
+    try std.testing.expectApproxEqAbs(@as(f32, 0.2), (Response{ .limp = 0.5 }).of(0.4).bend * bend_at_10 * 0.04 * 0.04, 1e-6);
+    try std.testing.expectEqual(Response.wood, Response.wood.of(12));
+    // Across the round's end too.
+    e.seconds += 63.5;
+    try std.testing.expectEqual(@as(f32, 63.5), way(w, of(e, @splat(0), 935)));
+    try std.testing.expectEqual(@as(f32, 1), way(w, .{ .drift = w.drift }));
     try std.testing.expectEqualSlices(f32, &.{ 0.5, 0.5, 1, 0 }, &meshWind(&.{ .wood, .{ .branch = 1 } }));
 }
 
