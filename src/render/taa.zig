@@ -128,7 +128,7 @@ pub const Taa = struct {
         wind: ?struct { resources: WindResources, groups: [2]gpu.BindGroup } = null,
     };
 
-    /// The visibility pass's ids, then the stream's pairs, clusters, instances and materials; last the live water's flow.
+    /// The visibility pass's ids, then the stream's pairs, clusters, instances and materials; last the live water's flow, or how far a great waterfall's water has come.
     pub const WindResources = [10]gpu.Resource;
     /// This frame's wind, and what the wind pipeline reads to recompute last frame's motion.
     pub const Wind = struct { wind: shared.Wind, water: [4]f32, opaque_scene: gpu.Texture, resources: WindResources };
@@ -385,13 +385,12 @@ pub const Taa = struct {
             .fragment_entry = "fs_main",
             .color_format = .rg16_float,
             .cull_mode = .none,
-            // All but the live water's flow, which it does not follow.
-            .bindings = &([_]gpu.Binding{ .uniform, .texture, .texture } ++ wind_bindings[bindings.len .. wind_bindings.len - 1].*),
+            .bindings = &([_]gpu.Binding{ .uniform, .texture, .texture } ++ wind_bindings[bindings.len..].*),
         });
         _ = try self.motionTexture(d, size);
         const m = &self.motion.?;
         if (m.group == null or !std.meta.eql(depth, m.depth) or !std.meta.eql(wind.resources, m.resources)) {
-            m.group = try d.createBindGroup(self.motion_pipeline.?, &([_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .texture = wind.opaque_scene }, .{ .texture = depth } } ++ wind.resources[0 .. wind.resources.len - 1].*));
+            m.group = try d.createBindGroup(self.motion_pipeline.?, &([_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .texture = wind.opaque_scene }, .{ .texture = depth } } ++ wind.resources));
             m.depth = depth;
             m.resources = wind.resources;
         }

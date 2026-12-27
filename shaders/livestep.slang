@@ -198,7 +198,7 @@ void cs_step(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint loca
         was.film *= exp(-live.step / LIVE_DRAIN);
         was.damp *= exp(-live.step / LIVE_DRY);
         // What lies on the ground stays as it is.
-        if (netShare(t, 0.5) > 0.5) was.net_b = was.net_a; else was.net_a = was.net_b;
+        if ((live.lively == 2 ? frothShare(t, 0.5) : netShare(t, 0.5)) > 0.5) was.net_b = was.net_a; else was.net_a = was.net_b;
         to[own] = was;
         return;
     }
@@ -223,6 +223,7 @@ void cs_step(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint loca
     float4 nets = s[0].nets;
     if (o.h > 1e-5) nets = (was.h * nets + ratio * (fw.mass * (fw.mass > 0 ? s[1] : s[0]).nets - fe.mass * (fe.mass > 0 ? s[0] : s[2]).nets + fn.mass * (fn.mass > 0 ? s[3] : s[0]).nets - fs.mass * (fs.mass > 0 ? s[0] : s[4]).nets)) / o.h;
     float2 since = frac(t / NET_LASTS + float2(0, 0.5)) * NET_LASTS;
+    if (live.lively == 2) since = frac(t / FROTH_LASTS + float2(0, 0.5)) * FROTH_LASTS;
     // A wave is held up by the water under it, the shorter for its depth the more.
     float4 hold = live.lively != 0 ? held[own] : 0; // also where there is no water beside it
     [unroll] for (int j = 0; j < 4; j++) {

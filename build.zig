@@ -161,7 +161,7 @@ pub fn build(b: *std.Build) void {
         tests.addAnonymousImport(b.fmt("reflection/{s}/{s}", .{ name, shader_formats.get(gpu)[0] }), .{ .root_source_file = json });
     };
     // Those whose constants src/ repeats: `shared.expectMirrored`.
-    for ([_][]const u8{ "shared.slang", "gibuild.slang", "cones.slang", "rooms.slang", "lookouts.slang", "panes.slang", "shadow.slang", "regions.slang", "air.slang", "sky.slang", "terrain.slang", "grassgen.slang", "grain.slang", "flow.slang", "pack.slang", "bakedlight.slang", "voxel_mesh.metal", "visibility_mesh.metal" }) |name|
+    for ([_][]const u8{ "shared.slang", "gibuild.slang", "cones.slang", "rooms.slang", "lookouts.slang", "panes.slang", "shadow.slang", "regions.slang", "air.slang", "sky.slang", "terrain.slang", "grassgen.slang", "grain.slang", "flow.slang", "surf.slang", "pack.slang", "bakedlight.slang", "cascade.slang", "voxel_mesh.metal", "visibility_mesh.metal" }) |name|
         tests.addAnonymousImport(name, .{ .root_source_file = b.path(b.fmt("shaders/{s}", .{name})) });
     // The baked-mesh tests in src/ call the bake library; the bake tool has tests of its own.
     const bake = b.createModule(.{ .root_source_file = b.path("tools/bake/bake.zig"), .target = b.graph.host, .imports = &.{.{ .name = "baked", .module = baked }} });
@@ -625,7 +625,7 @@ fn addWeb(
 }
 
 /// The engine's shaders, each embedded as "shaders/<name>" in the active backend's format.
-const shaders = [_][]const u8{ "cull", "mesh", "select", "visibility", "resolve", "tone", "eyes", "eyeregions", "reference", "furnace", "sampling", "atmosphere", "skylight", "skyprobe", "terrain", "marks", "heightprobe", "pyramid", "far", "voxel", "depthprobe", "volumeprobe", "grainprobe", "terrainshadow", "shadowlayer", "shadowstill", "nearshadow", "taa", "canopy", "gibuild", "giinject", "gi", "bakedlight", "folds", "giprobe", "irradiance", "roombuild", "roomlight", "roomsmooth", "lookouts", "meter", "water", "sea", "cascadeflow", "cascadeair", "cascadefft", "cascadeflip", "cascademass", "cascadepressure", "cascadevolume", "cascadebounce", "cascadedrops", "cascadegrid", "cascademist", "cascadeview", "cascadespray", "seagrid", "seabands", "livebed", "livestep", "livesides", "livedeep", "livesmooth", "livefoam", "livespray", "spray", "grainborn", "grainempty", "grainfly", "grainclear", "graindraw", "grainlarge", "grainlay", "veilclear", "flowstep", "flowpress", "flowlight", "flowfrost", "packtiles", "packpress", "packflow", "packshape", "packdraw", "packtake", "packlift", "packprobe", "livelay", "liveclear", "liveshape", "livestill", "watercopy", "waterprobe", "falls", "panes", "glass", "grassgen", "grass", "contact", "grasslight", "weatherprobe", "windprobe", "glare", "glaresun", "blur", "blurtiles", "blurgather", "smear", "skin", "planetnoise", "planetweather", "exposure", "bent" };
+const shaders = [_][]const u8{ "cull", "mesh", "select", "visibility", "resolve", "tone", "eyes", "eyeregions", "reference", "furnace", "sampling", "atmosphere", "skylight", "skyprobe", "terrain", "marks", "heightprobe", "pyramid", "far", "voxel", "depthprobe", "volumeprobe", "grainprobe", "terrainshadow", "shadowlayer", "shadowstill", "nearshadow", "taa", "canopy", "gibuild", "giinject", "gi", "bakedlight", "folds", "giprobe", "irradiance", "roombuild", "roomlight", "roomsmooth", "lookouts", "meter", "water", "sea", "cascadeflow", "cascadeair", "cascadefft", "cascadeflip", "cascademass", "cascadeparcel", "cascadeweave", "cascadepressure", "cascadevolume", "cascadebounce", "cascadesettle", "cascadedrops", "cascadegrid", "cascademist", "cascadeview", "cascadespray", "surfparcel", "surfbricks", "surfview", "seagrid", "seabands", "livebed", "livestep", "livesides", "livedeep", "livesmooth", "livefoam", "livespray", "spray", "grainborn", "grainempty", "grainfly", "grainclear", "graindraw", "grainlarge", "grainlay", "veilclear", "flowstep", "flowpress", "flowlight", "flowfrost", "packtiles", "packpress", "packflow", "packshape", "packdraw", "packtake", "packlift", "packprobe", "livelay", "liveclear", "liveshape", "livestill", "watercopy", "waterprobe", "falls", "panes", "glass", "grassgen", "grass", "contact", "grasslight", "weatherprobe", "windprobe", "glare", "glaresun", "blur", "blurtiles", "blurgather", "smear", "skin", "planetnoise", "planetweather", "exposure", "bent" };
 
 /// slangc's target name and the output extension for each backend.
 const shader_formats = std.EnumArray(Gpu, [2][]const u8).init(.{
@@ -640,6 +640,24 @@ const shader_formats = std.EnumArray(Gpu, [2][]const u8).init(.{
 const Variant = struct { name: []const u8, suffix: []const u8, defines: []const []const u8, only: ?Gpu = null };
 const variants = [_]Variant{
     .{ .name = "cascademass", .suffix = "_clear", .defines = &.{"CLEAR"} },
+    .{ .name = "cascadeparcel", .suffix = "_start", .defines = &.{"START"} },
+    .{ .name = "cascadeweave", .suffix = "_clear", .defines = &.{"CLEAR"} },
+    .{ .name = "cascadeweave", .suffix = "_veer", .defines = &.{"VEER"} },
+    .{ .name = "cascadeweave", .suffix = "_veil", .defines = &.{"VEIL"} },
+    .{ .name = "cascadevolume", .suffix = "_parcels", .defines = &.{"PARCELS"} },
+    .{ .name = "seagrid", .suffix = "_throws", .defines = &.{"THROWS"} },
+    .{ .name = "sea", .suffix = "_throws", .defines = &.{"THROWS"} },
+    .{ .name = "sea", .suffix = "_weather_throws", .defines = &.{ "WEATHER", "THROWS" } },
+    .{ .name = "livefoam", .suffix = "_throws", .defines = &.{"THROWS"} },
+    .{ .name = "livespray", .suffix = "_throws", .defines = &.{"THROWS"} },
+    .{ .name = "surfparcel", .suffix = "_crests", .defines = &.{"LIST"} },
+    .{ .name = "surfparcel", .suffix = "_mark", .defines = &.{"MARK"} },
+    .{ .name = "surfparcel", .suffix = "_count", .defines = &.{"COUNT"} },
+    .{ .name = "surfbricks", .suffix = "_reset", .defines = &.{"RESET"} },
+    .{ .name = "surfbricks", .suffix = "_number", .defines = &.{"NUMBER"} },
+    .{ .name = "surfbricks", .suffix = "_args", .defines = &.{"ARGS"} },
+    .{ .name = "surfbricks", .suffix = "_heaps", .defines = &.{"HEAPS"} },
+    .{ .name = "surfview", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "cascadepressure", .suffix = "_divergence", .defines = &.{"DIVERGENCE"} },
     .{ .name = "cascadepressure", .suffix = "_black", .defines = &.{"BLACK"} },
     .{ .name = "cascadepressure", .suffix = "_apply", .defines = &.{"APPLY"} },

@@ -17,7 +17,8 @@ Point vs_main(uint vid:SV_VertexID) {
     float3 p=drop.at.xyz;
     float4 clip=projectRelative(view,p-view.eye.xyz);
     float dist=max(0.1,clip.w);
-    float radius=clamp((drop.at.w*0.0016+0.005)*view.proj_px/dist,0.85,32);
+    float size=(drop.at.w*0.0016+0.005)*view.proj_px/dist;
+    float radius=clamp(size,0.85,32);
     float blur=saturate(2/dist);
     float r=radius+8*blur*blur;
     float2 uv=float2(vid%3==1 ? 3 : -1,vid%3==2 ? 3 : -1);
@@ -25,8 +26,8 @@ Point vs_main(uint vid:SV_VertexID) {
     if(drop.at.w<=0 || drop.velocity.w<=0 || clip.w<0.05) clip=float4(2,2,0,1);
     o.position=clip;
     o.uv=uv;
-    float sun=light.SampleLevel(linearClamp,airUv(b,p),0).y;
-    o.shade=float2(6+16*sun,0.27*min(1,drop.at.w)*radius/r);
+    float sun=exp(-0.3*light.SampleLevel(linearClamp,airUv(b,p),0).y);
+    o.shade=float2(2+16*sun,0.27*min(1,drop.at.w)*radius/r*min(1,size*size/(0.85*0.85)));
     return o;
 }
 

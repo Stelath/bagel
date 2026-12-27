@@ -32,6 +32,8 @@ struct Sea {
     float4 tile; // xy the eye's place in the tile, metres; z metres over the still level the ground is damp to
     float4 mesh; // x how many times RINGS the grid has, y its lots side by side, z 1 where it has sides, 0 all the way round
     float4 barrel; // centre xz, radius and length of the breaking section
+    float4 silt_absorption; // what water full of the ground adds to its own, per metre
+    float4 silt_scattering;
 };
 
 /// The grid: rings every 7 cm to NEAR metres, then in even ratios to MIDDLE, where waves stand a few pixels high, then

@@ -1,77 +1,99 @@
 // Integrate extinction and incident sunlight only as far as the first visible surface. The normal camera
 // history resolves the jittered, half-size march. The fourth channel is transmittance.
 import shared;
+import sky;
 import cascade;
 ConstantBuffer<View> view;
 ConstantBuffer<Basin> b;
 Texture3D<float4> light;
 SamplerState linearClamp;
-Texture2D<float4> noise;
-SamplerState wrap;
 Texture2D<float> depth;
-Texture2D<float> grid;
-Texture2D<float4> front;
-Texture3D<float4> velocity;
+Texture2D<float4> body;
+Texture2D<float4> far;
+Texture3D<float4> glow;
+[format("rgba16f")] WTexture2D<float4> fog;
+[format("rgba16f")] WTexture2D<float4> away; // x how far off the spray is that is seen, in metres
 
-// Resolve folds below the grid spacing along both the view ray and the short path to sunlight.
-float billow(float3 p) {
-    float4 r=eddy(noise,wrap,p*0.16);
-    float4 f=eddy(noise,wrap,p*0.37+r.xyz);
-    float4 n=eddy(noise,wrap,p*0.91+f.xzw+0.42*r.zxy);
-    float4 m=eddy(noise,wrap,p*2.2+1.3*n.zxy);
-    return 0.54-abs(r.x)-0.58*abs(f.y)-0.33*abs(n.z)-0.18*abs(m.x)+0.57*r.w;
+/// What one metre of the thickest spray dims.
+static const float THICK=0.2;
+
+/// The spray at `p`: how much of it there is in the grid's cells, with its edges worn into billows that go with it.
+float spray(float3 p,float3 drift) {
+    float3 uv=airUv(b,p);
+    if(any(uv<0) || any(uv>1)) return 0;
+    float2 held=light.SampleLevel(linearClamp,uv,0).xw;
+    float3 q=p+drift;
+    // Fine spray before the falling water, in wisps: the rolls of the bank would cut it off at their edge.
+    float wisps=held.y<0.01 ? 0 : 0.45*held.y*saturate(2.8*billow(q*float3(1,0.35,1)/21)-0.75);
+    float body=saturate(3.4*held.x);
+    if(body<0.01) return wisps;
+    float lumps=0.56*billow(q/67)+0.29*billow(q.zxy/29)+0.11*billow(q.yzx/11)+0.04*billow(q/4.3);
+    // Rolls in a haze that thins out far beyond them.
+    // What was thrown up last stands in crisp heads before the rest.
+    float heads=smoothstep(0.62,0.85,billow(q.yzx/37+0.37))*smoothstep(0.25,0.7,body)*saturate(1.6-length(p-view.eye.xyz)/60);
+    return wisps+lerp(body*body,smoothstep(0,lerp(0.85,0.18,heads),body-1.05*(1-lumps))*(1+5*heads),0.95);
 }
 
-[shader("vertex")]
-float4 vs_main(uint vid:SV_VertexID):SV_Position { return fullScreen(vid); }
-
-[shader("fragment")]
-float4 fs_main(float4 screen:SV_Position):SV_Target {
-    float2 pixel=min(2*screen.xy,view.size-0.5);
+[shader("compute")]
+[numthreads(64,1,1)]
+void cs_main(uint3 id:SV_DispatchThreadID) {
+    uint2 size=(uint2(view.size)+1)/2;
+    uint2 c=uint2(id.x%size.x,id.x/size.x);
+    if(c.y>=size.y) return;
+    float2 screen=float2(c)+0.5, pixel=min(2*screen,view.size-0.5);
     float3 ray=viewRay(view,pixel);
     float3 origin=view.eye.xyz;
     int3 px=int3(int2(pixel),0);
-    float z=max(grid.Load(px),depth.Load(px));
-    float end=min(205,view.near/max(1e-6,z*dot(ray,view.ray_z.xyz)));
-    float4 surface=front.Load(int3(int2(screen.xy),0));
-    if(surface.x>0) end=lerp(end,min(end,surface.x/max(surface.y,0.0001)),smoothstep(0.015,0.23,surface.y));
+    float end=min(3*b.rim.z,view.near/max(1e-6,depth.Load(px)*dot(ray,view.ray_z.xyz)));
+    // As far as the falling water, where that hides what is behind it.
+    int3 near=int3(int2(2*c/uint(b.weft.w)),0);
+    float at=far.Load(near).x;
+    if(at>0) end=lerp(min(end,at),end,smoothstep(0.3,0.9,body.Load(near).a));
     float plane=ray.y<0 ? b.pool.x : b.rim.w+6;
     end=min(end,(plane-origin.y)/(ray.y<0 ? min(ray.y,-0.0001) : max(ray.y,0.0001)));
-    if(end<=0) return float4(0,0,0,1);
+    if(end<=0) { fog.Store(c,float4(0,0,0,1)); away.Store(c,0); return; }
     float step=min(1.65,max(0.23,end/86));
-    float j=0.5+0.26*(frac(52.982*frac(dot(screen.xy,float2(0.06711,0.00584)))+frac(13*b.pool.z))-0.5);
-    float tr=1;
+    float j=0.5+0.26*(frac(52.982*frac(dot(screen,float2(0.06711,0.00584)))+frac(13*b.pool.z))-0.5);
+    float tr=1, seen=0;
     float3 total=0;
-    float forward=pow(saturate(dot(ray,b.sun.xyz)),5);
-    float3 drift=float3(-0.82,3.8,0.57)*b.pool.z;
+    float3 drift=drifting(b)*b.pool.z;
+    float3 sunlight=sky.sun_illuminance.rgb/PI, open=skyIrradiance(float3(0,1,0))/PI;
+    // Drops throw light on mostly ahead: the bank is brightest towards the sun, the less so the more often it was thrown.
+    float towards=dot(ray,b.sun.xyz);
+    float3 bend=float3(0.7,0.4,0.2);
+    float3 phase=min((1-bend*bend)/pow(1+bend*bend-2*bend*towards,1.5),4);
     [loop] for(float distance=j*step;distance<end && tr>0.01;distance+=step) {
         float3 p=origin+distance*ray;
-        float3 uv=airUv(b,p);
-        if(any(uv<0) || any(uv>1)) continue;
-        float4 roll=eddy(noise,wrap,(p+drift)*0.084);
-        float3 offset=(roll.xyz*6)/float3(BOX)/b.grid.z;
-        float4 data=light.SampleLevel(linearClamp,uv+offset,0);
-        if(data.x<0.0002) continue;
-        float3 flow=velocity.SampleLevel(linearClamp,uv,0).xyz;
-        float3 samplePos=p+drift-0.13*flow;
-        float shape=billow(samplePos);
-        float density=data.x*(0.10+2.45*smoothstep(0.03,0.29,shape+1.41*data.x-0.20));
-        float3 litUv=uv+offset+(b.sun.xyz*3)/float3(BOX)/b.grid.z;
-        float incidence=light.SampleLevel(linearClamp,litUv,0).x;
-        float side=billow(samplePos+1.2*b.sun.xyz);
-        float gradient=saturate(0.52+2.8*(shape-side));
-        float shade=exp(-9*incidence);
-        float scatter=1-exp(-density*min(end-distance+step*0.5,step));
-        float3 ambient=lerp(float3(0.15,0.26,0.32),float3(0.58,0.68,0.71),data.z);
-        ambient*=0.28+0.80*shade+0.17*gradient;
-        ambient+=data.w*float3(0.38,0.41,0.42);
-        float3 sun=float3(1,0.85,0.76)*(0.57+forward*0.42)*sqrt(data.y*shade)*(0.28+1.39*gradient+0.32*roll.x);
-        total+=tr*scatter*(ambient+sun);
-        tr*=1-scatter;
+        float here=spray(p,drift);
+        if(here<0.003) continue;
+        float4 data=light.SampleLevel(linearClamp,airUv(b,p),0);
+        // Its own billows dim the sun first, then the bank as the grid has it.
+        float behind=spray(p+13*b.sun.xyz,drift);
+        float beside=spray(p+4*b.sun.xyz,drift);
+        float shade=THICK*(2*here+6*beside+11*behind+0.9*data.y+12*(1-data.z));
+        // The first throws keep to the sun's way. Spray takes next to nothing of the light it throws on, so that much of it
+        // comes through a deep bank, from everywhere: that the grid has (shaders/cascadebounce.slang).
+        float2 many=glow.SampleLevel(linearClamp,airUv(b,p),0).xy;
+        float3 lit=sunlight*(0.25*dot(phase,float3(1,0.7,0.5)*exp(-shade*float3(1,0.35,0.12)))+many.x)+open*many.y;
+        // However often it was thrown, more light leaves a billow on the sun's side. The nearer the falling water, the more of
+        // its light came through that.
+        // A hollow gets its light from the few sides that are open, much of it off water, and so does the foot of the bank.
+        // Far off, where the bank is thickest, light from everywhere fills its hollows.
+        float open_=lerp(exp(-0.8*beside-0.9*behind-0.9*spray(p+float3(0,8,0),drift)),0.85,0.65*saturate(distance/70-0.5));
+        // Where it is thin, it is the sky that is seen in it.
+        lit*=lerp(float3(0.5,0.9,1),1,smoothstep(0,0.1,here));
+        lit*=lerp(0.92,1.12,open_)*lerp(float3(0.8,0.98,1.03),1,saturate(2*open_))*lerp(float3(0.88,0.92,0.92),1.12,smoothstep(0.35,1,data.z))*lerp(1,b.foam.rgg,exp(-0.15*max(0,lipAt(b,alongRim(b,p.xz-b.rim.xy))-b.grid.y*b.pool.y-length(p.xz-b.rim.xy))));
+        // The darker, the more often its light has been through the fall's water.
+        lit*=lerp(float3(0.88,1,1.05),float3(1.05,0.98,1.02),smoothstep(0.1,0.45,lit.g/sunlight.g));
+        float alpha=1-exp(-THICK*here*step);
+        total+=tr*alpha*lit;
+        seen+=tr*alpha*distance;
+        tr*=1-alpha;
     }
-    // Diffuse spray carried clear of the ring still veils distant reflections.
-    float low=saturate(-ray.y)*min(end,100);
-    float veil=1-exp(-0.008*low);
-    total+=tr*veil*float3(0.61,0.75,0.78);
-    return float4(total,tr*(1-veil));
+    // Fine spray carried clear of the bank hangs over all of it, thinner upwards.
+    float met=tr<0.999 ? seen/(1-tr) : 0;
+    float veil=1-exp(-0.0001*min(end,250)*exp(-9*max(ray.y,0)));
+    total+=tr*veil*(0.12*sunlight*float3(0.7,1,1)+open);
+    fog.Store(c,float4(total,tr*(1-veil)));
+    away.Store(c,float4(met,0,0,0));
 }

@@ -454,31 +454,57 @@ pub fn kayak(s: *Stage) !void {
 
 pub fn greatFalls(s: *Stage) !void {
     s.sun(-29, 25.5, .clear);
+    // The way flown and the lip, as places on it followed through the film give them: 32 m in two seconds.
     s.keys = &.{
-        .{ .at = .{ 0, 4, 0 }, .pitch = -3.1, .yaw = 13, .roll = -4.4 },
-        .{ .frame = 63, .at = .{ 4.6, 5.55, -9 }, .pitch = -2.65, .yaw = 15, .roll = -3.5 },
+        .{ .at = .{ 0, 8, 0 }, .yaw = 11.54, .pitch = -2.59, .roll = -5.85 },
+        .{ .frame = 16, .at = .{ 1.7, 8.7, -6.7 }, .yaw = 11.92, .pitch = -2.46, .roll = -5.62 },
+        .{ .frame = 32, .at = .{ 3.39, 9.44, -14.56 }, .yaw = 12.48, .pitch = -2.29, .roll = -5.29 },
+        .{ .frame = 48, .at = .{ 4.79, 10.3, -23.17 }, .yaw = 13.03, .pitch = -2.14, .roll = -4.97 },
+        .{ .frame = 63, .at = .{ 5.58, 11.26, -31.57 }, .yaw = 13.38, .pitch = -2.03, .roll = -4.74 },
     };
-    s.sea = .{ .level = -24, .swell = 0, .cascade = .{ .centre = .{ -73, -30 }, .radius = 85, .crest = 10, .speed = 4.2 } };
-    s.environment.exposure_compensation = 0.45;
-    s.environment.lens.glare = 0.045;
     const Rim = struct {
+        const falls: std.meta.Child(@FieldType(bagel.WorldSea, "cascade")) = .{
+            .centre = .{ -95, -60 },
+            .radius = 130,
+            .crest = 16,
+            .speed = 2.2,
+            .flow = 2.6,
+            .foam = .{ 0.46, 0.665, 0.77 },
+            .clear = .{ 0.13, 0.36, 0.38 },
+            .parcels = 32 << 20,
+            .bends = .{ 45, 45, 45, 45, 45, 45, 45, 45, 45, 45, 44.7, 38.2, 31.5, 24.4, 17, 9.2, 0.9, -7.9, -12.9, -14.8, -16.8, -18.5, -19, -17.9, -18.1, -18, -18.9, -18.8, -18.5, -19.2, -19.7, -18.7, -15.4, -11.3, -6.5, -1, 3.8, 8.1, 11.6, 14.4, 18, 22.1, 26.4, 30.9, 35.5, 40.2, 44.7, 48.9, 52.3, 54.7, 55.8, 55.6, 54.2, 52.1, 49.6, 47.2, 44.8, 42.5, 40.2, 37.9, 35.6, 33.4, 31.2, 28.9 },
+        };
+        fn round(degrees: f32, back: f32, y: f32) V {
+            const r = falls.lip((105 - degrees) / 285) + back;
+            return .{ falls.centre[0] + r * @cos(degrees * std.math.rad_per_deg), y, falls.centre[1] + r * @sin(degrees * std.math.rad_per_deg) };
+        }
         fn at(_: void, u: f32, v: f32) V {
-            const a = (105 - 285 * u) * std.math.rad_per_deg;
-            const r = 86 + 1.2 * stage.hills(100 * u, v * 5) + 3 * v;
-            return .{ -73 + r * @cos(a), 8.8 - 36 * v + 0.45 * stage.noise(110 * u, v), -30 + r * @sin(a) };
+            return round(105 - 285 * u, 4 + 1.1 * stage.hills(100 * u, v * 5) + 4.8 * v, 14.1 - 57.6 * v + 0.7 * stage.noise(110 * u, v));
+        }
+        fn shore(_: void, u: f32, v: f32) V {
+            return round(-103 - 77 * u, 3 + 90 * v, bank(60 * u, 60 * v) - 2 * (1 - smooth(0, 0.05, v)));
         }
         fn bank(x: f32, z: f32) f32 {
-            return 10 + 2 * stage.hills(x / 30, z / 20) - 0.01 * (z + 156) * (z + 156);
+            return falls.crest + 0.9 + 0.6 * stage.hills(x / 20, z / 20);
         }
         fn grows(x: f32, z: f32) bool {
-            return bank(x, z) > 8;
+            const dx = x - falls.centre[0];
+            const dz = z - falls.centre[1];
+            const degrees = std.math.atan2(dz, dx) / std.math.rad_per_deg;
+            const back = @sqrt(dx * dx + dz * dz) - falls.lip((105 - degrees) / 285);
+            return degrees < -105 and back > 9 + 5 * stage.hills(degrees / 3, 0) and back < 50;
         }
     };
+    s.sea = .{ .level = -38.4, .swell = 0, .wind_speed = 8, .wind_direction = 225 * std.math.rad_per_deg, .cascade = Rim.falls };
+    s.environment.exposure_compensation = 0.45;
+    s.environment.lens.glare = 0.02;
+    s.environment.lens.shutter = 1.0 / 90.0; // behind a dark filter
     var stone = s.shape();
-    try stone.sheet(460, 32, {}, Rim.at);
-    try stone.ground(-158, -156, 160, 64, Rim.bank);
+    try stone.sheet(700, 32, {}, Rim.at);
+    try stone.sheet(120, 24, {}, Rim.shore);
     _ = try s.add(.{ 0.032, 0.036, 0.025 }, stone);
-    try kit.trees(s, .broad, kit.pine, 440, -158, -156, 80, 5, Rim.bank, Rim.grows);
+    // The wood on the far shore.
+    try kit.trees(s, .broad, .{ 0.05, 0.085, 0.045 }, 9000, -240, -220, 130, 5, Rim.bank, Rim.grows);
 }
 
 pub fn forestPool(s: *Stage) !void {

@@ -1,4 +1,5 @@
-// More vertices per metre near the viewer, with no separate LOD seams.
+// Where the river lies and the fall starts, for the passes that march through it. More vertices per metre near the viewer,
+// with no separate LOD seams.
 import shared;
 import cascade;
 ConstantBuffer<View> view;
@@ -20,7 +21,7 @@ Point vs_main(uint vid:SV_VertexID,uint iid:SV_InstanceID) {
     float u=float((iid%across)*16+vid%17)/(16*across);
     float row=float((iid/across)*16+vid/17);
     float2 offset=view.eye.xz-b.rim.xy;
-    float centre=saturate((1.832596-atan2(offset.y,offset.x))/ARC);
+    float centre=saturate((b.arc.x-atan2(offset.y,offset.x))/b.arc.y);
     float scale=0.76*saturate(length(offset)/b.rim.z);
     u-=scale*(sin(6.283185*(u-centre))+sin(6.283185*centre))/6.283185;
     float age=(row-16)/143*b.grid.y;
@@ -33,8 +34,8 @@ Point vs_main(uint vid:SV_VertexID,uint iid:SV_InstanceID) {
     field=0.46*field+0.27*sides;
     field.y=lerp(b.pool.y,field.y,0.74);
     float3 p=sheetPoint(b,u,max(0,age),field);
-    float2 n=radial(u);
-    float2 q=float2(u*b.rim.z*ARC,(age-b.pool.z)*b.pool.y);
+    float2 n=radial(b,u);
+    float2 q=float2(u*b.rim.z*b.arc.y,(age-b.pool.z)*b.pool.y);
     float4 coarse=rough(noise,wrap,q*0.75);
     float4 fine=rough(noise,wrap,q*2.1+coarse.xy);
     float spectrum=waves.SampleLevel(wrap,q/5,0).x;
@@ -49,7 +50,7 @@ Point vs_main(uint vid:SV_VertexID,uint iid:SV_InstanceID) {
     if(row<16) {
         // Outside the simulated inflow, stretch the last four rings to the atmospheric horizon.
         float upstream=0.9*(16-row)+max(0,exp2(3*(4-row))-1);
-        p.xz=b.rim.xy+n*(b.rim.z+upstream);
+        p.xz=b.rim.xy+n*(lipAt(b,u)+upstream);
         age=-upstream/b.pool.y;
         p.y=b.rim.w+(field.x+field.w-1)*0.42+0.13*relief;
     }
@@ -60,19 +61,4 @@ Point vs_main(uint vid:SV_VertexID,uint iid:SV_InstanceID) {
 }
 
 [shader("fragment")]
-float4 fs_main(Point v):SV_Target {
-    float u=v.coord.x*0.5+0.4;
-    float age=v.coord.y;
-    if(age>0.45) {
-        float4 field=river.SampleLevel(linearClamp,stripUv(u,min(159,32+127*age/b.grid.y)),0);
-        float thickness=field.x*field.y/length(float2(field.y,9.81*age));
-        float2 q=float2(u*b.rim.z*ARC,(age-b.pool.z)*b.pool.y);
-        float4 fold=rough(noise,wrap,q*float2(1.75,3.6));
-        float hole=fold.y+0.58*rough(noise,wrap,q*float2(4,12)+1.2*fold.zw).x;
-        // Thin ligaments retract faster at the Taylor-Culick speed.
-        float retreat=sqrt(0.000148/max(0.001,thickness))*age;
-        float shear=smoothstep(0.45,1.9,age)*saturate(0.56+fold.x);
-        if(thickness < retreat*(1.05+hole+shear)) discard;
-    }
-    return float4(v.coord,0,1);
-}
+float4 fs_main(Point v):SV_Target { return float4(v.coord,0,1); }

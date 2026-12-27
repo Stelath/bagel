@@ -48,8 +48,8 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         uint2 key=uint2(id.x,uint(b.pool.z*91));
         age=hash01(key,2)*(fresh ? b.grid.y : dt);
         float x=(float(id.x%384)+hash01(key,1))*cell;
-        float arc=(1.832596-b.grid.w)*b.rim.z+x;
-        float u=arc/(b.rim.z*ARC);
+        float arc=(b.arc.x-b.grid.w)*b.rim.z+x;
+        float u=arc/(b.rim.z*b.arc.y);
         float release=b.pool.z-age;
         float2 channel=shelf(noise,wrap,arc);
         float4 pulse=rough(noise,wrap,float2(arc*0.72,release*2.0));
