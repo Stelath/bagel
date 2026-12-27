@@ -11,8 +11,8 @@ const Live = @import("live.zig").Live;
 const flow = @import("flow.zig");
 const R = gpu.Resource;
 
-/// Cells a side of a brick; how many bricks there are to a cell of the live water; how they lie in their texture; how many lie
-/// upwards. Mirrored in shaders/surf.slang.
+/// Cells a side of a brick; how many bricks there are to a cell of the live water at most; how they lie in their texture; how
+/// many lie upwards. All but `finer` mirrored in shaders/surf.slang.
 const brick = 8;
 const finer = 2;
 const pool = [3]u32{ 128, 32, 32 };
@@ -121,18 +121,21 @@ pub const Surf = struct {
 
     /// After the live water's own steps.
     pub fn advance(self: *Surf, r: *Renderer, frame: *gpu.Frame, sea: *const Sea, live: *const Live, eye: @Vector(3, f32), seconds: f64) void {
-        const cell = live.detail.cell() / (finer * brick);
+        // White water stands up to three times as high as the swell: over a high one, bricks twice as wide reach over it, and there
+        // are enough of them. shortcut: past 1.5 m of swell its top is cut off; wider ones yet, once a game has such a sea.
+        const fine: u32 = if (sea.settings.swell > 0.5) finer / 2 else finer;
+        const cell = live.detail.cell() / @as(f32, @floatFromInt(fine * brick));
         const u: Uniform = .{
-            .corner = .{ live.detail.cell() * @as(f32, @floatFromInt(live.corner[0])), sea.settings.level - live.detail.cell() * tall / (4 * finer), live.detail.cell() * @as(f32, @floatFromInt(live.corner[1])), cell },
+            .corner = .{ live.detail.cell() * @as(f32, @floatFromInt(live.corner[0])), sea.settings.level - cell * brick * tall / 4, live.detail.cell() * @as(f32, @floatFromInt(live.corner[1])), cell },
             // A higher sea has more white water to fill, and is seen from farther off.
             .clock = .{ @floatCast(@mod(seconds, 4096)), @floatCast(std.math.clamp(seconds - self.last, 0, 1.0 / 20.0)), 8e-9 * @max(1, sea.settings.swell / 0.23), @floatFromInt(self.count) },
-            .eye = .{ eye[0], eye[1], eye[2], @floatFromInt(live.detail.side * finer) },
+            .eye = .{ eye[0], eye[1], eye[2], @floatFromInt(live.detail.side * fine) },
             .drops = .{ 0.0015, 1.5, 0, 0 },
         };
         self.last = seconds;
         r.device.writeBuffer(self.uniform, 0, std.mem.asBytes(&u));
         const cells = live.detail.side * live.detail.side;
-        const counts = [passes]?u32{ 1, cells, self.count, cells * finer * finer * tall / 4, self.count, cells * finer * finer * tall, 1, null, null, self.count, null, null };
+        const counts = [passes]?u32{ 1, cells, self.count, cells * fine * fine * tall / 4, self.count, cells * fine * fine * tall, 1, null, null, self.count, null, null };
         var indirect: u64 = at_clears;
         for (self.pipelines, self.groups[live.current], counts, 0..) |pipeline, group, count, i| {
             if (count) |n| {
@@ -163,5 +166,5 @@ pub const Surf = struct {
 };
 
 test "shaders repeat these constants" {
-    try @import("shared.zig").expectMirrored("surf.slang", .{ .{ "BRICK", brick }, .{ "FINER", finer }, .{ "POOL", pool }, .{ "TALL", tall }, .{ "SLOTS", slots } });
+    try @import("shared.zig").expectMirrored("surf.slang", .{ .{ "BRICK", brick }, .{ "POOL", pool }, .{ "TALL", tall }, .{ "SLOTS", slots } });
 }

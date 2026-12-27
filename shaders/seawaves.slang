@@ -14,9 +14,6 @@ static const float TILE_TEXELS = 512;
 /// The shorter ones, in four bands as well, repeat every FINE_TILE metres and have a texture of their own.
 static const float FINE_TILE = 4;
 
-/// Texels a side of the sea's `speckle`, four channels of chance.
-static const float NOISE_SIDE = 256;
-
 /// Along-wind and crosswind mean square slopes (Cox and Munk 1954), rotated into world x, z, xz.
 float3 windSlopes(float2 wind) {
     float speed = length(wind);

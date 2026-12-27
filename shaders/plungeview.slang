@@ -9,6 +9,7 @@ import shading;
 import watermedium;
 import waterlight;
 import seawaves;
+import froth;
 import plunge;
 
 ConstantBuffer<View> view;

@@ -50,6 +50,14 @@ float netShare(float t, float apart) {
     return smoothstep(0.17, 0.33, min(since, 1 - since) + 0.2 * (apart - 0.5));
 }
 
+/// Likewise where the sea throws white water (`lively` is 2), whose foam has holes as wide as an arm is long: that they
+/// change would be seen, so they last, and change slowly.
+static const float FROTH_LASTS = 8;
+float frothShare(float t, float apart) {
+    float since = frac(t / FROTH_LASTS);
+    return smoothstep(0.1, 0.4, min(since, 1 - since) + 0.1 * (apart - 0.5));
+}
+
 /// A fleck of foam (shaders/livefoam.slang). Mirrored by `live.Fleck` in src/render/live.zig.
 struct Fleck {
     float2 at; // world x and z
