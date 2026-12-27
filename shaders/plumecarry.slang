@@ -32,6 +32,17 @@ float4 matterAt(float3 uv, float3 size) {
     return float4(clamp(sum / total, 0.6 * plain.x, 1.5 * plain.x), plain.yzw);
 }
 
+/// The push of eddies `finer` than the widest, that last `turnover` seconds.
+float3 eddies(float3 p, float finer, float turnover) {
+    float at = plume.scene.z / turnover, late = frac(at);
+    float3 sum = 0;
+    [unroll] for (uint k = 0; k < 2; k++) {
+        float3 other = frac(float3(0.38, 0.71, 0.13) * (floor(at) + float(k)));
+        sum += (k == 0 ? 1 - late : late) * noise.SampleLevel(tiled, p * (finer / PLUME_TILE) + other, 0).yzw;
+    }
+    return sum / sqrt(late * late + (1 - late) * (1 - late));
+}
+
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void cs_main(uint3 id : SV_DispatchThreadID) {
@@ -47,15 +58,23 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
         v = air.SampleLevel(clamped, (p - 0.5 * dt * v.xyz - plume.corner.xyz) / side, 0);
         float3 at = (p - plume.was.xyz) / side;
         float3 carried = matter.SampleLevel(clamped, saturate(at), 0).yzw;
-        // Eddies the air's cells leave out, which go with the matter.
-        float3 fine = v.w > 0.02 ? noise.SampleLevel(tiled, (p - carried) / PLUME_TILE, 0).yzw + 0.5 * noise.SampleLevel(tiled, (p - carried) * (2.7 / PLUME_TILE), 0).yzw : 0;
+        // Eddies the air's cells leave out, which go with the matter and turn over: ones that stayed would comb it into threads.
+        float3 fine = v.w > 0.02 ? eddies(p - carried, 1, 0.16) + 0.6 * eddies(p - carried, 2.7, 0.07) : 0;
         float3 gone = dt * (v.xyz + max(v.w, 0) * fine - float3(0, plume.clock.y, 0));
         float3 from = (p - gone - plume.was.xyz) / side;
         if (all(from > 0) && all(from < 1)) {
             m = matterAt(from, float3(size));
             m.x *= exp(-dt * plume.wind.w);
             m.x = max(m.x - 0.02 * dt, 0);
-            m.yzw = (m.yzw + gone) * exp(-2 * dt);
+            // Where that draws the noise out it lets go of the matter, the sooner the longer it has grown.
+            float3 e = plume.corner.w / side;
+            float drawn = 0;
+            [unroll] for (uint a = 0; a < 3; a++) {
+                float3 o = 0; o[a] = e[a];
+                float3 by = matter.SampleLevel(clamped, saturate(from + o), 0).yzw - matter.SampleLevel(clamped, saturate(from - o), 0).yzw;
+                drawn += dot(by, by);
+            }
+            m.yzw = (m.yzw + gone) * exp(-dt * (1 + 30 * sqrt(drawn) / (2 * plume.corner.w)));
         }
     }
     for (uint i = 0; i < plume.size.w; i++) {

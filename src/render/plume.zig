@@ -87,6 +87,7 @@ pub const Plume = struct {
     fresh: bool = true,
     /// The box's lowest corner, in cells from the world's middle.
     at: [3]i32 = @splat(0),
+    time: f32 = 0,
     /// Seconds till what was thrown last is gone.
     left: f32 = 0,
     uniform: gpu.Buffer,
@@ -240,6 +241,7 @@ pub const Plume = struct {
         self.left -= seconds;
         const last = self.at;
         self.at = cornerAt(b, eye);
+        self.time = @mod(self.time + seconds, 1000);
         const row = &self.row;
         row.was = row.corner;
         row.was[3] = b.ground;
@@ -261,7 +263,7 @@ pub const Plume = struct {
         row.glow = .{ row.corner[0] - lights, row.corner[2] - lights, 1 / sides[0], 1 / sides[1] };
         row.sun = vec4(e.sunLight(@max(eye[1], 0)) / @as(math.Vec3, @splat(render.light_unit)), 0);
         row.clock = .{ seconds, b.sinks, b.torn, b.shades };
-        if (r.targets) |t| row.scene = .{ @floatFromInt(t.size[0]), @floatFromInt(t.size[1]), 0, 0 };
+        if (r.targets) |t| row.scene = .{ @floatFromInt(t.size[0]), @floatFromInt(t.size[1]), self.time, 0 };
         d.writeBuffer(self.uniform, 0, std.mem.asBytes(row));
         const count = b.cells[0] * b.cells[1] * b.cells[2];
         if (!self.noisy) flow.run(frame, r, "plume noise", self.make_noise, self.noise_group, noise_side * noise_side * noise_side / 64);

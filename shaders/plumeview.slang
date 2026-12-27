@@ -33,7 +33,7 @@ float2 thickAt(float3 p, float pixel) {
     // What the cells hold, pushed about by what they are too coarse for, and finer where a pixel can show it.
     float fine = saturate(1.5 - pixel / 0.012);
     float4 finer = fine > 0 ? noise.SampleLevel(tiled, q * 4.7 + 0.31, 0) : 0;
-    p += plume.clock.z * (0.2 * torn.yzw + 0.05 * fine * finer.yzw);
+    p += plume.clock.z * (0.07 * torn.yzw + 0.02 * fine * finer.yzw);
     float m = matter.SampleLevel(clamped, plumeUv(plume, p), 0).x;
     float puffed = lerp(torn.x, 0.6 * torn.x + 0.4 * finer.x, fine);
     if (m < 0.01) return float2(0, puffed);
@@ -63,9 +63,9 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     float3 light = 0;
     float through = 1, wide = 1 / view.proj_px;
     float t = span.x, by = 0;
-    t += max(0.02, 0.004 * t) * gradientNoise(position.xy);
-    [loop] for (uint k = 0; k < 600 && t < span.y && through > 0.004; k++) {
-        by = max(0.02, 0.004 * t);
+    t += max(0.015, 0.0015 * t) * gradientNoise(position.xy);
+    [loop] for (uint k = 0; k < 1500 && t < span.y && through > 0.004; k++) {
+        by = max(0.015, 0.0015 * t);
         float3 p = eye + dir * t;
         Lit l = litOf(lit.SampleLevel(clamped, plumeUv(plume, p), 0));
         if (l.among < 0.002) {

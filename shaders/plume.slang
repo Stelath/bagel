@@ -27,7 +27,7 @@ struct Plume {
     uint4 turn; // where the box's lowest cell is kept among the pressures, w 1 to begin with the wind alone
     int4 shift; // cells the box has gone since the last frame
     float4 clock; // x seconds since the last frame, y metres a second that it sinks through still air, z how much finer its edges are torn, w how deep its shadow is
-    float4 scene; // xy pixels of the depth
+    float4 scene; // xy pixels of the depth, z seconds it has gone on
     float4 veil[3]; // as the shadows' (shaders/sky.slang)
     float4 glow; // likewise
     float4 sun; // its light

@@ -33,7 +33,7 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     float3 dy = airAt(p + float3(0, cell, 0)).xyz - airAt(p - float3(0, cell, 0)).xyz;
     float3 dz = airAt(p + float3(0, 0, cell)).xyz - airAt(p - float3(0, 0, cell)).xyz;
     float shear = length(float3(dy.z - dz.y, dz.x - dx.z, dx.y - dy.x)) / (2 * cell);
-    v.w = (v.w + dt * 0.06 * EDDY * shear * shear * 0.1) / (1 + dt * v.w / (2 * EDDY));
+    v.w = (v.w + dt * 0.05 * EDDY * shear * shear) / (1 + dt * v.w / (2 * EDDY));
 
     float3 uv = (p - plume.was.xyz) / plumeSide(plume);
     if (plume.turn.w == 0 && all(uv > 0) && all(uv < 1)) {
