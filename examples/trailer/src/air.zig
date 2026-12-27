@@ -104,7 +104,7 @@ pub fn orbit(s: *Stage) !void {
     s.environment.planet = .{
         .altitude = 165_000,
         .turn = .{ 0.51307, -0.03559, -0.37396, -0.77178 },
-        .weather = .{ .cloud_cover = 0.72, .cloud_height = 700, .cloud_thickness = 2800, .cloud_depth = 92, .cirrus = 0.02, .cirrus_cover = 0.4, .wind_speed = 5.5 },
+        .weather = .{ .cloud_cover = 0.72, .cloud_height = 700, .cloud_thickness = 2800, .cloud_depth = 92, .cirrus = 0.007, .cirrus_cover = 0.5, .wind_speed = 5.5 },
         .stillness = 2.6,
     };
     // The ship's own slow roll, as measured, and the ground going by at 7.7 km a second.
