@@ -590,6 +590,7 @@ const shader_formats = std.EnumArray(Gpu, [2][]const u8).init(.{
 const Variant = struct { name: []const u8, suffix: []const u8, defines: []const []const u8, only: ?Gpu = null };
 const variants = [_]Variant{
     .{ .name = "cascademass", .suffix = "_clear", .defines = &.{"CLEAR"} },
+    .{ .name = "cascadeparcel", .suffix = "_start", .defines = &.{"START"} },
     .{ .name = "cascadeweave", .suffix = "_clear", .defines = &.{"CLEAR"} },
     .{ .name = "cascadeweave", .suffix = "_veer", .defines = &.{"VEER"} },
     .{ .name = "cascadeweave", .suffix = "_veil", .defines = &.{"VEIL"} },
