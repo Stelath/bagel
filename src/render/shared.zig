@@ -175,7 +175,7 @@ pub fn writeFinish(m: baked.Material, to: *Material, unit: f32) void {
     for (to.glow[0..3], f.glow) |*g, v| g.* = v / unit;
     to.glow[3] = @floatFromInt(m.finish_masked);
     to.under = 0;
-    for (f.under, 0..) |v, i| to.under |= @as(u32, @min(@round(64 * v), 255)) << @intCast(8 * i);
+    for (f.under, 0..) |v, i| to.under |= @as(u32, @intFromFloat(@min(@round(64 * v), 255))) << @intCast(8 * i);
     to.vary = .{ f.vary, f.skin_depth, if (f.hair > 0) 2 else @floatFromInt(@intFromBool(sheet)), 1 - f.specular };
 }
 
