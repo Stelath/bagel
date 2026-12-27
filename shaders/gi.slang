@@ -1306,7 +1306,7 @@ struct Clean {
     float4 mean() {
         float3 m = sum / total;
         float shared = 0.4 * sigma * (1 + luminance(m));
-        return float4(m, max(square / total - dot(m, m), 0.0025 * dot(m, m)) / max(total - 1, 1e-3) + shared * shared);
+        return float4(m, max(square / total - dot(m, m), 0.0225 * dot(m, m)) / max(total - 1, 1e-3) + shared * shared);
     }
 
     [mutating]
