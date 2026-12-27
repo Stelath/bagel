@@ -86,7 +86,7 @@ float4 fs_mirror(MirrorOut input) : SV_Target {
             }
             over = behindShown(local + d * hi, uv);
             if (over > 0.06 * hi + 0.05) break;
-            float4 clip = mul(gi.last_view_proj, float4(input.world + d * hi - gi.last_eye.xyz, 1));
+            float4 clip = projected(gi.last_view_proj, 0, input.world + d * hi - gi.last_eye.xyz);
             float2 was = clip.xy / clip.w * float2(0.5, -0.5) + 0.5;
             if (clip.w <= 0 || any(was <= 0) || any(was >= 1)) break;
             float2 rim = min(min(was, 1 - was), min(uv, 1 - uv));
