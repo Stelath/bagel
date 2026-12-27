@@ -10,9 +10,9 @@ pub const materials = .{
         .ridge = .{ 0.05, 0.09 },
         .deep = 0.003,
         .plate = .{ 0.022, 0.028 },
-        .furrow = .{ 0.035, 0.022, 0.015 },
-        .side = .{ 0.095, 0.062, 0.043 },
-        .crest = .{ 0.145, 0.112, 0.088 },
+        .furrow = .{ 0.035, 0.024, 0.018 },
+        .side = .{ 0.100, 0.078, 0.062 },
+        .crest = .{ 0.175, 0.153, 0.132 },
         .algae = 0.2,
         .lichen = 0.45,
     }),
@@ -123,7 +123,8 @@ pub fn crown(p: *plant.Plant, trunk: plant.Axis, shape: Shape, from: f32) !void 
         const drawn = shortest * std.math.pow(f32, step, @as(f32, @floatFromInt(row)) + 0.5);
         // Near an eye that walks by they are of the finer sort, and not from one height on, which would show as a line.
         const high = b.at[1] > p.between(2.8, 3.6);
-        const kind = &kinds[row * each + (i + 2 * (i / each)) % each][@intFromBool(high)];
+        // Half as many of those: they have nearly all of its needles.
+        const kind = &kinds[row * each + (i + 2 * (i / each)) % @as(usize, if (high) each else each / 2)][@intFromBool(high)];
         if (kind.* == null) kind.* = try p.once(if (high) 10 else 0, Bough{ .shape = shape, .low = low, .long = drawn, .near = !high }, bough);
         const side = plant.cross(b.out, b.way);
         try p.put(kind.*.?, b.at, b.out + b.way * plant.splat(p.between(-0.2, 0.25)), b.way + side * plant.splat(p.between(-0.3, 0.3)), long / drawn);
