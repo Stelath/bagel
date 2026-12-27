@@ -1,11 +1,13 @@
 //! A spruce out of a close wood: a bare pole, for want of light, with whorls of dead twigs, half of them snapped, up to
-//! where the green begins. `-Dage` from 0.4, thin, over 1, 19 m high, to 1.6, thick and with moss about its foot.
+//! where the green begins, and a crown that the sky is seen through. `-Dage` from 0.4, thin, over 1, 19 m high, to 1.6,
+//! thick and with moss about its foot.
 
 const std = @import("std");
 const plant = @import("plant");
 const material = @import("material");
 const moss = @import("moss.zig");
 const broken = @import("broken.zig");
+const spruce = @import("spruce.zig");
 
 pub const materials = .{
     .bark = struct {
@@ -60,22 +62,25 @@ pub fn make(p: *plant.Plant) !void {
             try broken.end(p, stub, 1, 2 * thick);
             continue;
         }
-        const long = p.between(0.4, 1.3);
-        const limb = try p.grow(.{ .at = b.at, .way = b.lean(p.between(1.2, 1.7)), .long = b.thick + long, .thick = .{ thick, 0.0012 }, .wander = 0.35, .pull = .{ 0, -0.35, 0 }, .steps = 6 });
-        try p.wood("dead", limb);
-        for (try p.along(limb, .{ .count = 3 + @as(u32, @intFromFloat(6 * long)), .from = 0.15 + b.thick / long, .to = 0.95, .turn = std.math.pi, .start = 0 })) |t|
-            try p.wood("dead", try p.grow(.{ .at = t.at, .way = t.lean(0.9), .long = p.between(0.12, 0.42) * (1.15 - t.t), .thick = .{ 0.0022, 0.0007 }, .wander = 0.4, .pull = .{ 0, -0.3, 0 }, .steps = 3 }));
+        try spruce.dead(p, "dead", b, p.between(0.4, 1.3), thick);
     }
-    for (try p.along(trunk, .{ .count = 34, .from = bare, .to = 0.985, .each = 5, .turn = 0.6 })) |b| {
+    for (try p.along(trunk, .{ .count = @intFromFloat((1 - bare) * high / 0.44), .from = bare, .to = 0.97, .each = 5, .turn = 0.6 })) |b| {
+        // The neighbours and the boughs above take the light: the lower ones are bare from the trunk outwards, or dead.
         const low = (1 - b.t) / (1 - bare);
-        const long = 0.3 + 1.7 * @sqrt(low * p.age) * p.between(0.7, 1.1);
-        const bough = try p.grow(.{ .at = b.at, .way = b.lean(1.1 + 0.5 * low), .long = long, .thick = .{ 0.006 + 0.007 * long, 0.003 }, .wander = 0.15, .pull = .{ 0, 0.25, 0 }, .steps = 5 });
+        const long = 0.12 + 1.9 * std.math.pow(f32, low, 0.7) * @sqrt(p.age) * p.between(0.6, 1.1);
+        const thick = 0.006 + 0.007 * long;
+        if (p.random.float(f32) < 0.6 * low * low * low) {
+            try spruce.dead(p, "dead", b, long, thick);
+            continue;
+        }
+        const bough = try p.grow(.{ .at = b.at, .way = b.lean(1 + 0.6 * low), .long = long, .thick = .{ thick, 0.003 }, .wander = 0.15, .pull = .{ 0, 0.25, 0 }, .steps = 5 });
         try p.wood("dead", bough);
-        for (try p.along(bough, .{ .count = @intFromFloat(@max(3, long / 0.27)), .from = 0.12, .each = 2, .turn = 0, .start = 0, .stray = 0.12 })) |s| {
-            const size = p.between(0.36, 0.56) * (1.1 - 0.35 * s.t);
+        const from = 0.1 + 0.4 * low;
+        for (try p.along(bough, .{ .count = @intFromFloat(@max(2, long * (1 - from) / 0.2)), .from = from, .each = 2, .turn = 0, .start = 0, .stray = 0.12 })) |s| {
+            const size = p.between(0.3, 0.5) * @min(1, 0.4 + 0.6 * long);
             try p.leaf("needles", s.at, s.lean(if (s.t > 0.99) 0.25 else 0.8), plant.up + p.stray(0.25), size);
             // What hangs hides the bough from below.
-            if (p.random.float(f32) < 0.2) try p.leaf("needles", s.at, s.way * plant.splat(0.4) - plant.up + p.stray(0.25), b.out + p.stray(0.5), 0.8 * size);
+            if (p.random.float(f32) < 0.35) try p.leaf("needles", s.at, s.way * plant.splat(0.4) - plant.up + p.stray(0.25), b.out + p.stray(0.5), 0.8 * size);
         }
     }
     if (p.age <= 1.2) return;

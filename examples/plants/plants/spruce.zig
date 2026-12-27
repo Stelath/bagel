@@ -1,5 +1,7 @@
-//! A spruce with room about it: whorls of boughs that dip and rise again, down to the ground, hung with needled shoots.
+//! A spruce with room about it: whorls of boughs that dip and rise again, down to the ground, hung with needled shoots, the lower
+//! ones bare near the trunk.
 
+const std = @import("std");
 const plant = @import("plant");
 
 pub const materials = .{
@@ -41,8 +43,22 @@ pub fn Shoot(comptime needles: u32) type {
     });
 }
 
-/// Metres high, the lowest boughs' length, how many whorls of them, and how far a load of snow bends them, 1 to the ground.
-const Shape = struct { high: f32 = 15, wide: f32 = 3.1, whorls: u32 = 38, load: f32 = 0 };
+/// Metres; `load` is how far snow bends the boughs, 1 to the ground.
+const Shape = struct {
+    high: f32 = 15,
+    /// The lowest boughs' length.
+    wide: f32 = 3.1,
+    whorls: u32 = 38,
+    load: f32 = 0,
+    /// The share of the lowest boughs that no light reaches: bare from the trunk outwards. Those above are less so, and some of
+    /// the lower ones are dead.
+    bare: f32 = 0.45,
+    /// Small boughs between two whorls, as long as this share of theirs.
+    between: f32 = 0,
+    /// Metres from one twig on a bough to the next, and how long they are against an old tree's.
+    twigs: f32 = 0.078,
+    full: f32 = 1,
+};
 
 pub fn make(p: *plant.Plant) !void {
     try grown(p, .{});
@@ -52,16 +68,25 @@ pub fn grown(p: *plant.Plant, shape: Shape) !void {
     const small = shape.high / 15;
     const trunk = try p.grow(.{ .at = .{ 0, -0.3, 0 }, .long = shape.high, .thick = .{ 0.19 * small, 0.012 * @sqrt(small) }, .wander = 0.05, .pull = .{ 0, 0.5, 0 }, .steps = 24, .gnarl = 0.04, .foot = .{ .reach = 0.8, .high = 0.35 } });
     try p.wood("bark", trunk);
-    for (try p.along(trunk, .{ .count = shape.whorls, .from = 0.05, .to = 0.985, .each = 5, .turn = 0.6 })) |b| {
-        const long = shape.wide * @sqrt(1 - b.t) * (1.15 - 0.5 * b.t) * p.between(0.7, 1.1) + 0.12;
+    try needled(p, trunk, 0.94);
+    const each = 5;
+    const small_too = shape.between > 0;
+    for (try p.along(trunk, .{ .count = if (small_too) 2 * shape.whorls - 1 else shape.whorls, .from = 0.03, .to = 0.95, .each = each, .turn = 0.6 }), 0..) |b, i| {
         const low = 1 - b.t;
+        const share = if (small_too and i / each % 2 == 1) shape.between else 1;
+        const long = share * (shape.wide * std.math.pow(f32, low, 0.75) * (1.15 - 0.5 * b.t) * p.between(0.7, 1.1) + 0.06);
+        if (p.random.float(f32) < 1.3 * shape.bare * @max(0, low - 0.4)) {
+            try dead(p, "bark", b, 0.7 * long, 0.004 + 0.004 * long);
+            continue;
+        }
         const bough = try p.grow(.{ .at = b.at, .way = b.lean(1.05 + 0.75 * low), .long = long, .thick = .{ 0.006 + 0.0075 * long, 0.003 }, .wander = 0.18, .pull = .{ 0, (0.25 + 0.55 * low) * (1 - shape.load) - 1.1 * shape.load, 0 }, .steps = 8, .on = &trunk });
         try p.wood("bark", bough);
-        const pairs: u32 = @intFromFloat(@max(3, long / 0.078));
-        try needled(p, bough, 0.6);
-        for (try p.along(bough, .{ .count = pairs, .from = @min(0.3, 0.5 / long), .each = 2, .turn = 0, .start = 0 })) |t| {
+        const from = 0.04 + shape.bare * low;
+        const pairs: u32 = @intFromFloat(@max(3, long * (1 - from) / shape.twigs));
+        try needled(p, bough, from + 0.1);
+        for (try p.along(bough, .{ .count = pairs, .from = from, .each = 2, .turn = 0, .start = 0 })) |t| {
             // They hang, the more the longer they are.
-            const reach = @min(0.16 + 0.55 * long * (1 - t.t) * 0.45, 0.75) * p.between(0.75, 1.15);
+            const reach = @min(0.16 + 0.25 * shape.full * long * (1 - t.t), 0.75) * p.between(0.75, 1.15);
             const twig = try p.grow(.{ .at = t.at, .way = t.lean(0.95), .long = reach, .thick = .{ 0.0032, 0.0014 }, .pull = .{ 0, -0.7 * low, 0 }, .steps = 3 });
             try p.wood("bark", twig);
             try needled(p, twig, 0.1);
@@ -72,6 +97,14 @@ pub fn grown(p: *plant.Plant, shape: Shape) !void {
             }
         }
     }
+}
+
+/// A bough that got too little light: no needles left, a few twigs.
+pub fn dead(p: *plant.Plant, bark: []const u8, b: plant.Place, long: f32, thick: f32) !void {
+    const limb = try p.grow(.{ .at = b.at, .way = b.lean(p.between(1.2, 1.7)), .long = b.thick + long, .thick = .{ thick, 0.0012 }, .wander = 0.35, .pull = .{ 0, -0.35, 0 }, .steps = 6 });
+    try p.wood(bark, limb);
+    for (try p.along(limb, .{ .count = 3 + @as(u32, @intFromFloat(6 * long)), .from = 0.15 + b.thick / long, .to = 0.95, .turn = std.math.pi, .start = 0 })) |t|
+        try p.wood(bark, try p.grow(.{ .at = t.at, .way = t.lean(0.9), .long = p.between(0.12, 0.42) * (1.15 - t.t), .thick = .{ 0.0022, 0.0007 }, .wander = 0.4, .pull = .{ 0, -0.3, 0 }, .steps = 3 }));
 }
 
 /// Needles on the wood itself, which keeps them for some years: shoots one behind the other from `from` on.
