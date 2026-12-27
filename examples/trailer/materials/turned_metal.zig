@@ -1,4 +1,4 @@
-//! Metal faced on a lathe: fine rings about the image's corners, which stretch the light into wedges.
+//! Metal faced on a lathe and gone dull: fine rings about the image's corners.
 
 const std = @import("std");
 const material = @import("material");
@@ -18,7 +18,7 @@ pub fn make(m: material.Maker) !material.Surface {
         const ring: usize = @intFromFloat(std.math.hypot(x, y) / m.texel()[0]);
         h.* = 0;
         c.* = material.shade(.{ 0.5, 0.5, 0.505 }, 1 - 0.04 * material.smooth(-0.5, 2, s) + 0.03 * groove[ring % m.side]);
-        r.* = 0.17;
+        r.* = 0.32;
     }
     return out;
 }
