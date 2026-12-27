@@ -312,7 +312,10 @@ pub const App = struct {
         if (options.rooms) |v| r.gi.rooms = v;
         if (options.temporal_aa) |v| r.taa.on = v;
         if (options.metering) |v| r.meter.on = v;
-        if (options.voxel_switch_px) |v| r.far.switch_px = v;
+        if (options.voxel_switch_px) |v| {
+            self.voxel_switch = v;
+            r.far.switch_px = v;
+        }
         if (options.ray_detail) |v| r.gi.ray_detail = v;
         if (options.world_scale) |v| {
             r.shadows.reach = .{ .near = 12 * v, .far = 1000 * v };
@@ -417,10 +420,10 @@ pub const App = struct {
             .fast => 2.0 / 3.0,
         };
         const far = &self.renderer.far;
-        if (far.switch_px > 0) far.switch_px = switch (quality) {
-            .high => 50,
-            else => 32,
-        };
+        if (far.switch_px > 0) far.switch_px = self.voxel_switch * @as(f32, switch (quality) {
+            .high => 50.0 / 32.0,
+            else => 1,
+        });
         far.voxel_limit_px = if (quality == .high) 3 else 2;
         self.renderer.gi.bounce_stride = switch (quality) {
             .fast => 4,
@@ -502,6 +505,8 @@ pub const App = struct {
     relax: f32 = 0,
     /// Frames a second that `Quality.auto` holds.
     frame_rate: f32 = 60,
+    /// The switch to voxels that the game asked for (`Effects.voxel_switch_px`), which every quality keeps to.
+    voxel_switch: f32 = 32,
     /// How it does; null for the other qualities.
     steady: ?Steady = .{},
     /// Actual elapsed time for interactive rendering. Captures use the fixed default.
