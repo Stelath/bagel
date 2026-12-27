@@ -32,10 +32,19 @@ pub const Kind = enum(u8) {
     tall_tree,
     tall_tree_light,
     tall_tree_dark,
+    // The broadleaf with light all round, from three more seeds.
+    broadleaf_2,
+    broadleaf_3,
+    broadleaf_4,
+
+    /// The shapes a broadleaf in the open may have.
+    pub const open = [_]Kind{ .broadleaf, .broadleaf_2, .broadleaf_3, .broadleaf_4 };
+
     pub fn isTree(kind: Kind) bool {
         return kind == .broadleaf or kind == .conifer or kind == .beech or kind == .birch or kind == .pasture_oak or kind == .field_beech or
             kind == .alder or kind == .dome_tree or kind == .layered_tree or kind == .airy_tree or kind == .bush_tree or
-            kind == .tall_tree or kind == .tall_tree_light or kind == .tall_tree_dark;
+            kind == .tall_tree or kind == .tall_tree_light or kind == .tall_tree_dark or
+            kind == .broadleaf_2 or kind == .broadleaf_3 or kind == .broadleaf_4;
     }
 };
 pub const kind_count = std.enums.values(Kind).len;
@@ -67,6 +76,9 @@ pub const rules = std.enums.EnumArray(Kind, Rule).init(.{
     .pasture_oak = .{ .radius = 9, .max_slope = 0.577, .water = 1.5 },
     .beech = .{ .radius = 3.2, .max_slope = 0.577, .water = 1.5 },
     .broadleaf = .{ .radius = 3.2, .max_slope = 0.577, .water = 1.5 }, // 30 degrees
+    .broadleaf_2 = .{ .radius = 3.2, .max_slope = 0.577, .water = 1.5 },
+    .broadleaf_3 = .{ .radius = 3.2, .max_slope = 0.577, .water = 1.5 },
+    .broadleaf_4 = .{ .radius = 3.2, .max_slope = 0.577, .water = 1.5 },
     .conifer = .{ .radius = 3.2, .max_slope = 0.700, .water = 1.5 }, // 35 degrees
     .shrub = .{ .radius = 2.4, .max_slope = 0.700, .water = 0.6 }, // 35 degrees
     .fern = .{ .radius = 1, .max_slope = 0.7, .water = 0.6 },
@@ -380,6 +392,27 @@ fn fitted(kind: Kind) f32 {
     };
 }
 
+/// The shape for an open broadleaf at `p`: the one whose nearest like it stands furthest off, so that no two neighbours are
+/// the same tree turned; its hash decides where none stand within 21 m.
+fn unlike(trees: poisson.Layer, shapes: []const u8, p: [2]f32, h: u32) u8 {
+    const n = Kind.open.len;
+    var near: [n]f32 = @splat(std.math.inf(f32));
+    const cx: usize = @intFromFloat((p[0] - trees.origin) / trees.cell);
+    const cz: usize = @intFromFloat((p[1] - trees.origin) / trees.cell);
+    for (cz -| 3..@min(cz + 4, trees.cols)) |j| for (cx -| 3..@min(cx + 4, trees.cols)) |i| {
+        const c = j * trees.cols + i;
+        for (trees.starts[c]..trees.starts[c + 1]) |k| if (shapes[k] < n) {
+            const d = [2]f32{ trees.points[k][0] - p[0], trees.points[k][1] - p[1] };
+            near[shapes[k]] = @min(near[shapes[k]], d[0] * d[0] + d[1] * d[1]);
+        };
+    };
+    var best: usize = noise.mix(h +% 30) % n;
+    for (near, 0..) |d, k| {
+        if (d > near[best]) best = k;
+    }
+    return @intCast(best);
+}
+
 /// Keeps exactly `w.trees` candidates: each gets the key u / density for a uniform u, and the
 /// smallest keys win, which is thinning by density with the threshold chosen to hit the count.
 /// Unkept candidates are emptied from the layer so later layers only avoid real trunks.
@@ -398,7 +431,11 @@ fn selectTrees(gpa: std.mem.Allocator, w: World, trees: poisson.Layer, kinds: *s
     std.mem.sortUnstable(u64, keys.items, {}, std.sort.asc(u64));
     const threshold: f32 = @bitCast(@as(u32, @intCast(keys.items[w.trees - 1] >> 32)));
     for (keys.items[w.trees..]) |k| trees.points[@as(u32, @truncate(k))] = .{ poisson.empty, poisson.empty };
-    for (trees.points, trees.hash) |p, h| if (p[0] != poisson.empty) {
+    // Which shape each open broadleaf has got.
+    const shapes = try gpa.alloc(u8, trees.points.len);
+    defer gpa.free(shapes);
+    @memset(shapes, Kind.open.len);
+    for (trees.points, trees.hash, shapes) |p, h, *shape| if (p[0] != poisson.empty) {
         const b = w.maps.at(.broadleaf, p[0], p[1]);
         const c = w.maps.at(.conifer, p[0], p[1]);
         var kind: Kind = if (noise.unit(noise.mix(h +% 78)) * (b + c) < c) .conifer else .broadleaf;
@@ -415,6 +452,10 @@ fn selectTrees(gpa: std.mem.Allocator, w: World, trees: poisson.Layer, kinds: *s
         if (kind == .broadleaf and w.reference and noise.unit(noise.mix(h +% 28)) < bushy(w, p[0], p[1])) kind = .field_beech;
         if (kind == .broadleaf and w.mixed and isBeech(p, h, w.seed)) kind = .beech;
         if (kind == .broadleaf and w.tall and crowded(w, p[0], p[1])) kind = ([_]Kind{ .tall_tree, .tall_tree_light, .tall_tree_dark })[noise.mix(h +% 29) % 3];
+        if (kind == .broadleaf and w.tall) {
+            shape.* = unlike(trees, shapes, p, h);
+            kind = Kind.open[shape.*];
+        }
         try kinds.append(gpa, kind);
         // Conifers grow straighter.
         try list.append(gpa, instance(w, p, h, scale * if (wood) fitted(kind) else 1, if (kind == .conifer) 0.026 else 0.044));

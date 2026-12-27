@@ -47,6 +47,9 @@ pub fn init(app: *bagel.App) !void {
         .{ .kind = "tall_tree", .mesh = "tall_tree", .wind = broad },
         .{ .kind = "tall_tree_light", .mesh = "tall_tree_light", .wind = broad },
         .{ .kind = "tall_tree_dark", .mesh = "tall_tree_dark", .wind = broad },
+        .{ .kind = "broadleaf_2", .mesh = "tree_2", .wind = broad },
+        .{ .kind = "broadleaf_3", .mesh = "tree_3", .wind = broad },
+        .{ .kind = "broadleaf_4", .mesh = "tree_4", .wind = broad },
     };
     var used: [kinds.len]bagel.WorldKind = undefined;
     var count: usize = 0;

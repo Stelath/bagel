@@ -259,7 +259,26 @@ test "mixing broadleaf species and forms only changes the tree kind" {
         } else if (after == .tall_tree or after == .tall_tree_light or after == .tall_tree_dark) {
             try testing.expectEqual(placement.Kind.broadleaf, before);
             tall += 1;
+        } else if (std.mem.findScalar(placement.Kind, &placement.Kind.open, after) != null) {
+            try testing.expectEqual(placement.Kind.broadleaf, before);
         } else try testing.expectEqual(before, after);
     }
+    // No open broadleaf has the shape of the one next to it.
+    var alike: usize = 0;
+    var open: usize = 0;
+    for (mixed.kinds, mixed.instances, 0..) |k, p, i| if (std.mem.findScalar(placement.Kind, &placement.Kind.open, k) != null) {
+        var nearest: f32 = 21 * 21;
+        var same = false;
+        for (mixed.kinds, mixed.instances, 0..) |other, q, j| if (i != j and std.mem.findScalar(placement.Kind, &placement.Kind.open, other) != null) {
+            const d = [2]f32{ q.position[0] - p.position[0], q.position[2] - p.position[2] };
+            const far = d[0] * d[0] + d[1] * d[1];
+            if (far >= nearest) continue;
+            nearest = far;
+            same = other == k;
+        };
+        alike += @intFromBool(same);
+        open += 1;
+    };
+    try testing.expect(open > 100 and alike == 0);
     try testing.expect(beeches > 0 and tall > 0 and beeches + tall < w.requested_trees);
 }
