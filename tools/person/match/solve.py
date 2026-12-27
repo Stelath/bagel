@@ -1,6 +1,6 @@
 """Finds the head whose points fall where pictures show them, all pictures at once.
 
-    solve.py MODELS POINTS.npz OUT.npz [--lens 2400] [--size 780x956] [--views 012] [--female 1] [--white 1 ...] [--step a|b|c|e]
+    solve.py MODELS POINTS.npz OUT.npz [--lens 2400] [--size 780x956] [--views 012] [--female 1] [--white 1 ...] [--step a|b|c|e] [--face NAME.face]
                                  [--marks MARKS.json --names front,turned,side]
 
 MODELS holds gnm-v4/gnm_head.npz and gnm-sampler/identity_decoder_model.npz. POINTS.npz has `index`, points of the net, and for every
@@ -155,16 +155,33 @@ class Problem:
         return np.abs(d).max()
 
 
-# Which edge of the drawn head each curve is (a part and the one it borders on; None: something nearer ends there), whether the first
-# lies below the second on the picture, and how surely it is drawn, in pixels.
+# Which edges of the drawn head each curve is (a part and what it borders on; None: something nearer ends there), whether the first
+# lies below the second on the picture, and how surely it is drawn, in pixels. Lips are shut where both lie on the line between them.
 parts = ("skin", "eye", "upper lip", "lower lip")
 curves = {
-    "lid_up": ("eye", "skin", 1, 0.7), "lid_low": ("eye", "skin", -1, 1.3),
-    "lip_up": ("upper lip", "skin", 1, 1.0), "lip_line": ("lower lip", "upper lip", 1, 0.7), "lip_low": ("lower lip", "skin", -1, 1.0),
-    "nostril": (None, None, 0, 1.0), "jaw": (None, None, 0, 1.0), "profile": (None, None, 0, 0.7), "neck": (None, None, 0, 3.0),
-    "ear_rim": (None, None, 0, 2.0), "ear_lobe": (None, None, 0, 2.0),
+    "lid_up": [("eye", "skin", 1, 0.7)], "lid_low": [("eye", "skin", -1, 1.3)],
+    "lip_up": [("upper lip", "skin", 1, 0.6)], "lip_low": [("lower lip", "skin", -1, 1.0)],
+    "lip_line": [("upper lip", "any", -1, 0.7), ("lower lip", "any", 1, 0.7)],
+    "nostril": [(None, None, 0, 1.0)], "nose_base": [(None, None, 0, 1.0)], "jaw": [(None, None, 0, 1.0)], "profile": [(None, None, 0, 0.7)], "neck": [(None, None, 0, 3.0)],
+    "ear_rim": [(None, None, 0, 2.0)], "ear_lobe": [(None, None, 0, 2.0)],
 }
 corners = (4900, 580)  # of the left eye, inner and outer, points of the net
+
+
+def bow(line):
+    """The two peaks of an upper lip's edge and the dip between them: points of a line from one corner of the mouth to the other;
+    None where there is no dip, as from the side."""
+    d = line[-1] - line[0]
+    up = np.abs((line - line[0]) @ [-d[1], d[0]]) / np.hypot(*d)
+    middle = np.abs((line - line[0]) @ d / (d @ d) - 0.5) < 0.12
+    if not middle.any():
+        return None
+    dip = np.flatnonzero(middle)[up[middle].argmin()]
+    a, b = up[:dip].argmax(), dip + up[dip:].argmax()
+    return (a, dip, b) if up[dip] + 0.02 * up.max() < min(up[a], up[b]) else None
+
+
+folds = {"crease": (1, 0), "wing": (0, 1)}  # as in tools/person/face.zig, and which way over the image each is told
 apart = 2  # pixels between two points of a curve; three of them are worth one, for they were drawn in one stroke
 
 
@@ -177,6 +194,7 @@ class Drawn:
         whose = np.zeros(len(skin), int)
         for i, l in enumerate(lip):
             whose[(np.sort(skin, 1)[:, None] == l[None]).all(2).any(1)] = i + 2
+        whose[(np.sort(skin, 1)[:, None] == np.sort(net.ducts(head), 1)[None]).all(2).any(1)] = 1
         quads = np.concatenate([skin, head.part("eye_exteriors")])
         whose = np.r_[whose, np.ones(len(quads) - len(skin), int)]
         s.mirror = cKDTree(head.rest).query(head.rest * [-1, 1, 1])[1]
@@ -185,32 +203,50 @@ class Drawn:
         a, q = net.finer(len(s.of), q.reshape(-1, 4))
         b, q = net.finer(a.shape[0], q)
         s.weights = (b @ a @ at(len(head.rest), s.of)).tocsr()
+        s.image = s.weights @ head.image
         whose = np.repeat(whose, 16)
         s.tris = [net.triangles(q[whose == k]) for k in range(len(parts))]
         s.part = np.full(s.weights.shape[0], -1)
-        for k in range(len(parts)):
+        for k in (1, 0, 2, 3):
             s.part[q[whose == k]] = k
+        P, top = s.weights @ head.rest, np.zeros(len(s.part), bool)
+        top[q[whose == 2]] = True
+        rim = top.copy()
+        top[:] = False
+        top[q[whose == 0]] = True
+        rim = np.flatnonzero(rim & top)
+        rim = rim[np.argsort(P[rim, 0])]
+        # Its lower end is where the lips meet.
+        rim = rim[P[rim, 1] > P[rim, 1].max() - 0.004]
+        s.bow = rim[list(bow(P[rim][:, :2]))]
 
-    def edges(s, p, v):
-        """For each kind of edge on picture `v`: where it is seen, its direction across, and the point of the mesh it hangs on."""
+    def draw(s, p, v):
+        """Which part is seen at each sample of picture `v` and how far off, the points on it, the nearest about each sample, and which
+        of the points are seen."""
         view = compare.View([int(2 * k) for k in p.middle], 2 * np.arctan(p.middle[1] / p.lens), dict(at=-p.R[v].T @ p.t[v], way=p.R[v].T @ [0, 0, 1.0], up=p.R[v].T @ [0, -1.0, 0]), np.zeros(3))
         P = s.weights @ (p.head.points(p.x) + p.off)
         seen, far = view.draw([(P, t) for t in s.tris])
         q = view.put(P)
-        near = np.minimum(far, 9)
-        deep = np.c_[q[:, :2], q[:, 2] * 1000]
-        front = ndimage.minimum_filter(near, 5)
+        front = ndimage.minimum_filter(np.minimum(far, 9), 5)
         i = np.round((q[:, :2] + 0.5) * compare.fine - 0.5).astype(int)
         inside = (i >= 0).all(1) & (i < [seen.shape[1], seen.shape[0]]).all(1)
         inside[inside] = q[inside, 2] < front[i[inside, 1], i[inside, 0]] + 0.002
+        return seen, far, q, front, inside
+
+    def edges(s, p, v):
+        """For each kind of edge on picture `v`: where it is seen, its direction across, and the point of the mesh it hangs on."""
+        seen, far, q, front, inside = s.draw(p, v)
+        near = np.minimum(far, 9)
+        deep = np.c_[q[:, :2], q[:, 2] * 1000]
         out = {}
-        for a, b, *_ in set(k[:2] for k in curves.values()):
+        for a, b in set(k[:2] for some in curves.values() for k in some):
             if a is None:
                 _, where = compare.edges(np.minimum(seen, 0), far, 1)
                 slope = np.stack([ndimage.gaussian_filter(near, 2, order=o) for o in ((0, 1), (1, 0))], 2)
                 some = np.flatnonzero(inside & (s.part != 1))
             else:
-                m, o = seen == parts.index(a), seen == parts.index(b)
+                m = seen == parts.index(a)
+                o = ~m if b == "any" else seen == parts.index(b)
                 where = np.concatenate([(np.argwhere(x)[:, ::-1] + 0.5 + d) / compare.fine - 0.5 for x, d in (((m[1:] & o[:-1]) | (o[1:] & m[:-1]), (0, 0.5)), ((m[:, 1:] & o[:, :-1]) | (o[:, 1:] & m[:, :-1]), (0.5, 0)))])
                 slope = np.stack([ndimage.gaussian_filter(m.astype(float), 2, order=o) for o in ((0, 1), (1, 0))], 2)
                 some = np.flatnonzero(inside & (s.part != 1))
@@ -222,48 +258,74 @@ class Drawn:
             out[a, b] = where, n / (np.linalg.norm(n, axis=1)[:, None] + 1e-12), some[cKDTree(deep[some]).query(np.c_[where, z * 1000])[1]]
         return out
 
+    def ways(s, p, views):
+        """Where in the model's image each of `folds` goes, left and right, by the first picture that has it: eight places each."""
+        out, done = np.full((len(folds), 2, 8, 2), np.nan), {}
+        for v, marks in enumerate(views):
+            _, _, q, _, inside = s.draw(p, v)
+            near = np.flatnonzero(inside & (s.part == 0))
+            tree = cKDTree(q[near, :2])
+            for i, (fold, to) in enumerate(folds.items()):
+                for k, e in enumerate(("_L", "_R")):
+                    if fold + e in marks and k not in done.setdefault(i, set()):
+                        done[i].add(k)
+                        line = compare.evenly(marks[fold + e], 0.5)
+                        d, j = tree.query(line[np.linspace(0, len(line) - 1, 8).round().astype(int)], 4)
+                        w = 1 / (d + 0.05)
+                        uv = (s.image[near[j]] * w[:, :, None]).sum(1) / w.sum(1)[:, None]
+                        # Marks may be named left as the picture has it; a way counts from the face's middle and the image's top.
+                        way = np.c_[np.abs(uv[:, 0] - 0.5), 1 - uv[:, 1]]
+                        out[i, 0 if uv[:, 0].mean() > 0.5 else 1] = way if (way[-1] - way[0]) @ to > 0 else way[::-1]
+        return out
+
     def terms(s, p, v, marks, reach=12):
         """What the curves of one picture ask for, and what the points left out are off by."""
         found, rows, watched = s.edges(p, v), [], {}
         for name, line in marks.items():
             kind = next((k for k in curves if name == k or name[:-2] == k and name[-2:] in ("_L", "_R")), None)
-            if kind is None or curves[kind][:2] not in found:
-                continue
-            a, b, side, sigma = curves[kind]
-            where, across, hang = found[a, b]
             c = compare.evenly(line, apart)
             d = np.gradient(c, axis=0)
-            n = np.c_[-d[:, 1], d[:, 0]] / np.linalg.norm(d, axis=1)[:, None]
-            if side:
-                n *= np.sign(n[:, 1:] * side + 1e-9)
-            t = cKDTree(where)
-            for i, (q, e) in enumerate(zip(c, n)):
-                j = np.array(t.query_ball_point(q, reach), int)
-                cos = across[j] @ e
-                j = j[(cos if side else np.abs(cos)) > np.cos(np.radians(40))]
-                if not len(j):
+            straight = np.c_[-d[:, 1], d[:, 0]] / np.linalg.norm(d, axis=1)[:, None]
+            for a, b, side, sigma in curves.get(kind, ()):
+                if (a, b) not in found:
                     continue
-                j = j[np.argmin(((where[j] - q) ** 2).sum(1) + 2 * ((where[j] - q) @ [-e[1], e[0]]) ** 2)]
-                off = (q - where[j]) @ e
-                if i % 5 == 2:
-                    watched.setdefault(name, []).append(abs(off))
-                else:
-                    rows.append((hang[j], off, e, sigma * np.sqrt(6 / apart)))
+                where, across, hang = found[a, b]
+                n = straight * np.sign(straight[:, 1:] * side + 1e-9) if side else straight
+                t = cKDTree(where)
+                for i, (q, e) in enumerate(zip(c, n)):
+                    j = np.array(t.query_ball_point(q, reach), int)
+                    cos = across[j] @ e
+                    j = j[(cos if side else np.abs(cos)) > np.cos(np.radians(40))]
+                    if not len(j):
+                        continue
+                    j = j[np.argmin(((where[j] - q) ** 2).sum(1) + 2 * ((where[j] - q) @ [-e[1], e[0]]) ** 2)]
+                    off = (q - where[j]) @ e
+                    if i % 5 == 2:
+                        watched.setdefault(name, []).append(abs(off))
+                    else:
+                        rows.append((hang[j], off, e, sigma * np.sqrt(6 / apart)))
         h, off, e, sigma = [np.array(k) for k in zip(*rows)]
         places = Places(p.head, s.weights[h])
         lines = places, p.look(v, places)[0] + off[:, None] * e, e, sigma
-        # Where both lids of an eye meet is a corner.
-        four = Places(p.head, at(len(p.head.rest), s.corners))
-        now, ends = p.look(v, four)[0] - 0.5, []
+        # Where both lids of an eye meet is a corner, and so are the upper lip's peaks and the dip between them.
+        four = at(len(p.head.rest), s.corners)
+        now, hung, ends = p.look(v, Places(p.head, four))[0] - 0.5, [], []
         for e in ("_L", "_R"):
             if "lid_up" + e in marks and "lid_low" + e in marks:
                 a, b = (np.array(marks[k + e])[[0, -1]] for k in ("lid_up", "lid_low"))
-                ends += [(x + y) / 2 for x, y in zip(a, b) if np.hypot(*(x - y)) < 3]
+                for x, y in zip(a, b):
+                    if np.hypot(*(x - y)) < 3:
+                        ends.append((x + y) / 2)
+                        hung.append(four[int(np.hypot(*(now - ends[-1]).T).argmin())])
+        c = compare.evenly(marks["lip_up"], 0.5) if "lip_up" in marks else np.zeros((2, 2))
+        dip = bow(c)
+        if dip:
+            three = sorted(c[list(dip)], key=lambda q: q[0])
+            ends += three
+            hung += [s.weights[k] for k in (s.bow if p.look(v, Places(p.head, s.weights[s.bow]))[0][0, 0] < three[1][0] else s.bow[::-1])]
         if not ends:
             return [lines], watched
-        far, to = cKDTree(now).query(ends)
-        four = Places(p.head, at(len(p.head.rest), s.corners[to]))
-        return [lines, (four, np.array(ends) + 0.5, None, np.full(len(ends), 1.0))], watched
+        return [lines, (Places(p.head, sparse.vstack(hung, format="csr")), np.array(ends) + 0.5, None, np.full(len(ends), 0.25))], watched
 
 
 class Skin:
@@ -282,7 +344,11 @@ class Skin:
         L = sparse.diags(1 / np.maximum(np.asarray(near.sum(1)).ravel(), 1)) @ near - sparse.identity(n)
         # Points may move by 3 mm, the top of the skull by half of one.
         some = np.where(P[:, 1] > P[:, 1].max() - 0.06, 0.0005, 0.003)
-        same = G.T @ sparse.diags(1 / (0.10 * long + 1e-5) ** 2) @ G + L.T @ L / 0.00008**2 + sparse.diags(1 / some**2)
+        # Lids, lips and wings bend more easily than cheeks do.
+        soft = np.max([g[k] > 0.5 for k in ("upper_lip", "lower_lip", "left_orbital_region", "right_orbital_region", "nose_region")], 0)
+        soft = np.asarray(near @ (near @ soft.astype(float))).ravel() > 0
+        bend = np.where(soft, 0.0005, 0.00008)
+        same = G.T @ sparse.diags(1 / (np.where(soft[e].any(1), 0.3, 0.10) * long + 1e-5) ** 2) @ G + L.T @ sparse.diags(1 / bend**2) @ L + sparse.diags(1 / some**2)
         s.hold = sparse.kron(same, sparse.identity(3), format="csr")
         # Left and right move alike, x the other way round.
         for k, sign in enumerate((-1, 1, 1)):
@@ -290,11 +356,12 @@ class Skin:
             F = sparse.identity(n) - sign * at(n, mirror)
             s.hold = s.hold + sparse.kron(F.T @ F / 0.0007**2, one, format="csr")
         # Lids slide on the eye, and lips that touch stay together.
-        eyes, rows = head.eyes(p.x), []
+        eyes, rows, slides = head.eyes(p.x), [], ~loose
+        slides[net.ducts(head)] = False
         for c in eyes:
             d = P - c
             l = np.linalg.norm(d, axis=1)
-            i = np.flatnonzero((l < np.linalg.norm(P[g["eye_exteriors"] > 0.5] - c, axis=1).min() + 0.0035) & ~loose)
+            i = np.flatnonzero((l < np.linalg.norm(P[g["eye_exteriors"] > 0.5] - c, axis=1).min() + 0.0035) & slides)
             rows.append(sparse.csr_matrix(((d[i] / l[i, None]).ravel() / 0.0001, (np.repeat(np.arange(len(i)), 3), (3 * i[:, None] + np.arange(3)).ravel())), (len(i), 3 * n)))
         up, low = (np.flatnonzero(g[k] > 0.5) for k in ("upper_lip", "lower_lip"))
         d, j = cKDTree(P[low]).query(P[up])
@@ -390,6 +457,7 @@ if __name__ == "__main__":
     c.add_argument("--views", default="012")
     c.add_argument("--step", default="b", choices="abce")
     c.add_argument("--marks")
+    c.add_argument("--face")
     c.add_argument("--names", default="front,turned,side")
     for n, d in (("female", 1), ("middle_eastern", 0), ("asian", 0), ("white", 1), ("black", 0)):
         c.add_argument("--" + n, type=float, default=d)
@@ -422,6 +490,7 @@ if __name__ == "__main__":
             p.round(terms, free)
         print("b. who it is and how the face is held")
         report(p, head, places, seen["points"], index)
+    ways = np.full((len(folds), 2, 8, 2), np.nan)
     if a.step in "ce":
         marks, drawn = json.load(open(a.marks)), Drawn(head)
         names = [a.names.split(",")[v] for v in views]
@@ -445,4 +514,8 @@ if __name__ == "__main__":
             m = 1000 * np.linalg.norm(p.off[skin.free], axis=1)
             print("  moved, mm: middle %.2f, a tenth over %.2f, most %.2f" % tuple(np.quantile(m, [0.5, 0.9, 1])))
             report(p, head, places, seen["points"], index)
-    np.savez(a.out, off=p.off, x=p.x, lens=a.lens, R=np.array(p.R), t=np.array(p.t), gaze=p.gaze, views=views)
+        ways = drawn.ways(p, [marks[n] for n in names])
+    if a.face:
+        # tools/person/face.zig
+        open(a.face, "wb").write(b"BFAC\x01\0\0\0" + p.x.astype("<f4").tobytes() + np.round(p.off * 256e3).astype("<i2").tobytes() + ways.astype("<f4").tobytes())
+    np.savez(a.out, ways=ways, off=p.off, x=p.x, lens=a.lens, R=np.array(p.R), t=np.array(p.t), gaze=p.gaze, views=views)

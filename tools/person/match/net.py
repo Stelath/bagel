@@ -1,6 +1,7 @@
 """The head's net as the tool has it, for scripts that look at people or fit them: the same steps as model.zig and surface.zig, in numpy."""
 import numpy as np
 from scipy import sparse
+from scipy.spatial import cKDTree
 
 
 class Head:
@@ -11,6 +12,8 @@ class Head:
         s.rest = z["template_vertex_positions"].astype(float)
         s.basis = np.concatenate([z["vertex_identity_basis"], z["expression_basis"]]).astype(float)
         s.quads = z["quads"].astype(int)
+        s.image = np.zeros((len(s.rest), 2))
+        s.image[s.quads] = z["quad_uvs"]
         s.groups = dict(zip(z["vertex_group_names"], z["vertex_groups"]))
         s.joints = dict(zip(z["joint_names"], range(9)))
         s.joint_rest, s.joint_basis = z["template_joint_positions"].astype(float), z["joint_identity_basis"].astype(float)
@@ -27,6 +30,26 @@ class Head:
         """The quads that lie wholly in one of the groups."""
         inside = np.max([s.groups[g] > 0.5 for g in groups], 0)
         return s.quads[inside[s.quads].all(1)]
+
+
+def ducts(head):
+    """The quads between the eyeballs and the inner corners of the lids, where the flesh is bare: all from one point there up to the
+    rims of the lids and to the eye."""
+    rims = {566, 568, 572, 575, 633, 630, 4899, 4900, 4901, 4902, 4889, 621, 619, 618, 617, 1044}
+    skin, stop = head.part("skin"), np.zeros(len(head.rest), bool)
+    stop[head.part("eye_sockets")] = True
+    stop[list(rims)] = True
+    inside = np.arange(len(head.rest)) == 1174
+    while True:
+        q = skin[inside[skin].any(1)]
+        more = inside.copy()
+        more[q] = True
+        more &= ~stop
+        if (more == inside).all():
+            break
+        inside = more
+    other = cKDTree(head.rest).query(head.rest * [-1, 1, 1])[1]
+    return np.concatenate([q, other[q][:, ::-1]])
 
 
 def finer(count, quads):

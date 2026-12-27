@@ -28,10 +28,10 @@ pub fn main(init: std.process.Init) !void {
     var draw: [64]f32 = undefined;
     for (&draw) |*x| x.* = look.character * std.math.clamp(luck.floatNorm(f32), -2.5, 2.5);
     const a = look.ancestry;
-    const known = look.face != null;
+    const known: ?person.face.Face = if (look.face) |bytes| try .read(bytes) else null;
     // Nothing is added to a face that is known.
-    const character = if (known) 0 else look.character;
-    const numbers: []const f32 = if (look.face) |*face| face else drawn: {
+    const character = if (known != null) 0 else look.character;
+    const numbers: []const f32 = if (known) |*k| &k.numbers else drawn: {
         // Asked for more strongly than it is meant, since what `vary` adds drowns some of how men and women differ.
         const n = try gpa.create([person.model.head_numbers]f32);
         n.* = try person.model.sample(try .read(gpa, io, from, "gnm-sampler/identity_decoder_model.npz"), draw, .{ .female = 0.5 + 1.35 * (0.5 - look.sex), .middle_eastern = a.middle_eastern, .asian = a.asian, .white = a.white, .black = a.black });
@@ -43,9 +43,9 @@ pub fn main(init: std.process.Init) !void {
     var bodily: std.Random.DefaultPrng = .init(look.seed +% 0xb0d1);
     const frame: person.model.Frame = .draw(bodily.random(), look.sex, look.age, look.character, look.tall, look.heavy);
     const whole: person.model.Npz = try .read(gpa, io, from, "gnm-v4/gnm_body.npz");
-    var body = try person.model.shape(gpa, whole, try .read(gpa, io, from, "gnm-v4/gnm_head.npz"), numbers, frame, look.eyes.open);
+    var body = try person.model.shape(gpa, whole, try .read(gpa, io, from, "gnm-v4/gnm_head.npz"), numbers, known, frame, look.eyes.open);
 
-    if (!known) {
+    if (known == null) {
         person.model.correct(&body, 0.001 + look.eyes.apart, std.math.clamp(0.04 - 0.07 * frame.flesh[0], -0.12, 0.12));
         person.model.slender(&body, std.math.lerp(0.28, 0.05, look.sex));
     }
@@ -128,12 +128,9 @@ pub fn main(init: std.process.Init) !void {
             try person.eye.build(&mesh, "eyes", e, 0, side);
             const from_lids = mesh.positions.items.len;
             try person.eye.tears(gpa, &mesh, "eyes", rim, side);
-            var inmost = rim[0];
-            for (rim) |p| {
-                if (@abs(p[0]) < @abs(inmost[0])) inmost = p;
-            }
             // Pale, and as wet as the eye.
-            try person.eye.corner(&mesh, "eyes", inmost + V{ -0.0010 * side, -0.0006, 0.0002 }, .{ 0.5 - side * 0.42, 0.5 });
+            const pocket = person.folds.on(face, .{ 0.5 + side * person.skin.pocket[0], person.skin.pocket[1] }) orelse return error.OffTheFace;
+            try person.eye.corner(&mesh, "eyes", pocket.p + V{ 0, 0, 0.0003 }, .{ 0.5 - side * 0.42, 0.5 });
             for (mesh.positions.items[from_lids..], mesh.follows.items[from_lids..]) |p, *f| {
                 grower.onLid(p, along_lids[which]);
                 f.* = mesh.follow.?;

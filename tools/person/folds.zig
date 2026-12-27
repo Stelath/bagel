@@ -7,6 +7,7 @@ const vec = @import("material").space;
 const model = @import("model.zig");
 const surface = @import("surface.zig");
 const V = vec.V;
+const known_face = @import("face.zig");
 const Spot = @import("skin.zig").Spot;
 const smooth = vec.smooth;
 const splat = vec.splat;
@@ -15,26 +16,27 @@ const splat = vec.splat;
 /// stroke goes out from the face's middle. All in metres. It is as deep at `age` as it says, and less before.
 /// `image` is how much skin there is to a unit of the image: where skin lies folded on itself, what is within is as far off as
 /// the skin between is long. `man` is the share of it that women do not have, and by a share of `varies` it differs from one to the
-/// next, half as much between their sides. One that `stays` is cut into a face that is known as well.
-const Stroke = struct { path: []const Spot, wide: f32, deep: f32, lip: f32 = 0, age: f32 = 0, man: f32 = 0, ends: f32 = 0.2, image: f32 = 0, varies: f32 = 0.3, stays: bool = false };
+/// next, half as much between their sides. One that `stays`
+/// is cut into a face that is known as well, for it is finer than the net, and goes where the face's file has its `way`.
+const Stroke = struct { path: []const Spot, wide: f32, deep: f32, lip: f32 = 0, age: f32 = 0, man: f32 = 0, ends: f32 = 0.2, image: f32 = 0, varies: f32 = 0.3, stays: bool = false, way: ?known_face.Fold = null };
 const strokes = [_]Stroke{
     // The upper lid folds in under the brow's skin, along the crease the model has there: beside it this would be a second one.
-    .{ .path = &.{ .{ 0.047, 0.3620 }, .{ 0.054, 0.3525 }, .{ 0.067, 0.3478 }, .{ 0.076, 0.3462 }, .{ 0.086, 0.3480 }, .{ 0.096, 0.3551 }, .{ 0.106, 0.3640 } }, .wide = 0.0008, .deep = 0.0013, .lip = 0.0006, .ends = 0.3, .image = 0.45, .stays = true },
+    .{ .path = &.{ .{ 0.047, 0.3620 }, .{ 0.054, 0.3525 }, .{ 0.067, 0.3478 }, .{ 0.076, 0.3462 }, .{ 0.086, 0.3480 }, .{ 0.096, 0.3551 }, .{ 0.106, 0.3640 } }, .wide = 0.0008, .deep = 0.0013, .lip = 0.0006, .ends = 0.3, .image = 0.45, .stays = true, .way = .crease },
     // The lower one's bulge ends in a finer fold, and the socket below in a furrow.
-    .{ .path = &.{ .{ 0.050, 0.3910 }, .{ 0.070, 0.3985 }, .{ 0.090, 0.3915 }, .{ 0.102, 0.3800 } }, .wide = 0.0016, .deep = 0.00016, .ends = 0.5 },
+    .{ .path = &.{ .{ 0.050, 0.3910 }, .{ 0.070, 0.3985 }, .{ 0.090, 0.3915 }, .{ 0.102, 0.3800 } }, .wide = 0.0016, .deep = 0.00016, .ends = 0.5, .stays = true },
     .{ .path = &.{ .{ 0.041, 0.3860 }, .{ 0.052, 0.4020 }, .{ 0.072, 0.4160 }, .{ 0.095, 0.4120 } }, .wide = 0.0032, .deep = 0.0008, .age = 40, .ends = 0.45 },
     // Round the wings of the nose.
-    .{ .path = &.{ .{ 0.037, 0.4380 }, .{ 0.047, 0.4490 }, .{ 0.0520, 0.4630 }, .{ 0.047, 0.4760 }, .{ 0.038, 0.4840 } }, .wide = 0.0012, .deep = 0.0013, .man = 0.4, .ends = 0.4 },
+    .{ .path = &.{ .{ 0.037, 0.4380 }, .{ 0.047, 0.4490 }, .{ 0.0520, 0.4630 }, .{ 0.047, 0.4760 }, .{ 0.038, 0.4840 } }, .wide = 0.0012, .deep = 0.0013, .man = 0.4, .ends = 0.4, .stays = true, .way = .wing },
     // From there to the mouth's corner.
     .{ .path = &.{ .{ 0.050, 0.4480 }, .{ 0.065, 0.4680 }, .{ 0.076, 0.4970 }, .{ 0.079, 0.5290 }, .{ 0.074, 0.5560 } }, .wide = 0.0042, .deep = 0.0008, .lip = 0.0009, .age = 45, .ends = 0.5 },
     // The groove from the nose to the lip, between its two ridges.
-    .{ .path = &.{ .{ 0, 0.4890 }, .{ 0, 0.5000 }, .{ 0, 0.5130 } }, .wide = 0.0030, .deep = 0.0010, .ends = 0.4 },
-    .{ .path = &.{ .{ 0.0065, 0.4890 }, .{ 0.0085, 0.5000 }, .{ 0.0105, 0.5120 } }, .wide = 0.0020, .deep = -0.0004, .ends = 0.4 },
+    .{ .path = &.{ .{ 0, 0.4890 }, .{ 0, 0.5000 }, .{ 0, 0.5130 } }, .wide = 0.0030, .deep = 0.0010, .ends = 0.4, .stays = true },
+    .{ .path = &.{ .{ 0.0065, 0.4890 }, .{ 0.0085, 0.5000 }, .{ 0.0105, 0.5120 } }, .wide = 0.0020, .deep = -0.0004, .ends = 0.4, .stays = true },
     // The lips' own edges stand up a little.
-    .{ .path = &.{ .{ 0, 0.5146 }, .{ 0.0050, 0.5143 }, .{ 0.0110, 0.5130 }, .{ 0.020, 0.5145 }, .{ 0.030, 0.5168 }, .{ 0.039, 0.5215 }, .{ 0.0445, 0.5270 } }, .wide = 0.0009, .deep = 0.00006, .lip = 0.00032, .ends = 0.4 },
-    .{ .path = &.{ .{ 0, 0.5425 }, .{ 0.015, 0.5423 }, .{ 0.028, 0.5405 }, .{ 0.038, 0.5365 } }, .wide = 0.0014, .deep = 0.00015, .lip = 0.0002, .ends = 0.5 },
+    .{ .path = &.{ .{ 0, 0.5146 }, .{ 0.0050, 0.5143 }, .{ 0.0110, 0.5130 }, .{ 0.020, 0.5145 }, .{ 0.030, 0.5168 }, .{ 0.039, 0.5215 }, .{ 0.0445, 0.5270 } }, .wide = 0.0009, .deep = 0.00006, .lip = 0.00032, .ends = 0.4, .stays = true },
+    .{ .path = &.{ .{ 0, 0.5425 }, .{ 0.015, 0.5423 }, .{ 0.028, 0.5405 }, .{ 0.038, 0.5365 } }, .wide = 0.0014, .deep = 0.00015, .lip = 0.0002, .ends = 0.5, .stays = true },
     // The mouth's corner, and the hollow between lip and chin.
-    .{ .path = &.{ .{ 0.0430, 0.5275 }, .{ 0.0480, 0.5300 }, .{ 0.0520, 0.5350 } }, .wide = 0.0016, .deep = 0.0008, .lip = 0.0002, .ends = 0.5 },
+    .{ .path = &.{ .{ 0.0430, 0.5275 }, .{ 0.0480, 0.5300 }, .{ 0.0520, 0.5350 } }, .wide = 0.0016, .deep = 0.0008, .lip = 0.0002, .ends = 0.5, .stays = true },
     .{ .path = &.{ .{ 0, 0.5530 }, .{ 0.018, 0.5525 }, .{ 0.036, 0.5480 } }, .wide = 0.0042, .deep = 0.0014, .ends = 0.5 },
     // Bone: the jaw's edge and angle, the cheekbone with the hollow under it, the brow's outer end and the temple behind it.
     .{ .path = &.{ .{ 0.030, 0.6120 }, .{ 0.080, 0.6030 }, .{ 0.130, 0.5820 }, .{ 0.180, 0.5530 }, .{ 0.220, 0.5220 }, .{ 0.244, 0.4850 } }, .wide = 0.0085, .deep = -0.0014, .man = 0.5, .ends = 0.3 },
@@ -62,11 +64,11 @@ const strokes = [_]Stroke{
 const steps = 24;
 
 /// A stroke laid on one side of a face.
-const Laid = struct { at: [steps + 1]V, out: [steps + 1]V, low: V, high: V };
+const Laid = struct { path: []const Spot, ends: f32, at: [steps + 1]V, out: [steps + 1]V, low: V, high: V };
 
 /// Pushes the strokes into the points of `s`; its normals stay as they were. `seed` is whose they are, and `character` how far they
-/// lie from everybody's. A face that is `known` has its shape already, and gets only the strokes that say so.
-pub fn fold(gpa: std.mem.Allocator, s: surface.Surface, age: f32, sex: f32, character: f32, seed: u64, known: bool) !void {
+/// lie from everybody's. A face that is known has its shape already, and gets only the strokes that say so.
+pub fn fold(gpa: std.mem.Allocator, s: surface.Surface, age: f32, sex: f32, character: f32, seed: u64, known: ?known_face.Face) !void {
     const laid = try gpa.alloc([2]Laid, strokes.len);
     var random: std.Random.DefaultPrng = .init(seed);
     const luck = random.random();
@@ -79,9 +81,16 @@ pub fn fold(gpa: std.mem.Allocator, s: surface.Surface, age: f32, sex: f32, char
     }
     const pattern: u32 = @truncate(seed);
     const bossy = @max(0, 1 + 0.6 * character * std.math.clamp(luck.floatNorm(f32), -2, 2));
-    for (laid, strokes) |*both, stroke| for (both, [_]f32{ 1, -1 }) |*l, side| {
+    for (laid, strokes) |*both, stroke| for (both, [_]f32{ 1, -1 }, 0..) |*l, side, which| {
+        l.path = stroke.path;
+        l.ends = stroke.ends;
+        if (known) |*f| if (stroke.way) |name| if (f.way(name, which)) |w| {
+            // A drawn one ends where the fold does.
+            l.path = w;
+            l.ends = 0.15;
+        };
         for (0..steps + 1) |k| {
-            const p = along(stroke.path, @as(f32, @floatFromInt(k)) / steps);
+            const p = along(l.path, @as(f32, @floatFromInt(k)) / steps);
             const x = on(s, .{ 0.5 + side * p[0], p[1] }) orelse return error.OffTheFace;
             l.at[k] = x.p;
             l.out[k] = x.n;
@@ -102,7 +111,7 @@ pub fn fold(gpa: std.mem.Allocator, s: surface.Surface, age: f32, sex: f32, char
     for (s.points, s.normals, spots) |*p, n, spot| {
         const q = p.*;
         for (laid, strokes, much) |both, stroke, deeper| {
-            if (known and !stroke.stays) continue;
+            if (known != null and !stroke.stays) continue;
             var sum: f32 = 0;
             for (both, [_]f32{ 1, -1 }, deeper) |l, side, m| {
                 if (@reduce(.Or, q < l.low) or @reduce(.Or, q > l.high)) continue;
@@ -122,11 +131,11 @@ pub fn fold(gpa: std.mem.Allocator, s: surface.Surface, age: f32, sex: f32, char
                         facing = vec.dot(out, n);
                     }
                 }
-                const seen = along(stroke.path, t);
+                const seen = along(l.path, t);
                 const x = std.math.copysign(@max(near, stroke.image * std.math.hypot(spot[0] - seen[0], spot[1] - seen[1])), signed) / stroke.wide;
                 // One that starts at the face's middle goes on across it.
-                const begins = if (stroke.path[0][0] == 0) 1 else smooth(0, stroke.ends, t);
-                const ends = smooth(1, 1 - stroke.ends, t);
+                const begins = if (l.path[0][0] == 0) 1 else smooth(0, l.ends, t);
+                const ends = smooth(1, 1 - l.ends, t);
                 const by = m * begins * ends * smooth(0, 0.5, facing) * smooth(4, 3, @abs(x));
                 const h = by * (stroke.lip * @exp(-(x - 1.7) * (x - 1.7) / 1.4) - stroke.deep * @exp(-x * x));
                 // Where the two sides meet they are one.
@@ -135,7 +144,7 @@ pub fn fold(gpa: std.mem.Allocator, s: surface.Surface, age: f32, sex: f32, char
             p.* += n * splat(sum * (1 - stroke.man * (1 - sex)) * if (stroke.age == 0) 1 else smooth(stroke.age - 35, stroke.age + 10, age));
         }
         // The forehead's two bosses are rounder than a stroke can be. No forehead and no chin is as even as the model's.
-        const boss: f32 = if (known) 0 else @exp(-square((spot[0] - 0.066) / 0.030) - square((spot[1] - 0.253) / 0.026));
+        const boss: f32 = if (known != null) 0 else @exp(-square((spot[0] - 0.066) / 0.030) - square((spot[1] - 0.253) / 0.026));
         const brow = smooth(0.335, 0.310, spot[1]) * smooth(0.30, 0.22, spot[0]);
         const chin = smooth(0.548, 0.562, spot[1]) * smooth(0.625, 0.605, spot[1]) * smooth(0.075, 0.045, spot[0]);
         p.* += n * splat(0.0013 * boss * bossy + character * (0.00075 * brow * vec.noise(q * splat(38), pattern +% 1) + 0.00020 * (brow + chin) * vec.noise(q * splat(95), pattern +% 2) + 0.00006 * chin * vec.noise(q * splat(210), pattern +% 3)));
@@ -159,7 +168,7 @@ test "the folds about an eye leave its lids open as they were" {
         q.* = .{ a, a + n + 1, a + n + 2, a + 1 };
         for (uv, q) |*t, k| t.* = .{ points[k][0] / 0.6 + 0.5, 0.5 - points[k][1] / 0.6 };
     }
-    try fold(gpa, .{ .points = points, .normals = normals, .regions = &.{}, .quads = quads, .uvs = uvs }, 60, 1, 0, 1, false);
+    try fold(gpa, .{ .points = points, .normals = normals, .regions = &.{}, .quads = quads, .uvs = uvs }, 60, 1, 0, 1, null);
     var deepest: f32 = 0;
     for (points) |p| {
         // The lids' edges, as the model's image has them.
@@ -189,7 +198,7 @@ fn along(path: []const Spot, t: f32) Spot {
 }
 
 /// Where `s` has `uv` of its image.
-fn on(s: surface.Surface, uv: Spot) ?struct { p: V, n: V } {
+pub fn on(s: surface.Surface, uv: Spot) ?struct { p: V, n: V } {
     for (s.quads, s.uvs) |q, c| for (0..2) |half| {
         const k = [3]usize{ 0, half + 1, half + 2 };
         const e = Spot{ c[k[1]][0] - c[0][0], c[k[1]][1] - c[0][1] };

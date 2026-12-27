@@ -37,6 +37,9 @@ fn askew(q: V) V {
 /// The sides of the face are alike: `a` from its middle, half the image's width out, and `v` down from the top.
 pub const Spot = [2]f32;
 
+/// The middle of the pocket between an eye and the corner of its lids by the nose.
+pub const pocket = Spot{ 0.0500, 0.3795 };
+
 /// Where hair grows on the head, cut short.
 const scalp = [_]Spot{
     .{ -0.1, 0.226 },  .{ 0, 0.229 },     .{ 0.05, 0.226 },  .{ 0.085, 0.217 }, .{ 0.118, 0.205 }, .{ 0.142, 0.213 }, .{ 0.156, 0.236 },
@@ -329,8 +332,8 @@ pub const Painter = struct {
         blood += 0.16 * marks.palm + 0.10 * @min(marks.knuckle, 1) + 0.22 * marks.nail * (1 - marks.white);
         height = std.math.lerp(height, 0.00012, marks.nail) - marks.crease;
         // Lids' rims are bare, wet and red, and so are the pocket between the eye and its corner, and the nose and mouth inside.
-        const pocket = if (s.head) std.math.hypot((face[0] - 0.0505) / 0.0050, (face[1] - 0.3790) / 0.0042) else 9;
-        const rim = if (s.head) @max(smooth(0.05, 0.3, of(r, "eye_sockets")), 0.6 * smooth(1.2, 0.85, pocket)) else 0;
+        const by_nose = if (s.head) std.math.hypot((face[0] - pocket[0]) / 0.0050, (face[1] - pocket[1]) / 0.0042) else 9;
+        const rim = if (s.head) @max(smooth(0.05, 0.3, of(r, "eye_sockets")), 0.6 * smooth(1.2, 0.85, by_nose)) else 0;
         const holes = if (s.head) smooth(0.075, 0.06, face[0]) * smooth(0.42, 0.44, face[1]) * smooth(0.57, 0.55, face[1]) else 0;
         const within = @max(inner, smooth(0.60, 0.35, x.open) * holes);
         blood = std.math.lerp(blood, 1.0, 0.7 * rim);
@@ -379,7 +382,7 @@ pub const Painter = struct {
         if (hair.brow > 0) dark.melanin = @max(2.4 * dark.melanin, 1.1);
         color = vec.mix(color, color * splat(0.12) + dark.tint() * splat(0.3), 1 - @exp(-2.1 * x.hairs));
         // The corner's edges lie in each other's shade.
-        color *= splat(1 - 0.4 * @exp(-square((pocket - 1.05) / 0.22)));
+        color *= splat(1 - 0.4 * @exp(-square((by_nose - 1.05) / 0.22)));
         // Lashes stand close along the upper lid's edge, a dark line from any further off.
         color *= splat(1 - 0.85 * smooth(0, 0.12, of(r, "eye_sockets")) * smooth(0.372, 0.362, face[1]) * @as(f32, if (s.head) 1 else 0));
         height += 0.00002 * shaved * dots;

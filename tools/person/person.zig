@@ -9,6 +9,7 @@
 const std = @import("std");
 pub const vec = @import("material").space;
 pub const model = @import("model.zig");
+pub const face = @import("face.zig");
 pub const surface = @import("surface.zig");
 pub const skin = @import("skin.zig");
 pub const eye = @import("eye.zig");
@@ -36,9 +37,9 @@ pub const Look = struct {
     age: f32 = 35,
     /// 0 for the middle face and body of its kind, 1 for as far from it as people are.
     character: f32 = 1,
-    /// The model's own numbers for a face that is known, in place of one drawn by the seed, `sex`, `ancestry` and `character`: who it
-    /// is and how it holds its face. It stays as these have it, with `eyes.open` 0.
-    face: ?[model.face_numbers]f32 = null,
+    /// The file of a face that is known (face.zig), by `@embedFile`, in place of one drawn by the seed, `sex`, `ancestry` and
+    /// `character`. It stays as the file has it, with `eyes.open` 0.
+    face: ?[]const u8 = null,
     /// Metres, and his weight for that: 0 is usual, 2 very heavy, -2 thin. The seed's, unless given.
     tall: ?f32 = null,
     heavy: ?f32 = null,
@@ -126,5 +127,5 @@ pub const Look = struct {
 };
 
 test {
-    _ = .{ vec, model, surface, skin, eye, hair, folds, pose, rig, hand, foot, wear, shoe, cap, ink, tresses, mouth };
+    _ = .{ vec, model, face, surface, skin, eye, hair, folds, pose, rig, hand, foot, wear, shoe, cap, ink, tresses, mouth };
 }
