@@ -94,7 +94,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         state=was(back);
         // By how much the fall is higher than the 54 m that what follows is told for.
         float size=high/54, quick=sqrt(size);
-        if(loose>0) state=lerp(state,float4(carried(int3(c),back).xyz,carried(int3(c),back+float3(0,0.7*quick*dt,0)).w),loose);
+        if(loose>0) state=lerp(state,float4(carried(int3(c),back).xyz,carried(int3(c),back+float3(0,0.7*smoothstep(0.03,0.3,state.w)*quick*dt,0)).w),loose);
         // Turbulent shear at the edge of the descending jet feeds the rolling eddies.
         float3 dx=was(p+float3(b.grid.z,0,0)).xyz-was(p-float3(b.grid.z,0,0)).xyz;
         float3 dy=was(p+float3(0,b.grid.z,0)).xyz-was(p-float3(0,b.grid.z,0)).xyz;
@@ -113,16 +113,17 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             float4 burst=rough(noise,wrap,rim+float2(3,0))+0.6*rough(noise,wrap,rim*float2(2.3,2)+float2(50,9));
             float strong=clamp(0.5+1.7*burst.x,0,1.6), out_=(d-max(8*size,1.5*b.grid.z))/max(8*size,cell);
             float foot=loose*wall*(1-exp(-5*dt*exp(-out_*out_)*(1-smoothstep(2,6,h/max(size,b.grid.z/6)))));
-            float2 throws=-(4+6*strong)*dir+8*burst.z*float2(-dir.y,dir.x);
-            if(strong>0.2) state.y=lerp(state.y,2*quick*strong,foot);
+            float2 throws=-(3+4*strong)*dir+8*burst.z*float2(-dir.y,dir.x);
+            if(strong>0.2) state.y=lerp(state.y,7*quick*strong,foot);
             state.xz=lerp(state.xz,quick*throws,foot);
             state.w=max(lerp(state.w,0.06+3*strong*strong,foot),state.w);
-            // Heavy with drops it stays low, and the less so the more of them have fallen out.
-            state.y-=loose*1.5*dt*min(state.w,3);
-            // The wind has what stands over the rim, and the drops fall out.
+            // Heavy with drops it stays low, until they have fallen out.
+            state.y-=loose*dt*clamp(state.w-0.5,0,3);
+            // The wind has what stands over the rim. Drops fall out within seconds, and what is fine enough stays for a minute.
             float high_=h/size;
-            state.xyz=lerp(state.xyz,float3(b.arc.z,0,b.arc.w)*(0.15+0.85*smoothstep(25,75,high_)),loose*(1-exp(-dt*(0.05+0.6*smoothstep(45,60,high_)))));
-            state.w*=lerp(1,exp(-dt/(3*quick)),loose);
+            float3 blown=1-exp(-dt*(float3(0.1,0.05,0.1)+0.6*smoothstep(45,60,high_)));
+            state.xyz=lerp(state.xyz,float3(b.arc.z,0,b.arc.w)*(0.5+0.5*smoothstep(25,75,high_)),loose*blown);
+            state.w*=lerp(1,exp(-dt/(3*quick)*lerp(0.05,1,smoothstep(0.03,0.3,state.w))),loose);
         }
         uint j=id.x*5;
         float mass=float(deposit[j])/32;
@@ -132,7 +133,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         state.w+=dt*float(deposit[j+4])*(c.y<4 ? 0.001 : 0.0003);
         // How much dims the sun on its way here, for all sightlines: as many metres of the thickest spray.
         float reach=0;
-        [unroll] for(int k=0;k<5;k++) {
+        [loop] for(int k=0;k<(loose>0 ? 9 : 5);k++) {
             float further=4.5*(k+1)+1.4*k*k;
             shadow+=min(2.6*was(p+b.sun.xyz*0.5*(reach+further)).w,lerp(1,2,loose))*(further-reach);
             reach=further;

@@ -49,9 +49,9 @@ float spray(float3 p,float3 drift) {
         // Old spray tears where it is thin and keeps its form where it is thick.
         float whole=1-exp(-3*plain), least=0.6*(1-whole);
         float old=plain*lerp(1,saturate((n-least)/(1-least)*1.6),0.7*lerp(0.75,1,whole))*lerp(0.35,2,smoothstep(0.3,0.6,n));
-        // Fresh by the foot it stands in bulges: they move its face, not only its edge.
+        // Fresh by the foot it stands in bulges: they move its face, not only its edge, and the face is crisp where it is dense.
         float fresh=1-smoothstep(12,45,(lipAt(b,alongRim(b,off))-b.grid.y*b.pool.y-length(off))/size);
-        plain=lerp(old,smoothstep(0,0.3,1-exp(-0.35*plain)-1.1*(1-n))*(0.1*plain+3),fresh);
+        plain=lerp(old,smoothstep(0,lerp(0.45,0.12,smoothstep(1,6,plain)),1-exp(-0.35*plain)-1.1*(1-n))*(0.1*plain+3),fresh);
     }
     plain+=wisps;
     if(loose==1) return plain;
