@@ -90,7 +90,7 @@ pub const all = [_]Shot{
     .{ .name = "high_cockpit", .from = 5071, .fov = 125, .bend = 0.6, .build = air.highCockpit },
     .{ .name = "over_shoulder", .from = 5130, .fov = 115, .bend = 0.5, .build = air.overShoulder },
     .{ .name = "capsule_joint", .from = 5191, .fov = 75, .bend = 0.2, .build = craft.capsuleJoint },
-    .{ .name = "capsule_parting", .from = 5250, .fov = 85, .bend = 0.3, .build = craft.capsuleParting },
+    .{ .name = "capsule_parting", .from = 5250, .fov = 41.75, .bend = 0.084, .build = craft.capsuleParting },
     .{ .name = "wide_road", .from = 5311, .fov = 110, .bend = 0.5, .build = land.wideRoad },
     .{ .name = "seabed", .from = 5373, .fov = 95, .bend = 0.4, .build = sea.seabed },
     .{ .name = "sky_disc", .from = 5430, .fov = 145, .bend = 0.77, .build = air.skyDisc },

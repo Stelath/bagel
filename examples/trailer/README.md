@@ -27,6 +27,8 @@ Space stops and starts the film; the arrows go a shot back or on. `--view N` is 
 | `earth.py` | Dirt and ochre earth to ride on, the hills about it, weeds in flower, a banner and a tank, and where its plants grow (`earth.bin`), from survey heights |
 | `fjord.py` | A road along the side of a deep valley, a summit, a bay in a wall of rock over a fjord, the land round them, and where the road and its plants are (`fjord.bin`), from survey heights |
 
+The spacecraft needs none of these: `tools/craft.zig` makes it during the build, in the materials of `materials/`.
+
 The range's closer pieces are 160 m across. Their middles, in metres east and south of the range's, are where `src/snow.zig` has its shots:
 
 | Piece | East | South | Shots |

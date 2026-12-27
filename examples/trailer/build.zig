@@ -22,7 +22,7 @@ pub fn build(b: *std.Build) void {
             var files = dir.iterate();
             while (files.next(io) catch null) |file| if (std.mem.endsWith(u8, file.name, ".glb")) {
                 var mesh: bagel.MeshSource = .{ .name = b.dupe(file.name[0 .. file.name.len - 4]), .source = .{ .cwd_relative = b.pathJoin(&.{ folder, file.name }) } };
-                if (std.mem.eql(u8, mesh.name, "crack")) mesh.materials = ours(b, &.{ "lichen_rock", "lichen_rock_dark", "packed_snow", "settled_snow" });
+                if (std.mem.eql(u8, mesh.name, "crack")) mesh.materials = ours(b, "../materials/materials", &.{ "lichen_rock", "lichen_rock_dark", "packed_snow", "settled_snow" }, 4096);
                 meshes.append(b.allocator, mesh) catch @panic("OOM");
             };
         } else |_| std.debug.print("-Dassets: no {s}, so every shot is plain shapes\n", .{folder});
@@ -40,6 +40,20 @@ pub fn build(b: *std.Build) void {
                 return std.mem.lessThan(u8, x.name, y.name);
             }
         }.less);
+    }
+
+    // The spacecraft, from code: tools/craft.zig says what each piece is made of.
+    const craft = b.addRunArtifact(b.addExecutable(.{ .name = "craft", .root_module = b.createModule(.{
+        .root_source_file = b.path("tools/craft.zig"),
+        .target = b.graph.host,
+        .optimize = .ReleaseSafe,
+        .imports = &.{.{ .name = "material", .module = bagel.materialModule(b) }},
+    }) })).addOutputDirectoryArg("craft");
+    const looks = ours(b, "materials", &.{ "white_panel", "grey_panel", "tank_skin", "scorched_band", "thermal_cloth", "foil", "bare_metal", "dark_metal", "soot", "yellow_tape", "dark_tiles", "mirror_tape", "dark_tape", "turned_metal", "primer", "globe" }, 2048);
+    for ([_][]const u8{ "module", "capsule", "globe" }, [_][]const usize{ &.{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 14 }, &.{ 1, 6, 7, 8, 9, 10, 11, 12, 13 }, &.{15} }) |name, on| {
+        const worn = b.allocator.alloc(bagel.MeshSource.MaterialUse, on.len) catch @panic("OOM");
+        for (worn, on) |*w, i| w.* = looks[i];
+        meshes.append(b.allocator, .{ .name = name, .source = craft.path(b, b.fmt("{s}.gltf", .{name})), .materials = worn }) catch @panic("OOM");
     }
 
     const world = b.createModule(.{ .root_source_file = b.path("tools/world.zig"), .target = b.graph.host, .imports = &.{.{ .name = "world_format", .module = bagel.worldFormatModule(b) }} });
@@ -67,10 +81,10 @@ pub fn build(b: *std.Build) void {
     b.step("test", "Test the film's camera and sun").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = camera })).step);
 }
 
-/// Materials made from code, by the names assets/sculpt.py gives them.
-fn ours(b: *std.Build, names: []const []const u8) []const bagel.MeshSource.MaterialUse {
+/// Materials made from code, by the names their meshes give them.
+fn ours(b: *std.Build, folder: []const u8, names: []const []const u8, texels: u32) []const bagel.MeshSource.MaterialUse {
     const all = b.allocator.alloc(bagel.MeshSource.MaterialUse, names.len) catch @panic("OOM");
-    for (all, names) |*m, name| m.* = .{ .material = name, .textures = bagel.makeMaterial(b, b.path(b.fmt("../materials/materials/{s}.zig", .{name})), 4096) };
+    for (all, names) |*m, name| m.* = .{ .material = name, .textures = bagel.makeMaterial(b, b.path(b.fmt("{s}/{s}.zig", .{ folder, name })), texels) };
     return all;
 }
 
