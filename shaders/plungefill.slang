@@ -7,12 +7,12 @@ StructuredBuffer<float4> points; // MARKERS an age: along, up, mark
 [format("r32f")] WTexture3D<float> gap;
 [format("r32f")] WTexture3D<float> label;
 
-/// Point `i` of the slice `z`, which may lie between two ages.
-float3 pointAt(uint z, int i) {
+/// Point `i` at `age`, which may lie between two.
+float3 pointAt(float age, int i) {
     int round = i < 0 ? -1 : i >= int(MARKERS) ? 1 : 0;
     uint k = uint(i - round * int(MARKERS));
-    uint age = z / FINER;
-    float3 p = lerp(points[age * MARKERS + k], points[min(age + 1, CELLS.z - 1) * MARKERS + k], float(z % FINER) / float(FINER)).xyz;
+    uint row = uint(age);
+    float3 p = lerp(points[row * MARKERS + k], points[min(row + 1, CELLS.z - 1) * MARKERS + k], age - float(row)).xyz;
     return p + 2 * PI * float(round) * float3(1, 0, 1);
 }
 
@@ -30,9 +30,11 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     int near = 0;
     float at = 0;
     uint above = 0;
-    float2 a = pointAt(c.z, -1).xy;
+    uint flown = clamp(c.z, FLIES.x, FLIES.x + (FLIES.y - FLIES.x) * FINER) - FLIES.x;
+    float age = float(c.z - flown) + float(flown) / float(FINER);
+    float2 a = pointAt(age, -1).xy;
     [loop] for (int i = 0; i <= int(MARKERS); i++) {
-        float2 b = pointAt(c.z, i).xy;
+        float2 b = pointAt(age, i).xy;
         float2 ab = b - a;
         float t = saturate(dot(q - a, ab) / max(dot(ab, ab), 1e-12));
         float2 off = q - a - t * ab;
@@ -46,7 +48,7 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
         a = b;
     }
     // The surface is round between its points, or its facets would show in what it mirrors.
-    float3 p[4] = { pointAt(c.z, near - 1), pointAt(c.z, near), pointAt(c.z, near + 1), pointAt(c.z, near + 2) };
+    float3 p[4] = { pointAt(age, near - 1), pointAt(age, near), pointAt(age, near + 1), pointAt(age, near + 2) };
     [unroll] for (int k = 0; k < 4; k++) {
         float2 here = between(p, at).xy - q;
         float2 along = (between(p, at + 0.01).xy - between(p, at - 0.01).xy) / 0.02;
@@ -54,5 +56,5 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     }
     float3 on = between(p, at);
     gap.Store(c, length(on.xy - q) * ((above & 1) != 0 ? -1.0 : 1.0));
-    if (c.z % FINER == 0) label.Store(uint3(c.xy, c.z / FINER), on.z);
+    if (flown % FINER == 0) label.Store(uint3(c.xy, c.z - flown + flown / FINER), on.z);
 }

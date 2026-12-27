@@ -7,8 +7,11 @@ static const uint3 CELLS = uint3(512, 128, 128);
 static const float LOW = -0.06;
 static const float TOP = 1.22;
 static const uint MARKERS = 256;
-/// Slices of the shape for each age: from one age to the next the lip goes on by more than it is thick.
-static const uint FINER = 4;
+/// The ages between which its lip flies, by more than it is thick from each to the next, and the slices of the shape for each of
+/// those; before and after there is one.
+static const uint2 FLIES = uint2(56, 96);
+static const uint FINER = 10;
+static const uint SLICES = CELLS.z + (FLIES.y - FLIES.x) * (FINER - 1);
 /// Where along its lip comes down, and the mark of the water there.
 static const float TOUCH = 3.9;
 static const float THROWN_MARK = 1.52;
@@ -25,7 +28,7 @@ float2 crestWay(Plunge w) { return float2(w.way.y, -w.way.x); }
 /// By how many ages the wave is ahead at `y` units along its crest: no crest is as high all along. Its wall hardly changes from
 /// one age to the next, its lip falls, so that hangs uneven.
 float ahead(float y) {
-    return 1.5 * sin(1.9 * y) + 1.1 * sin(4.7 * y + 2 * sin(1.3 * y)) + 0.7 * sin(11.3 * y + 3 * sin(2.9 * y)) + 0.4 * sin(29 * y + 4 * sin(5.1 * y));
+    return 1.5 * sin(1.9 * y) + 1.1 * sin(4.7 * y + 2 * sin(1.3 * y)) + 0.7 * sin(11.3 * y + 3 * sin(2.9 * y)) + 0.4 * sin(29 * y + 4 * sin(5.1 * y)) + 0.35 * sin(67 * y + 5 * sin(8.3 * y));
 }
 
 /// `p` in the wave: units along and up, and its age there.
@@ -45,7 +48,11 @@ bool takesOver(Plunge w, float3 p) {
     return q.x > 0.3 && q.x < 2 * PI - 0.3 && q.z > 12;
 }
 
-/// Where `q` is in a texture with `finer` slices for each age.
-float3 cellOf(float3 q, uint finer) {
-    return float3(q.x / (2 * PI), (q.y - LOW) / (TOP - LOW), (q.z * float(finer) + 0.5) / float(CELLS.z * finer));
+/// Where `q` is in the texture of the marks, and in that of the shape.
+float3 cellOf(float3 q) {
+    return float3(q.x / (2 * PI), (q.y - LOW) / (TOP - LOW), (q.z + 0.5) / float(CELLS.z));
+}
+float3 sliceOf(float3 q) {
+    float z = min(q.z, float(FLIES.x)) + float(FINER) * clamp(q.z - float(FLIES.x), 0, float(FLIES.y - FLIES.x)) + max(q.z - float(FLIES.y), 0);
+    return float3(cellOf(q).xy, (z + 0.5) / float(SLICES));
 }

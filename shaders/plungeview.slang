@@ -27,13 +27,13 @@ float4 vs_main(uint vid : SV_VertexID) : SV_Position { return fullScreen(vid); }
 
 /// Metres to the surface from `q`, a place in the wave, less than 0 in the water.
 float gapAt(float3 q) {
-    float d = gap.SampleLevel(linearClamp, cellOf(q, FINER), 0);
+    float d = gap.SampleLevel(linearClamp, sliceOf(q), 0);
     // Past the texture there is air above, and water all the way down.
     return sea.plunge.at.w * (d + max(q.y - TOP, 0) - max(LOW - q.y, 0));
 }
 
 /// Which water is at `p`: metres along the still sea to where it once lay.
-float marked(float3 p) { return label.SampleLevel(linearClamp, cellOf(inWave(sea.plunge, p), 1), 0) * sea.plunge.at.w; }
+float marked(float3 p) { return label.SampleLevel(linearClamp, cellOf(inWave(sea.plunge, p)), 0) * sea.plunge.at.w; }
 
 /// The way out of the water at `p`, in the world. `reach` metres to each side tell it.
 float3 facing(float3 p, float reach) {
@@ -105,7 +105,7 @@ float2 rippled(float2 m, float pixel) {
 }
 
 /// What a metre of the lip's water throws out of the way of light, where it is fullest of air.
-static const float BUBBLES = 10;
+static const float BUBBLES = 9;
 /// Metres from its faces that air gets into it.
 static const float DEEP = 0.3;
 /// How many times steeper than the wind's its ripples are.
@@ -113,7 +113,7 @@ static const float BEATEN = 6;
 
 struct Face {
     float3 n; // the way out of the water, with its ripples
-    float torn; // 0 to 1, how much the water has been beaten up and filled with air
+    float torn; // 0 to 1, how full of air the water there is
     float foam; // the share of it under foam
     float2 m; // its place in still water, metres
 };
@@ -131,12 +131,15 @@ Face faceAt(float3 p, float pixel) {
     o.m = float2(marked(p), dot(p.xz, crestWay(w)));
     // What went over with the lip has been beaten up on its way, the more the nearer its edge.
     o.torn = smoothstep(1.5, 0.3, abs(o.m.x / w.at.w - THROWN_MARK)) * smoothstep(55, 84, q.z);
+    float4 streaks = noises(speckle, repeating, o.m * float2(0.9, 5)) * 0.6 + 0.4 * noises(speckle, repeating, o.m * float2(4, 17)).yzwx;
+    float beaten = o.torn;
+    o.torn *= smoothstep(0.25, 0.75, streaks.x);
     // Where the lip has come down it beats the water before it to foam, the wider the longer ago.
     float since = q.z - w.way.w;
     float reached = 0.05 + 0.3 * (1 - exp(-max(since, 0) / 20));
     o.foam = smoothstep(-2, 5, since) * (1 - smoothstep(0.4, 1, abs(q.x - TOUCH) / reached)) * (1 - smoothstep(0.02, 0.16, q.y));
     // The marks of the water on both sides: how far it has been drawn out, and with it its ripples.
-    float2 slope = rippled(o.m, pixel) * lerp(1, BEATEN, max(o.torn, o.foam));
+    float2 slope = rippled(o.m, pixel) * lerp(1, BEATEN, max(beaten, o.foam));
     float by_along = dot(slope, float2((marked(p + e * along) - marked(p - e * along)) / (2 * e), dot(along, crest)));
     float by_across = dot(slope, float2((marked(p + e * across) - marked(p - e * across)) / (2 * e), dot(across, crest)));
     o.n = normalize(smooth_n - by_along * along - by_across * across);
@@ -184,7 +187,7 @@ float3 within(float3 p, float3 ray, Face face, float pixel, uint steps, uint loo
         // Bubbles throw light on that comes from anywhere behind, which has gone to and fro in the water between them.
         float3 lit = (skyIrradiance(normalize(back.n + float3(0, 0.7, 0))) + 0.5 * sky.sun_illuminance.rgb * saturate(dot(back.n, sky.sun_direction.xyz))) / PI;
         light += exp(-lost * path) * lerp(lerp(blurred(on), more, kept), lit, 1 - exp(-BUBBLES * DEEP * back.torn));
-        light = lerp(light, lit * exp(-water.absorption.rgb * (path + 0.45)), 1 - exp(-BUBBLES * min(path, DEEP) * face.torn));
+        light = lerp(light, lit * exp(-water.absorption.rgb * (path + 0.55)), 1 - exp(-BUBBLES * min(path, DEEP) * face.torn));
     }
     return light;
 }

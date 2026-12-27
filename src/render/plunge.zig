@@ -33,15 +33,17 @@ pub const Settings = struct {
 
 const gravity = 9.81;
 const shape: breaker.Shape = .{};
-/// The mark of the water at its lip's edge. Mirrored in shaders/plunge.slang.
+/// The mark of the water at its lip's edge. Mirrored likewise.
 const edge = 1.52;
 /// How high the wave of that shape stands in the table, for those who ask before it is made.
 const standing = 0.93;
 /// Cells along, up and by age. Mirrored in shaders/plunge.slang, as are how far up they start and end.
 const cells = [3]u32{ 512, 128, breaker.ages };
-/// Slices of the shape for each age.
-/// shortcut: 134 MB for all of the shape, keep only the bricks near its surface before a game ships with it.
-const finer = 4;
+/// The ages between which its lip flies, and the slices of the shape for each of those. Mirrored likewise.
+/// shortcut: 128 MB for all of the shape, keep only the bricks near its surface before a game ships with it.
+const flies = [2]u32{ 56, 96 };
+const finer = 10;
+const slices = cells[2] + (flies[1] - flies[0]) * (finer - 1);
 const low = -0.06;
 const top = 1.22;
 
@@ -76,7 +78,7 @@ pub const Plunge = struct {
         d.writeBuffer(rows, 0, std.mem.asBytes(&table.points));
         var volume: gpu.TextureDesc = .{ .width = cells[0], .height = cells[1], .layers = cells[2], .dimension = .@"3d", .format = .r32_float, .usage = .{ .sampled = true, .storage = true } };
         const label = try d.createTexture(volume);
-        volume.layers *= finer;
+        volume.layers = slices;
         const gap = try d.createTexture(volume);
         const fill = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/plungefill")), .entry = "cs_main", .workgroup_size = 256, .bindings = &.{ .storage, .image, .image } });
         var views: [2]gpu.RenderPipeline = undefined;
@@ -121,7 +123,7 @@ pub const Plunge = struct {
     /// Over `colour` and `depth`, which the sea is in, before what `scene_depth` has, the scene without any water.
     pub fn draw(self: *Plunge, r: *Renderer, frame: *gpu.Frame, colour: gpu.Texture, depth: gpu.Texture, scene_depth: gpu.Texture, weather: bool) !void {
         const sea = &r.water.?.sea.?;
-        if (!self.filled) flow.run(frame, r, "wave", self.fill, self.fill_group, cells[0] * cells[1] * cells[2] * finer / 256);
+        if (!self.filled) flow.run(frame, r, "wave", self.fill, self.fill_group, cells[0] * cells[1] * slices / 256);
         self.filled = true;
         if (self.view == null) self.view = try r.device.createBindGroup(self.views[0], &([_]R{ .{ .buffer = r.view_buffer }, .{ .buffer = sea.medium }, .{ .buffer = sea.uniform }, .{ .texture = self.gap }, .{ .texture = self.label }, .{ .sampler = self.clamp }, .{ .texture = sea.speckle }, .{ .sampler = sea.bands_sampler }, .{ .texture = scene_depth } } ++ r.sky.resources()));
         r.label("wave");
@@ -134,7 +136,7 @@ pub const Plunge = struct {
 };
 
 test "shaders repeat these constants" {
-    try @import("shared.zig").expectMirrored("plunge.slang", .{ .{ "CELLS", cells }, .{ "LOW", low }, .{ "TOP", top }, .{ "MARKERS", breaker.count }, .{ "FINER", finer }, .{ "TOUCH", breaker.Table.touch }, .{ "THROWN_MARK", edge } });
+    try @import("shared.zig").expectMirrored("plunge.slang", .{ .{ "CELLS", cells }, .{ "LOW", low }, .{ "TOP", top }, .{ "MARKERS", breaker.count }, .{ "FLIES", flies }, .{ "FINER", finer }, .{ "TOUCH", breaker.Table.touch }, .{ "THROWN_MARK", edge } });
 }
 
 test "the wave is as high, and its lip of the water, that is said before it is made" {
