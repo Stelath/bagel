@@ -46,7 +46,7 @@ fn module(m: *Mesh) !void {
     try turned(m, "scorched_band", .{}, &.{ .{ .x = -0.083, .r = ring_r }, .{ .x = -0.083, .r = ring_r + 0.004, .round = 0.001 }, .{ .x = 0, .r = ring_r + 0.004, .round = 0.004 }, .{ .x = 0, .r = ring_r - 0.006 } }, .{ .sides = 256, .tile = .{ 1, 0.25 } });
     try turned(m, "primer", .{}, &.{ .{ .x = 0, .r = ring_r - 0.006 }, .{ .x = 0, .r = 2.45, .round = 0.004 }, .{ .x = -0.1, .r = 2.45 } }, round);
     try turned(m, "primer", .{}, &.{ .{ .x = -0.1, .r = 2.45 }, .{ .x = -0.3, .r = 2.45, .round = 0.02 }, .{ .x = -0.3, .r = 1.95, .round = 0.01 } }, round);
-    try turned(m, "primer", .{}, &.{ .{ .x = -0.3, .r = 1.95 }, .{ .x = -0.62, .r = 1.85 }, .{ .x = -0.5, .r = 0 } }, .{ .sides = 192, .tile = .{ 0.4, 0.4 } });
+    try turned(m, "primer", .{}, &.{ .{ .x = -0.3, .r = 1.95 }, .{ .x = -0.95, .r = 1.88 }, .{ .x = -0.83, .r = 0 } }, .{ .sides = 192, .tile = .{ 0.4, 0.4 } });
     const front: Skin = .{ .round = .{ .from = .{ .x = -0.3, .r = 2.4 }, .to = .{ .x = -0.3, .r = 2 } } };
     for (0..24) |i| {
         const a = std.math.tau * @as(f32, @floatFromInt(i)) / 24;
@@ -54,17 +54,17 @@ fn module(m: *Mesh) !void {
     }
     // On the bulkhead a pale cover, low and to the right, where the sun gets in; on that smooth tanks, each of which throws it
     // back from one spot. The rest is dark: boxes and pipes.
-    try turned(m, "bare_metal", .along(.{ -0.62, -0.62, 0.16 }, .{ 1, 0, 0 }, .{ 0, 1, 0 }), &.{ .{ .x = 0, .r = 1.22 }, .{ .x = 0.1, .r = 1.17, .round = 0.08 }, .{ .x = 0.2, .r = 0 } }, .{ .sides = 192, .tile = .{ 0.4, 0.4 }, .cell = 0.03, .relief = lining });
+    try turned(m, "bare_metal", .along(.{ -0.95, -0.62, 0.16 }, .{ 1, 0, 0 }, .{ 0, 1, 0 }), &.{ .{ .x = 0, .r = 1.22 }, .{ .x = 0.1, .r = 1.17, .round = 0.08 }, .{ .x = 0.2, .r = 0 } }, .{ .sides = 192, .tile = .{ 0.4, 0.4 }, .cell = 0.03, .relief = lining });
     for ([_][3]f32{ .{ -0.23, 0.04, 0.17 }, .{ -0.34, 0.72, 0.2 }, .{ -0.86, 0.3, 0.32 }, .{ 0.7, 1.2, 0.2 }, .{ 0.2, -0.9, 0.16 } }) |t| {
-        try turned(m, "foil", .along(.{ -0.55, t[0], t[1] }, .{ 1, 0, 0 }, .{ 0, 1, 0 }), &.{ .{ .x = 0, .r = t[2] }, .{ .x = 0.12 + t[2], .r = t[2], .round = 0.98 * t[2] }, .{ .x = 0.12 + t[2], .r = 0 } }, .{ .sides = 96, .tile = .{ 0.6, 0.6 } });
+        try turned(m, "foil", .along(.{ -0.88, t[0], t[1] }, .{ 1, 0, 0 }, .{ 0, 1, 0 }), &.{ .{ .x = 0, .r = t[2] }, .{ .x = 0.12 + t[2], .r = t[2], .round = 0.98 * t[2] }, .{ .x = 0.12 + t[2], .r = 0 } }, .{ .sides = 96, .tile = .{ 0.6, 0.6 } });
     }
     // One wide and dull among them: the soft sheen round the bright spots.
-    try turned(m, "bare_metal", .along(.{ -0.55, -0.98, 0.12 }, .{ 1, 0, 0 }, .{ 0, 1, 0 }), &.{ .{ .x = 0, .r = 0.72 }, cap.arc(-0.39, 0, 0.9, std.math.pi - 0.9273, std.math.pi), .{ .x = 0.51, .r = 0 } }, .{ .sides = 128, .tile = .{ 0.4, 0.4 } });
+    try turned(m, "bare_metal", .along(.{ -0.88, -0.98, 0.12 }, .{ 1, 0, 0 }, .{ 0, 1, 0 }), &.{ .{ .x = 0, .r = 0.72 }, cap.arc(-0.39, 0, 0.9, std.math.pi - 0.9273, std.math.pi), .{ .x = 0.51, .r = 0 } }, .{ .sides = 128, .tile = .{ 0.4, 0.4 } });
     for (0..6) |i| {
         const a = scatter(i, 31, 0.2, 2.9);
         const away = scatter(i, 32, 0.9, 1.7);
         const wide = scatter(i, 33, 0.12, 0.33);
-        try plate(m, "dark_metal", .{ .flat = .{ .at = .{ -0.6, away * @sin(a), away * @cos(a) }, .x = .{ 0, 0, 1 }, .y = .{ 0, 1, 0 }, .z = .{ 1, 0, 0 } } }, .{ 0, 0 }, .{ .size = .{ 1.4 * wide, wide }, .thick = 0.25, .corner = 0.03, .bevel = 0.01 });
+        try plate(m, "dark_metal", .{ .flat = .{ .at = .{ -0.93, away * @sin(a), away * @cos(a) }, .x = .{ 0, 0, 1 }, .y = .{ 0, 1, 0 }, .z = .{ 1, 0, 0 } } }, .{ 0, 0 }, .{ .size = .{ 1.4 * wide, wide }, .thick = 0.25, .corner = 0.03, .bevel = 0.01 });
     }
 
     // Panels round the ring, each with a double row of bolts at its joint and blocks of six near the rim.
