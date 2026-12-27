@@ -1517,9 +1517,9 @@ pub const Renderer = struct {
         pass.draw(3, 1);
         pass.end();
         if (drawn != null) {
-            const bends = lens != null and environment.lens.distortion != 0;
-            try self.between.draw(d, frame, &self.taa.picture, if (bends) lens.?.uniform else null);
-            if (bends) self.label("bent");
+            const curved = lens != null and environment.lens.distortion != 0;
+            try self.between.draw(d, frame, &self.taa.picture, if (curved) lens.?.uniform else null);
+            if (curved) self.label("bent");
             self.label(self.between.open.?.package.step.name);
             self.label("show");
         }
