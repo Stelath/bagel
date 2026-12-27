@@ -104,9 +104,9 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         state.xyz=lerp(state.xyz,target,saturate(dt*2.4)*(1-loose))+(1-loose)*dt*clamp(stirring,-2,2);
         state.w=lerp(state.w,source,saturate(dt*(0.62+hit+0.64*core))*(1-loose));
         if(loose>0) {
-            // The falling water drags the air along with it.
+            // The falling water drags the air down with it, and pushes none away: that would keep the spray off it.
             float cell=0.75*b.grid.z, fast=sqrt(19.62*fall), thick=gap/max(2.5*size,cell);
-            state.xyz=lerp(state.xyz,float3(0,-0.15*fast,0)-(b.pool.y+0.05*fast)*float3(dir.x,0,dir.y),loose*(1-exp(-3*dt*exp(-thick*thick))));
+            state.xyz=lerp(state.xyz,float3(0,-0.15*fast,0),loose*(1-exp(-3*dt*exp(-thick*thick))));
             // Where it lands, torn water shoots up and out over the pool in bursts, here and there along the rim, each many times denser than
             // what is left of those before: old mist would drown them.
             float2 rim=float2(along*b.rim.z/max(16*size,cell),t*quick/2);
@@ -124,7 +124,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             float high_=h/size;
             float3 blown=1-exp(-dt*(float3(0.15,0.05,0.15)+0.6*smoothstep(45,60,high_)));
             state.xyz=lerp(state.xyz,float3(b.arc.z,0,b.arc.w)*(0.6+0.4*smoothstep(25,75,high_)),loose*blown);
-            state.w*=lerp(1,exp(-dt*(lerp(0.05,1,smoothstep(0.03,0.3,state.w))/(6*quick)+(c.y==4 ? 0.25/b.grid.z : 0))),loose);
+            state.w*=lerp(1,exp(-dt*(lerp(0.05,1,smoothstep(0.03,0.3,state.w))/(6*quick)+(c.y==4 ? 0.8/b.grid.z : 0))),loose);
         }
         uint j=id.x*5;
         float mass=float(deposit[j])/32;

@@ -123,11 +123,14 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         // Far off, where the bank is thickest, light from everywhere fills its hollows.
         float open_=lerp(exp(-0.8*beside-0.9*behind-0.9*spray(p+float3(0,8,0),drift)),0.85,0.65*saturate(distance/70-0.5));
         // The face of a hollow lies deep in the body, that of a bulge at its edge, and light from all round gets less far in (after
-        // Schneider, "Nubis", 2017); what does comes more off water and sky than off the sun. 1.3 keeps the mean.
-        lit*=lerp(1,1.3*pow(max(1-within(3.4*data.x),0.05),float3(0.6,0.5,0.46)),loose);
+        // Schneider, "Nubis", 2017); what does comes more off water and sky than off the sun.
+        lit*=lerp(1,pow(max(1-within(3.4*data.x),0.05),float3(0.6,0.5,0.46)),loose);
+        // Behind the falling water it has only the light that comes through that.
+        float edge=lipAt(b,alongRim(b,p.xz-b.rim.xy)), off_=length(p.xz-b.rim.xy);
+        lit*=lerp(1,0.3,loose*smoothstep(-0.5,1.5,off_-edge+b.pool.y*fallen(float3(0,b.rim.w-p.y,0))));
         // Where it is thin, it is the sky that is seen in it.
         lit*=lerp(float3(0.5,0.9,1),1,smoothstep(0,0.1,here));
-        lit*=lerp(0.92,1.12,open_)*lerp(float3(0.8,0.98,1.03),1,saturate(2*open_))*lerp(float3(0.88,0.92,0.92),1.12,smoothstep(0.35,1,data.z))*lerp(1,b.foam.rgg,exp(-0.15*max(0,lipAt(b,alongRim(b,p.xz-b.rim.xy))-b.grid.y*b.pool.y-length(p.xz-b.rim.xy))));
+        lit*=lerp(0.92,1.12,open_)*lerp(float3(0.8,0.98,1.03),1,saturate(2*open_))*lerp(float3(0.88,0.92,0.92),1.12,smoothstep(0.35,1,data.z))*lerp(1,b.foam.rgg,exp(-0.15*max(0,edge-b.grid.y*b.pool.y-off_)));
         // The darker, the more often its light has been through the fall's water.
         lit*=lerp(float3(0.88,1,1.05),float3(1.05,0.98,1.02),smoothstep(0.1,0.45,lit.g/sunlight.g));
         float alpha=1-exp(-THICK*here*step);
