@@ -683,8 +683,6 @@ pub fn rockGully(s: *Stage) !void {
     const above: Spot = .{ .at = .{ basin[0] + 200, (surveyed(basin[0] + 200, -4400) orelse 0) + 4, -4400 }, .turn = turned(-285, 0, 0) };
     const outside = try stands(s, above, basin, &.{ "basin", "basin_far" });
     const spot: ?Spot = if (outside) above else try alps(s, 1204 + 39.4, -1196 + 12.2, 25);
-    // Its own colours show its woods; the snow drawn on what is `snowy` would cover them.
-    if (outside) for ([_][]const u8{ "basin", "basin_far" }) |name| try s.app.setFinish((try s.model(name)).?, 0, .{ .specular = 0.6 });
     if (outside) try forest(s, above, bagel.math.rotate(turned(-32, 0, 0), .{ 0, 0, -1750 }), 1450, 110_000, .{ "far_fir_a", "far_fir_b", "far_fir_c" }, 15, 0.35);
     if (try s.use("crack", .ground, .{ .position = .{ 0.2, 1.9, 0 }, .scale = 1, .rotation = turned(64.3, -25.5, -8.6) })) {
         // Where the reel's own stood and how it turned, found from what moves how far from one picture to the next, and level by the far skyline.
@@ -727,31 +725,36 @@ pub fn rockGully(s: *Stage) !void {
         s.bounce = true;
         s.app.renderer.gi.ray_detail = 0.003; // it is one mesh with the hill behind it, and rays must not meet the rock and snow before one's eyes as coarse as that
         s.environment.ground_albedo = @splat(0.4); // the basin, half of it woods
-        // Bright cloud stands over the gully, out of the picture: its shade is whiter than the sky one sees.
-        s.environment.sky_light = 4;
+        // Bright cloud stands overhead, out of the picture: its shade is whiter than the sky one sees.
+        s.environment.sky_light = 1;
         s.environment.sky_tint = .{ 2.2, 1, 0.45 };
+        // And white slopes in the sun behind the eye, never in the picture: without them what is round looks flat.
+        var slopes: [3]Stage.Glow = undefined;
+        for (&slopes, [_]f32{ 190, 220, 250 }) |*part, round| part.* = .{ .at = bagel.math.rotate(turned(round, 24, 0), .{ 0, 0, -80 }), .size = 45, .turn = turned(round, 24, 0) };
+        try s.glow(.box, 0, .{ 6500, 6500, 6500 }, &slopes);
         // The reel's camera takes snow in the shade for white.
-        s.environment.grade = .{ .white = .{ 1.2, 1.15, 0.98 }, .power = @splat(1.6), .saturation = 1.2 };
+        s.environment.grade = .{ .white = .{ 1.03, 1.15, 1.08 }, .power = @splat(1.6), .saturation = 1.2 };
         s.environment.exposure = 10.1; // most of it lies in the shade, and the camera opens as the bright slope leaves its picture
         s.move = struct {
-            /// The reel's camera sets itself anew all the while: frames, stops darker than 72 frames in, and how much of the snow's blue it takes out.
-            const settings = [_][3]f32{ .{ 0, 2.25, 1 }, .{ 8, 1.55, 1 }, .{ 16, 1.1, 1 }, .{ 28, 0.85, 0.7 }, .{ 32, 0.75, 0.6 }, .{ 40, 0.4, 0.4 }, .{ 48, 0.2, 0.3 }, .{ 60, 0, 0.1 }, .{ 72, 0, 0 }, .{ 80, 0.05, 0 }, .{ 88, 0.3, 0 }, .{ 104, 0.85, 0 }, .{ 142, 1.57, 0 } };
-            const neutral: V = .{ 1, 1.15, 1.15 };
+            /// The reel's camera sets itself anew all the while: frames, stops darker than 72 frames in, and how much of `start`'s white balance there still is.
+            const settings = [_][3]f32{ .{ 0, 2.55, 1 }, .{ 8, 1.92, 1 }, .{ 16, 1.36, 0.85 }, .{ 28, 1, 0.6 }, .{ 32, 0.9, 0.5 }, .{ 40, 0.6, 0.35 }, .{ 48, 0.4, 0.25 }, .{ 60, 0.15, 0.1 }, .{ 72, 0.08, 0 }, .{ 80, 0.1, 0 }, .{ 88, 0.25, 0 }, .{ 104, 0.5, 0 }, .{ 142, 0.87, 0 } };
+            const start: V = .{ 1.10, 1.15, 0.96 };
             fn move(st: *Stage, t: f32) !void {
                 var i: usize = 0;
                 while (i + 2 < settings.len and t > settings[i + 1][0]) i += 1;
                 const a, const b = .{ settings[i], settings[i + 1] };
                 const along = std.math.clamp((t - a[0]) / (b[0] - a[0]), 0, 1);
                 st.app.environment.exposure = st.environment.exposure + std.math.lerp(a[1], b[1], along);
-                st.app.environment.grade.white = std.math.lerp(@as(V, st.environment.grade.white), neutral, @as(V, @splat(std.math.lerp(a[2], b[2], along))));
+                st.app.environment.grade.white = std.math.lerp(@as(V, st.environment.grade.white), start, @as(V, @splat(std.math.lerp(a[2], b[2], along))));
             }
         }.move;
-        // The bent spruce beside the way, and two by themselves on the slope below.
+        // The bent spruce beside the way, another's crown that leans over it, and two by themselves on the slope below.
         const white: bagel.Finish = .{ .specular = 0.3, .skin = .{ 0.05, 0.08, 0.13 }, .skin_depth = 0.03 };
         if (try s.model("spruce_snow")) |snow| try s.app.setFinish(snow, 0, white);
-        for ([_]struct { V, f32, f32 }{ .{ .{ -0.93, 0.3, -5.06 }, 1.35, 20 }, .{ .{ -13.3, -7.0, -17.38 }, 2.15, 77 }, .{ .{ -18.86, -8.5, -35.41 }, 1.2, 140 } }) |tree| for ([_][]const u8{ "spruce_laden", "spruce_snow" }) |part| {
+        for ([_]struct { V, f32, f32 }{ .{ .{ -0.63, 0.3, -4.97 }, 1.2, 20 }, .{ .{ -13.3, -7.0, -17.38 }, 2.15, 77 }, .{ .{ -18.86, -8.5, -35.41 }, 1.2, 140 } }) |tree| for ([_][]const u8{ "spruce_laden", "spruce_snow" }) |part| {
             _ = try s.use(part, .ground, .{ .position = tree[0], .scale = tree[1], .rotation = turned(tree[2], 0, 0) });
         };
+        for ([_][]const u8{ "spruce_laden", "spruce_snow" }) |part| _ = try s.use(part, .ground, .{ .position = .{ -0.99, 4.24, -4.26 }, .scale = 1, .rotation = turned(43.1, 0, 88.2) });
         // Its shape has its materials' own relief: nothing may shift them on it, as their recipes ask for elsewhere, nor roughen the snow once more as snow.slang does.
         const rock = (try s.model("crack")).?;
         for ([_]bagel.Finish{ .{ .specular = 0.15 }, .{ .specular = 0.15 }, white, white, .{ .specular = 0.15 } }, 0..) |f, i| try s.app.setFinish(rock, @intCast(i), f);
