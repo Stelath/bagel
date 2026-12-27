@@ -380,12 +380,12 @@ pub const Planet = struct {
     turn: math.Quat = .{ 0, 0, 0, 1 },
     /// Its weather: of `Weather`, the clouds' cover, height, thickness and depth, the cirrus and the wind's speed, which
     /// roughens the sea. `Environment.weather` is the one over a scene on the ground.
-    weather: Weather = .{ .cloud_cover = 0.5, .cloud_height = 700, .cloud_thickness = 2600, .cloud_depth = 60, .cirrus = 0.5, .cirrus_cover = 0.4, .wind_speed = 7 },
+    weather: Weather = .{ .cloud_cover = 0.6, .cloud_height = 700, .cloud_thickness = 2600, .cloud_depth = 92, .cirrus = 0.3, .cirrus_cover = 1, .wind_speed = 7 },
     cirrus_height: f32 = 10_000,
     /// How still the low air lies, in kelvin of the lid over it: with the wind it chooses the kind of cloud. Under half a
     /// degree scattered heaps, or gust fronts in rings when it blows over 8 m/s; over it patches with clear lanes; from 2.5 on,
     /// as over cold seas, closed cells and open ones.
-    stillness: f32 = 0.5,
+    stillness: f32 = 2,
     /// The share of light that comes back up out of deep water.
     sea: Vec3 = .{ 0.003, 0.018, 0.05 },
 

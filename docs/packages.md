@@ -79,8 +79,8 @@ bagel.addGame(b, .{ .name = "orbit", .root = b.path("game.zig"), .use = &.{bagel
 app.environment.planet = .{
     .altitude = 400_000, // metres from its ground to the world's height 0
     .turn = bagel.math.axisAngle(.{ 1, 0, 0 }, flown / app.environment.atmosphere.ground_radius), // what lies below
-    .weather = .{ .cloud_cover = 0.5, .cloud_height = 700, .cloud_thickness = 2600, .cloud_depth = 60, .wind_speed = 7 },
-    .stillness = 0.5, // with the wind, what kind of cloud: heaps, gust rings, patches, lanes, closed sheets
+    .weather = .{ .cloud_cover = 0.6, .cloud_height = 700, .cloud_thickness = 2600, .cloud_depth = 92, .cirrus = 0.3, .cirrus_cover = 1, .wind_speed = 7 },
+    .stillness = 2, // with the wind, what kind of cloud: heaps, gust rings, patches, lanes, closed sheets
 };
 ```
 

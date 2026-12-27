@@ -32,6 +32,7 @@ pub fn update(app: *bagel.App, dt: f32) !void {
         .altitude = height,
         .turn = bagel.math.axisAngle(.{ 1, 0, 0 }, turned),
         .weather = .{ .cloud_cover = 0.45, .cloud_height = 700, .cloud_thickness = 2600 },
+        .stillness = 0.5,
         .sea = .{ 0.02, 0.22, 0.6 },
     };
 }

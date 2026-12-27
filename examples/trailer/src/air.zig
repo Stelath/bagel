@@ -103,7 +103,7 @@ pub fn orbit(s: *Stage) !void {
     s.environment.ground_albedo = .{ 0.2, 0.24, 0.3 };
     s.environment.planet = .{
         .altitude = 165_000,
-        .turn = .{ 0.51307, -0.03559, -0.37396, -0.77178 },
+        .turn = .{ 0.56108, -0.16879, -0.27219, -0.76329 },
         .weather = .{ .cloud_cover = 0.72, .cloud_height = 700, .cloud_thickness = 2800, .cloud_depth = 92, .cirrus = 0, .wind_speed = 5.5 },
         .stillness = 2.6,
     };

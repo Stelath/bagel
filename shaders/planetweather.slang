@@ -163,21 +163,27 @@ void make(uint3 at) {
     float middling = waves(p, 30, cell, 400);
     float e = seams(p + 4 * stirs(p, 32, cell, 420), 32, 0, 500);
     float rings = seams(p + 5 * stirs(p, 45, cell, 440), 45, 18, 520);
+    // Heaps come in all sizes and run together: their waves fall off slowly, from 36 km down to those the clouds themselves add.
+    float clumps = 0.45 * waves(p, 36, cell, 590) + 0.35 * waves(p, 9, cell, 610);
+    float broad = waves(p, 140, cell, 460);
     // Each kind before the cut, 0 where cloud begins and 1 where it is as thick as its kind gets.
-    float x_closed = 0.8 + 0.7 * waves(p, 140, cell, 460) + 0.25 * middling + 0.8 * min(damp, 0);
-    float x_open = lerp(1.1, -0.5, within(0.03, 0.3, e + 0.08 * torn)) * exp(0.5 * middling) + 0.5 * damp;
-    float x_gravel = 1.6 * (1 - within(0, 0.4, rings + 0.05 * torn)) + 0.55 * torn - 1.98 + damp;
+    float x_closed = 0.8 + 0.7 * broad + 0.25 * middling + 0.8 * min(damp, 0);
+    float x_open = lerp(0.9, -0.5, within(0.0, 0.4, e + 0.08 * torn)) * exp(0.5 * middling) + 0.5 * damp;
+    float x_gravel = 1.6 * (1 - within(0, 0.4, rings + 0.05 * torn)) + 0.55 * torn + clumps - 2 + damp;
     float x_streets = 0.55 * waves(p, 120, cell, 470) + 0.6 * drawn(p, 22, 6, false, cell, 800) + 0.35 * waves(p, 12, cell, 475) + 0.5 + 0.8 * min(damp, 0);
-    float x_sugar = 0.45 * drawn(p, 50, 3, false, cell, 480) - 1.05 + damp;
+    float x_sugar = 0.45 * drawn(p, 50, 3, false, cell, 480) + clumps - 1.1 + damp;
     float big = waves(p, 110, cell, 540) + damp;
     float x_flowers = max(1.3 * within(0.6, 1.5, big + 0.15 * torn) * exp(0.5 * middling), x_sugar - 0.4);
 
 
     float x = closed * x_closed + streets * x_streets + open * x_open + gravel * x_gravel + sugar * x_sugar + flowers * x_flowers;
     float heap = gravel + sugar;
-    float rough = closed * 0.03 + (open + streets) * 0.3 + heap * 0.65 + flowers * 0.2;
-    // The water in a sheet differs three- to fivefold within some tens of km: seen from high up by day, that is all its shading.
-    float full = (closed * 0.12 + (open + streets) * 0.15 + flowers * 0.25) * exp(0.45 * waves(p, 120, cell, 580)) + heap * 0.61;
+    // A sheet frays into puffs where it ends.
+    float frayed = 1 - within(0, 0.4, x);
+    float rough = closed * (0.03 + 0.25 * frayed) + (open + streets) * (0.3 + 0.2 * frayed) + heap * 0.42 + flowers * 0.2;
+    // The water in a sheet differs three- to fivefold within some tens of km, seen from high up by day all its shading, and is most in
+    // its middle.
+    float full = (closed * 0.12 + (open + streets) * 0.15 + flowers * 0.25) * exp(0.4 * broad) + heap * 0.61;
     float grows = closed * 0.9 + streets * 0.8 + (open + flowers) * 1.6 + heap * 0.6;
     // Some regions are smooth and some are rough.
     float relief = 0.026 * exp(0.6 * waves(p, 200, cell, 560));
@@ -185,9 +191,10 @@ void make(uint3 at) {
     // Waves of the air over the lid, side by side, on some of a sheet.
     float ripples = 0.01 * (closed + 0.5 * streets) * within(-0.5, 1, waves(p, 90, cell, 570)) * drawn(p, 4.5, 5, true, cell, 900);
 
-    // The ice high up lies in long bands across the wind there, and thickest over wet weather: so heaps, sheets and veils stand one over
+    // The ice high up trails down a wind of its own in soft streaks, combed into fibres, thickest over wet weather: so heaps, sheets and veils stand one over
     // the other.
-    float ice = 0.8 * drawn(here + 60 * stirs(here, 900, cell, 600), 22, 14, true, cell, 1000) + 0.35 * waves(here, 900, cell, 660) + 0.6 * wet - 0.3;
+    float3 aloft = here + 60 * stirs(here, 900, cell, 600);
+    float ice = 0.7 * drawn(aloft, 70, 4, false, cell, 1000) + 0.35 * drawn(aloft, 16, 5, false, cell, 1000) + 0.35 * waves(here, 900, cell, 660) + 0.6 * wet - 0.3;
 
     maps.Store(at, float4(x, rough, grows, full));
     maps.Store(at + uint3(0, 0, LEVELS), float4(ripples, heap, ice, relief));
