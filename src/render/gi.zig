@@ -455,6 +455,7 @@ pub const Clipmap = struct {
         g.turns = r.gi.indoors.turns;
         g.lines = r.gi.indoors.lines;
         g.leaf_folds = @intFromBool(r.gi.leaf_folds);
+        g.cut = @intFromBool(r.taa.on and r.taa.last == null and r.taa.fixed == null);
         const rays = if ((r.gi.rooms or open) and r.gi.rays > 0) if (c.rooms.?.rays) |*x| x else null else null;
         g.cell[2] = if (open) @import("rays.zig").reach else 0;
         if (rays != null) g.cones = r.gi.rays;
