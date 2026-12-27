@@ -123,8 +123,8 @@ fn board(s: *Stage, keys: []const stage.Key) !void {
             return .{ under, rises(t) - 0.03 * @min(1, halfWide(t) / 0.14) * @sin(std.math.pi * back), t };
         }
     }.at);
-    const white = try s.solid(.{ 0.62, 0.64, 0.63 }, body);
-    try s.app.setFinish(white, 0, .{ .coat = 0.7, .coat_roughness = 0.12 });
+    // shortcut: matt, as shapes made here have no finish; bake it for the shine of its varnish and wax.
+    const white = try s.add(.{ 0.62, 0.64, 0.63 }, body);
     var middle = s.shape();
     try middle.sheet(1, 200, {}, struct {
         fn at(_: void, u: f32, v: f32) V {
@@ -132,8 +132,7 @@ fn board(s: *Stage, keys: []const stage.Key) !void {
             return .{ 0.0016 * (1 - 2 * u), decked(0, t, false) + 0.0013, t };
         }
     }.at);
-    const part = try s.addAt(white, stage.place.still);
-    held = try s.a.dupe(Held, &.{ .{ .part = part, .keys = keys }, .{ .part = try s.add(.{ 0.035, 0.03, 0.025 }, middle), .keys = keys } });
+    held = try s.a.dupe(Held, &.{ .{ .part = white, .keys = keys }, .{ .part = try s.add(.{ 0.035, 0.03, 0.025 }, middle), .keys = keys } });
 }
 
 /// The way from the lens to the board's nose and the board's turn, from the film: its nose, and its edges at the picture's foot.
