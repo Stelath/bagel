@@ -8,6 +8,7 @@ A package takes over one part of the renderer. A game lists the ones it uses in 
 | `lights` | What lights there are besides the sun and the sky | `bagel.daylight`: none | `bagel.lamps`: bulbs, spotlights, soft panels |
 | `air` | What lies between a surface and the camera | `bagel.haze`: haze, the weather's fog and mist, shafts of sun | `bagel.dust`, to stand before the haze: dusty rooms, where the sun shows as a shaft with motes in it |
 | `textures` | Where a material's textures are read | `bagel.plain`: where the mesh says | `bagel.varied`, which hides that they repeat |
+| `sky` | What is seen where nothing stands in front | `bagel.dome`: the sky over flat land, with its weather | `bagel.planet`: a whole planet, from its ground to far out in space |
 
 The parts do not know each other. A cel-shaded game keeps the engine's shadows, bounced light and fog until it replaces them:
 
@@ -64,9 +65,27 @@ Every surface answers a lamp as it does the sun, so finishes and cartoons work u
 
 Glass is no package but a pass of its own, which a game has once it calls `addGlass` or `addBakedGlass`. Pieces show through each other, bend, tint and blur what is behind them and mirror what is before them. `moveGlass` puts one elsewhere, or away. They cast no shadow, and the lens's blur takes them for as far off as what is behind them. For flat windows, `drawPanes` costs less: a pane mirrors the light about it and carries dirt, but bends nothing. Rooms get the less light through one for its sheets and for an insect screen before it (`Pane.screen`); without ray tracing the sun's own patches on the floor do not, yet.
 
+## A planet
+
+`bagel.planet` draws the ball the scene stands on or flies over: its curve, the thin line of its air against space, the clouds as volumes with their shadows, and the sun on its sea. The air is `Environment.atmosphere`, the one a scene on the ground has, so a rocket can start under the sky and end above it.
+
+```zig
+bagel.addGame(b, .{ .name = "orbit", .root = b.path("game.zig"), .use = &.{bagel.planet} });
+```
+
+```zig
+app.environment.planet = .{
+    .altitude = 400_000, // metres from its ground to the world's height 0
+    .turn = bagel.math.axisAngle(.{ 1, 0, 0 }, flown / app.environment.atmosphere.ground_radius), // what lies below
+    .weather = .{ .cloud_cover = 0.5, .cloud_height = 700, .cloud_thickness = 2600, .cloud_depth = 60 },
+};
+```
+
+Its middle is straight below the camera, however far down. Left null, the sky is the engine's own. A sky of your own can stand on the same planet and paint it differently: [examples/toyworld](../examples/toyworld/toy_world.slang) asks it where the ground and the clouds are, in twenty lines. Its `Package` sets `.planet = true`.
+
 ## Write your own
 
-A package is a Slang file with a struct in it. `ISurface`, `ILights`, `IAir` and `ITextures` in [shaders/lighting.slang](../shaders/lighting.slang) say what the struct has to do. A package imports `lighting` for them, `sky` for the sun and the sky, and `shared` for the maths; [shaders/cel.slang](../shaders/cel.slang) is a whole one.
+A package is a Slang file with a struct in it. `ISurface`, `ILights`, `IAir`, `ITextures` and `ISky` in [shaders/lighting.slang](../shaders/lighting.slang) say what the struct has to do. A package imports `lighting` for them, `sky` for the sun and the sky, and `shared` for the maths; [shaders/cel.slang](../shaders/cel.slang) is a whole one.
 
 ```slang
 // ground_fog.slang: fog that lies below ten metres
@@ -109,6 +128,7 @@ Lamps and dust cost what they cover. In the hollow of [examples/squirrel](../exa
 ## Not yet
 
 - Water, foam and falls are drawn through the air part, but light themselves; the surface part does not change them.
+- The planet draws in none of the browsers, and has not been tried on Metal. Its sea has no land in it, its wind blows one way all over, its haze does not lie over what stands on the ground, and mirrors and bounced light see the plain sky and one colour of ground. It is marched whole for every pixel: some milliseconds a million of them.
 - The sky draws its own haze and fog. An air package adds to it with `beyond`.
 - One surface part lights the whole game; what differs by material is its finish. A look of your own can have the finishes too: name a `Layered<Mine>` in your file, as [shaders/layered.slang](../shaders/layered.slang) does with the engine's.
 - Lamps light what is drawn as triangles, grass and ground included, and not water, falls, glass, far trees or the air. What they light passes light on only where bounced light is gathered from the screen (`screen_bounce`).

@@ -619,6 +619,9 @@ test "layouts match slangc's reflection" {
         defer resolve.deinit();
         try expectLayout(Sky, resolve.value, "sky");
         try expectLayout(@import("shadow.zig").Params, resolve.value, "shadow");
+        const planet = try parse("planet", format);
+        defer planet.deinit();
+        try expectLayout(@import("planet.zig").World, planet.value, "world");
         const atmosphere = try parse("atmosphere", format);
         defer atmosphere.deinit();
         try expectLayout(Air, atmosphere.value, "params");

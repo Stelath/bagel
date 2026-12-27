@@ -24,12 +24,14 @@ const render = @import("renderer.zig");
 const shadow = @import("shadow.zig");
 const gi = @import("gi.zig");
 const clouds = @import("clouds.zig");
+const planets = @import("planet.zig");
 
 /// The seam's bindings, which come last in every pipeline that imports shaders/sky.slang: the `shared.Sky`
 /// uniform, the sky texture and its sampler, then the sun's shadows, then the indirect light. A pipeline that does
-/// not shade, so reads neither, binds only `own_bindings`.
+/// not shade, so reads neither, binds only `own_bindings`. A game with `bagel.planet` has that package's after them.
 pub const own_bindings = [_]gpu.Binding{ .uniform, .texture, .sampler };
-pub const bindings = own_bindings ++ shadow.bindings ++ gi.Light.bindings;
+pub const bindings = own_bindings ++ shadow.bindings ++ gi.Light.bindings ++ (if (round) planets.bindings else [0]gpu.Binding{});
+const round = @import("build_options").planet;
 
 /// As in shaders/air.slang.
 const transmittance_size = .{ 256, 64 };
@@ -67,6 +69,8 @@ pub const Sky = struct {
     shadows: shadow.Maps,
     /// Drawn by the renderer's `gi.Clipmap`.
     gi: gi.Light,
+    /// With `bagel.planet`.
+    planet: ?planets.Planet = null,
     pipelines: [4]gpu.RenderPipeline,
     /// The sky pass's variant under cloud (shaders/skylight.slang built with WEATHER).
     skylight_weather: gpu.RenderPipeline,
@@ -128,6 +132,7 @@ pub const Sky = struct {
             g.* = try d.createBindGroup(p, if (i == 3) &.{ .{ .buffer = self.air }, .{ .texture = self.sky_view }, .{ .sampler = self.sampler } } else tables[0..count]);
         }
         self.groups[4] = try d.createBindGroup(self.haze_pipeline, &tables);
+        if (round) self.planet = try .init(d, .{ self.transmittance, self.multiscattering });
         // The cloud map below the tables, which the passes then draw over, each keeping what it does not draw.
         // shortcut: the page allocator, since a renderer is made without one; pass the engine's when it is.
         const allocator = std.heap.page_allocator;
@@ -143,7 +148,7 @@ pub const Sky = struct {
 
     /// The seam's resources, in `bindings` order.
     pub fn resources(self: *const Sky) [bindings.len]gpu.Resource {
-        return [_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .texture = self.tables }, .{ .sampler = self.sampler } } ++ self.shadows.resources() ++ self.gi.resources();
+        return [_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .texture = self.tables }, .{ .sampler = self.sampler } } ++ self.shadows.resources() ++ self.gi.resources() ++ (if (round) self.planet.?.resources() else [0]gpu.Resource{});
     }
 
     /// Writes the seam's uniform for `e` and `view`, and draws into `frame`, before anything that shades, the
@@ -151,7 +156,8 @@ pub const Sky = struct {
     pub fn update(self: *Sky, frame: *gpu.Frame, e: environment.Environment, view: render.View, salt: u32) void {
         const a = e.atmosphere;
         const sun = e.sunDirection();
-        const height = std.math.clamp(view.lod.eye[1] / 1000, 0, (a.top_radius - a.ground_radius) / 1000 - 1);
+        // Over flat land it stays inside the air.
+        const height: f32 = if (e.planet) |p| @floatCast(@max(0, (p.altitude + view.lod.eye[1]) / 1000)) else std.math.clamp(view.lod.eye[1] / 1000, 0, (a.top_radius - a.ground_radius) / 1000 - 1);
         const radius = a.ground_radius / 1000 + height;
         const last = self.built;
         const air_changed = last == null or !std.meta.eql(last.?.atmosphere, a) or !std.meta.eql(last.?.albedo, e.ground_albedo);
@@ -210,11 +216,11 @@ pub const Sky = struct {
             values.dust_count += 1;
         }
         self.device.writeBuffer(self.uniform, 0, std.mem.asBytes(&values));
-        if (!haze_changed) return;
+        if (!haze_changed and !round) return;
 
         const km = splat(1000);
         const base = held.cloudBase();
-        self.device.writeBuffer(self.air, 0, std.mem.asBytes(&shared.Air{
+        const air: shared.Air = .{
             .rayleigh_scattering = vec4(a.rayleigh_scattering * km),
             .ozone_absorption = vec4(a.ozone_absorption * km),
             .ground_albedo = vec4(e.ground_albedo),
@@ -234,7 +240,10 @@ pub const Sky = struct {
             .camera_radius = radius,
             .cloud_base = .{ base[0], base[1], base[2], mean.cover },
             .cloud = .{ mean.depth, mean.share, 0, 0 },
-        }));
+        };
+        if (round) self.planet.?.update(self.device, frame, e, air, view.lod.eye, 1 / view.lod.proj_px);
+        if (!haze_changed) return;
+        self.device.writeBuffer(self.air, 0, std.mem.asBytes(&air));
         if (air_changed) {
             draw(frame, self.transmittance, self.pipelines[0], self.groups[0]);
             draw(frame, self.multiscattering, self.pipelines[1], self.groups[1]);

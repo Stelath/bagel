@@ -77,6 +77,8 @@ pub const ToneCurve = environment.ToneCurve;
 pub const Lamp = environment.Lamp;
 /// A box of dusty air, for `Environment.dust`.
 pub const Dust = environment.Dust;
+/// A whole planet under the scene, for `Environment.planet`.
+pub const Planet = environment.Planet;
 /// Glare, depth of field, softness, vignette and grain, as `Environment.lens` holds them.
 pub const Lens = environment.Lens;
 /// The colour grade after the tone curve, as `Environment.grade` holds it.
@@ -999,6 +1001,7 @@ fn unlit(e: Environment) ?[]const u8 {
     const options = @import("build_options");
     if (!options.own_lights and e.lamps.len > 0) return "lamps";
     if (!options.own_air and e.dust.len > 0) return "dust";
+    if (!options.planet and e.planet != null) return "planet";
     return null;
 }
 

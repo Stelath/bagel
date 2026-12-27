@@ -12,6 +12,8 @@ pub const Part = enum {
     lights,
     /// Where a material's textures are read: one that conforms to `ITextures` there.
     textures,
+    /// What is seen where nothing stands in front: one that conforms to `ISky` there.
+    sky,
 };
 
 pub const Package = struct {
@@ -24,6 +26,8 @@ pub const Package = struct {
     file: ?std.Build.LazyPath = null,
     /// Whether it leaves the light under skin to the renderer (src/render/skin.zig).
     spreads: bool = false,
+    /// Whether it draws a whole planet: shaders/planet.slang's textures and `Environment.planet` are then bound for it.
+    planet: bool = false,
 };
 
 /// What becomes of a part when more than one of a game's packages does it. Without a word from the game, the build stops.
@@ -34,6 +38,7 @@ pub const Clashes = struct {
     air: enum { refuse, last, stack } = .refuse,
     lights: enum { refuse, last } = .refuse,
     textures: enum { refuse, last } = .refuse,
+    sky: enum { refuse, last } = .refuse,
 };
 
 pub const realistic: Package = .{ .part = .surface, .name = "Realistic", .module = "realistic" };
@@ -52,7 +57,11 @@ pub const people: Package = .{ .part = .surface, .name = "RealisticPeople", .mod
 pub const plain: Package = .{ .part = .textures, .name = "Plain", .module = "plain" };
 /// Textures that do not show their repeat, where a material's `Finish.vary` asks for it.
 pub const varied: Package = .{ .part = .textures, .name = "Varied", .module = "varied" };
-pub const all = [_]Package{ realistic, haze, dust, daylight, lamps, cel, layered, people, plain, varied };
+/// The sky over flat land, with its weather.
+pub const dome: Package = .{ .part = .sky, .name = "Dome", .module = "dome" };
+/// `Environment.planet` from any height: its air, sea and clouds, down to the edge and past it.
+pub const planet: Package = .{ .part = .sky, .name = "WholePlanet", .module = "planet", .planet = true };
+pub const all = [_]Package{ realistic, haze, dust, daylight, lamps, cel, layered, people, plain, varied, dome, planet };
 
 /// The first two of `use` that do the same part where the game has not said what that should mean.
 pub fn clash(use: []const Package, clashes: Clashes) ?[2]Package {
@@ -63,6 +72,7 @@ pub fn clash(use: []const Package, clashes: Clashes) ?[2]Package {
             .air => clashes.air == .refuse,
             .lights => clashes.lights == .refuse,
             .textures => clashes.textures == .refuse,
+            .sky => clashes.sky == .refuse,
         };
         if (refused) return .{ a, b };
     };
@@ -77,7 +87,7 @@ pub fn source(arena: std.mem.Allocator, use: []const Package, clashes: Clashes) 
     const w = &out.writer;
     try w.writeAll("import lighting;\n");
     for (use) |p| try w.print("import {s};\n", .{p.module});
-    for ([_]Package{ realistic, haze, daylight, plain }) |own| {
+    for ([_]Package{ realistic, haze, daylight, plain, dome }) |own| {
         var does: ?[]const u8 = null;
         for (use) |p| if (p.part == own.part) {
             const stack = p.part == .air and clashes.air == .stack;
@@ -89,6 +99,7 @@ pub fn source(arena: std.mem.Allocator, use: []const Package, clashes: Clashes) 
             .air => "AirPart",
             .lights => "LightsPart",
             .textures => "TexturesPart",
+            .sky => "SkyPart",
         }, does orelse own.name });
     }
     return out.written();
@@ -101,8 +112,10 @@ test "a game's parts are the engine's until a package does one" {
     try expectParts(&arena, "Realistic", "Haze", &.{}, .{});
     try expectParts(&arena, "Cel", "Haze", &.{cel}, .{});
     try expectParts(&arena, "Cel", "Fog", &.{ cel, fog }, .{});
-    try std.testing.expect(std.mem.endsWith(u8, try source(arena.allocator(), &.{}, .{}), "typealias TexturesPart = Plain;\n"));
-    try std.testing.expect(std.mem.endsWith(u8, try source(arena.allocator(), &.{varied}, .{}), "typealias TexturesPart = Varied;\n"));
+    try std.testing.expect(std.mem.indexOf(u8, try source(arena.allocator(), &.{}, .{}), "typealias TexturesPart = Plain;\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, try source(arena.allocator(), &.{varied}, .{}), "typealias TexturesPart = Varied;\n") != null);
+    try std.testing.expect(std.mem.endsWith(u8, try source(arena.allocator(), &.{}, .{}), "typealias SkyPart = Dome;\n"));
+    try std.testing.expect(std.mem.endsWith(u8, try source(arena.allocator(), &.{planet}, .{}), "typealias SkyPart = WholePlanet;\n"));
     try std.testing.expect(std.mem.indexOf(u8, try source(arena.allocator(), &.{}, .{}), "typealias LightsPart = Daylight;\n") != null);
     try std.testing.expect(std.mem.indexOf(u8, try source(arena.allocator(), &.{lamps}, .{}), "typealias LightsPart = Lamps;\n") != null);
 }

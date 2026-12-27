@@ -567,6 +567,13 @@ interface IAir {
     static float4 beyond(float3 dir) { return float4(0, 0, 0, 1); }
 }
 
+/// What is seen where nothing stands in front, by whoever looks straight at it. Light on things and what they mirror
+/// come from sky.slang's tables whoever does this.
+interface ISky {
+    /// The radiance from along unit `dir`, the air before it counted in but for `IAir.beyond`.
+    static float3 behind(float3 dir);
+}
+
 /// `colour` from behind `air`.
 float3 seenThrough(float4 air, float3 colour) {
     return colour * air.a + air.rgb;
