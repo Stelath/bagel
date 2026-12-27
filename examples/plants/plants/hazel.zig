@@ -6,7 +6,7 @@ const plant = @import("plant");
 const material = @import("material");
 
 pub const materials = .{
-    .bark = plant.Bark(.{ .size = .{ 0.2, 0.4 }, .texels = 1024, .ridge = .{ 0.014, 0.1 }, .deep = 0.0004, .plate = .{ 0.01, 0.02 }, .lift = 0.0003, .furrow = .{ 0.026, 0.018, 0.011 }, .side = .{ 0.055, 0.039, 0.024 }, .crest = .{ 0.085, 0.066, 0.043 }, .algae = 0.35, .lichen = 0.35 }),
+    .bark = plant.Bark(.{ .size = .{ 0.2, 0.4 }, .texels = 1024, .ridge = .{ 0.014, 0.1 }, .deep = 0.0004, .plate = .{ 0.01, 0.02 }, .lift = 0.0003, .furrow = .{ 0.018, 0.012, 0.008 }, .side = .{ 0.037, 0.026, 0.017 }, .crest = .{ 0.058, 0.044, 0.030 }, .algae = 0.15, .lichen = 0.15 }),
     .leaf = plant.Leaf(.{ .long = 0.12, .texels = 2048, .wide = 0.8, .widest = 0.56, .foot = 0.36, .tip = 0.62, .stalk = 0.1, .teeth = 14, .bite = 0.09, .veins = 7, .curl = 0.45, .fold = 0.1, .wave = 0.03, .rows = 3, .tones = &.{
         .{ .young = .{ 0.050, 0.118, 0.026 }, .old = .{ 0.078, 0.160, 0.036 }, .vein = .{ 0.13, 0.20, 0.06 } },
         .{ .young = .{ 0.040, 0.100, 0.024 }, .old = .{ 0.064, 0.138, 0.032 }, .vein = .{ 0.11, 0.17, 0.05 } },

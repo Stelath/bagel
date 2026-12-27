@@ -36,14 +36,21 @@ pub const materials = .{
     }),
 };
 
+/// Metres high, the lowest boughs' length, how many whorls of them, and how far a load of snow bends them, 1 to the ground.
+const Shape = struct { high: f32 = 15, wide: f32 = 3.1, whorls: u32 = 38, load: f32 = 0 };
+
 pub fn make(p: *plant.Plant) !void {
-    const high = 15;
-    const trunk = try p.grow(.{ .at = .{ 0, -0.3, 0 }, .long = high, .thick = .{ 0.19, 0.012 }, .wander = 0.05, .pull = .{ 0, 0.5, 0 }, .steps = 24, .gnarl = 0.04, .foot = .{ .reach = 0.8, .high = 0.35 } });
+    try grown(p, .{});
+}
+
+pub fn grown(p: *plant.Plant, shape: Shape) !void {
+    const small = shape.high / 15;
+    const trunk = try p.grow(.{ .at = .{ 0, -0.3, 0 }, .long = shape.high, .thick = .{ 0.19 * small, 0.012 * @sqrt(small) }, .wander = 0.05, .pull = .{ 0, 0.5, 0 }, .steps = 24, .gnarl = 0.04, .foot = .{ .reach = 0.8, .high = 0.35 } });
     try p.wood("bark", trunk);
-    for (try p.along(trunk, .{ .count = 38, .from = 0.05, .to = 0.985, .each = 5, .turn = 0.6 })) |b| {
-        const long = 3.1 * @sqrt(1 - b.t) * (1.15 - 0.5 * b.t) * p.between(0.7, 1.1) + 0.12;
+    for (try p.along(trunk, .{ .count = shape.whorls, .from = 0.05, .to = 0.985, .each = 5, .turn = 0.6 })) |b| {
+        const long = shape.wide * @sqrt(1 - b.t) * (1.15 - 0.5 * b.t) * p.between(0.7, 1.1) + 0.12;
         const low = 1 - b.t;
-        const bough = try p.grow(.{ .at = b.at, .way = b.lean(1.05 + 0.75 * low), .long = long, .thick = .{ 0.006 + 0.0075 * long, 0.003 }, .wander = 0.18, .pull = .{ 0, 0.25 + 0.55 * low, 0 }, .steps = 8, .on = &trunk });
+        const bough = try p.grow(.{ .at = b.at, .way = b.lean(1.05 + 0.75 * low), .long = long, .thick = .{ 0.006 + 0.0075 * long, 0.003 }, .wander = 0.18, .pull = .{ 0, (0.25 + 0.55 * low) * (1 - shape.load) - 1.1 * shape.load, 0 }, .steps = 8, .on = &trunk });
         try p.wood("bark", bough);
         const pairs: u32 = @intFromFloat(@max(3, long / 0.1));
         for (try p.along(bough, .{ .count = pairs, .from = @min(0.3, 0.5 / long), .each = 2, .turn = 0, .start = 0 })) |t| {

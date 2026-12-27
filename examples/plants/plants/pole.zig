@@ -20,6 +20,8 @@ pub const materials = .{
         /// Wet, and green with algae in blotches, as in a close wood.
         pub fn make(m: material.Maker) !material.Surface {
             const out = try scales.make(m);
+            // A close wood's are the rougher; the outline shows it.
+            for (out.height) |*h| h.* *= 1.8;
             for (out.color, try m.noise(.{ .size = .{ 0.3, 0.6 }, .seed = 90, .octaves = 4 })) |*c, n|
                 c.* = material.shade(material.mix(c.*, .{ 0.07, 0.085, 0.022 }, 0.1 + 0.45 * material.smooth(-0.4, 1.2, n)), 0.3);
             return out;
@@ -69,11 +71,11 @@ pub fn make(p: *plant.Plant) !void {
         const long = 0.3 + 1.7 * @sqrt(low * p.age) * p.between(0.7, 1.1);
         const bough = try p.grow(.{ .at = b.at, .way = b.lean(1.1 + 0.5 * low), .long = long, .thick = .{ 0.006 + 0.007 * long, 0.003 }, .wander = 0.15, .pull = .{ 0, 0.25, 0 }, .steps = 5 });
         try p.wood("dead", bough);
-        for (try p.along(bough, .{ .count = @intFromFloat(@max(3, long / 0.21)), .from = 0.12, .each = 2, .turn = 0, .start = 0, .stray = 0.12 })) |s| {
+        for (try p.along(bough, .{ .count = @intFromFloat(@max(3, long / 0.27)), .from = 0.12, .each = 2, .turn = 0, .start = 0, .stray = 0.12 })) |s| {
             const size = p.between(0.36, 0.56) * (1.1 - 0.35 * s.t);
             try p.leaf("needles", s.at, s.lean(if (s.t > 0.99) 0.25 else 0.8), plant.up + p.stray(0.25), size);
             // What hangs hides the bough from below.
-            if (p.random.float(f32) < 0.4) try p.leaf("needles", s.at, s.way * plant.splat(0.4) - plant.up + p.stray(0.25), b.out + p.stray(0.5), 0.8 * size);
+            if (p.random.float(f32) < 0.2) try p.leaf("needles", s.at, s.way * plant.splat(0.4) - plant.up + p.stray(0.25), b.out + p.stray(0.5), 0.8 * size);
         }
     }
     if (p.age <= 1.2) return;

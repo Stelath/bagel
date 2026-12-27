@@ -87,7 +87,7 @@ const Moss = struct {
         const patch = @sin(a[0] + 1.3 * @sin(a[2])) + @sin(1.2 * a[2] + @sin(a[1] + a[0]));
         const hump = @sin(b[0] + 1.1 * @sin(b[2])) * @sin(1.1 * b[2] + 0.9 * @sin(b[1] + 0.7 * b[0]));
         const fray = @sin(c[0] + 1.4 * @sin(c[1])) * @sin(1.1 * c[2] + 1.2 * @sin(0.8 * c[0]));
-        return .{ 0.8 * out[1] + 0.32 * patch + 0.2 * hump + 0.09 * fray + m.where.wet - 2 * material.smooth(0.4 * m.where.top, m.where.top, q[1]), 0.8 + 0.35 * hump + 0.08 * fray };
+        return .{ 0.8 * out[1] + 0.32 * patch + 0.3 * hump + 0.2 * fray + m.where.wet - 2 * material.smooth(0.4 * m.where.top, m.where.top, q[1]), 0.8 + 0.35 * hump + 0.08 * fray };
     }
 };
 
