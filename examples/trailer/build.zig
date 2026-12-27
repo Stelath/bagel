@@ -23,10 +23,15 @@ pub fn build(b: *std.Build) void {
         floor.materials = if (i == 0) soils[0..1] else soils;
         meshes.append(b.allocator, floor) catch @panic("OOM");
     }
-    for (wood) |w| meshes.append(b.allocator, bagel.makePlantWith(b, w[0], b.path(b.fmt("../plants/plants/{s}.zig", .{w[1]})), w[2], &.{
-        .{ "spruce_bark", b.path("../materials/materials/spruce_bark.zig") },
-        .{ "rotten_wood", b.path("../materials/materials/rotten_wood.zig") },
-    })) catch @panic("OOM");
+    for (wood) |w| {
+        var plant = bagel.makePlantWith(b, w[0], b.path(b.fmt("../plants/plants/{s}.zig", .{w[1]})), w[2], &.{
+            .{ "spruce_bark", b.path("../materials/materials/spruce_bark.zig") },
+            .{ "rotten_wood", b.path("../materials/materials/rotten_wood.zig") },
+        });
+        // A needle three pixels wide is a leaf.
+        if (std.mem.eql(u8, w[1], "spruce")) plant.foliage_error = 0.5;
+        meshes.append(b.allocator, plant) catch @panic("OOM");
+    }
 
     // Every model the scripts in assets/ have made, by its file's name.
     if (assets) |root| {
@@ -91,13 +96,16 @@ const wood = [_]struct { []const u8, []const u8, bagel.Life }{
     .{ "stump", "snag", .{ .seed = 2, .age = 2, .wilt = 0.6 } },
     .{ "log", "log", .{ .wilt = 0.7 } },
     .{ "cut_log", "cut_log", .{} },
+    .{ "split_log", "split_log", .{ .seed = 2, .age = 1.2 } },
     .{ "brush", "hazel", .{ .wilt = 1 } },
     .{ "brush_other", "hazel", .{ .seed = 2, .age = 0.7, .wilt = 1 } },
     .{ "brush_low", "hazel", .{ .seed = 3, .age = 0.4, .wilt = 1 } },
     .{ "fern", "fern", .{ .wilt = 0.05 } },
+    .{ "fern_other", "fern", .{ .seed = 5, .age = 0.65, .wilt = 0.3 } },
     .{ "fern_dead", "fern", .{ .seed = 2, .wilt = 0.95 } },
     .{ "archangel", "archangel", .{ .wilt = 0.08 } },
-    .{ "archangel_pale", "archangel", .{ .seed = 2, .age = 1.2, .wilt = 0.45 } },
+    .{ "archangel_pale", "archangel", .{ .seed = 2, .age = 1.2, .wilt = 0.4 } },
+    .{ "archangel_fading", "archangel", .{ .seed = 3, .wilt = 0.25 } },
     .{ "ground_ivy", "ground_ivy", .{} },
     .{ "sticks", "sticks", .{} },
     .{ "litter", "litter", .{} },

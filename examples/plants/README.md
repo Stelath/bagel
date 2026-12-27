@@ -16,7 +16,7 @@ Keys 1 to 9 pick a plant, the arrows go round it and nearer, W and S look up and
 | --- | --- |
 | `oak` | grow a tree's crown, with twigs and leaves on its branches |
 | `oak_young`, `oak_autumn` | make other ages and seasons of a tree out of the same file |
-| `spruce` | set boughs in whorls, and draw needles |
+| `spruce`, `spruce_laden` | set boughs in whorls, and draw every needle; the second is young and bent by snow |
 | `scrub_oak` | grow a thicket with the same crown |
 | `oak_thicket` | grow a clump of tall bare stems with tufts of leaves |
 | `scrub`, `sumac` | build bushes of the dry coast from their stems |
@@ -31,6 +31,7 @@ Keys 1 to 9 pick a plant, the arrows go round it and nearer, W and S look up and
 | `archangel` | make a carpet for a wood's floor out of patches |
 | `log`, `snag` | break wood, with `broken.zig`, and let moss climb it |
 | `ground_ivy` | lay a creeper on the ground, in another file's leaves |
+| `cut_log`, `split_log` | saw a trunk to lengths, and split them |
 | `sticks`, `litter`, `crumbs` | strew what has fallen, and what feet leave of it |
 
 To write one, copy the file nearest to it, change its numbers and run again.
