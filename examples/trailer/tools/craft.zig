@@ -43,7 +43,8 @@ fn module(m: *Mesh) !void {
     const round: machine.Turned = .{ .sides = 256, .tile = .{ 2, 2 } };
     // The ring: painted skin, scorched rim, and a hollow front with a crumpled lining, which the capsule's base mirrors.
     try turned(m, "white_panel", .{}, &.{ .{ .x = ring_back, .r = 2.4 }, .{ .x = ring_back, .r = ring_r, .round = 0.004 }, .{ .x = -0.083, .r = ring_r } }, round);
-    try turned(m, "scorched_band", .{}, &.{ .{ .x = -0.083, .r = ring_r }, .{ .x = -0.083, .r = ring_r + 0.004, .round = 0.001 }, .{ .x = 0, .r = ring_r + 0.004, .round = 0.004 }, .{ .x = 0, .r = 2.45, .round = 0.004 }, .{ .x = -0.1, .r = 2.45 } }, .{ .sides = 256, .tile = .{ 1, 0.25 } });
+    try turned(m, "scorched_band", .{}, &.{ .{ .x = -0.083, .r = ring_r }, .{ .x = -0.083, .r = ring_r + 0.004, .round = 0.001 }, .{ .x = 0, .r = ring_r + 0.004, .round = 0.004 }, .{ .x = 0, .r = ring_r - 0.006 } }, .{ .sides = 256, .tile = .{ 1, 0.25 } });
+    try turned(m, "primer", .{}, &.{ .{ .x = 0, .r = ring_r - 0.006 }, .{ .x = 0, .r = 2.45, .round = 0.004 }, .{ .x = -0.1, .r = 2.45 } }, round);
     try turned(m, "primer", .{}, &.{ .{ .x = -0.1, .r = 2.45 }, .{ .x = -0.3, .r = 2.45, .round = 0.02 }, .{ .x = -0.3, .r = 1.95, .round = 0.01 }, .{ .x = -0.62, .r = 1.85 } }, round);
     try turned(m, "dark_metal", .{}, &.{ .{ .x = -0.62, .r = 1.85 }, .{ .x = -0.5, .r = 0 } }, .{ .sides = 192, .tile = .{ 0.4, 0.4 }, .face = true });
     const front: Skin = .{ .round = .{ .from = .{ .x = -0.3, .r = 2.4 }, .to = .{ .x = -0.3, .r = 2 } } };
@@ -53,7 +54,7 @@ fn module(m: *Mesh) !void {
     }
     // On the bulkhead a pale cover, low and to the right, where the sun gets in; on that smooth tanks, each of which throws it
     // back from one spot. The rest is dark: boxes and pipes.
-    try turned(m, "grey_panel", .along(.{ -0.62, -0.3, 0.15 }, .{ 1, 0, 0 }, .{ 0, 1, 0 }), &.{ .{ .x = 0, .r = 1.35 }, .{ .x = 0.1, .r = 1.3, .round = 0.08 }, .{ .x = 0.2, .r = 0 } }, .{ .sides = 192, .tile = .{ 2, 2 }, .cell = 0.03, .relief = lining });
+    try turned(m, "bare_metal", .along(.{ -0.62, -0.3, 0.15 }, .{ 1, 0, 0 }, .{ 0, 1, 0 }), &.{ .{ .x = 0, .r = 1.35 }, .{ .x = 0.1, .r = 1.3, .round = 0.08 }, .{ .x = 0.2, .r = 0 } }, .{ .sides = 192, .tile = .{ 0.4, 0.4 }, .cell = 0.03, .relief = lining });
     for ([_][3]f32{ .{ -0.23, 0.04, 0.17 }, .{ -0.34, 0.72, 0.2 }, .{ -0.86, 0.3, 0.32 }, .{ 0.7, 1.2, 0.2 }, .{ 0.2, -0.9, 0.16 } }) |t| {
         try turned(m, "foil", .along(.{ -0.55, t[0], t[1] }, .{ 1, 0, 0 }, .{ 0, 1, 0 }), &.{ .{ .x = 0, .r = t[2] }, .{ .x = 0.12 + t[2], .r = t[2], .round = 0.98 * t[2] }, .{ .x = 0.12 + t[2], .r = 0 } }, .{ .sides = 96, .tile = .{ 0.6, 0.6 } });
     }
@@ -139,13 +140,13 @@ fn module(m: *Mesh) !void {
     for ([_]f32{ 0.03, -0.075, -0.17, -0.31, -0.42 }) |a| try bolts(m, "dark_metal", cone, .{ 0.515, a + 0.02 }, .{ 0.515, a - 0.02 }, 4, .{ .radius = 0.005, .high = 0.005 });
     // A mark for cameras to find: a pale tray with a disc in it.
     const mark = [2]f32{ 0.4, -0.021 };
-    try plate(m, "grey_panel", cone, mark, .{ .size = .{ 0.2, 0.165 }, .thick = 0.045, .corner = 0.008, .bevel = 0.003 });
+    try plate(m, "slate_panel", cone, mark, .{ .size = .{ 0.2, 0.165 }, .thick = 0.045, .corner = 0.008, .bevel = 0.003 });
     for ([_]f32{ 1, -1 }) |side| {
-        try plate(m, "grey_panel", cone, .{ mark[0] + side * 0.085, mark[1] }, .{ .size = .{ 0.022, 0.165 }, .thick = 0.078, .corner = 0.004 });
-        try plate(m, "grey_panel", cone, .{ mark[0], mark[1] + side * 0.031 }, .{ .size = .{ 0.2, 0.022 }, .thick = 0.078, .corner = 0.004 });
+        try plate(m, "slate_panel", cone, .{ mark[0] + side * 0.085, mark[1] }, .{ .size = .{ 0.022, 0.165 }, .thick = 0.078, .corner = 0.004 });
+        try plate(m, "slate_panel", cone, .{ mark[0], mark[1] + side * 0.031 }, .{ .size = .{ 0.2, 0.022 }, .thick = 0.078, .corner = 0.004 });
     }
     try machine.bolt(m, "dark_metal", cone, mark, .{ .radius = 0.034, .high = 0.052 });
-    try machine.bolt(m, "grey_panel", cone, mark, .{ .radius = 0.02, .high = 0.06 });
+    try machine.bolt(m, "slate_panel", cone, mark, .{ .radius = 0.02, .high = 0.06 });
     try plate(m, "soot", cone, .{ 0.52, mark[1] }, .{ .size = .{ 0.035, 0.2 }, .thick = 0.06, .corner = 0.006 });
     try plate(m, "dark_metal", cone, .{ 0.08, 0.108 }, .{ .size = .{ 0.17, 0.075 }, .thick = 0.06, .corner = 0.01, .bevel = 0.004 });
     try plate(m, "dark_metal", cone, .{ 0.03, -0.03 }, .{ .size = .{ 0.13, 0.12 }, .thick = 0.05, .corner = 0.01, .bevel = 0.004 });
@@ -164,7 +165,7 @@ fn module(m: *Mesh) !void {
     try turned(m, "thermal_cloth", .{}, &.{ .{ .x = -1.45, .r = 1.9 }, .{ .x = -1.42, .r = 2.03, .round = 0.02 }, .{ .x = -1.32, .r = 2.06, .round = 0.02 }, .{ .x = -1.3, .r = 1.9 } }, .{ .sides = 360, .tile = .{ 0.4, 0.4 }, .cell = 0.012, .relief = folded });
     for (0..4) |i| {
         const a = 0.47 + 0.5 * std.math.pi * @as(f32, @floatFromInt(i));
-        try plate(m, "warm_panel", tank, .{ 3.97, a + 0.01 }, .{ .size = .{ 1.17, 1.8 }, .thick = 0.004, .corner = 0.01, .tile = .{ 2, 2 } });
+        try plate(m, if (i == 3) "primer" else "warm_panel", tank, .{ 3.97, a + 0.01 }, .{ .size = .{ 1.17, 1.8 }, .thick = 0.004, .corner = 0.01, .tile = .{ 2, 2 } });
         for ([_]f32{ -0.443, -0.538 }) |off| try bolts(m, "bare_metal", tank, .{ 3.55, a + off }, .{ 4.42, a + off }, 6, .{ .radius = 0.007, .high = 0.008 });
         for ([_]f32{ 3.45, 4.55 }) |x| try bolts(m, "bare_metal", tank, .{ x, a - 0.35 }, .{ x, a + 0.4 }, 7, .{ .radius = 0.007, .high = 0.008 });
         // Rows of small rivets where something is fastened from within.
@@ -173,7 +174,7 @@ fn module(m: *Mesh) !void {
             try machine.bolt(m, "warm_panel", tank, .{ x + 0.025 * n - 0.01 * @as(f32, @floatFromInt(k / 3)), a + off + 0.012 * @as(f32, @floatFromInt(k / 3)) }, .{ .radius = 0.004, .high = 0.004, .sides = 8 });
         };
         for ([_]f32{ -0.469, 0.487 }) |off| {
-            for ([_]f32{ 0.0135, -0.0275 }) |half| try plate(m, "white_panel", tank, .{ 3.915, a + off + half }, .{ .size = .{ 1.11, 0.05 }, .thick = 0.035, .corner = 0.004, .bevel = 0.003 });
+            for ([_]f32{ 0.0135, -0.0275 }) |half| try plate(m, "white_panel", tank, .{ 3.915, a + off + half }, .{ .size = .{ 1.11, 0.05 }, .thick = 0.016, .corner = 0.004, .bevel = 0.003 });
             try plate(m, "white_panel", tank, .{ 4.555, a + off - 0.024 }, .{ .size = .{ 0.17, 0.27 }, .thick = 0.09, .corner = 0.055, .bevel = 0.012 });
         }
         for ([_]f32{ -0.31, 0.25, -0.68 }) |off| try stub(m, tank.stand(.{ if (off > 0) 3.9 else 3.95, a + off }, 0));
@@ -332,7 +333,7 @@ fn capsule(m: *Mesh) !void {
         const lean = std.math.asin(@as(f32, 2.16 / cap.ball));
         const n = V{ -@cos(lean), @sin(lean) * @sin(a), @sin(lean) * @cos(a) };
         const place: Place = .along(V{ middle, 0, 0 } + n * space.splat(cap.ball - 0.004), n, .{ 1, 0, 0 });
-        try turned(m, "turned_metal", place, &.{ .{ .x = -0.02, .r = 0.345 }, .{ .x = -0.004, .r = 0.345, .round = 0.001 }, .{ .x = 0.022, .r = 0.108, .round = 0.002 }, .{ .x = 0.002, .r = 0.103 } }, .{ .sides = 128, .tile = .{ 0.7, 0.7 }, .face = true });
+        try turned(m, "turned_metal", place, &.{ .{ .x = -0.02, .r = 0.345 }, .{ .x = -0.003, .r = 0.345, .round = 0.001 }, .{ .x = 0.04, .r = 0.108, .round = 0.002 }, .{ .x = 0.02, .r = 0.104 } }, .{ .sides = 128, .tile = .{ 0.7, 0.7 }, .face = true });
         try turned(m, "soot", place, &.{ .{ .x = 0.002, .r = 0.103 }, .{ .x = 0.0025, .r = 0.034 }, .{ .x = 0.024, .r = 0.032, .round = 0.004 }, .{ .x = 0.024, .r = 0 } }, .{ .sides = 64 });
     }
 
@@ -341,7 +342,7 @@ fn capsule(m: *Mesh) !void {
         const a = std.math.tau * @as(f32, @floatFromInt(i)) / 174;
         const p = cap.on(0, out, cap.shoulder, 1.28);
         const facing = Skin{ .round = .{ .from = .{ .x = p.x - @sin(1.28), .r = p.r - @cos(1.28) }, .to = p } };
-        try plate(m, "satin_metal", facing, .{ 1, a }, .{ .size = .{ 0.024, 0.042 }, .thick = 0.004, .corner = 0.003, .bevel = 0.001 });
+        try plate(m, "turned_metal", facing, .{ 1, a }, .{ .size = .{ 0.024, 0.042 }, .thick = 0.004, .corner = 0.003, .bevel = 0.001 });
     }
     // Along its joints small dark plugs on either side, and pairs of screws down the hoops.
     for (0..6) |i| {
@@ -351,11 +352,11 @@ fn capsule(m: *Mesh) !void {
             const a = joint + off * (1 + 0.25 * x);
             if (x < 0.84 or off < 0) {
                 try plate(m, "soot", side, .{ x, a }, .{ .size = .{ 0.036, 0.034 }, .thick = 0.004, .corner = 0.004 });
-            } else for ([_]f32{ -0.012, 0.012 }) |b| try machine.bolt(m, "satin_metal", side, .{ x + b, a }, .{ .radius = 0.008, .high = 0.005, .sides = 10 });
+            } else for ([_]f32{ -0.012, 0.012 }) |b| try machine.bolt(m, "slate_panel", side, .{ x + b, a }, .{ .radius = 0.008, .high = 0.005, .sides = 10 });
         };
         for ([_]f32{ 0.8, 0.886, 2.017, 2.103 }) |x| for (0..26) |k| {
             const a = joint + std.math.pi / 6.0 + 0.0385 * (@as(f32, @floatFromInt(k)) - 12.5);
-            if (k % 5 == 3) try machine.bolt(m, "satin_metal", side, .{ x, a }, .{ .radius = 0.009, .high = 0.005, .sides = 10 }) else try plate(m, "soot", side, .{ x, a }, .{ .size = .{ 0.022, 0.03 }, .thick = 0.004, .corner = 0.003 });
+            if (k % 5 == 3) try machine.bolt(m, "slate_panel", side, .{ x, a }, .{ .radius = 0.009, .high = 0.005, .sides = 10 }) else try plate(m, "soot", side, .{ x, a }, .{ .size = .{ 0.022, 0.03 }, .thick = 0.004, .corner = 0.003 });
         };
     }
 
@@ -390,7 +391,7 @@ fn capsule(m: *Mesh) !void {
         const a = std.math.tau * @as(f32, @floatFromInt(i)) / 12;
         const away = scatter(i, 45, 0.13, 0.17);
         const p = [2]f32{ 1.277 + away * @cos(a), 0.369 + away / 1.85 * @sin(a) };
-        try plate(m, if (i % 3 == 0) "white_panel" else "satin_metal", on, p, .{ .size = .{ scatter(i, 41, 0.012, 0.045), scatter(i, 42, 0.008, 0.03) }, .thick = 0.006, .corner = 0.003, .turn = a + scatter(i, 44, -0.7, 0.7) });
+        try plate(m, if (i % 3 == 0) "white_panel" else "slate_panel", on, p, .{ .size = .{ scatter(i, 41, 0.012, 0.045), scatter(i, 42, 0.008, 0.03) }, .thick = 0.006, .corner = 0.003, .turn = a + scatter(i, 44, -0.7, 0.7) });
         if (i % 2 == 0) try machine.bolt(m, "satin_metal", on, .{ 1.277 + 0.105 * @cos(a), 0.369 + 0.105 / 1.85 * @sin(a) }, .{ .radius = 0.009, .high = 0.014 });
     }
     const lever = [3]V{ on.at(.{ 1.31, 0.592 }, .{ 0, 0 }, 0.03).p, on.at(.{ 1.44, 0.62 }, .{ 0, 0 }, 0.04).p, on.at(.{ 1.6, 0.66 }, .{ 0, 0 }, 0.03).p };
@@ -398,37 +399,37 @@ fn capsule(m: *Mesh) !void {
     for (0..5) |i| try plate(m, if (i % 2 == 0) "white_panel" else "satin_metal", on, .{ 1.48 + 0.036 * @as(f32, @floatFromInt(i)), 0.63 + 0.008 * @as(f32, @floatFromInt(i)) }, .{ .size = .{ 0.026, scatter(i, 43, 0.05, 0.11) }, .thick = 0.03, .corner = 0.004, .turn = 0.2 });
     for (0..46) |i| {
         const p = [2]f32{ hatch[0] + scatter(i, 11, -0.44, 0.44), hatch[1] + scatter(i, 12, -0.25, 0.24) };
-        if (i % 5 == 0) try plate(m, "dark_metal", on, p, .{ .size = .{ scatter(i, 13, 0.03, 0.11), 0.02 }, .thick = 0.014, .corner = 0.004, .turn = scatter(i, 14, -0.6, 0.6) }) else try machine.bolt(m, if (i % 3 == 0) "white_panel" else "satin_metal", on, p, .{ .radius = scatter(i, 13, 0.006, 0.013), .high = 0.01 });
+        if (i % 5 == 0) try plate(m, "dark_metal", on, p, .{ .size = .{ scatter(i, 13, 0.03, 0.11), 0.02 }, .thick = 0.014, .corner = 0.004, .turn = scatter(i, 14, -0.6, 0.6) }) else try machine.bolt(m, if (i % 3 == 0) "white_panel" else "slate_panel", on, p, .{ .radius = scatter(i, 13, 0.006, 0.013), .high = 0.01 });
     }
     // Screws right round its edge.
-    for ([_]f32{ -0.482, 0.482 }) |x| try bolts(m, "satin_metal", on, .{ hatch[0] + x, hatch[1] - 0.19 }, .{ hatch[0] + x, hatch[1] + 0.19 }, 11, .{ .radius = 0.007, .high = 0.006 });
-    for ([_]f32{ -0.262, 0.262 }) |a| try bolts(m, "satin_metal", on, .{ hatch[0] - 0.36, hatch[1] + a }, .{ hatch[0] + 0.36, hatch[1] + a }, 11, .{ .radius = 0.007, .high = 0.006 });
+    for ([_]f32{ -0.482, 0.482 }) |x| try bolts(m, "slate_panel", on, .{ hatch[0] + x, hatch[1] - 0.19 }, .{ hatch[0] + x, hatch[1] + 0.19 }, 11, .{ .radius = 0.007, .high = 0.006 });
+    for ([_]f32{ -0.262, 0.262 }) |a| try bolts(m, "slate_panel", on, .{ hatch[0] - 0.36, hatch[1] + a }, .{ hatch[0] + 0.36, hatch[1] + a }, 11, .{ .radius = 0.007, .high = 0.006 });
     try plate(m, "yellow_tape", on, .{ 1.235, 0.625 }, .{ .size = .{ 0.09, 0.22 }, .thick = 0.012, .corner = 0.006, .turn = -0.24 });
     try plate(m, "yellow_tape", on, .{ 1.123, 0.495 }, .{ .size = .{ 0.105, 0.165 }, .thick = 0.014, .corner = 0.006 });
 
     // Two small jets in a grey block, ports, a copper plug, and the wide jet at the front.
     const jets = [2]f32{ 0.6, 0.469 };
-    try plate(m, "slate_panel", side, jets, .{ .size = .{ 0.3, 0.385 }, .thick = 0.03, .corner = 0.13, .bevel = 0.02, .cell = 0.03 });
-    for ([_]f32{ 0.04, -0.041 }) |off| try dish(m, side.stand(.{ jets[0] - 0.09 * off, jets[1] + off }, 0.028), 0.072, 0.016);
+    try plate(m, "slate_panel", side, jets, .{ .size = .{ 0.3, 0.385 }, .thick = 0.012, .corner = 0.13, .bevel = 0.008, .cell = 0.03 });
+    for ([_]f32{ 0.04, -0.041 }) |off| try dish(m, side.stand(.{ jets[0] - 0.09 * off, jets[1] + off }, 0.01), 0.07, 0.04);
     for ([_][2]f32{ .{ 0.192, 0.136 }, .{ 0.42, -0.25 }, .{ 1.1, -0.62 } }) |p| {
-        try plate(m, "satin_metal", side, p, .{ .size = .{ 0.13, 0.105 }, .thick = 0.012, .corner = 0.03 });
+        try plate(m, "slate_panel", side, p, .{ .size = .{ 0.13, 0.105 }, .thick = 0.012, .corner = 0.03 });
         try plate(m, "soot", side, p, .{ .size = .{ 0.095, 0.075 }, .thick = 0.014, .corner = 0.02 });
-        try machine.bolt(m, "satin_metal", side, .{ p[0] + 0.02, p[1] - 0.012 }, .{ .radius = 0.014, .high = 0.025 });
+        try machine.bolt(m, "slate_panel", side, .{ p[0] + 0.02, p[1] - 0.012 }, .{ .radius = 0.014, .high = 0.025 });
     }
     try plate(m, "soot", side, .{ 0.538, 0.186 }, .{ .size = .{ 0.13, 0.1 }, .thick = 0.008, .corner = 0.01 });
-    try machine.bolt(m, "satin_metal", side, .{ 0.538, 0.186 }, .{ .radius = 0.017, .high = 0.014 });
+    try machine.bolt(m, "slate_panel", side, .{ 0.538, 0.186 }, .{ .radius = 0.017, .high = 0.014 });
     try machine.bolt(m, "old_brass", side, .{ 0.323, -0.012 }, .{ .radius = 0.034, .high = 0.02 });
     try plate(m, "soot", side, .{ 0.44, -0.05 }, .{ .size = .{ 0.17, 0.07 }, .thick = 0.004, .corner = 0.01, .turn = -0.3 });
-    try dish(m, side.stand(.{ 2.46, -0.028 }, 0), 0.19, 0.05);
+    try dish(m, side.stand(.{ 2.46, -0.028 }, 0), 0.18, 0.075);
 
     // A field of dark boxes behind a trellis of thin pale rails.
     const field = [4]f32{ 1.51, 2.06, -0.45, -0.03 };
-    for ([_]f32{ 0, 0.34, 1 }) |t| try plate(m, "satin_metal", side, .{ std.math.lerp(field[0], field[1], t), 0.5 * (field[2] + field[3]) }, .{ .size = .{ 0.011, 0.72 }, .thick = 0.012, .corner = 0.002 });
+    for ([_]f32{ 0, 0.34, 1 }) |t| try plate(m, "slate_panel", side, .{ std.math.lerp(field[0], field[1], t), 0.5 * (field[2] + field[3]) }, .{ .size = .{ 0.011, 0.72 }, .thick = 0.012, .corner = 0.002 });
     for (0..9) |i| {
         const a = std.math.lerp(field[2], field[3], (@as(f32, @floatFromInt(i)) + 0.5) / 9);
-        try plate(m, "satin_metal", side, .{ field[0] + 0.095, a }, .{ .size = .{ 0.2, 0.01 }, .thick = 0.014, .corner = 0.002, .turn = scatter(i, 51, -0.45, -0.1) });
-        if (i % 2 == 0) try plate(m, "satin_metal", side, .{ field[1] - 0.09, a }, .{ .size = .{ 0.18, 0.009 }, .thick = 0.014, .corner = 0.002, .turn = scatter(i, 52, -0.3, 0.7) });
-        try plate(m, "satin_metal", side, .{ field[0] + 0.19 + scatter(i, 53, 0, 0.3), a }, .{ .size = .{ 0.01, scatter(i, 54, 0.05, 0.16) }, .thick = 0.012, .corner = 0.002 });
+        try plate(m, "slate_panel", side, .{ field[0] + 0.095, a }, .{ .size = .{ 0.2, 0.01 }, .thick = 0.014, .corner = 0.002, .turn = scatter(i, 51, -0.45, -0.1) });
+        if (i % 2 == 0) try plate(m, "slate_panel", side, .{ field[1] - 0.09, a }, .{ .size = .{ 0.18, 0.009 }, .thick = 0.014, .corner = 0.002, .turn = scatter(i, 52, -0.3, 0.7) });
+        try plate(m, "slate_panel", side, .{ field[0] + 0.19 + scatter(i, 53, 0, 0.3), a }, .{ .size = .{ 0.01, scatter(i, 54, 0.05, 0.16) }, .thick = 0.012, .corner = 0.002 });
         for (0..4) |k| {
             const n = 4 * i + k;
             if (scatter(n, 55, 0, 1) < 0.7) try plate(m, if (n % 5 == 0) "slate_panel" else "soot", side, .{ field[0] + 0.07 + 0.135 * @as(f32, @floatFromInt(k)), a }, .{ .size = .{ scatter(n, 56, 0.05, 0.11), scatter(n, 57, 0.03, 0.065) }, .thick = scatter(n, 58, 0.005, 0.01), .corner = 0.005 });
@@ -437,14 +438,15 @@ fn capsule(m: *Mesh) !void {
     // Three more loose pieces of it beside.
     for (0..3) |i| {
         const p = [2]f32{ 1.36 + 0.05 * @as(f32, @floatFromInt(i)), -0.27 - 0.03 * @as(f32, @floatFromInt(i)) };
-        try plate(m, "satin_metal", side, p, .{ .size = .{ 0.1, 0.01 }, .thick = 0.012, .corner = 0.002, .turn = scatter(i, 59, -0.5, 0.5) });
-        try plate(m, "satin_metal", side, p, .{ .size = .{ 0.01, 0.13 }, .thick = 0.012, .corner = 0.002 });
+        try plate(m, "slate_panel", side, p, .{ .size = .{ 0.1, 0.01 }, .thick = 0.012, .corner = 0.002, .turn = scatter(i, 59, -0.5, 0.5) });
+        try plate(m, "slate_panel", side, p, .{ .size = .{ 0.01, 0.13 }, .thick = 0.012, .corner = 0.002 });
     }
 }
 
 /// A round hollow, `r` wide, in a soft rim that stands `deep` off what it is on; open towards x.
 fn dish(m: *Mesh, place: Place, r: f32, deep: f32) !void {
-    try turned(m, "slate_panel", place, &.{ .{ .x = 0, .r = 1.35 * r }, .{ .x = deep, .r = 1.05 * r, .round = 0.3 * r }, .{ .x = 0.003, .r = 0.6 * r, .round = 0.8 * r }, .{ .x = 0.003, .r = 0 } }, .{ .sides = 64, .tile = .{ 2, 2 }, .cell = 0.01 });
+    try turned(m, "slate_panel", place, &.{ .{ .x = 0, .r = 1.35 * r }, .{ .x = deep, .r = 1.02 * r, .round = 0.2 * r }, .{ .x = 0.004, .r = 0.45 * r, .round = 0.3 * r }, .{ .x = 0.003, .r = 0.3 * r } }, .{ .sides = 64, .tile = .{ 2, 2 }, .cell = 0.01 });
+    try turned(m, "soot", place, &.{ .{ .x = 0.0035, .r = 0.3 * r }, .{ .x = 0.0035, .r = 0 } }, .{ .sides = 32 });
 }
 
 /// shortcut: a sunlit ball 140 m wide whose edge stands where the planet's does in the picture; goes when the sky draws one.
@@ -466,7 +468,7 @@ fn scatter(i: usize, of: u32, lo: f32, hi: f32) f32 {
     return std.math.lerp(lo, hi, r.random().float(f32));
 }
 
-/// Two long pads side by side round the craft, slack, drawn in along the seam between them and at the edge.
+/// Two long pads side by side round the craft, slack, drawn in along the seam between them and at the edge: creased cloth.
 fn folds(p: [2]f32) f32 {
     const along = V{ p[1], 0, 0 };
     var high: f32 = 1;
@@ -475,7 +477,7 @@ fn folds(p: [2]f32) f32 {
         high *= 1 - seam[2] * @exp(-@abs(p[0] - seam[0] - wander) / 0.02);
     }
     // Slack cloth buckles across, most where the seam pulls.
-    return 0.028 * high + (0.012 - 0.006 * high) * space.noise(.{ p[0] * 9, p[1] * 6, 0 }, 3) + 0.004 * space.noise(.{ p[0] * 22, p[1] * 17, 0 }, 5);
+    return 0.024 * high + (0.34 - 0.14 * high) * crumple(.{ p[0] * 9, p[1] * 5, 0 }, 3);
 }
 
 fn folded(p: V) f32 {

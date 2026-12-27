@@ -10,8 +10,8 @@ pub fn make(m: material.Maker) !material.Surface {
     const dirt = try m.noise(.{ .size = .{ 0.13, 0.1 }, .seed = 5, .octaves = 5, .gain = 0.6 });
     const out = try m.surface();
     for (out.height, out.color, out.roughness, threads.crest, creases.inside, creases.tilt, dirt) |*h, *c, *r, t, inside, tilt, d| {
-        h.* = 0.00008 * t + 0.0005 * material.smooth(0, 0.35, inside) + 0.0004 * tilt;
-        c.* = material.mix(.{ 0.66, 0.65, 0.63 }, .{ 0.44, 0.42, 0.39 }, 0.35 * material.smooth(0.2, 2.2, d));
+        h.* = 0.00002 * t + 0.00015 * material.smooth(0, 0.35, inside) + 0.0004 * tilt;
+        c.* = material.mix(.{ 0.62, 0.605, 0.6 }, .{ 0.44, 0.42, 0.39 }, 0.35 * material.smooth(0.2, 2.2, d));
         r.* = 0.82;
     }
     return out;

@@ -6,5 +6,5 @@ const bare = @import("bare_metal.zig");
 pub const size = bare.size;
 
 pub fn make(m: material.Maker) !material.Surface {
-    return bare.brushed(m, .{ 0.38, 0.38, 0.39 }, 0.35);
+    return bare.brushed(m, .{ 0.24, 0.24, 0.25 }, 0.35);
 }

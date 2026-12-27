@@ -13,6 +13,9 @@ fn craft(s: *Stage, parted: f32) !void {
     air.airless(s);
     s.sun(142.6, 47.7, .clear);
     s.environment.exposure -= 1.9;
+    // Its whites burn out early.
+    s.environment.grade.slope = @splat(1.07);
+    s.environment.grade.power = @splat(1.15);
     // No air, so every bolt throws a shadow with a hard edge: by rays, which must know the bolts.
     s.app.renderer.shadows.contact = true;
     s.app.renderer.gi.ray_detail = 0.001;

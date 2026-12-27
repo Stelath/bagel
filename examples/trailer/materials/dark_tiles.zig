@@ -10,7 +10,7 @@ pub const size = .{ 2.4, 2.4 };
 const side = 0.2;
 
 pub fn make(m: material.Maker) !material.Surface {
-    return tiled(m, &.{ .{ 0, .{ 0.008, 0.024, 0.032 } }, .{ 0.5, .{ 0.012, 0.054, 0.062 } }, .{ 1, .{ 0.02, 0.1, 0.13 } } }, 0.35);
+    return tiled(m, &.{ .{ 0, .{ 0.007, 0.018, 0.024 } }, .{ 0.5, .{ 0.012, 0.04, 0.048 } }, .{ 1, .{ 0.017, 0.062, 0.08 } } }, 0.35);
 }
 
 /// `film`: its colour from the darkest strip to the brightest; `stitched`: how clear the stitches are.
@@ -32,8 +32,8 @@ pub fn tiled(m: material.Maker, film: []const material.Stop, stitched: f32) !mat
         const v = @mod(at[1] * size[1], 0.08) - 0.04;
         const stitch = stitched * smooth(0.0085, 0.0065, @abs(u)) * smooth(0.019, 0.016, @abs(v)) * (if (id > 0.45) @as(f32, 1) else 0);
         const tone = 0.5 + 0.55 * (wide.id[i] - 0.5) + 0.4 * (thin.id[i] - 0.5) * (thin.id[i] - 0.5) * std.math.sign(thin.id[i] - 0.5) * 2 + 0.1 * cloud[i] + 0.035 * streak[i];
-        c.* = material.shade(material.ramp(std.math.clamp(tone, 0, 1), film), (1 - 0.5 * gap) * (1 + 0.04 * rub[i]));
-        c.* = material.mix(c.*, .{ 0.3, 0.36, 0.42 }, 0.6 * stitch + 0.02 * smooth(1.6, 2.6, rub[i]));
+        c.* = material.shade(material.ramp(std.math.clamp(tone, 0, 1), film), 1 - 0.3 * gap);
+        c.* = material.mix(c.*, .{ 0.3, 0.36, 0.42 }, 0.5 * stitch + 0.02 * smooth(1.6, 2.6, rub[i]));
         h.* = 0.0002 * tilt + 0.00003 * wave[i] - 0.0006 * gap + 0.0003 * stitch;
         r.* = 0.3 + 0.05 * (id - 0.5) + 0.02 * rub[i] + 0.2 * gap + 0.1 * stitch;
     }

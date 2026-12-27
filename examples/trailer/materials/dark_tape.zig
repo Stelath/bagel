@@ -6,5 +6,5 @@ const mirror = @import("mirror_tape.zig");
 pub const size = mirror.size;
 
 pub fn make(m: material.Maker) !material.Surface {
-    return mirror.taped(m, .{ 0.5, 0.5, 0.54 }, 0.3, 0.4);
+    return mirror.taped(m, .{ 0.46, 0.48, 0.57 }, 0.3, 0.25);
 }
