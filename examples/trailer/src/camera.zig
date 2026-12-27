@@ -1,4 +1,4 @@
-//! The film's camera: keys to go along, the way the reel's own turned, the lens, and where the sun stands.
+//! The film's camera: keys to go along, the way the reel's own turned, the lens, and where the sun stands; and the take-off it rides up.
 const std = @import("std");
 const math = @import("bagel").math;
 const V = math.Vec3;
@@ -114,4 +114,27 @@ test "a sunlit shot is sharp and a dark one smears" {
 
 fn expectNear(want: V, got: V) !void {
     inline for (0..3) |i| try std.testing.expectApproxEqAbs(want[i], got[i], 1e-4);
+}
+
+/// The place `up` metres along the take-off's curve from its foot at the origin, towards -z (BEND of assets/lot.py), and how steep it is
+/// there in degrees; below 0 on the level before it.
+pub fn takeoff(up: f32) struct { at: V, slope: f32 } {
+    const steps = 64;
+    const step = @max(up, 0) / steps;
+    var at: V = .{ 0, 0, -@min(up, 0) };
+    for (0..steps) |i| {
+        const s = (@as(f32, @floatFromInt(i)) + 0.5) * step;
+        const a = 0.1366 * s - 0.0039 * s * s;
+        at += V{ 0, @sin(a), -@cos(a) } * splat(step);
+    }
+    const s = @max(up, 0);
+    return .{ .at = at, .slope = (0.1366 * s - 0.0039 * s * s) / rad };
+}
+
+test takeoff {
+    // Its lip as assets/lot.py makes it: 11.33 m up and 11.23 m on.
+    const lip = takeoff(17).at;
+    try std.testing.expectApproxEqAbs(@as(f32, 11.33), lip[1], 0.03);
+    try std.testing.expectApproxEqAbs(@as(f32, -11.23), lip[2], 0.03);
+    try std.testing.expectEqual(V{ 0, 0, 2 }, takeoff(-2).at);
 }

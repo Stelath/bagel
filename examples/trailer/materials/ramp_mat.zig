@@ -54,7 +54,7 @@ pub fn lay(m: material.Maker, strands: bool) !material.Surface {
         const stain = smooth(0.4, 3.2, 0.5 * spots[i] + 0.9 * ridden[i] + 1.2 * middle);
         // Tyres carry dust onto the foot; up the ramp it thins out.
         const foot = smooth(5.2, 2.2, y);
-        const ridden_in: material.Color = if (strands) .{ 1, 1, 1 } else mix(.{ 0.82, 0.71, 1.22 }, .{ 1.62, 1.36, 2.05 }, foot);
+        const ridden_in: material.Color = if (strands) .{ 1, 1, 1 } else mix(.{ 0.36, 0.53, 0.79 }, .{ 0.64, 0.92, 1.20 }, foot);
         bare = mix(bare, .{ 0.46, 0.456, 0.42 }, painted);
         dust = lerp(dust, 0.04 + 0.45 * stain + 0.02 * grain[i], painted);
         c.* = mix(bare, .{ 0.094, 0.076, 0.082 }, smooth(0, 1, dust) * 0.62);
