@@ -408,7 +408,7 @@ pub const Grower = struct {
             if (p[0] > right[0]) right = p;
         }
         const outer: f32 = if (e.middle[0] > 0) 1 else -1;
-        for ([_]struct { n: usize, long: f32, up: f32, clumps: f32 }{ .{ .n = 1300, .long = std.math.lerp(0.0104, 0.0086, g.look.sex), .up = 1, .clumps = 38 }, .{ .n = 340, .long = std.math.lerp(0.0064, 0.0056, g.look.sex), .up = -1, .clumps = 26 } }) |row| {
+        for ([_]struct { n: usize, long: f32, up: f32, clumps: f32 }{ .{ .n = 1300, .long = std.math.lerp(0.0096, 0.0084, g.look.sex), .up = 1, .clumps = 46 }, .{ .n = 340, .long = std.math.lerp(0.0064, 0.0056, g.look.sex), .up = -1, .clumps = 26 } }) |row| {
             for (0..row.n) |_| {
                 const f = g.luck.float(f32) * @as(f32, @floatFromInt(rim.len));
                 const i: usize = @min(@as(usize, @intFromFloat(f)), rim.len - 1);
@@ -423,18 +423,20 @@ pub const Grower = struct {
                 const pulled = ((clump + 0.3 + 0.4 * own) / row.clumps - along) * (right[0] - left[0]);
                 // Most are young or behind the first row, which makes the dark line lids end in: each stands for two.
                 const young: f32 = if (g.luck.float(f32) < 0.68) 0.12 + 0.24 * g.luck.float(f32) else 1;
-                const long = young * row.long * (0.7 + 0.3 * g.luck.float(f32)) * (0.75 + 0.35 * own) * (0.55 + 0.55 * outward) * smooth(1.02, 0.93, outward);
+                const long = young * row.long * (0.7 + 0.3 * g.luck.float(f32)) * (0.75 + 0.35 * own) * (0.70 + 0.18 * outward) * smooth(1.02, 0.93, outward);
                 // Fanned about the eye; the upper ones bend up, the lower down.
-                const fan = (along - 0.5) * 2.1 + 0.05 * g.luck.floatNorm(f32) + 0.14 * (own - 0.5);
+                // At the outer corner they sweep out and lie lower.
+                const swept = smooth(0.70, 1, outward);
+                const fan = (along - 0.5) * 2.1 + 0.4 * outer * swept + 0.05 * g.luck.floatNorm(f32) + 0.14 * (own - 0.5);
                 var points: [9]V = undefined;
                 const from = root + V{ 0, row.up * 0.0001, 0.0005 + 0.0006 * g.luck.float(f32) };
                 const lift = 0.25 * g.luck.floatNorm(f32) * 0.5;
                 for (&points, 0..) |*p, k| {
                     const t = @as(f32, @floatFromInt(k)) / (points.len - 1);
-                    p.* = from + V{ 0.8 * pulled * t, 0, 0 } + V{ fan * t * 0.75, row.up * (-0.30 * t + (0.88 + lift) * t * t), 1.05 * t - 0.45 * t * t } * splat(long);
+                    p.* = from + V{ 0.8 * pulled * t, 0, 0 } + V{ fan * t * 0.75, row.up * (-0.30 * t + (0.88 + lift) * (1 - 0.55 * swept) * t * t), 1.05 * t - 0.45 * t * t } * splat(long);
                 }
                 g.onLid(root, rim);
-                try g.ribbon(.lash, &points, if (young < 1) 0.00036 else 0.00026, .{ 0, row.up, 0.4 }, 0.25, null);
+                try g.ribbon(.lash, &points, @as(f32, if (young < 1) 0.00028 else 0.00019) * (1 + 0.5 * g.look.eyes.lined), .{ 0, row.up, 0.4 }, 0.25, null);
             }
         }
     }
@@ -495,10 +497,11 @@ pub fn paint(gpa: std.mem.Allocator, look: Look, side: u32) !surface.Images {
             // No two are alike, and the sun has bleached some.
             const head = columns.get(.head);
             // A pale blond's brows and lashes are brown.
-            h.melanin = if (at < columns.get(.face)[1]) @max(3.2 * h.melanin, 1.6) * @exp(0.4 * luck.floatNorm(f32)) else if (at < columns.get(.down)[0]) @max(3 * h.melanin, 5) else if (at < columns.get(.down)[1]) (h.melanin * 0.25 + 0.2) * @exp(0.5 * luck.floatNorm(f32)) else h.melanin * @exp(2.0 * (0.5 - (at - head[0]) / (head[1] - head[0])) + 0.12 * luck.floatNorm(f32));
+            h.melanin = if (at < columns.get(.face)[1]) @max(3.2 * h.melanin, 0.45) * @exp(0.4 * luck.floatNorm(f32)) else if (at < columns.get(.down)[0]) @max(3 * h.melanin, 5) else if (at < columns.get(.down)[1]) (h.melanin * 0.25 + 0.2) * @exp(0.5 * luck.floatNorm(f32)) else h.melanin * @exp(2.0 * (0.5 - (at - head[0]) / (head[1] - head[0])) + 0.12 * luck.floatNorm(f32));
+            if (at < columns.get(.face)[1]) h.red = @max(h.red, 0.6);
             shade = h;
-            // Down is too fine to glint.
-            sleek = if (at >= columns.get(.down)[0] and at < columns.get(.down)[1]) 0.8 else 0.24 + 0.14 * luck.float(f32);
+            // What is short and fine lies too many ways to glint.
+            sleek = if (at < columns.get(.down)[1]) 0.8 else 0.24 + 0.14 * luck.float(f32);
             grey = if (luck.float(f32) < h.grey) 0.42 + 0.2 * luck.float(f32) else null;
         }
         for (0..side) |y| {

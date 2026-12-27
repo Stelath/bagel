@@ -59,8 +59,9 @@ pub const Look = struct {
     pub const Skin = struct {
         /// 0.1 very pale, 0.35 light, 0.9 olive, 1.5 brown, 2.5 dark.
         melanin: f32 = 0.5,
-        /// 1 is usual, for these five too. `lips` is how red those are.
+        /// 1 is usual, for these six too. `lips` is how red those are, `yellow` how much of its colour what they eat has left in it.
         blush: f32 = 1,
+        yellow: f32 = 1,
         lips: f32 = 1,
         uneven: f32 = 1,
         pores: f32 = 1,
@@ -82,6 +83,8 @@ pub const Look = struct {
         outer: [3]f32 = .{ 0.075, 0.040, 0.017 },
         /// How large the iris is: people's lie within a tenth of 1.
         iris: f32 = 1,
+        /// 1 made up: lashes thicker, and the line they stand in drawn wider to its outer end.
+        lined: f32 = 0,
         /// Metres.
         pupil: f32 = 0.0017,
     };

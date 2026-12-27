@@ -64,8 +64,10 @@ pub fn brows(gpa: std.mem.Allocator, known: ?known_face.Face) !Brows {
     if (known) |*f| for (&out, 0..) |*o, side| {
         const low = f.way(.brow_low, side) orelse continue;
         const up = f.way(.brow_up, side) orelse continue;
-        const own_ = try gpa.alloc([3]f32, low.len);
-        for (own_, low, up) |*to, a, b| to.* = .{ 0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1]), 0.5 * @abs(a[1] - b[1]) };
+        const own_ = try gpa.alloc([3]f32, low.len + 1);
+        for (own_[1..], low, up) |*to, a, b| to.* = .{ 0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1]), 0.5 * @abs(a[1] - b[1]) };
+        // Curves are drawn where a brow is dense: single hairs begin half a centimetre further in.
+        own_[0] = .{ own_[1][0] - 0.009, own_[1][1] + 0.001, own_[1][2] };
         o.* = own_;
     };
     return out;
@@ -82,6 +84,35 @@ pub fn inBrow(brow: []const [3]f32, p: Spot) ?InBrow {
         return .{ .t = (p[0] - from) / (brow[brow.len - 1][0] - from), .off = (p[1] - std.math.lerp(a[1], b[1], t)) / half, .rise = -(b[1] - a[1]) / (b[0] - a[0]), .half = half };
     };
     return null;
+}
+
+/// How far `p` is from the upper lid's edge, metres, and how far out along it, from 0 at the inner corner to 1 at the outer; `rim` is
+/// the lids' in order round the eye, and `middle` the face's.
+fn fromLid(rim: []const V, middle: f32, p: V) ?struct { far: f32, outward: f32 } {
+    if (vec.length(p - rim[0]) > 0.05) return null;
+    var in: V = rim[0];
+    var out: V = in;
+    for (rim) |r| {
+        if (@abs(r[0] - middle) < @abs(in[0] - middle)) in = r;
+        if (@abs(r[0] - middle) > @abs(out[0] - middle)) out = r;
+    }
+    var far: f32 = 9;
+    for (rim, 0..) |a, i| {
+        const b = rim[(i + 1) % rim.len];
+        const t = (a[0] - in[0]) / (out[0] - in[0]);
+        if (a[1] < std.math.lerp(in[1], out[1], t) + 0.0002) continue;
+        const e = b - a;
+        far = @min(far, vec.length(p - a - e * splat(std.math.clamp(vec.dot(p - a, e) / @max(vec.dot(e, e), 1e-12), 0, 1))));
+    }
+    return .{ .far = far, .outward = (p[0] - in[0]) / (out[0] - in[0]) };
+}
+
+test "the edge of the upper lid is found, and not the lower's" {
+    const rim = [_]V{ .{ 0.02, 0, 0 }, .{ 0.03, 0.005, 0 }, .{ 0.04, 0.005, 0 }, .{ 0.05, 0, 0 }, .{ 0.035, -0.005, 0 } };
+    const over = fromLid(&rim, 0, .{ 0.035, 0.006, 0 }).?;
+    try std.testing.expectApproxEqAbs(0.001, over.far, 1e-6);
+    try std.testing.expectApproxEqAbs(0.5, over.outward, 1e-6);
+    try std.testing.expect(fromLid(&rim, 0, .{ 0.035, -0.005, 0 }).?.far > 0.008 and fromLid(&rim, 0, .{ 0.2, 0, 0 }) == null);
 }
 
 /// How far inside `outline` the point is, below 0 outside, in shares of the image.
@@ -221,6 +252,8 @@ pub const Painter = struct {
     /// Whether the image is the head's; the rest of the body has none of the face's marks.
     head: bool,
     brows: Brows = @splat(&usual),
+    /// The lids' edges in order round each eye.
+    lids: []const []const V = &.{},
 
     pub fn at(s: Painter, x: surface.Place) surface.Texel {
         const seed: u32 = @truncate(s.look.seed *% 7919 +% 13);
@@ -232,7 +265,7 @@ pub const Painter = struct {
         const near_lip = if (s.head) lips(r) + 0.10 * noise(q * splat(900), seed + 19) else 0;
         const lip = smooth(0.38, 0.62, near_lip);
         // From where the lips end, not from halfway to it: the net is a millimetre wide there.
-        const inner = smooth(0.45, 1, of(r, "mouth_sock"));
+        const inner = smooth(0.15, 0.8, of(r, "mouth_sock"));
         const nose = of(r, "nose_region");
         const cheek = @min(sides(r, "infraorbital_region") + sides(r, "zygomatic_region") + 0.7 * sides(r, "cheek_region"), 1);
         const orbit = sides(r, "orbital_region");
@@ -298,7 +331,7 @@ pub const Painter = struct {
         blood *= 1 + uneven * (0.12 * cloud + 0.15 * blotch) + fine * (0.15 * fleck + 0.24 * mottle);
         // What fat and food leave in it takes blue alone: the third of its colours, and the reason why no face is of one tone.
         // Carotene, which everybody eats: blue comes back four fifths as strong as green.
-        var yellow: f32 = 0.32 + uneven * (0.04 * cloud + 0.04 * noise(q * splat(70), seed + 59));
+        var yellow: f32 = 0.32 * s.look.skin.yellow + uneven * (0.04 * cloud + 0.04 * noise(q * splat(70), seed + 59));
         const flush = s.look.skin.blush;
         // It comes and goes in patches of a few centimetres.
         blood += flush * 0.05 * smooth(0.05, 0.8, noise(q * splat(48), seed + 58)) * (1 - orbit);
@@ -326,12 +359,11 @@ pub const Painter = struct {
             const under = @exp(-square((face[0] - 0.066) / 0.034) - square((face[1] - 0.397) / 0.016));
             const tired = own(seed, 5, 0.6);
             blood -= 0.12 * under * (1 - 0.6 * orbit);
-            blood += 0.10 * orbit;
+            blood += 0.05 * orbit;
             melanin += tired * (0.03 + 0.06 * s.look.skin.melanin) * under * (0.6 + age / 80) + (0.05 + 0.10 * s.look.skin.melanin) * orbit;
             // The upper lid's own skin, between its fold and the lashes.
             const lid = @exp(-square((face[0] - 0.066) / 0.036) - square((face[1] - 0.361) / 0.010));
-            melanin += (0.05 + 0.25 * s.look.skin.melanin) * lid;
-            blood += 0.12 * lid;
+            melanin += (0.20 + 0.45 * s.look.skin.melanin) * lid;
             const nostril = @exp(-square((face[0] - 0.026) / 0.013) - square((face[1] - 0.482) / 0.007));
             blood += 0.30 * nostril;
         }
@@ -357,7 +389,7 @@ pub const Painter = struct {
         // Their colour ends less sharply than their shape.
         const red = smooth(0.12, 0.88, near_lip);
         blood = std.math.lerp(blood, (if (s.head) std.math.lerp(1.10, 0.98, s.look.sex) * own(seed, 6, 0.2) * s.look.skin.lips else 0.92) + 0.45 * pale + 0.15 * fine_pleat, red);
-        yellow *= 1 - red;
+        yellow *= 1 - 0.5 * red;
         melanin = std.math.lerp(melanin, std.math.lerp(0.26, 0.31, s.look.sex) + 0.65 * s.look.skin.melanin, red);
         // Palms are paler and redder than the rest, and a nail shows the blood beneath it.
         const left: usize = if (x.p[0] > 0) 0 else 1;
@@ -376,7 +408,7 @@ pub const Painter = struct {
         var color = tint(melanin, blood) * V{ 1, @exp(-0.05 * yellow), @exp(-0.60 * yellow) };
         if (s.head) {
             // Veins under thin skin turn it blue: below the eye and at the temple.
-            const thin = 0.42 * @exp(-square((face[0] - 0.062) / 0.030) - square((face[1] - 0.398) / 0.014)) + 0.45 * @exp(-square((face[0] - 0.158) / 0.026) - square((face[1] - 0.330) / 0.034)) + 0.3 * orbit;
+            const thin = 0.42 * @exp(-square((face[0] - 0.062) / 0.030) - square((face[1] - 0.398) / 0.014)) + 0.45 * @exp(-square((face[0] - 0.158) / 0.026) - square((face[1] - 0.330) / 0.034)) + 0.1 * orbit;
             color *= vec.mix(splat(1), .{ 0.86, 0.94, 1.0 }, @min(thin, 1));
         }
         color *= vec.mix(splat(1), .{ 0.80, 0.90, 0.95 }, 0.8 * marks.vein);
@@ -390,11 +422,11 @@ pub const Painter = struct {
         const shaved = hair.beard * (1 - lip) * s.look.hair.beard;
         const of_hair = s.look.hair.tint();
         // The lips meet in a dark line, and the nostrils are black: light that gets in there does not come back.
-        color *= splat(1 - @max(0.8 * smooth(0.1, 0.5, inner), 0.55 * smooth(0.68, 0.38, x.open) * holes));
+        color *= splat(1 - @max(0.8 * smooth(0.3, 0.8, inner), 0.55 * smooth(0.68, 0.38, x.open) * holes));
         // Pores and furrows are deeper than they are wide, and hold some of the light.
         color *= splat(1 - (1 - lip) * (0.22 * hole * open + 0.10 * furrow + 0.10 * fold) * (1 - 0.5 * soft));
         // Moister than skin, so less light comes back, least where they meet and in their lines.
-        color *= splat((1 - 0.34 * red) * (1 - red * (0.45 * smooth(0.95, 0.60, x.open) + 0.14 * crack)));
+        color *= splat((1 - 0.34 * red) * (1 - red * (0.25 * smooth(0.95, 0.60, x.open) + 0.14 * crack)));
         color = vec.mix(color, color * V{ 0.58, 0.64, 0.70 }, 0.45 * hair.shade * (1 - lip) * s.look.hair.beard);
         color = vec.mix(color, of_hair * splat(0.8) + color * splat(0.12), 0.85 * shaved * dots);
         // Between hairs, which are finer than shadows are, little light reaches it.
@@ -410,21 +442,26 @@ pub const Painter = struct {
             roots.melanin *= 1 + 0.7 * noise(.{ flat[0] * 150, flat[1] * 150, flat[2] * 2600 }, seed + 72);
             roots.red *= 0.5;
         }
-        // A groom has each hair itself, and leaves the skin between them as it is but for their shade.
-        const painted: f32 = if (roots.groom != null) 0.35 else 0.95;
-        color = vec.mix(color, roots.tint() * splat(0.7) + color * splat(0.06), painted * (if (falls) smooth(0.25, 0.70, hair.scalp) else hair.scalp * hair.scalp) * kept);
+        // A groom has each hair itself: the skin between them keeps its colour but for their shade, and at its edge all of it.
+        const under = if (roots.groom != null) 0.35 * smooth(0.60, 1, hair.scalp) else 0.95 * (if (falls) smooth(0.25, 0.70, hair.scalp) else hair.scalp * hair.scalp);
+        color = vec.mix(color, roots.tint() * splat(0.7) + color * splat(0.06), under * kept);
         // Brows, and where the head's hair begins: hairs hide it, and keep as much light again from what lies between them.
         var dark = s.look.hair;
-        if (hair.brow > 0) dark.melanin = @max(2.4 * dark.melanin, 1.1);
+        if (hair.brow > 0) dark.melanin = @max(2.4 * dark.melanin, 0.4);
         color = vec.mix(color, color * splat(0.12) + dark.tint() * splat(0.3), 1 - @exp(-2.1 * x.hairs));
         // The corner's edges lie in each other's shade.
         color *= splat(1 - 0.4 * @exp(-square((by_nose - 1.05) / 0.22)));
-        // Lashes stand close along the upper lid's edge, a dark line from any further off.
-        color *= splat(1 - 0.85 * smooth(0, 0.12, of(r, "eye_sockets")) * smooth(0.372, 0.362, face[1]) * @as(f32, if (s.head) 1 else 0));
+        // Lashes stand close along the upper lid's edge, a dark line from any further off, and shade the lid over it.
+        for (s.lids) |rim_| if (fromLid(rim_, s.limbs.eyes[0], x.p)) |l| {
+            const lined = s.look.eyes.lined;
+            const rooted = smooth(-0.02, 0.15, l.outward) * std.math.lerp(std.math.lerp(1, 0.6, s.look.sex), 1, lined);
+            color *= vec.mix(splat(1), .{ 0.50, 0.42, 0.38 }, (0.6 + 0.3 * lined) * rooted * @exp(-square(l.far / 0.0034)));
+            color = vec.mix(color, .{ 0.014, 0.009, 0.007 }, @min(1.6 * rooted * @exp(-square(l.far / (0.00045 + 0.0004 * lined * smooth(0.1, 0.8, l.outward)))), 0.95));
+        };
         height += 0.00002 * shaved * dots;
 
         // Oil lies on the forehead's middle and the nose; the furrows break the shine.
-        const oil = s.look.skin.oil * std.math.clamp(0.75 * nose + 0.55 * forehead * smooth(0.14, 0.02, face[0]) + 0.3 * chin + 0.2 * wing, 0, 1);
+        const oil = s.look.skin.oil * std.math.clamp(0.15 + 0.75 * nose + 0.55 * forehead * smooth(0.14, 0.02, face[0]) + 0.3 * chin + 0.2 * wing, 0, 1);
         const patch = noise(q * splat(130), seed + 57);
         var roughness = 0.44 - 0.30 * oil + 0.05 * patch + 0.045 * fleck + 0.05 * mottle + 0.10 * furrow + 0.16 * hole * open + 0.03 * cheek * (1 - oil);
         roughness += 0.16 * (@mod(net.id * 17.3, 1) - 0.5);
@@ -443,7 +480,9 @@ pub const Painter = struct {
         const wings = if (s.head) @exp(-square((face[0] - 0.044) / 0.014) - square((face[1] - 0.462) / 0.018)) else 0;
         // The upper lid's fold is shut only while the eye is open; what is painted there would stay as it closes.
         const lid = if (s.head) @min(1.5 * orbit, 1) * smooth(0.375, 0.365, face[1]) else 0;
-        return .{ .color = color, .height = height, .roughness = roughness, .mask = std.math.clamp(ear * (0.75 + 0.35 * noise(q * splat(110), seed + 65)) + 0.55 * wings, 0, 1), .shut = (1 - x.open) * (1 - 0.7 * lid) };
+        // Nor does the wet edge between the lips see any light.
+        const shut = @max((1 - x.open) * (1 - 0.7 * lid), 0.95 * smooth(0.1, 0.5, inner));
+        return .{ .color = color, .height = height, .roughness = roughness, .mask = std.math.clamp(ear * (0.75 + 0.35 * noise(q * splat(110), seed + 65)) + 0.55 * wings, 0, 1), .shut = shut };
     }
 };
 
