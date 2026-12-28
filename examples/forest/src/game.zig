@@ -65,7 +65,7 @@ pub fn init(app: *bagel.App) !void {
         // The ground sets build.zig bakes, each over the weight map the world tool writes for it (tools/world/cover.zig).
         .ground = &.{
             .{ .set = "litter", .map = "ground_litter", .relief = 0.026, .varied = !reference, .blades = if (reference) .{ .rosettes = true, .density = 14, .height = 0.185, .colour = .{ 0.056, 0.138, 0.026 } } else null },
-            .{ .set = "meadow", .map = "ground_meadow", .flowers = "density_flowers", .blades = if (reference) .{ .mixed = true, .density = 640, .height = 0.45, .colour = .{ 0.064, 0.138, 0.0120 } } else .{ .density = 1200, .height = 0.35, .colour = .{ 0.105, 0.165, 0.031 } } },
+            .{ .set = "meadow", .map = "ground_meadow", .flowers = "density_flowers", .blades = if (reference) .{ .mixed = true, .density = 640, .height = 0.45, .colour = .{ 0.064, 0.138, 0.0120 } } else .{ .density = 1200, .height = 0.35, .colour = .{ 0.120, 0.163, 0.027 } } },
             .{ .set = "moss", .map = "ground_moss" },
             .{ .set = "rock", .map = "ground_rock", .excludes_grass = true, .relief = 0.036 },
             .{ .set = "pebbles", .map = "ground_pebbles", .excludes_grass = true, .relief = 0.054 },

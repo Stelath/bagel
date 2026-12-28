@@ -44,6 +44,9 @@ pub const open: plant.Crown.Form = blk: {
 
 /// How many boughs are drawn for all of a tree's, half of them grown in the sun.
 const kinds = 10;
+/// Of those again with the leaves of `plant.leaf` that one looks at from near by, for the branches in reach.
+const near_kinds = 4;
+const reach = 3.0;
 /// Metres one is long as drawn.
 const long = 1.6;
 
@@ -52,6 +55,11 @@ pub fn grown(p: *plant.Plant, crown: plant.Crown) !plant.Tree {
     for (tree.wood) |limb| try p.wood("bark", limb);
     var drawn: [kinds]u32 = undefined;
     for (&drawn, 0..) |*d, i| d.* = try p.once(10, i % 2 == 0, bough);
+    var near: [near_kinds]u32 = undefined;
+    for (tree.branches) |b| if (b.at(1)[1] < reach) {
+        for (&near, 0..) |*d, i| d.* = try p.once(0, i % 2 == 0, bough);
+        break;
+    };
     for (tree.branches, 0..) |branch, i| {
         const tip = branch.at(1);
         // In the sun is what has at most two others over it.
@@ -61,7 +69,8 @@ pub fn grown(p: *plant.Plant, crown: plant.Crown) !plant.Tree {
             over += @intFromBool(to[1] > 0.4 and to[0] * to[0] + to[2] * to[2] < 1);
         }
         const way = branch.at(0.7) - branch.at(0);
-        try p.put(drawn[i % (kinds / 2) * 2 + @intFromBool(over > 2)], branch.at(0), way, plant.up + p.stray(0.25), @min(@max(branch.long() / long, 0.75), 1.3) * p.between(0.92, 1.08));
+        const from: []const u32 = if (tip[1] < reach) &near else &drawn;
+        try p.put(from[i % (from.len / 2) * 2 + @intFromBool(over > 2)], branch.at(0), way, plant.up + p.stray(0.25), @min(@max(branch.long() / long, 0.75), 1.3) * p.between(0.92, 1.08));
     }
     return tree;
 }
