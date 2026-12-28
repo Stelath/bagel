@@ -8,7 +8,7 @@ Shows plants made from code (see [docs/plants.md](../../docs/plants.md)): each i
 | `zig build run -Dplant=NAME,NAME` | Shows those of `plants/`, in a row. |
 | `-Dseed=2` | Another of each kind. |
 | `-Dage=0.5` | Younger ones, or older over 1, of those that go by it: `pole`, `snag`, `log`, `hazel`, `fern`, `archangel`, `grass`. |
-| `-Dwilt=0.4` | Wilting ones, up to 1 for dead: `fern`, `hazel`, `archangel`, `pole`, `grass`. On `log` and `snag` it is how far moss has taken them, on `cut_log` and `split_log` how much snow lies on them. |
+| `-Dwilt=0.4` | Wilting ones, up to 1 for dead: `fern`, `hazel`, `archangel`, `heath`, `pole`, `grass`. On `log` and `snag` it is how far moss has taken them, on `cut_log` and `split_log` how much snow lies on them. |
 
 In a row, keys 1 to 9 pick a plant. In both, the arrows go round and nearer, W and S look up and down, Q and E move the sun, Z and X the wind. For pictures without a window: `zig-out/bin/plants --frame oak.ppm --view 0,1,2`, three views of each plant of a row, or of the clearing eight, `0` to `7`.
 
@@ -20,7 +20,8 @@ To plant a clearing of your own, start from three files: `clearing_ground.zig` s
 | `oak_young`, `oak_autumn` | make other ages and seasons of a tree out of the same file |
 | `spruce`, `spruce_laden` | set boughs in whorls, and draw every needle; the second is young and bent by snow |
 | `scrub_oak` | grow a thicket with the same crown |
-| `oak_thicket` | grow a clump of tall bare stems with tufts of leaves |
+| `oak_thicket` | grow a clump of crooked stems, with dead twigs inside and leaves in tufts |
+| `heath` | make a low carpet of needled shoots, green or gone to rust by `-Dwilt` |
 | `scrub`, `sumac` | build bushes of the dry coast from their stems |
 | `ivy` | let one plant climb another, here a dead tree |
 | `fern` | cut leaflets deep and set them in two ranks |

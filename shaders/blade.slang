@@ -51,7 +51,9 @@ GrassBlade grassBlade(Grass g, uint4 b, float3 eye) {
     // Up close each species keeps its own width; far off thin ones widen to close the sward.
     bool mixed = g.layers[k.layer].flowers.w > 0;
     float far = smoothstep(5, mixed ? 22 : 20, d);
-    if (k.variant == BLADE_LEAF) k.width *= lerp(mixed ? 2.6 : 3.2, 1, far);
+    if (k.variant == BLADE_LEAF) k.width *= lerp(mixed ? 2.6 : 1.6, 1, far);
+    // Beside broad leaves, which only a sward with flowers has.
+    if (!mixed && k.variant == 0 && g.layers[k.layer].flowers.x > 0) k.width *= lerp(0.62, 1, far);
     if (k.variant == BLADE_LONG) k.width *= lerp(1.75, 1.2, far);
     if (k.variant == BLADE_STALK) k.width *= lerp(0.26, 0.55, far);
     if (k.variant == BLADE_TURF) k.width *= lerp(0.36, 0.75, far);
@@ -93,23 +95,28 @@ Surface grassSurface(Grass g, GrassBlade k, float3 p, float3 face, float3 round,
     float3 f = dot(face, eye - p) < 0 ? -face : face;
     GrassLayer l = g.layers[k.layer];
     float3 tint = lerp(float3(0.8, 0.95, 0.75), float3(1.15, 1.05, 0.85), k.hue);
-    // In a deep sward about every third blade stands in the others' shade, which far off only darkens the whole.
-    if (l.flowers.x > 0 && k.variant != BLADE_FLOWER && k.variant != BLADE_ROSETTE && k.variant != BLADE_STALK) tint *= lerp(lerp(0.38, 0.85, smoothstep(12, 40, length(k.root - eye))), 1.28, smoothstep(0.18, 0.62, hash01(asuint(k.root.xz), 16)));
+    // One that has widened stands for several, lit and shaded, and differs from the next by as much less.
+    float d = length(k.root - eye);
+    float alone = pow(g.near / max(d, g.near), 0.82) * grassKept(g, d);
+    // How deep the shade of a sward of such blades is, against that of three square metres of them on each of ground.
+    float apart = sqrt(alone) * saturate(1.29 * (1 - exp(-0.5 * l.far.a * k.height * k.width * alone)));
+    // In a deep sward about every third blade stands in the others' shade.
+    if (l.flowers.x > 0 && k.variant != BLADE_FLOWER && k.variant != BLADE_ROSETTE && k.variant != BLADE_STALK) tint *= lerp(1, lerp(0.38, 1.28, smoothstep(0.18, 0.62, hash01(asuint(k.root.xz), 16))), apart);
     Surface s;
     s.position = p;
     s.normal = normalize(lerp(normalize(f + round + up * UP), up, k.fade));
-    s.base_color = lerp(l.colour.rgb * tint * lerp(ROOT_COLOUR, 1, t), l.far.rgb * (l.flowers.w > 0 ? swardDepth(length(k.root - eye)) : 1), k.fade);
+    s.base_color = lerp(l.colour.rgb * tint * lerp(ROOT_COLOUR, 1, t), l.far.rgb * (l.flowers.w > 0 ? swardDepth(d) : 1), k.fade);
     if (l.flowers.x > 0) {
         float swath = valueNoise(k.root.xz * float2(0.11,0.19), 1024, 195);
         float clump = valueNoise(k.root.xz * 2.7, 1024, 196);
         float tip = smoothstep(0, 0.82, t);
         float3 variation = lerp(float3(0.60,0.79,0.84), float3(1.24,1.14,0.90), swath);
         variation *= lerp(float3(0.80,0.91,1.05), float3(1.13,1.08,0.90),clump);
-        // The sward closes at its mean height: what lies below it is dark, whole blades of it between the clumps. Under three
-        // square metres of blades on each of ground that leaves exp(-3 / 2) of the light. Far
-        // blades are lit at their two ends alone, and roots that dark would dot the slope.
-        float open = smoothstep(0.22, 1.12, t * k.height / l.colour.a);
-        s.base_color *= lerp(variation * lerp(lerp(0.22, 0.36, smoothstep(9, 30, length(k.root - eye))), 1.35, open) * lerp(0.62, 1.38, clump), float3(1), k.fade * k.fade) * lerp(1, tussock(k.root.xz), smoothstep(8, 24, length(k.root - eye)));
+        // The sward closes at its mean height, and where it is short at its own: what lies below that is dark. Under three
+        // square metres of blades on each of ground that leaves exp(-3 / 2) of the light, under fewer more (`apart`).
+        float closes = lerp(k.height, l.colour.a, smoothstep(0.45, 0.9, k.height / l.colour.a));
+        float open = smoothstep(0.22, 1.12, t * k.height / closes);
+        s.base_color *= lerp(variation * lerp(1, lerp(0.22, 1.35, open), apart) * lerp(0.62, 1.38, clump), float3(1), k.fade * k.fade) * lerp(1, tussock(k.root.xz, l.flowers.w > 0), smoothstep(8, 24, d));
     }
     if (k.variant >= BLADE_LONG) {
         // Blue-green to straw, a blade in twenty dead; seed heads pale towards their tips, soft turf lime all over.

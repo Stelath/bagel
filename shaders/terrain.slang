@@ -459,9 +459,11 @@ Surface groundSurface(float3 position, float3 normal, float3 p_dx, float3 p_dy, 
                 float2 at = (position.xz + along * (0.25 * k - 0.375)) * exp2(-floor(octave));
                 sward += 0.25 * lerp(valueNoise(at, 65536, 227), valueNoise(at * 0.5, 65536, 227), frac(octave));
             }
-            colour *= lerp(1, tussock(position.xz), distant * (1 - smoothstep(0.06, 0.32, footprint)));
             bool mixed = (ground.mixed & (1u << id)) != 0;
+            colour *= lerp(1, tussock(position.xz, mixed), distant * (1 - smoothstep(0.06, 0.32, footprint)));
             colour *= 0.69 + 0.18 * patch + 0.23 * tuft + 0.20 * swath + (mixed ? 1.25 : 0.75) * sward * distant;
+            // Its grain, by such photographs: a fifth, over a hand's breadth.
+            if (!mixed) colour *= 1 + 0.8 * (strand - 0.5);
             if (mixed) {
                 float broad = valueNoise(position.xz * 0.033, 1024, 67);
                 colour *= lerp(float3(1), lerp(float3(0.84, 0.90, 0.98), float3(1.13, 1.08, 0.94), broad), distant) * swardDepth(length(position - view.eye.xyz));

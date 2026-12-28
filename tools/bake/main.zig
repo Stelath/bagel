@@ -10,6 +10,7 @@
 //!   --materials FOLDER       glTF: the same for every material of the file, from the folder of its name in this one
 //!   --max-texture-size N     textures larger than N are halved until they fit (default 4096)
 //!   --triangle-budget N      a mesh of more triangles is simplified to about N before its hierarchy is built
+//!   --voxel-side N           voxels along the finest level of the voxel form, a power of two up to 128 (default 16)
 //!   --foliage-error X        foliage clusters' errors are divided by X, so they draw coarser sooner (default 1.5)
 //!   --wood-error X           the other materials' cluster errors are divided by X (default 1)
 
@@ -18,8 +19,9 @@ const baked = @import("baked");
 const bake = @import("bake.zig");
 const gltf = @import("gltf.zig");
 const obj = @import("obj.zig");
+const voxel = @import("voxel.zig");
 
-const usage = "usage: bake [--node NAME] [--alpha MATERIAL=IMAGE]... [--material MATERIAL=FOLDER]... [--materials FOLDER] [--max-texture-size N] [--triangle-budget N] [--foliage-error X] [--wood-error X] <input.gltf|input.glb|input.obj> <output> [depfile]\n";
+const usage = "usage: bake [--node NAME] [--alpha MATERIAL=IMAGE]... [--material MATERIAL=FOLDER]... [--materials FOLDER] [--max-texture-size N] [--triangle-budget N] [--voxel-side N] [--foliage-error X] [--wood-error X] <input.gltf|input.glb|input.obj> <output> [depfile]\n";
 
 pub fn main(init: std.process.Init) !u8 {
     const arena = init.arena.allocator();
@@ -29,6 +31,7 @@ pub fn main(init: std.process.Init) !u8 {
     var made: std.ArrayList(gltf.Made) = .empty;
     var max_texture_size: u32 = bake.default_max_texture_size;
     var triangle_budget: ?usize = null;
+    var voxel_side: u32 = voxel.default_side;
     var foliage_error: f32 = bake.default_foliage_error;
     var wood_error: f32 = 1;
     var at: usize = 1;
@@ -55,6 +58,12 @@ pub fn main(init: std.process.Init) !u8 {
                 return 2;
             }
             if (std.mem.eql(u8, name, "--foliage-error")) foliage_error = x else wood_error = x;
+        } else if (std.mem.eql(u8, name, "--voxel-side")) {
+            voxel_side = std.fmt.parseInt(u32, value, 10) catch 0;
+            if (voxel_side < 4 or voxel_side > voxel.max_side or !std.math.isPowerOfTwo(voxel_side)) {
+                std.debug.print("bake: {s} {s}: not a power of two from 4 to {d}\n", .{ name, value, voxel.max_side });
+                return 2;
+            }
         } else if (std.mem.eql(u8, name, "--max-texture-size") or std.mem.eql(u8, name, "--triangle-budget")) {
             const n = std.fmt.parseInt(u32, value, 10) catch 0;
             if (n == 0) {
@@ -117,6 +126,7 @@ pub fn main(init: std.process.Init) !u8 {
     input.triangle_budget = triangle_budget;
     input.foliage_error = foliage_error;
     input.wood_error = wood_error;
+    input.voxel_side = voxel_side;
     input.io = io;
 
     const result = try bake.bake(gpa, input);

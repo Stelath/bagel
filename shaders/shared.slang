@@ -137,7 +137,7 @@ struct BakedMesh {
     uint cluster_count;
     uint far_base; // its voxel levels, finest first, are far levels far_base to far_base + far_levels - 1
     uint far_levels; // 0 without a voxel form, or with the switch off: clusters at every distance
-    float size; // side of its voxel form's cube, mesh units: the size the switch measures
+    float size; // side of its voxel form's cube, or without a switch of its own of 16 of its finest voxels, mesh units: the size the switch measures
     float voxel; // side of its finest voxel, mesh units
     float switch_px; // own switch, 0 inherits, negative keeps landmark clusters
     float minimum_px; // discard details smaller than this projected diameter
@@ -1420,9 +1420,9 @@ float valueNoise(float2 p, uint period, uint salt) {
 }
 
 /// The light a meadow's tussocks and the hollows between them keep, about 1 on average: the blades and the ground that
-/// takes over from them agree on it.
-float tussock(float2 p) {
-    return 0.46 + 1.08 * smoothstep(0.22, 0.78, 0.65 * valueNoise(p * 0.8, 4096, 47) + 0.35 * valueNoise(p * 1.9, 4096, 48));
+/// takes over from them agree on it. A simple sward is far more even: photographs of such meadows vary by a tenth over one to two metres.
+float tussock(float2 p, bool mixed) {
+    return 1 + (mixed ? 1.08 : 0.45) * (-0.5 + smoothstep(0.22, 0.78, 0.65 * valueNoise(p * 0.8, 4096, 47) + 0.35 * valueNoise(p * 1.9, 4096, 48)));
 }
 
 /// The light a mixed sward keeps `d` metres away: deep and open near, it closes into a lit surface far off.

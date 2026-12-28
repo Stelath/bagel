@@ -54,6 +54,10 @@ pub const Input = struct {
     /// The same for the other materials: a plant's bark and twigs, whose twigs can be well under a pixel across and
     /// several long, so a pixel of error keeps them. 1 bakes them as they are.
     wood_error: f32 = 1,
+    /// Voxels along the finest level of the voxel form, a power of two from 4 to `voxel.max_side`. The renderer turns to that
+    /// form once such a voxel is two pixels wide, so more of them take over from the clusters nearer by: a crown of leaves
+    /// under a pixel then keeps its grain where its clusters must swell them.
+    voxel_side: u32 = voxel.default_side,
     /// Only to time the voxel form for `Result.voxel_seconds`.
     io: ?std.Io = null,
     /// Keeps base colours' alpha though no alpha test reads it: a ground set's height (ground.zig).
@@ -151,6 +155,11 @@ pub fn dilates(m: baked.Material) bool {
 /// opaque: the test costs every pixel it shades a texture read and a discard and would remove almost nothing.
 pub const opaque_share = 0.995;
 
+/// A mesh with at least so many places gets a last part that none of them shows: all of it in one piece of about
+/// `stand_in_triangles`, which rays meet in place of the rest far off (src/render/rays.zig).
+const stand_in_places = 64;
+const stand_in_triangles = 8000;
+
 /// Bakes `input` into a blob that `baked.read` accepts. Deterministic: the same input gives the same bytes.
 /// The caller frees the result with `Result.deinit`.
 pub fn bake(gpa: std.mem.Allocator, given: Input) !Result {
@@ -167,7 +176,7 @@ pub fn bake(gpa: std.mem.Allocator, given: Input) !Result {
     if (source.triangle_budget) |limit| if (source.indices.len / 3 > limit) {
         // shortcut: the budget's vertices do not say which of these they were; have `simplify` keep `follows` once a mesh needs both.
         if (source.follows.len > 0) return error.InvalidMesh;
-        budget = try simplify(gpa, source, config, limit);
+        budget = try simplify(gpa, source, config, limit, false);
         input.vertices = budget.?.vertices;
         input.indices = budget.?.indices;
         input.triangle_materials = budget.?.triangle_materials;
@@ -175,6 +184,7 @@ pub fn bake(gpa: std.mem.Allocator, given: Input) !Result {
     };
     // As it is seen: what areas, bounds and voxels are measured on.
     var whole = try unfolded(arena.allocator(), input);
+    if (input.places.len >= stand_in_places) input = try withStandIn(gpa, arena.allocator(), input, whole, config);
     const vertices = input.vertices;
     const triangles = whole.indices.len / 3;
 
@@ -746,6 +756,7 @@ fn validate(input: Input) !void {
     }
     if (in_parts > triangles) return error.InvalidMesh;
     if (input.joints.len != 0 and input.joints.len != vertices.len) return error.InvalidMesh;
+    if (!std.math.isPowerOfTwo(input.voxel_side) or input.voxel_side < 4 or input.voxel_side > voxel.max_side) return error.InvalidMesh;
     for (input.places) |p| if (p.part >= input.parts.len) return error.InvalidMesh;
     if (input.materials.len == 0 or input.materials.len > 1 << 24) return error.InvalidMesh;
     for (input.triangle_materials) |m| if (m >= input.materials.len) return error.InvalidMesh;
@@ -764,6 +775,30 @@ fn validate(input: Input) !void {
 }
 
 /// `p` where `at` puts it.
+/// `input` with that part, `whole` being all of it unfolded.
+fn withStandIn(gpa: std.mem.Allocator, arena: std.mem.Allocator, input: Input, whole: Input, config: meshopt.Config) !Input {
+    const s = try simplify(gpa, whole, config, stand_in_triangles, true);
+    defer s.deinit(gpa);
+    var out = input;
+    out.vertices = try std.mem.concat(arena, baked.Vertex, &.{ input.vertices, s.vertices });
+    const indices = try arena.alloc(u32, input.indices.len + s.indices.len);
+    @memcpy(indices[0..input.indices.len], input.indices);
+    for (indices[input.indices.len..], s.indices) |*to, i| to.* = i + @as(u32, @intCast(input.vertices.len));
+    out.indices = indices;
+    const triangle_materials = try arena.alloc(u32, indices.len / 3);
+    for (triangle_materials[0 .. input.indices.len / 3], 0..) |*m, t| m.* = materialOf(input, t);
+    @memcpy(triangle_materials[input.indices.len / 3 ..], s.triangle_materials);
+    out.triangle_materials = triangle_materials;
+    if (input.joints.len > 0) {
+        const joints = try arena.alloc(baked.Joints, out.vertices.len);
+        @memcpy(joints[0..input.joints.len], input.joints);
+        @memset(joints[input.joints.len..], std.mem.zeroes(baked.Joints));
+        out.joints = joints;
+    }
+    out.parts = try std.mem.concat(arena, Part, &.{ input.parts, &.{.{ .triangles = s.indices.len / 3 }} });
+    return out;
+}
+
 /// `input` with its parts written out at each of their places; `input` itself if it has none.
 pub fn unfolded(arena: std.mem.Allocator, input: Input) !Input {
     if (input.parts.len == 0) return input;
@@ -849,8 +884,8 @@ const Simplified = struct {
 
 /// `input` simplified to about `limit` triangles, wood before leaves, as one of the hierarchy's own steps would: the same
 /// settings, attribute weights, seam locks and protection, and border dilation for the materials that get it. Vertices no
-/// triangle uses any more are dropped.
-fn simplify(gpa: std.mem.Allocator, input: Input, config: meshopt.Config, limit: usize) !Simplified {
+/// triangle uses any more are dropped. With `thin`, leaves that the limit is too low for keep their area by growing.
+fn simplify(gpa: std.mem.Allocator, input: Input, config: meshopt.Config, limit: usize, thin: bool) !Simplified {
     const triangles = input.indices.len / 3;
     const work = try gpa.dupe(baked.Vertex, input.vertices);
     defer gpa.free(work);
@@ -880,7 +915,7 @@ fn simplify(gpa: std.mem.Allocator, input: Input, config: meshopt.Config, limit:
         const start = indices.items.len;
         try indices.resize(gpa, start + subset.items.len);
         var err: f32 = 0;
-        const count = meshopt.clodSimplify(c, clodMesh(work, subset.items, locks, &weights), target, indices.items[start..].ptr, &err);
+        const count = meshopt.clodSimplify(c, clodMesh(work, subset.items, locks, &weights), target, thin and dilates(material), indices.items[start..].ptr, &err);
         indices.shrinkRetainingCapacity(start + count);
         try materials.appendNTimes(gpa, @intCast(m), count / 3);
         budget.@"error" = @max(budget.@"error", err);
@@ -2092,6 +2127,32 @@ test "leaves become fewer where they stand, small ones and long ones too, and br
             try testing.expect(past <= e);
         }
     }
+}
+
+test "a mesh of many places has a last part that is all of it in one piece" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    var input = try cardAtlas(gpa, 600);
+    input.parts = &.{.{ .triangles = input.indices.len / 3 }};
+    var places: [stand_in_places]baked.Place = undefined;
+    for (&places, 0..) |*p, i| p.* = .{ .position = .{ @floatFromInt(i % 8 * 5), @floatFromInt(i / 8 * 5), 0 }, .scale = 1, .rotation = .{ 0, 0, 0, 1 }, .part = 0 };
+    input.places = places[1..];
+    try testing.expectEqual(null, (try baked.read((try bake(gpa, input)).blob)).standIn());
+    input.places = &places;
+    const mesh = try baked.read((try bake(gpa, input)).blob);
+    try testing.expectEqual(1, mesh.standIn());
+    var areas: [2]f64 = .{ 0, 0 };
+    var triangles: usize = 0;
+    for (&areas, 0..) |*area, k| {
+        const part = mesh.part(k);
+        for (part.clusters) |c| if (c.self_error == 0) for (0..c.triangleCount()) |t| {
+            area.* += surfaceArea(part.vertices, part.indices[c.index_offset + t * 3 ..][0..3]);
+            triangles += k;
+        };
+    }
+    try testing.expect(triangles <= stand_in_triangles);
+    try testing.expectApproxEqRel(stand_in_places * areas[0], areas[1], 0.15);
 }
 
 test "a card atlas keeps the area its alpha test passes over in every mip level, as compressed and filtered" {

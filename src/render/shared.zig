@@ -139,7 +139,7 @@ pub const BakedMesh = extern struct {
     /// Its voxel levels in the far levels, finest first; none without a voxel form or with the switch off.
     far_base: u32 = 0,
     far_levels: u32 = 0,
-    /// Side of its voxel form's cube and of its finest voxel, mesh units.
+    /// Side of its voxel form's cube, or without a switch of its own of 16 of its finest voxels; and of its finest voxel, mesh units.
     size: f32 = 0,
     voxel: f32 = 0,
     /// Its own switch, or 0 for the view's.

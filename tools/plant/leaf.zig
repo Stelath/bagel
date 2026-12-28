@@ -84,6 +84,11 @@ pub const Shape = struct {
     /// For a leaf looked at from near by: so many rows from one side vein to the next in place of `rows`. They run along the veins
     /// and rise between them by `pleat`, so that it folds where a leaf does, and its teeth go on below the lowest vein to the stalk.
     ribbed: u32 = 0,
+    /// Rows by which one out of reach follows its own outline, two cells across and with its stalk, for a tree that one stands under: from
+    /// 4, and two for each lobe. 0 for the four triangles of a kite.
+    outline: u32 = 0,
+    /// It has fallen, and is lit as the ground it lies on (`baked.Made`).
+    lying: bool = false,
     /// How much broader one is than the next, a share of its width.
     varied: f32 = 0,
     tones: []const Tone = &.{.{}},
@@ -242,6 +247,7 @@ pub fn Leaf(comptime s: Shape) type {
     return struct {
         pub const shape = s;
         pub const texels = s.texels;
+        pub const lying = s.lying;
         const grid = cells(s);
         pub const size = .{ s.long * grid.wide * grid.across, s.long * tall * grid.down };
         pub const finish: material.Finish = .{ .through = through(s), .under = if (s.needles > 0) .{ 1, 1, 1, 1 } else s.under };
@@ -614,7 +620,7 @@ pub const Sheet = struct {
 pub const in_reach = 3.2;
 
 pub fn sheet(gpa: std.mem.Allocator, comptime name: []const u8, comptime s: Shape) !Sheet {
-    if (s.rows > most_rows) @compileError("a leaf has 15 rows at the most");
+    if (s.rows > most_rows or s.outline > most_rows) @compileError("a leaf has 15 rows at the most");
     const stalked: u32 = if (s.rod()) 0 else 1;
     if (comptime s.ribbed > 0 and (!s.rod() or s.lobes > 0 or Ribs.rows(s) > Ribs.most)) @compileError("a leaf's sheet follows its veins if it has a stalk, no lobes and not too many of them");
     var near: Rows = .{ .cells = s.rows + stalked, .across = s.across };
@@ -647,6 +653,20 @@ pub fn sheet(gpa: std.mem.Allocator, comptime name: []const u8, comptime s: Shap
         const most = @min(blade / 1.5, 0.5 * grid.wide);
         high.at[1] = s.stalk + (1 - s.stalk) * std.math.clamp(s.widest, 0.35, 0.6);
         high.half[0..3].* = .{ blade - most, most, blade - most };
+        if (s.outline > 0) {
+            high.cells = s.outline;
+            high.across = 2;
+            var covered: f32 = 0;
+            for (0..s.outline + 1) |i| {
+                const f = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(s.outline));
+                high.at[i] = lerp(s.stalk, 1, if (s.lobes > 0) f else lerp(f, 0.5 - 0.5 * @cos(std.math.pi * f), 0.5));
+                high.half[i] = 0;
+                if (i > 0 and i < s.outline) while (s.inside(high.at[i], high.half[i], 0) > 0) : (high.half[i] += 0.002) {};
+                if (i > 0) covered += (high.half[i] + high.half[i - 1]) * (high.at[i] - high.at[i - 1]);
+            }
+            // As much of it as the blade has, whose sides bulge between the rows.
+            for (high.half[0 .. s.outline + 1]) |*h| h.* *= blade / covered;
+        }
     }
     const combs = try gpa.alloc(Comb, if (s.needles == 0 or s.round > 0) 0 else grid.across * grid.down);
     for (combs, 0..) |*c, which| c.* = try comb(gpa, s, @intCast(which));
@@ -771,7 +791,21 @@ pub fn put(p: *plant.Plant, name: []const u8, of: Sheet, foot: V, way: V, face: 
         // Its light goes round as on a smooth sheet: the image has these swells too, and finer.
         if (q[2] > 0) m.positions.items[v] = @as(V, m.positions.items[v]) + plant.unit(m.normals.items[v]) * splat(q[2] * long);
     };
-    for (0..n) |j| for (0..rows.across) |i| try m.cell(part, blade, rows.across, @intCast(i), @intCast(j));
+    if (!high or s.outline == 0) {
+        for (0..n) |j| for (0..rows.across) |i| try m.cell(part, blade, rows.across, @intCast(i), @intCast(j));
+        return;
+    }
+    // A point at its foot and at its tip, and a thin stalk to the twig.
+    for (1..n - 1) |j| for (0..2) |i| try m.cell(part, blade, 2, @intCast(i), @intCast(j));
+    const last: u32 = blade + 3 * @as(u32, n);
+    for ([_]u32{ 0, 1 }) |i| {
+        try m.triangle(part, .{ blade + 1, blade + 4 + i, blade + 3 + i });
+        try m.triangle(part, .{ last + 1, last - 3 + i, last - 2 + i });
+    }
+    if (s.rod()) {
+        const at = [_]u32{ try placed.vertex(m, .{ 0, 0.014 }), try placed.vertex(m, .{ 0, -0.014 }) };
+        try m.triangle(part, .{ at[0], at[1], blade + 1 });
+    }
 }
 
 const Placed = struct {

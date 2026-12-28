@@ -60,7 +60,7 @@ pub const Finish = baked.Finish;
 /// Makes the material of `recipe`, `texels` a side, and writes it into `dir`: color.png, normal.png, roughness.png and
 /// height.png, metal.png and finish.png where it has some, and material.json, a `baked.Made`.
 pub fn write(arena: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, comptime recipe: type, texels: usize) !void {
-    var about: baked.Made = .{ .size = recipe.size, .finish = if (@hasDecl(recipe, "finish")) recipe.finish else .{} };
+    var about: baked.Made = .{ .size = recipe.size, .finish = if (@hasDecl(recipe, "finish")) recipe.finish else .{}, .lying = @hasDecl(recipe, "lying") and recipe.lying };
     if (!about.finish.valid()) return error.InvalidFinish;
     const m: Maker = .{ .gpa = arena, .side = texels, .size = recipe.size };
     const made = try images(m, try recipe.make(m));

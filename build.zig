@@ -124,6 +124,10 @@ pub const MeshSource = struct {
     /// The other materials (a plant's bark and twigs) are drawn at this many times their own error (`--wood-error`,
     /// 1 by default).
     wood_error: ?f32 = null,
+    /// Voxels along the longest side of the form drawn far away (`--voxel-side`, 16 by default), a power of two up to 128.
+    /// It takes over where one is two pixels wide, so more of them do so nearer by: for crowns of leaves so small that
+    /// clusters would have to swell them.
+    voxel_side: ?u32 = null,
 
     pub const AlphaMask = struct { material: []const u8, image: std.Build.LazyPath };
     pub const MaterialUse = struct { material: []const u8, textures: Material };
@@ -315,6 +319,7 @@ fn bakeRun(b: *std.Build, tool: *std.Build.Step.Compile, mesh: MeshSource, max_t
     if (mesh.triangle_budget) |n| run.addArgs(&.{ "--triangle-budget", b.fmt("{d}", .{n}) });
     if (mesh.foliage_error) |e| run.addArgs(&.{ "--foliage-error", b.fmt("{d}", .{e}) });
     if (mesh.wood_error) |e| run.addArgs(&.{ "--wood-error", b.fmt("{d}", .{e}) });
+    if (mesh.voxel_side) |n| run.addArgs(&.{ "--voxel-side", b.fmt("{d}", .{n}) });
     run.addFileArg(mesh.source);
     const blob = run.addOutputFileArg(mesh.name);
     // Lists the files a glTF refers to, so changing one bakes again.

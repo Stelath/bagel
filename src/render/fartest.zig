@@ -198,7 +198,7 @@ pub const FarTest = struct {
         const dist: f32 = switch (self.step) {
             .data, .distance => first_distance * std.math.pow(f32, 2, @floatFromInt(self.index)),
             .band => band: {
-                const far: lod.Far = .{};
+                const far = self.renderer.farOf(0);
                 const switch_d = self.sizeOf(0) * proj / far.switch_px;
                 break :band switch_d + far.band * (band_dither - 1 + 0.5) / 15;
             },
@@ -316,7 +316,7 @@ pub const FarTest = struct {
         var want: [shared.far_slots]u32 = @splat(0);
         var want_pairs: u32 = 0;
         var base: u32 = 0;
-        for (self.meshes, self.instances, 0..) |m, inst, k| {
+        for (r.baked.items[0..self.meshes.len], self.instances, 0..) |m, inst, k| {
             const far = r.farOf(k);
             want_pairs += lod.countPairs(v.lod, m, far, r.bounds.items[k], &.{inst});
             const f = lod.farClass(v.lod, m, far, inst);

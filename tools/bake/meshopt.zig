@@ -75,8 +75,8 @@ pub extern fn clodBuild(config: Config, mesh: Mesh, context: ?*anyopaque, output
 /// Ours, in clusterlod.cpp: clodBuild for a mesh whose texture must stay in place as it simplifies.
 pub extern fn clodBuildTextured(config: Config, mesh: Mesh, context: ?*anyopaque, output: Output) void;
 pub extern fn clodBuildFoliage(config: Config, mesh: Mesh, context: ?*anyopaque, output: Output) void;
-/// Ours, in clusterlod.cpp: one simplification of the whole mesh as clodBuild simplifies a group.
-pub extern fn clodSimplify(config: Config, mesh: Mesh, target_index_count: usize, destination: [*]u32, @"error": *f32) usize;
+/// Ours, in clusterlod.cpp: one simplification of the whole mesh as clodBuild simplifies a group, or `clodBuildFoliage` if `thin`.
+pub extern fn clodSimplify(config: Config, mesh: Mesh, target_index_count: usize, thin: bool, destination: [*]u32, @"error": *f32) usize;
 
 /// meshopt_SimplifyVertex_Lock, for `Mesh.vertex_lock`: the simplifier never moves the vertex.
 pub const vertex_lock = 1;

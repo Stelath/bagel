@@ -213,7 +213,8 @@ extern "C" void clodBuildFoliage(clodConfig config, clodMesh mesh, void* context
 // protection and, when config.simplify_dilate_borders is set, its border dilation, which moves positions in
 // mesh.vertex_positions. Lives here because clod::simplify and clod::dilateBorders are private to this file.
 // Writes at most mesh.index_count indices to `destination` and returns how many; `error` is in mesh units.
-extern "C" size_t clodSimplify(clodConfig config, clodMesh mesh, size_t target_index_count, unsigned int* destination, float* error)
+// With `thin`, leaves too small for it are left out and the others grow (`thinLeaves`), in place of the dilation.
+extern "C" size_t clodSimplify(clodConfig config, clodMesh mesh, size_t target_index_count, bool thin, unsigned int* destination, float* error)
 {
 	using namespace clod;
 
@@ -235,14 +236,19 @@ extern "C" size_t clodSimplify(clodConfig config, clodMesh mesh, size_t target_i
 
 	std::vector<unsigned int> indices(mesh.indices, mesh.indices + mesh.index_count), simplified;
 	*error = 0;
+	foliage = thin;
 	simplify(simplified, config, mesh, indices, locks, target_index_count, error);
-	if (config.simplify_dilate_borders)
+	foliage = false;
+	for (const std::pair<unsigned int, Point>& g : grown)
+		memcpy(const_cast<float*>(mesh.vertex_positions) + g.first * (mesh.vertex_positions_stride / sizeof(float)), g.second.x, sizeof(Point));
+	if (config.simplify_dilate_borders && grown.empty())
 	{
 		clodBounds bounds = {};
 		std::vector<float> offsets(mesh.vertex_count * 4);
 		std::vector<unsigned long long> table;
 		dilateBorders(mesh, indices, simplified, locks, remap, bounds, offsets, table);
 	}
+	grown.clear();
 	memcpy(destination, simplified.data(), simplified.size() * sizeof(unsigned int));
 	return simplified.size();
 }

@@ -120,6 +120,9 @@ const max_level_records = 1 << 18;
 
 pub const Far = lod.Far;
 
+/// Voxels along the finest level of a form baked without `voxel_side`: what `Far.switch_px` is a size of.
+const usual_voxel_side = 16;
+
 /// Every pair draws this many indices, counting from 0; the visibility shader collapses those past its triangles.
 const cluster_indices = blk: {
     var indices: [baked.max_triangles * 3]u32 = undefined;
@@ -1087,7 +1090,8 @@ pub const Renderer = struct {
     }
 
     /// Draws the instances of baked mesh `mesh` from voxels below `px` pixels instead of `far.switch_px`, from
-    /// when the stream is next built; 0 uses the default and -1 keeps landmark clusters.
+    /// when the stream is next built; 0 uses the default, times as much as its voxel form is finer than usual, and -1 keeps
+    /// landmark clusters.
     pub fn setSwitch(self: *Renderer, mesh: MeshId, px: f32) void {
         self.detail.items[self.meshes.items[mesh].baked].switch_px = px;
         self.stale = true;
@@ -1146,7 +1150,9 @@ pub const Renderer = struct {
     pub fn farOf(self: *const Renderer, i: usize) lod.Far {
         const own = self.detail.items[i].switch_px;
         const fits = self.hasFarLevels(i);
-        return .{ .landmark = own < 0, .minimum_px = self.detail.items[i].minimum_px, .switch_px = if (!fits or !(self.far.switch_px > 0)) 0 else if (own > 0) own else self.far.switch_px, .band = self.far.band, .voxel_limit_px = self.far.voxel_limit_px, .handover = self.far.handover, .handover_band = self.far.handover_band };
+        const levels = self.baked.items[i].voxel_levels;
+        const finer = if (levels.len > 0) @as(f32, @floatFromInt(levels[0].dims[0])) / usual_voxel_side else 1;
+        return .{ .landmark = own < 0, .minimum_px = self.detail.items[i].minimum_px, .switch_px = if (!fits or !(self.far.switch_px > 0)) 0 else if (own > 0) own else self.far.switch_px * finer, .band = self.far.band, .voxel_limit_px = self.far.voxel_limit_px, .handover = self.far.handover, .handover_band = self.far.handover_band };
     }
 
     /// Copies `instances` to the GPU, to be drawn with `mesh` every frame from the next one on.
@@ -1920,7 +1926,8 @@ pub const Renderer = struct {
             gpu_mesh.far_base = @intCast(far_levels.items.len);
             gpu_mesh.far_levels = @intCast(levels.len);
             gpu_mesh.voxel = l0.voxel_size;
-            gpu_mesh.size = l0.voxel_size * @as(f32, @floatFromInt(@max(l0.dims[0], l0.dims[1], l0.dims[2])));
+            // A mesh without a switch of its own turns where its finest voxel is as wide as others' are at `far.switch_px`.
+            gpu_mesh.size = l0.voxel_size * @as(f32, if (px > 0) @floatFromInt(l0.dims[0]) else usual_voxel_side);
             const first: u32 = @intCast(records.items.len);
             for (levels, 0..) |l, k| {
                 const end = if (k + 1 < levels.len) levels[k + 1].first_voxel else m.voxels.len;
