@@ -27,7 +27,7 @@ struct Lamp {
 struct DustBox {
     float4 centre; // xyz world space, w what it scatters per metre
     float4 half; // xyz metres either way, w the side of the cell each mote keeps to, 0 for no motes
-    float4 mote; // x the largest mote's radius in metres, y the lens's, z one over the metres it is sharp at
+    float4 mote; // x the largest mote's radius in metres, y the lens's, z one over the metres it is sharp at; w 1 for dust that thins out from the middle
 };
 
 /// Mirrored by `shared.max_lamps` and `shared.max_dust`.
@@ -55,6 +55,8 @@ struct Sky {
     float4 cloud_frame; // rows of the 2x2 that takes metres on the layer to the cloud map's
     float4 cirrus; // x the opacity, y the cover, zw the drift in metres
     float4 haze; // x the haze's extinction per metre at sea level, y the height in metres over which it falls by e, z one over the clouds' size, w the open sky's illuminance on their tops, of the sun's outside
+    float4 snow; // x Weather.snow, yzw Environment.sky_tint
+    float4 eclipse; // xyz as air.slang's, w the air's density at the eye against that at sea level
     // What stands near the camera, for the packages that draw it.
     uint lamp_count;
     uint dust_count;
@@ -82,23 +84,19 @@ struct ShadowParams {
     uint tint; // 1 tints each cascade's light
     uint frame; // with temporal anti-aliasing, changing every frame; 0 without it
     uint near; // pixels, along each side, to a texel of the near shadows' layer; 0 without them
-    uint soft; // 1 when edges blur with the way to what casts them
+    float soft; // over 0 when edges blur with the way to what casts them: how many times as wide as the sun the light is
     uint contact; // 1 when that layer holds what hides the sun close by, 2 when rays found it, four pixels to a texel
     uint folds; // 1 when it holds what hides the bounced light too (shaders/folds.slang)
     float baked; // how much of the light about is a game's baked one (shaders/bakedlight.slang), 0 to 1
-    uint _pad;
-    Wind wind; // this frame's, which moves the shadows: the cascades are drawn still
+    uint veiled; // 1 when a thick cloud near by lets through what the sky's texture says
+    Wind winds[4]; // what cascade k's casters stood in when it was drawn
+    float4 veil[3]; // rows to that cloud's map: across, along, and towards the sun, each 0 to 1
+    float4 glow; // xy the corner of the ground it lights, zw one over its sides
 };
 
 ConstantBuffer<ShadowParams> shadow;
 DepthTexture2DArray shadow_maps; // a layer per cascade, then the terrain's shadow heights, then the near shadows
 SamplerComparisonState shadow_compare; // linear, clamped to the edges, lit where the reference is greater or equal
-
-/// The share of light per steradian that air sends at cosine `c` from the way it went, `g` leaning it forward (Henyey and
-/// Greenstein 1941).
-float hgPhase(float g, float c) {
-    return (1 - g * g) / (4 * PI * pow(1 + g * g - 2 * g * c, 1.5));
-}
 
 /// Irradiance from the sky and the ground, not the sun, on a surface facing `normal` (unit, world space), as the air has it:
 /// what lights the ground and the clouds one sees far off.
@@ -108,16 +106,17 @@ float3 airIrradiance(float3 normal) {
     return sky_tables.SampleLevel(sky_sampler, at, 0).rgb * sky.top_illuminance;
 }
 
-/// How much more the sky lights things from along `direction` than it seems to: `Environment.sky_light` straight up,
-/// nothing at the horizon and below. By the square of the height, so that its irradiance has a plain form.
-float skyBoost(float3 direction) {
-    return 1 + (sky.sun_illuminance.w - 1) * max(direction.y, 0) * max(direction.y, 0);
+/// How much more the sky lights things from along `direction` than it seems to: `Environment.sky_light` in the
+/// colour of `sky_tint` straight up, nothing at the horizon and below. By the square of the height, so that its irradiance
+/// has a plain form.
+float3 skyBoost(float3 direction) {
+    return 1 + (sky.sun_illuminance.w * sky.snow.yzw - 1) * max(direction.y, 0) * max(direction.y, 0);
 }
 
 /// Irradiance as it lights things. On a surface tilted from level ground, the boost of a sky as bright all over.
 float3 skyIrradiance(float3 normal) {
     float up = 0.5 + 0.5 * normal.y;
-    return airIrradiance(normal) + (sky.sun_illuminance.w - 1) * 0.5 * up * up * airIrradiance(float3(0, 1, 0));
+    return airIrradiance(normal) + (sky.sun_illuminance.w * sky.snow.yzw - 1) * 0.5 * up * up * airIrradiance(float3(0, 1, 0));
 }
 
 /// Radiance arriving at the camera from the sky along `direction` (unit, world space), but the sun's disc: the
@@ -139,20 +138,26 @@ float3 skyClear(float3 direction) {
     return t.rgb * sky.top_illuminance + t.a * sky.ground_albedo.rgb / PI * airIrradiance(float3(0, 1, 0));
 }
 
+/// The radiance of the sun's disc, for the `illuminance` that comes from it.
+/// shortcut: flat, without limb darkening, scaled down to fit well inside the 16-bit float target with its colour kept;
+/// darken its limb when the sun is seen through a telescope or bloom spreads it.
+float3 sunDisc(float3 illuminance) {
+    float solid_angle = 4 * PI * sin(SUN_RADIUS / 2) * sin(SUN_RADIUS / 2);
+    float3 disc = illuminance / solid_angle;
+    return disc * min(1, 30000 / max(max(disc.r, disc.g), max(disc.b, 1e-6)));
+}
+
 /// skyDiffuse, and the sun's disc.
 float3 skyRadiance(float3 direction) {
     float dip = horizonDip(sky.ground_radius, sky.camera_radius);
     float3 radiance = skyDiffuse(direction);
     if (direction.y >= -dip && dot(direction, sky.sun_direction.xyz) > cos(SUN_RADIUS)) {
-        // shortcut: a flat disc without limb darkening, scaled down to fit well inside the 16-bit float target
-        // with its colour kept; darken its limb when the sun is seen through a telescope or bloom spreads it.
-        float solid_angle = 4 * PI * sin(SUN_RADIUS / 2) * sin(SUN_RADIUS / 2);
-        float3 disc = sky.sun_illuminance.rgb / solid_angle;
+        float3 light = sky.sun_illuminance.rgb;
 #ifdef WEATHER
         float cover, tau;
-        disc *= cloudSeen(direction, cover, tau) ? 1 - cover * (1 - exp(-tau / direction.y)) : 1;
+        light *= cloudSeen(direction, cover, tau) ? 1 - cover * (1 - exp(-tau / direction.y)) : 1;
 #endif
-        radiance += disc * min(1, 30000 / max(max(disc.r, disc.g), max(disc.b, 1e-6)));
+        radiance += sunDisc(light);
     }
 #ifdef WEATHER
     float4 fog = fogAlong(direction, 1e6);
@@ -188,8 +193,8 @@ float3 ridges(float3 behind, float3 dir) {
 
 /// The haze and the weather's fog before `world_position`, at `uv` across the view: in rgb the light they add on the way
 /// to the camera, in a the share of what is behind that gets through. The haze volume's layers there are blended by hand
-/// by distance, fading to nothing at the eye. `shade` is `fogAlong`'s.
-float4 hazeUpTo(float3 world_position, float2 uv, float shade = 0) {
+/// by distance, fading to nothing at the eye. `shade` and `open` are `fogAlong`'s.
+float4 hazeUpTo(float3 world_position, float2 uv, float shade = 0, float3 open = 1) {
     // Layer k holds the haze over HAZE_KM ((k + 1) / HAZE_LAYERS)^2 km, so s is k + 1 there.
     float3 to = world_position - sky.eye.xyz;
     float d = length(to);
@@ -200,7 +205,7 @@ float4 hazeUpTo(float3 world_position, float2 uv, float shade = 0) {
     // Short of the first layer, haze grows linearly with distance, as in the reference.
     float4 h = s < 1 ? lerp(float4(0, 0, 0, 1), near, s * s) : lerp(near, far, saturate(s - 1 - k));
 #ifdef WEATHER
-    float4 fog = fogAlong(to / max(d, 1e-6), d, shade);
+    float4 fog = fogAlong(to / max(d, 1e-6), d, shade, open);
     return float4(underCloud(h.rgb * sky.top_illuminance, h.a) * fog.a + fog.rgb, h.a * fog.a);
 #else
     return float4(h.rgb * sky.top_illuminance, h.a);
@@ -209,7 +214,7 @@ float4 hazeUpTo(float3 world_position, float2 uv, float shade = 0) {
 
 /// `colour`, the radiance leaving `world_position` towards the camera, as the camera sees it through the haze.
 float3 applyHaze(float3 colour, float3 world_position) {
-    float4 clip = mul(sky.view_proj, float4(world_position, 1));
+    float4 clip = projected(sky.view_proj, sky.eye.xyz, world_position);
     float4 haze = hazeUpTo(world_position, float2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5));
     return colour * haze.a + haze.rgb;
 }
@@ -226,6 +231,25 @@ float billow(float3 p) {
     return lerp(v.x, v.y, z - slice);
 }
 
+/// The air's transmittance between heights `from` and `to` metres along a direction rising by `rise`, in closed form
+/// over the exponential Rayleigh and Mie layers.
+/// shortcut: the default atmosphere's Rayleigh coefficients; read the game's when games change the air.
+float3 airThrough(float from, float to, float rise) {
+    float3 rayleigh = float3(5.802e-6, 13.558e-6, 33.1e-6) * 8000 * (exp(-from / 8000) - exp(-to / 8000));
+    float mie = sky.haze.x * sky.haze.y * (exp(-from / sky.haze.y) - exp(-to / sky.haze.y));
+    return exp(-(rayleigh + mie) / rise);
+}
+
+/// The sun's light on what stands at `p`: the camera's, but under an eclipse what the moon leaves of it there, reddened by the air on its way
+/// from there to the eye, for that is far off.
+float3 sunOn(float3 p) {
+    if (sky.eclipse.x <= 0) return sky.sun_illuminance.rgb;
+    float3 way = p - sky.eye.xyz;
+    float far = length(way);
+    float3 kept = pow(airThrough(min(p.y, sky.eye.y), max(p.y, sky.eye.y), max(abs(way.y), 1) / max(far, 1)), sky.eclipse.w);
+    return sky.top_illuminance * moonless(sky.eclipse, way / 1000, sky.sun_direction.xyz, 0) * kept;
+}
+
 #ifdef WEATHER
 /// The cloud layer (src/render/clouds.zig's map), fog and mist, in the variants built with WEATHER defined.
 
@@ -240,10 +264,24 @@ float3 underCloud(float3 inscattered, float transmittance) {
     return inscattered * sky.cloud.w + (1 - transmittance) * (1 - sky.cloud.w) * sky.even.rgb;
 }
 
+/// A share in each colour as two numbers of half precision, for shaders/mist.slang to hand to shaders/haze.slang: green's, and in one
+/// whole number how many times as much red and blue have, in steps of an eighth and a tenth of a stop that `turn`, 0 to 1, spreads.
+/// shortcut: red within two stops of green, blue from four below it to two above, until the target has a channel for each.
+float2 packShare(float3 share, float turn) {
+    float2 stops = log2(max(share.rb, 1e-6) / max(share.g, 1e-6));
+    float2 step = floor(clamp((stops + float2(2, 4)) * float2(31.0 / 4, 63.0 / 6) + float2(turn, frac(turn + 0.5)), 0, float2(31, 63)));
+    return float2(share.g, 64 * step.x + step.y);
+}
+
+float3 unpackShare(float2 v) {
+    float2 step = float2(floor(v.y / 64), fmod(v.y, 64));
+    return v.x * float3(exp2(step.x * 4 / 31 - 2), 1, exp2(step.y * 6 / 63 - 4));
+}
+
 /// The fog and the mist over `length` metres along unit `dir` from the eye, as `hazeUpTo` gives them: the sun lights them
 /// by its share through the clouds, half evenly and half through a forward lobe, and the even field the rest.
-/// `shade` is the fraction of the scattering path in shadow.
-float4 fogAlong(float3 dir, float length, float shade = 0) {
+/// `shade` is the fraction of the scattering path in shadow, `open` how much of the open sky's light reaches it, in each colour.
+float4 fogAlong(float3 dir, float length, float shade = 0, float3 open = 1) {
     if (sky.fog.x <= 0 && sky.mist.x <= 0) return float4(0, 0, 0, 1);
     float mist = fogDepth(sky.mist, sky.eye.xyz, dir, length);
     if (mist > 0 && sky.fog_shadow_range > 0) {
@@ -263,7 +301,7 @@ float4 fogAlong(float3 dir, float length, float shade = 0) {
     // Under a closed layer the light on the air is the clouds' grey.
     hue = lerp(hue, lerp(float3(0.70, 1, 1.12), 1, smoothstep(2500, 15000, length)), smoothstep(0.5, 1, sky.cloud.x));
     float3 air = lerp(sky.even.rgb, airIrradiance(float3(0,1,0)) / PI * hue, haze * 0.95);
-    return float4((1 - t) * (air * (1 - 0.45 * shade) + sun * (1 - 0.79 * haze) * (1 - shade)), t);
+    return float4((1 - t) * (air * open + sun * (1 - 0.79 * haze) * (1 - shade)), t);
 }
 
 /// The cloud map at `at` metres in the tile's frame, wrapped: r the shape, g the detail.
@@ -295,15 +333,6 @@ float cloudShadow(float3 position) {
 /// Two-stream diffuse transmission through optical depth `tau` of cloud: `Weather.diffuseThrough`.
 float diffuseThrough(float tau) {
     return 1 / (1 + 0.75 * 0.15 * tau);
-}
-
-/// The air's transmittance between heights `from` and `to` metres along a direction rising by `rise`, in closed form
-/// over the exponential Rayleigh and Mie layers.
-/// shortcut: the default atmosphere's Rayleigh coefficients; read the game's when games change the air.
-float3 airThrough(float from, float to, float rise) {
-    float3 rayleigh = float3(5.802e-6, 13.558e-6, 33.1e-6) * 8000 * (exp(-from / 8000) - exp(-to / 8000));
-    float mie = sky.haze.x * sky.haze.y * (exp(-from / sky.haze.y) - exp(-to / sky.haze.y));
-    return exp(-(rayleigh + mie) / rise);
 }
 
 /// How far along the layer's map gives way to its means: from 2 km, wholly by 30 km, where its texels are far below a
@@ -507,7 +536,8 @@ float onPlane(float3 position, float3 geo, float d, int2 texel, float far, uint 
     float2 ndc = (float2(texel) * float(factor) + float2(at) + 0.5 + gi.jitter) / gi.scene * float2(2, -2) + float2(-1, 1);
     float3 x = sky.view_proj[0].xyz;
     float3 y = sky.view_proj[1].xyz;
-    float3 ray = normalize(sky.view_proj[3].xyz + ndc.x * x / dot(x, x) + ndc.y * y / dot(y, y));
+    float3 ray = sky.view_proj[3].xyz + ndc.x * x / dot(x, x) + ndc.y * y / dot(y, y);
+    ray = normalize(lensRay(wideOf(sky.view_proj), sky.view_proj[3].xyz, ray));
     // `far` is a half float, out along the ray by up to 0.0005 of itself: that much the more a plane faces the eye.
     float off = dot(sky.eye.xyz - position + ray * abs(far), geo) / (d * (0.0001 + 0.0005 * abs(dot(ray, geo))) + 0.0002);
     off /= 1 + bend * float(factor * factor) * 2 * d / (gi.scene.y * length(y) * (0.0001 * d + 0.0002));
@@ -566,8 +596,8 @@ float3 giWay(float2 uv) {
 /// With light indoors, what to multiply light `e` (`giOn`) at `position` by for faces turned to unit `ways[1]` (x) and
 /// `ways[2]` (y), from the lookouts about its place on screen (shaders/lookouts.slang), those that face as `ways[0]` does
 /// above all. As much of `e` as was gathered on the surface was for `ways[0]`; of the rest only the colour is any good, as on
-/// a pipe or a strip of trim. 1 where there are no lookouts.
-float2 giTurned(float3 position, float2 uv, float3x3 ways, float4 e) {
+/// a pipe or a strip of trim. 1 where there are no lookouts. A `thin` thing takes light from both its sides.
+float2 giTurned(float3 position, float2 uv, float3x3 ways, float4 e, bool thin = false) {
     int2 size = int2(lookGrid(gi));
     float2 at = (uv * gi.scene - gi.jitter) / float(lookTile(gi)) - 0.5;
     int2 base = int2(floor(at));
@@ -582,13 +612,14 @@ float2 giTurned(float3 position, float2 uv, float3x3 ways, float4 e) {
         if (own.w == 0) continue;
         float3 n = unpackUnit(own.xy);
         float delta = (own.w - d) / (0.08 * d + 0.04);
-        float w = ((o.x != 0 ? f.x : 1 - f.x) * (o.y != 0 ? f.y : 1 - f.y) + 0.02) * (0.05 + smoothstep(0.5, 0.9, dot(n, ways[0]))) / (1 + delta * delta);
+        float w = ((o.x != 0 ? f.x : 1 - f.x) * (o.y != 0 ? f.y : 1 - f.y) + 0.02) * (0.05 + smoothstep(0.5, 0.9, thin ? abs(dot(n, ways[0])) : dot(n, ways[0]))) / (1 + delta * delta);
         float4 about = gi_light.Load(int3(c + int2(1, 0), 0));
         float3 rest = gi_light.Load(int3(c + int2(0, 1), 0)).xyz;
         float3x3 axes = sideAxes(n);
         // Whole vectors: bare numbers would fill them component by component.
         Sides s = { { float3(own.z + 1e-6), float3(rest.x), float3(about.x), float3(about.y), float3(about.z), float3(about.w) }, { float3(rest.y), float3(rest.z) } };
         light += w * float3(sidesOn(s, axes, ways[0]).x, sidesOn(s, axes, ways[1]).x, sidesOn(s, axes, ways[2]).x);
+        if (thin) light += w * float3(sidesOn(s, axes, -ways[0]).x, sidesOn(s, axes, -ways[1]).x, sidesOn(s, axes, -ways[2]).x);
         total += w;
     }
     light /= max(total, 1e-9);
@@ -628,7 +659,7 @@ float4 giGloss(float3 position, float2 uv, float3 geo, float bent) {
 /// screen position and distance to the shaded surface; the open sky's with bounced light off, when there are none.
 float3 giAt(float3 position) {
     if (gi.on == 0) return skyIrradiance(float3(0, 1, 0));
-    float4 clip = mul(sky.view_proj, float4(position, 1));
+    float4 clip = projected(sky.view_proj, sky.eye.xyz, position);
     float2 uv = float2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5);
     return giAtUv(position, uv);
 }

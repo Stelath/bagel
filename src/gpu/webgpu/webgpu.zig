@@ -365,6 +365,8 @@ pub const Device = struct {
         _ = .{ self, on };
     }
 
+    pub const pass_lag = 0;
+
     pub fn passTimes(self: *Device) ?[]const f64 {
         _ = self;
         return null;

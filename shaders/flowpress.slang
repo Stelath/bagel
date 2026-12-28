@@ -8,6 +8,14 @@ ConstantBuffer<Basin> basin;
 #define FLOW_CELL basin.grid.z
 uint3 flowCell(uint i) { return uint3(i%128,(i/128)%40,i/5120); }
 uint flowAt(uint3 c) { return c.x+128*(c.y+40*c.z); }
+#elif defined(PLUME)
+import plume;
+ConstantBuffer<Plume> plume;
+#define FLOW_SIZE plume.size.xyz
+#define FLOW_CELL plume.corner.w
+uint3 flowCell(uint i) { return uint3(i % plume.size.x, i / plume.size.x % plume.size.y, i / (plume.size.x * plume.size.y)); }
+// The box goes on every frame: its pressures stay where they are and it goes round among them.
+uint flowAt(uint3 c) { c = (c + plume.turn.xyz) % plume.size.xyz; return c.x + plume.size.x * (c.y + plume.size.y * c.z); }
 #else
 import flow;
 
@@ -58,10 +66,13 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     // The last frame's is a good beginning where the box has stayed.
 #ifdef BASIN
     float p = basin.sun.w>0 ? 0 : 0.9*pressure[id.x].x;
+#elif defined(PLUME)
+    int3 had = c + plume.shift.xyz;
+    float p = plume.turn.w != 0 || any(had < 0) || any(had >= int3(FLOW_SIZE)) ? 0 : pressure[flowAt(uint3(c))].x;
 #else
     float p = flow.fresh != 0 || flow.moved != 0 ? 0 : 0.9 * pressure[id.x].x;
 #endif
-    pressure[id.x] = float2(p, 0.5 * FLOW_CELL * apart);
+    pressure[flowAt(uint3(c))] = float2(p, 0.5 * FLOW_CELL * apart);
 }
 #elif defined(LAST)
 [shader("compute")]
@@ -73,7 +84,7 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
         air.Store(uint3(c), float4(v.xyz, -1 - v.w));
         return;
     }
-    float own = pressure[id.x].x;
+    float own = pressure[flowAt(uint3(c))].x;
     float3 slope;
     for (uint a = 0; a < 3; a++) slope[a] = beyond(c, 2 * a, own) - beyond(c, 2 * a + 1, own);
     air.Store(uint3(c), float4(v.xyz - slope * (0.5 / FLOW_CELL), v.w));

@@ -52,13 +52,16 @@ const Taa = @import("taa.zig").Taa;
 const Lens = @import("lens.zig").Lens;
 const Between = @import("between.zig").Between;
 const wind = @import("wind.zig");
+const hairs = @import("hairs.zig");
 const water = @import("water.zig");
 const glass_layer = @import("glass.zig");
 const falls = @import("falls.zig");
 const skin_layer = @import("skin.zig");
+const bend_layer = @import("bend.zig");
 const pane_layer = @import("panes.zig");
 const marks_layer = @import("marks.zig");
 const grain_layer = @import("grains.zig");
+const plume_layer = @import("plume.zig");
 const pack_layer = @import("pack.zig");
 const live = @import("live.zig");
 const sea_layer = @import("sea.zig");
@@ -162,7 +165,63 @@ pub const View = struct {
             .ray = .{ right * splat(t * aspect), up * splat(t), forward },
         };
     }
+
+    /// `v` through a lens as `Lens.wide` says, from the bottom of the picture to its top as much as before.
+    pub fn through(v: View, by: f32) View {
+        if (by == 0) return v;
+        const t = math.length(v.ray[1]);
+        const angle = std.math.atan(t);
+        const wider = @sin(angle) / bent(by, angle, @cos(angle)) / t;
+        var w = v;
+        for ([_]*math.Mat4{ &w.view_proj, &w.unjittered }) |m| {
+            for (m) |*column| {
+                column[0] /= wider;
+                column[1] /= wider;
+            }
+            m[0][2] = by;
+        }
+        for (w.ray[0..2]) |*r| r.* *= splat(wider);
+        w.lod.proj_px /= wider;
+        // Towards the picture's edge a lens under 1 draws things larger than in its middle, so they may be less coarse.
+        const edge = @cos(@max(1 - by, 0) * angle);
+        w.lod.threshold_px *= edge * edge;
+        w.lod.planes = everywhere;
+        return w;
+    }
+
+    /// As it was given to `through`: the shaders' `wideOf`.
+    pub fn wide(v: View) f32 {
+        return v.unjittered[0][2];
+    }
 };
+
+/// Planes that everything is inside of.
+pub const everywhere: [6]math.Vec4 = @splat(.{ 0, 0, 0, 1 });
+
+/// What the shaders' `throughLens` divides by for a point a metre off, `angle` off the axis and `ahead` along it.
+pub fn bent(wide: f32, angle: f32, ahead: f32) f32 {
+    if (angle < 1e-3) return ahead;
+    const c = 1 - wide;
+    const r = if (c > 1e-3) @tan(@min(c * angle, 1.5)) / c else if (c < -1e-3) @sin(@min(-c * angle, std.math.pi / 2.0)) / -c else angle;
+    return @sin(angle) / r;
+}
+
+test "a wide lens" {
+    const flat = View.init(.{ 1920, 1080 }, .{ 3, 2, 1 }, .{ 3, 2, 0 }, 1.9, 0.1);
+    try std.testing.expectEqual(flat, flat.through(0));
+    for ([_]f32{ 0.5, 1, 1.5 }) |by| {
+        const v = flat.through(by);
+        // The top of the picture is where it was, 1.9 / 2 radians up.
+        const up: math.Vec3 = .{ 0, @sin(0.95), -@cos(0.95) };
+        const p = math.mulVec(v.view_proj, math.Vec4{ 3 + 5 * up[0], 2 + 5 * up[1], 1 + 5 * up[2], 1 });
+        try std.testing.expectApproxEqAbs(@as(f32, 1), p[1] / (5 * bent(by, 0.95, up[2] * -1)), 1e-4);
+        try std.testing.expectEqual(by, v.wide());
+        // Only the one that draws things larger towards the edge asks for finer ones.
+        try std.testing.expectEqual(by < 1, v.lod.threshold_px < flat.lod.threshold_px);
+        // Near the middle it is an ordinary picture.
+        try std.testing.expectApproxEqAbs(@as(f32, 1), bent(by, 0.01, @cos(0.01)), 2e-4);
+    }
+}
 
 /// Shaders take light in units of this many lux (and lux per steradian), so a sunlit white surface reads about
 /// 40 and the scene's 16-bit float target holds highlights a thousand times brighter before it overflows.
@@ -241,10 +300,10 @@ pub const Renderer = struct {
     canopy_start: f32 = 0,
     /// Per mesh in `baked`, per material: how it moves in the wind (`setWind`).
     wind: std.ArrayList([]wind.Response) = .empty,
-    /// Metres from the eye at 1080 pixels tall past which nothing moves in the wind (`wind.of`).
-    wind_fade: f32 = 120,
     /// The wind of the last `render`, all zero for none.
     wind_now: shared.Wind = .{},
+    /// How far that went since the `render` before, `wind.way`.
+    wind_went: f32 = 0,
     /// What each pass of the last frame did, but for the sky's, for `Device.passTimes`.
     pass_labels: [128][]const u8 = undefined,
     pass_count: usize = 0,
@@ -263,8 +322,9 @@ pub const Renderer = struct {
     instance_meshes: std.ArrayList(u32) = .empty,
     /// Whether any has.
     moving: bool = false,
-    /// `lod.clusterBounds` of each mesh in `baked`.
+    /// `lod.Walk.bounds` and `places` of each mesh in `baked`.
     bounds: std.ArrayList([]lod.Bounds) = .empty,
+    places: std.ArrayList([]baked.Place) = .empty,
     /// Built before the first frame and again before the frame after any baked mesh or instance is added.
     stream: ?*Stream = null, // apart: it is most of the renderer, which a Debug build copies about as it sets up
     stale: bool = true,
@@ -308,16 +368,21 @@ pub const Renderer = struct {
     water: ?water.Water = null,
     /// Light under skin, in a game with a package that leaves it to this.
     skin: ?skin_layer.Skin = null,
+    /// Meshes that are bent, from the first `bend` on.
+    bender: ?bend_layer.Bender = null,
     /// Glass, from the first `addGlass` on.
     glass: ?glass_layer.Layer = null,
     /// Falling water, from `drawFalls` on.
     falls: ?falls.Falls = null,
     cascade: ?@import("cascade.zig").Cascade = null,
     surf: ?@import("surf.zig").Surf = null,
+    plunge: ?@import("plunge.zig").Plunge = null,
     /// Marks in the ground, from `drawMarks` on.
     marks: ?marks_layer.Marks = null,
     /// Loose matter in the air and lying about, from `drawGrains` on.
     grains: ?grain_layer.Grains = null,
+    /// A thick cloud of what is thrown up fast, from `drawPlume` on.
+    plume: ?plume_layer.Plume = null,
     loose: pack_layer.Loose = .{},
     /// Loose ground, from `layPack` on.
     pack: ?pack_layer.Pack = null,
@@ -397,6 +462,7 @@ pub const Renderer = struct {
         /// the materials too.
         visibility_groups: [2 * list_count]gpu.BindGroup,
         wind_groups: ?[2 * list_count]gpu.BindGroup = null,
+        stand_group: gpu.BindGroup = undefined,
         mesh_vis_groups: ?[2 * list_count]gpu.BindGroup = null,
         mesh_wind_groups: ?[2 * list_count]gpu.BindGroup = null,
         mesh_voxel_groups: ?[2 * shared.far_slots]gpu.BindGroup = null,
@@ -407,7 +473,7 @@ pub const Renderer = struct {
     };
 
     /// The resolve's without and with weather.
-    const WindPipelines = struct { select: [3]gpu.ComputePipeline, visibility: [list_count]gpu.RenderPipeline, mesh_visibility: ?[list_count]gpu.RenderPipeline = null, resolve: [2]Shading };
+    const WindPipelines = struct { select: [3]gpu.ComputePipeline, visibility: [list_count]gpu.RenderPipeline, mesh_visibility: ?[list_count]gpu.RenderPipeline = null, resolve: [2]Shading, stand: gpu.ComputePipeline, last: gpu.Buffer };
 
     pub const Targets = struct {
         size: [2]u32,
@@ -612,6 +678,10 @@ pub const Renderer = struct {
         .bindings = &(resolve_bindings ++ sky_bindings),
     };
 
+    /// Whether mesh shaders draw what moves in the wind too. On an RTX 5080 they take a third longer than the vertex shader for it,
+    /// though they are quicker at what stands still. Not measured on Metal.
+    const wind_meshes = @import("build_options").gpu == .metal;
+
     /// The wind's pipelines, made with the first frame that has wind, and the stream's groups for them.
     fn windPipelines(self: *Renderer) !*const WindPipelines {
         const d = self.device;
@@ -620,17 +690,25 @@ pub const Renderer = struct {
             p.mesh_visibility = null;
             try selectPipelines(d, try d.createShaderModule(@embedFile("shaders/select_wind")), &p.select);
             try visibilityPipelines(d, try d.createShaderModule(@embedFile("shaders/visibility_wind")), visibility_opaque_bindings + 1, &p.visibility);
-            if (self.mesh_visibility != null) {
+            if (wind_meshes and self.mesh_visibility != null) {
                 var mv: [list_count]gpu.RenderPipeline = undefined;
                 try meshVisibilityPipelines(d, try d.createShaderModule(@embedFile("shaders/visibility_mesh_wind")), mesh_visibility_opaque_bindings + 1, &mv);
                 p.mesh_visibility = mv;
             }
             p.resolve = .{ try .init(d, resolving, "resolve_wind"), try .init(d, resolving, "resolve_weather_wind") };
+            p.stand = try d.createComputePipeline(.{
+                .module = try d.createShaderModule(@embedFile("shaders/windstand")),
+                .entry = "cs_main",
+                .workgroup_size = 64,
+                .bindings = &.{ .uniform, .uniform, .storage, .storage, .storage },
+            });
+            p.last = try d.createBuffer(.{ .size = @sizeOf(shared.Wind), .usage = .{ .uniform = true, .copy_dst = true } });
             self.wind_pipelines = p;
         }
         const p = &self.wind_pipelines.?;
         const s = self.stream.?;
         if (s.wind_groups == null) {
+            s.stand_group = try d.createBindGroup(p.stand, &.{ .{ .buffer = self.view_buffer }, .{ .buffer = p.last }, .{ .buffer = s.instances }, .{ .buffer = s.instance_meshes }, .{ .buffer = s.meshes } });
             var groups: [2 * list_count]gpu.BindGroup = undefined;
             for (&groups, s.visibility_groups, self.list_buffers, 0..) |*g, own, list, i| g.* = if (i & 2 != 0) own else try d.createBindGroup(p.visibility[i % list_count], &.{
                 .{ .buffer = self.view_buffer }, .{ .buffer = list },      .{ .buffer = s.instances }, .{ .buffer = s.clusters },
@@ -671,6 +749,9 @@ pub const Renderer = struct {
         self.wind.deinit(allocator);
         for (self.bounds.items) |b| allocator.free(b);
         self.bounds.deinit(allocator);
+        for (self.places.items) |p| allocator.free(p);
+        self.places.deinit(allocator);
+        if (self.bender) |*b| b.deinit(allocator);
         self.baked_instances.deinit(allocator);
         self.instance_meshes.deinit(allocator);
         self.meshes.deinit(allocator);
@@ -686,10 +767,12 @@ pub const Renderer = struct {
         if (self.panes) |*g| g.deinit(self.device, allocator);
         if (self.marks) |*m| m.deinit(self.device);
         if (self.grains) |*g| g.deinit(self.device);
+        if (self.plume) |*p| p.deinit(self.device);
         if (self.glass) |*g| g.deinit(allocator);
         if (self.falls) |*f| f.deinit(allocator);
         if (self.cascade) |*c| c.deinit(self.device);
         if (self.surf) |*s| s.deinit(self.device);
+        if (self.plunge) |*p| p.deinit(self.device);
         if (self.grass) |*g| g.deinit(allocator);
     }
 
@@ -800,11 +883,21 @@ pub const Renderer = struct {
             self.spare_pack = null;
         }
         if (self.grains) |*g| g.sweep();
+        if (self.plume) |*p| p.sweep();
         // What rays meet has changed.
         if (self.clipmap.rooms) |*x| if (x.rays) |*rays| {
             rays.deinit(allocator);
             x.rays = null;
         };
+    }
+
+    /// Makes room for a plume in `box` about the camera, in place of any before; null for none. The game must ask for
+    /// `.extras = .{ .plumes = true }` in its build.
+    pub fn drawPlume(self: *Renderer, box: ?plume_layer.Box) !void {
+        if (comptime !@import("build_options").plumes) return error.PlumesLeftOut;
+        if (self.plume) |*p| p.deinit(self.device);
+        self.plume = null;
+        if (box) |b| self.plume = try .init(self.device, b, &sky_bindings);
     }
 
     /// Makes room for grains of `kinds`, in place of any before.
@@ -857,26 +950,42 @@ pub const Renderer = struct {
         if (unsupportedTexture(mesh) != null) return error.TextureNotSquarePowerOfTwo;
         var copy: baked.Mesh = .{ .bounds = mesh.bounds, .vertices = &.{}, .indices = &.{}, .clusters = &.{}, .materials = &.{}, .textures = &.{}, .texture_data = &.{}, .voxel_levels = &.{}, .bricks = &.{}, .voxels = &.{} };
         errdefer freeMesh(allocator, copy);
-        copy.vertices = try dupe(allocator, baked.Vertex, mesh.vertices);
-        copy.indices = try dupe(allocator, u32, mesh.indices);
-        copy.clusters = try dupe(allocator, baked.Cluster, mesh.clusters);
+        // The parts' vertices, indices and clusters follow the mesh's own, as `lod.walkOf` counts them.
+        copy.vertices = try joined(allocator, baked.Vertex, mesh.vertices, mesh.part_vertices);
+        const indices = try joined(allocator, u32, mesh.indices, mesh.part_indices);
+        copy.indices = indices;
+        var at: [2]usize = .{ mesh.vertices.len, mesh.indices.len };
+        for (mesh.parts) |p| {
+            for (indices[at[1]..][0..p.index_count]) |*i| i.* += @intCast(at[0]);
+            at[0] += p.vertex_count;
+            at[1] += p.index_count;
+        }
+        const walk = try lod.walkOf(allocator, mesh);
+        copy.clusters = walk.clusters;
+        errdefer allocator.free(walk.bounds);
+        errdefer allocator.free(walk.places);
+        copy.part_clusters = try dupe(allocator, baked.Cluster, mesh.part_clusters);
+        copy.parts = try dupe(allocator, baked.Part, mesh.parts);
+        copy.places = try dupe(allocator, baked.Place, mesh.places);
+        copy.joints = try dupe(allocator, baked.Joints, mesh.joints);
         copy.materials = try dupe(allocator, baked.Material, mesh.materials);
         copy.textures = try dupe(allocator, baked.Texture, mesh.textures);
         copy.texture_data = try dupe(allocator, u8, mesh.texture_data);
         copy.voxel_levels = try dupe(allocator, baked.VoxelLevel, mesh.voxel_levels);
         copy.bricks = try dupe(allocator, baked.Brick, mesh.bricks);
         copy.voxels = try dupe(allocator, baked.Voxel, mesh.voxels);
+        copy.follows = try dupe(allocator, baked.Follow, mesh.follows);
         try self.meshes.ensureUnusedCapacity(allocator, 1);
         try self.detail.ensureUnusedCapacity(allocator, 1);
         try self.wind.ensureUnusedCapacity(allocator, 1);
         try self.bounds.ensureUnusedCapacity(allocator, 1);
-        const bounds = try lod.clusterBounds(allocator, mesh);
-        errdefer allocator.free(bounds);
+        try self.places.ensureUnusedCapacity(allocator, 1);
         const responses = try allocator.alloc(wind.Response, mesh.materials.len);
         errdefer allocator.free(responses);
         @memset(responses, .still);
         try self.baked.append(allocator, copy);
-        self.bounds.appendAssumeCapacity(bounds);
+        self.bounds.appendAssumeCapacity(walk.bounds);
+        self.places.appendAssumeCapacity(walk.places);
         // Voxels hold no light of their own: what glows keeps its clusters.
         self.detail.appendAssumeCapacity(.{ .switch_px = for (mesh.materials) |m| {
             if (m.finish.glows()) break -1;
@@ -900,11 +1009,55 @@ pub const Renderer = struct {
                 self.baked.items[i] = .{ .bounds = @splat(0), .vertices = &.{}, .indices = &.{}, .clusters = &.{}, .materials = &.{}, .textures = &.{}, .texture_data = &.{}, .voxel_levels = &.{}, .bricks = &.{}, .voxels = &.{} };
                 allocator.free(self.bounds.items[i]);
                 self.bounds.items[i] = &.{};
+                allocator.free(self.places.items[i]);
+                self.places.items[i] = &.{};
                 allocator.free(self.wind.items[i]);
                 self.wind.items[i] = &.{};
                 self.stale = true;
             },
         }
+    }
+
+    /// Has baked mesh `mesh` bent from now on, no point of it by more than `reach` metres: by `count` moves of the game's own, or
+    /// as the person `by`. The number returned is for `bender`.
+    pub fn bend(self: *Renderer, allocator: std.mem.Allocator, mesh: MeshId, by: union(enum) { moves: u32, person: baked.rigged.Rig }, reach: f32) !usize {
+        if (self.meshes.items[mesh] != .baked) return error.MeshNotBendable;
+        const at = self.meshes.items[mesh].baked;
+        if (self.bender == null) self.bender = try .init(self.device);
+        const m = &self.baked.items[at];
+        const index = switch (by) {
+            .moves => |count| try self.bender.?.add(self.device, allocator, at, m.*, count),
+            .person => |rig| try self.bender.?.addPerson(self.device, allocator, at, m.*, rig),
+        };
+        // shortcut: its clusters are culled by where they were baked, that much larger; spheres that go along once a body walks.
+        m.bounds[3] += reach;
+        for (self.bounds.items[at]) |*b| {
+            b.sphere[3] += reach;
+            b.cone[3] = 1;
+        }
+        self.stale = true;
+        return index;
+    }
+
+    /// Whether baked mesh `mesh` is bent.
+    pub fn bends(self: *const Renderer, mesh: u32) bool {
+        return if (self.bender) |*b| b.of(mesh) != null else false;
+    }
+
+    /// Has the shadows and the gathered light of instance `index`, whose mesh was bent, drawn again though it stands where it did.
+    pub fn stirInstance(self: *Renderer, index: usize) void {
+        const at = self.baked_instances.items[index];
+        const entry = &self.instance_meshes.items[index];
+        const mesh = entry.* & ~shared.moves;
+        const apart = entry.* != mesh;
+        if (!apart) {
+            entry.* |= shared.moves;
+            self.moving = true;
+            if (!self.stale) if (self.stream) |s| self.device.writeBuffer(s.instance_meshes, index * 4, std.mem.asBytes(entry));
+        }
+        const sphere = sphereOf(self.baked.items[mesh].bounds, at);
+        // A face goes some millimetres a frame at most.
+        self.cascades.moved(.{ sphere, sphere }, 0.002, apart);
     }
 
     /// Puts instance `index` of the baked ones at `to`; one of scale 0 is not there.
@@ -948,7 +1101,13 @@ pub const Renderer = struct {
     /// Moves material `material` of baked mesh `mesh` in the wind as `response`, from when the stream is next built;
     /// `wind.Response.still` for not at all, as every material starts.
     pub fn setWind(self: *Renderer, mesh: MeshId, material: u32, response: wind.Response) void {
-        self.wind.items[self.meshes.items[mesh].baked][material] = response;
+        const at = self.meshes.items[mesh].baked;
+        var tall: f32 = 0;
+        // shortcut: a mesh made of parts keeps its vertices in their own spaces; go by its clusters when one is to be limp.
+        if (response.limp > 0) for (self.baked.items[at].vertices) |v| {
+            tall = @max(tall, v.position[1]);
+        };
+        self.wind.items[at][material] = response.of(tall);
         self.stale = true;
     }
 
@@ -1037,13 +1196,15 @@ pub const Renderer = struct {
     }
 
     /// Culls, selects and draws the scene, building targets and buffers on demand.
-    pub fn render(self: *Renderer, allocator: std.mem.Allocator, frame: *gpu.Frame, unjittered: View, wanted: Environment) !void {
+    pub fn render(self: *Renderer, allocator: std.mem.Allocator, frame: *gpu.Frame, straight: View, wanted: Environment) !void {
         var environment = wanted;
         if (!self.lens_on) environment.lens = .{};
         if (!self.grade_on) environment.grade = .{ .white = environment.grade.white };
         const d = self.device;
         if (!self.taa.on) self.taa.cut();
         const size = self.taa.sceneSize(d.size());
+        if (!@import("build_options").wide_lens and wanted.lens.wide != 0) return error.WideLensLeftOut;
+        const unjittered = straight.through(wanted.lens.wide);
         const view = self.taa.frameView(unjittered, d.size());
         const dither, const salt = self.taa.noise();
         if (self.stale) {
@@ -1078,9 +1239,15 @@ pub const Renderer = struct {
         const guides = self.taa.guides != null;
 
         const v = view.lod;
-        self.wind_now = wind.of(environment, v.eye, v.proj_px, self.wind_fade);
+        const blows = wind.of(environment, v.eye, v.proj_px);
+        self.wind_went = wind.way(self.wind_now, blows);
+        self.wind_now = blows;
         const windy = wind.on(self.wind_now) and stream.instance_count > 0;
         const wind_pipelines = if (windy) try self.windPipelines() else null;
+        // Where shaders/windstand.slang leaves what this wind and the last do.
+        if (windy) self.wind_now.field[3] = @floatFromInt(stream.instance_count);
+        self.taa.last_wind.field[3] = self.wind_now.field[3];
+        self.taa.last_wind.drift[3] = 1;
         const select_pipelines = if (wind_pipelines) |p| p.select else self.select_pipelines;
         d.writeBuffer(self.view_buffer, 0, std.mem.asBytes(&shared.View{
             .view_proj = @bitCast(view.view_proj),
@@ -1112,9 +1279,10 @@ pub const Renderer = struct {
             .follow = if (self.meter.on) environment.follow_scene else 0,
             // A new history, as after a cut, takes the scene's reading whole, so a still frame needs no settling.
             .rate = if (self.taa.on and self.taa.last != null) Meter.rate(self.frame_seconds) else 1,
+            .most = environment.follow_most,
         }));
         if (self.terrain) |*t| {
-            t.prepare(d, view.view_proj, v, view.ray, size);
+            t.prepare(d, view.view_proj, v, view.ray, size, self.wind_now);
             if (self.marks) |*m| if (m.follow(d, frame, v.eye)) |squares| {
                 t.ground.marks = squares;
                 d.writeBuffer(t.ground_buffer, 0, std.mem.asBytes(&t.ground));
@@ -1142,10 +1310,14 @@ pub const Renderer = struct {
         const select = !self.freeze and stream.instance_count > 0;
         const occluding = select and self.culling.occludes();
         const levels = targets.levels[0..targets.level_count];
-        const current = self.occlusionOf(view, size, levels);
+        var current = self.occlusionOf(view, size, levels);
         var last = self.history orelse current;
         last.valid = @intFromBool(self.history != null);
         last.flags = self.culling;
+        if (view.wide() != 0) for ([_]*shared.Occlusion{ &last, &current }) |o| {
+            o.flags.instances = false;
+            o.flags.clusters = false;
+        };
         d.writeBuffer(self.occlusion_buffers[0], 0, std.mem.asBytes(&last));
         d.writeBuffer(self.occlusion_buffers[1], 0, std.mem.asBytes(&current));
         if (select) {
@@ -1162,6 +1334,8 @@ pub const Renderer = struct {
         if (self.grains) |*g| g.detail = self.loose.grains;
         const grainy = if (self.grains) |*g| g.about() else false;
         if (self.grains) |*g| if (!grainy) g.forget();
+        const plumy = if (self.plume) |*p| p.about() else false;
+        if (plumy) try self.plume.?.step(d, frame, self, unjittered.lod.eye, environment);
         if (grainy) try self.grains.?.move(d, frame, self, unjittered, environment, @import("lens.zig").smeared(environment.lens.shutter, self.frame_seconds));
 
         if (self.pack) |*p| try p.move(d, allocator, frame, self, v, self.frame_seconds, grainy);
@@ -1173,6 +1347,10 @@ pub const Renderer = struct {
             self.water.?.live.drawn = false;
             try self.cascade.?.advance(self, frame, c, v.eye, view.ray[2], self.water.?.sea.?.settings.level, self.water.?.sea.?.settings.wind(), environment.seconds, environment.sunDirection(), targets.size, targets.scene, targets.depth, targets.water.?.sea.?);
         } else if (self.cascade) |*c| c.fresh = true;
+        if (cascade == null) if (self.water) |*w| if (w.sea) |*s| if (s.settings.plunge) |wave| {
+            if (self.plunge == null) self.plunge = try .init(d);
+            s.plunge = self.plunge.?.place(wave, s.settings.level, environment.seconds);
+        };
         const wet = if (cascade != null) true else if (self.water) |*w| w.prepare(d, view, environment.seconds) else false;
         if (wet and cascade == null) self.water.?.live.draw(self, frame, self.water.?.indices, self.water.?.args, self.water.?.chunks.len);
         const throws = wet and cascade == null and self.water.?.live.drawn and self.water.?.live.lively and self.water.?.sea != null and self.water.?.sea.?.settings.parcels > 0;
@@ -1186,9 +1364,20 @@ pub const Renderer = struct {
             self.surf.?.advance(self, frame, &w.sea.?, &w.live, v.eye, environment.seconds);
         }
 
+        if (self.bender) |*b| b.draw(d, frame);
+
         // Unjittered: the haze volume is rebuilt whenever the view changes.
         self.before_sky = self.pass_count;
         self.sky.update(frame, environment, unjittered, salt);
+        if (wind_pipelines) |p| {
+            d.writeBuffer(p.last, 0, std.mem.asBytes(&self.taa.last_wind));
+            var stand = frame.beginComputePass();
+            self.label("wind");
+            stand.setPipeline(p.stand);
+            stand.setBindGroup(stream.stand_group);
+            stand.dispatch(std.math.divCeil(u32, @max(self.activeCount(), shared.beat_kinds * shared.beats), 64) catch unreachable);
+            stand.end();
+        }
         var compute = frame.beginComputePass();
         self.label("select 1");
         for (self.sets.items) |set| {
@@ -1348,6 +1537,7 @@ pub const Renderer = struct {
                 }
                 self.label("water");
                 w.draw(frame, t, weather);
+                if (w.sea) |*s| if (s.on and s.settings.plunge != null) try self.plunge.?.draw(self, frame, t.texture, t.sea.?.depth, targets.depth, weather);
                 if (w.sea) |*s| if (s.visible and w.live.drawn and w.live.lively) {
                     self.label("spray");
                     s.drawSpray(frame, t.texture, t.sea.?, weather, w.live.detail.clumps);
@@ -1371,7 +1561,7 @@ pub const Renderer = struct {
         const lens = if (Lens.wanted(environment)) lens: {
             if (self.lens == null) self.lens = try .init(d);
             const l = &self.lens.?;
-            try l.prepare(d, unjittered, view.lod.proj_px, environment, size, self.frame_seconds, !self.taa.on or self.taa.last == null);
+            try l.prepare(d, unjittered, view.lod.proj_px, environment, size, self.frame_seconds, !self.taa.on or (self.taa.last == null and self.taa.came == null));
             if (environment.lens.aperture > 0) {
                 scene = try l.blur(d, frame, scene, depth, size);
                 for (0..4) |_| self.label("depth of field");
@@ -1382,14 +1572,17 @@ pub const Renderer = struct {
         const blurs = lens != null and environment.lens.shutter > 0;
         if (self.taa.on) {
             self.taa.wants_motion = blurs or self.between.wanted();
+            const rolling: ?gpu.Texture = if (cascade == null) if (self.water) |*w| if (w.sea) |*s| if (s.on and s.settings.plunge != null) self.plunge.?.moves else null else null else null else null;
+            const lively: ?*const live.Live = if (rolling != null) null else if (self.water) |*w| if (w.live.drawn) &w.live else null else null;
+            const moving: ?Taa.Wind = if (lively != null or cascade != null or rolling != null or self.taa.packaged() or self.taa.wants_motion or self.taa.transform_count != 0 or wind.on(self.taa.last_wind) or windy or (grass != null and wind.on(self.wind_now))) .{ .wind = self.wind_now, .water = if (lively) |l| l.window(self.frame_seconds) else .{ 0, 0, 0, if (cascade != null or rolling != null) -1 else 0 }, .opaque_scene = targets.scene, .resources = .{
+                .{ .texture = targets.ids },                                  .{ .buffer = stream.draws },    .{ .buffer = stream.clusters }, .{ .buffer = stream.instances },                        .{ .buffer = stream.materials },
+                .{ .buffer = if (grass) |g| g.blades else stream.instances }, .{ .buffer = stream.vertices }, .{ .buffer = stream.indices },  .{ .buffer = self.taa.transforms orelse stream.draws }, .{ .texture = if (lively) |l| if (throws) self.surf.?.moves else l.flow else if (cascade != null) self.cascade.?.bodies.?[1] else rolling orelse targets.scene },
+            } } else null;
+            if (self.sky.planet) |p| self.taa.ball = p.motion;
+            tone_group = try self.taa.draw(d, frame, unjittered, scene, depth, environment.exposureScale() * light_unit, self.tone_pipeline, self.tone_buffer, self.meter.adapted, moving, self.frame_seconds);
+            if (self.taa.followed) self.label("sway");
             if (self.taa.wants_motion or self.taa.packaged()) self.label("motion");
             if (self.taa.packaged()) self.label("exposure");
-            const lively: ?*const live.Live = if (self.water) |*w| if (w.live.drawn) &w.live else null else null;
-            const moving: ?Taa.Wind = if (lively != null or cascade != null or self.taa.packaged() or self.taa.wants_motion or self.taa.transform_count != 0 or wind.on(self.taa.last_wind) or windy or (grass != null and wind.on(self.wind_now))) .{ .wind = self.wind_now, .water = if (lively) |l| l.window(self.frame_seconds) else .{ 0, 0, 0, if (cascade != null) -1 else 0 }, .opaque_scene = targets.scene, .resources = .{
-                .{ .texture = targets.ids },                                  .{ .buffer = stream.draws },    .{ .buffer = stream.clusters }, .{ .buffer = stream.instances },                        .{ .buffer = stream.materials },
-                .{ .buffer = if (grass) |g| g.blades else stream.instances }, .{ .buffer = stream.vertices }, .{ .buffer = stream.indices },  .{ .buffer = self.taa.transforms orelse stream.draws }, .{ .texture = if (lively) |l| if (throws) self.surf.?.moves else l.flow else if (cascade != null) self.cascade.?.bodies.?[1] else targets.scene },
-            } } else null;
-            tone_group = try self.taa.draw(d, frame, unjittered, scene, depth, environment.exposureScale() * light_unit, self.tone_pipeline, self.tone_buffer, self.meter.adapted, moving, self.frame_seconds);
             self.label(if (self.taa.open) |o| o.package.step.name else "taa");
         }
         var from = if (self.taa.on) self.taa.resolved() else scene;
@@ -1398,14 +1591,19 @@ pub const Renderer = struct {
                 from = try l.smear(d, frame, from, self.taa.motion.?.texture, depth, size);
                 for (0..2) |_| self.label("motion blur");
             }
-            if (grainy) from = try self.grains.?.draw(d, frame, self, unjittered, from, targets.depth, size, weather);
-            if (environment.lens.glare > 0) for (0..try l.spread(d, frame, scene, depth, from)) |_| self.label("glare");
+            if (plumy) from = try self.plume.?.draw(d, frame, self, unjittered, from, targets.depth, weather);
+            if (grainy) from = try self.grains.?.draw(d, frame, self, unjittered, from, targets.depth, if (plumy) self.plume.?.seen(size) else null, size, weather);
+            if (environment.lens.glare > 0 or environment.lens.droplets > 0 and environment.lens.droplet_blur > 0) for (0..try l.spread(d, frame, if (plumy) from else scene, depth, from)) |_| self.label("glare");
             tone_group = try l.toneGroup(d, self.tone_buffer, from, self.meter.adapted);
-        } else if (grainy) {
-            from = try self.grains.?.draw(d, frame, self, unjittered, from, targets.depth, size, weather);
+        } else if (grainy or plumy) {
+            if (plumy) from = try self.plume.?.draw(d, frame, self, unjittered, from, targets.depth, weather);
+            if (grainy) from = try self.grains.?.draw(d, frame, self, unjittered, from, targets.depth, if (plumy) self.plume.?.seen(size) else null, size, weather);
             if (self.grain_tone == null or !std.meta.eql(self.grain_tone.?.picture, from)) self.grain_tone = .{ .picture = from, .group = try d.createBindGroup(self.tone_pipeline, &.{ .{ .buffer = self.tone_buffer }, .{ .texture = from }, .{ .buffer = self.meter.adapted } }) };
             tone_group = self.grain_tone.?.group;
         }
+        // An open shutter turns it off. Dust and smoke, drawn over the picture, do not, or it would soften as they come.
+        if (self.taa.on and self.taa.open == null and !blurs)
+            d.writeBuffer(self.tone_buffer, @offsetOf(shared.Tone, "regain"), std.mem.asBytes(&self.taa.worn));
         const drawn = try self.between.target(d, frame, if (self.taa.on and self.taa.fixed == null) &self.taa.picture else null);
         pass = frame.beginRenderPass(.{ .color = .{ .texture = drawn } });
         self.label("tone");
@@ -1414,9 +1612,9 @@ pub const Renderer = struct {
         pass.draw(3, 1);
         pass.end();
         if (drawn != null) {
-            const bends = lens != null and environment.lens.distortion != 0;
-            try self.between.draw(d, frame, &self.taa.picture, if (bends) lens.?.uniform else null);
-            if (bends) self.label("bent");
+            const curved = lens != null and environment.lens.distortion != 0;
+            try self.between.draw(d, frame, &self.taa.picture, if (curved) lens.?.uniform else null);
+            if (curved) self.label("bent");
             self.label(self.between.open.?.package.step.name);
             self.label("show");
         }
@@ -1439,7 +1637,7 @@ pub const Renderer = struct {
         const stream = self.stream.?;
         if (self.reference or stream.instance_count == 0) return;
         const windy = wind.on(self.wind_now);
-        if (self.mesh_visibility) |mv| if (stream.mesh_vis_groups) |mg| {
+        if (self.mesh_visibility) |mv| if (!windy or wind_meshes) if (stream.mesh_vis_groups) |mg| {
             const pipelines = if (windy) self.wind_pipelines.?.mesh_visibility.? else mv;
             const groups = if (windy) stream.mesh_wind_groups.? else mg;
             for (from..to) |i| {
@@ -1522,6 +1720,7 @@ pub const Renderer = struct {
         // It reads the live water, which may be another now.
         if (self.surf) |*s| s.deinit(self.device);
         self.surf = null;
+        if (self.plunge) |*p| p.forget(d);
         if (self.targets) |t| {
             for ([_]gpu.Texture{ t.depth, t.ids, t.scene }) |texture| d.destroyTexture(texture);
             if (t.water) |w| {
@@ -1660,7 +1859,7 @@ pub const Renderer = struct {
         const storage: gpu.BufferUsage = .{ .storage = true, .copy_dst = true };
         const vertices = try d.createBuffer(.{ .size = @max(1, totals[0]) * @sizeOf(shared.FoliageVertex), .usage = .{ .storage = true, .copy_dst = true, .rays = true } });
         const indices = try d.createBuffer(.{ .size = @max(1, totals[1]) * 4, .usage = storage });
-        const clusters = try d.createBuffer(.{ .size = @max(1, totals[2]) * @sizeOf(baked.Cluster), .usage = storage });
+        const clusters = try d.createBuffer(.{ .size = @max(1, totals[2]) * @sizeOf(shared.Cluster), .usage = storage });
         const selectables = try d.createBuffer(.{ .size = @max(1, totals[2]) * @sizeOf(shared.Selectable), .usage = storage });
         // One more, with no clusters, for the world's entries that draw nothing (see `worldTarget`).
         const meshes = try allocator.alloc(shared.BakedMesh, self.baked.items.len + 1);
@@ -1668,24 +1867,28 @@ pub const Renderer = struct {
         meshes[self.baked.items.len] = .{ .bounds = @splat(0), .cluster_base = 0, .cluster_count = 0 };
         // Where each mesh starts in the vertices, indices, clusters and materials.
         var base: @Vector(4, u32) = @splat(0);
-        for (self.baked.items, self.bounds.items, self.wind.items, meshes[0..self.baked.items.len]) |m, bounds, responses, *gpu_mesh| {
+        for (self.baked.items, self.bounds.items, self.places.items, self.wind.items, meshes[0..self.baked.items.len], 0..) |m, bounds, places, responses, *gpu_mesh, number| {
             if (m.vertices.len > 0) {
                 const uploaded = try wind.attachments(allocator, m, responses);
                 defer allocator.free(uploaded);
+                try hairs.shade(allocator, m, uploaded);
                 d.writeBuffer(vertices, base[0] * @sizeOf(shared.FoliageVertex), std.mem.sliceAsBytes(uploaded));
+                if (self.bender) |*b| try b.lay(d, number, m, uploaded, vertices, base[0]);
             }
             const moved_indices = try allocator.alloc(u32, m.indices.len);
             defer allocator.free(moved_indices);
             for (moved_indices, m.indices) |*to, from| to.* = from + base[0];
             if (m.indices.len > 0) d.writeBuffer(indices, base[1] * 4, std.mem.sliceAsBytes(moved_indices));
-            const moved_clusters = try allocator.alloc(baked.Cluster, m.clusters.len);
+            const moved_clusters = try allocator.alloc(shared.Cluster, m.clusters.len);
             defer allocator.free(moved_clusters);
-            for (moved_clusters, m.clusters) |*to, from| {
-                to.* = from;
-                to.index_offset += base[1];
-                to.triangle_count_material = baked.Cluster.pack(from.triangleCount(), from.material() + base[3]);
+            for (moved_clusters, m.clusters, 0..) |*to, from, k| {
+                to.* = .{ .index_offset = from.index_offset + base[1], .triangle_count_material = baked.Cluster.pack(from.triangleCount(), from.material() + base[3]) };
+                if (places.len == 0) continue;
+                to.position = places[k].position;
+                to.scale = places[k].scale;
+                to.rotation = places[k].rotation;
             }
-            if (m.clusters.len > 0) d.writeBuffer(clusters, base[2] * @sizeOf(baked.Cluster), std.mem.sliceAsBytes(moved_clusters));
+            if (m.clusters.len > 0) d.writeBuffer(clusters, base[2] * @sizeOf(shared.Cluster), std.mem.sliceAsBytes(moved_clusters));
             const select = try allocator.alloc(shared.Selectable, m.clusters.len);
             defer allocator.free(select);
             for (select, m.clusters, bounds) |*to, c, b| {
@@ -1744,6 +1947,7 @@ pub const Renderer = struct {
                     .count = count,
                     .size = gpu_mesh.size,
                     .switch_px = px,
+                    .wind = gpu_mesh.wind,
                 });
                 // Records follow their bricks, and each brick's its mask's bits, in order.
                 const b = l.brickDims();
@@ -1794,7 +1998,8 @@ pub const Renderer = struct {
             for (self.baked.items) |m| most = @max(most, moreParts(m.clusters.len));
             more_parts += (count - own) * most;
         }
-        const instances = try d.createBuffer(.{ .size = @max(1, count) * @sizeOf(Instance), .usage = storage });
+        // Twice, for what the wind does to each, and its beats: shaders/windstand.slang.
+        const instances = try d.createBuffer(.{ .size = (2 * @max(1, count) + shared.beat_kinds * shared.beats) * @sizeOf(Instance), .usage = storage });
         const instance_meshes = try d.createBuffer(.{ .size = @max(1, count) * 4, .usage = storage });
         if (own > 0) {
             d.writeBuffer(instances, 0, std.mem.sliceAsBytes(self.baked_instances.items));
@@ -1860,8 +2065,16 @@ pub const Renderer = struct {
             @memset(found, .{ .meshlet = std.math.maxInt(usize), .at = 0 });
             var all_fit = true;
             var vbase: u32 = 0;
+            // By their first index: a part's are the same at each of its places.
+            var known: std.AutoHashMapUnmanaged(u32, shared.Meshlet) = .empty;
+            defer known.deinit(allocator);
             outer: for (self.baked.items) |m| {
+                known.clearRetainingCapacity();
                 for (m.clusters) |cl| {
+                    if (m.places.len > 0) if (known.get(cl.index_offset)) |same| {
+                        try meshlets_cpu.append(allocator, same);
+                        continue;
+                    };
                     const tris = cl.triangleCount();
                     const v_off: u32 = @intCast(mverts_cpu.items.len);
                     const t_off: u32 = @intCast(mtris_cpu.items.len);
@@ -1886,6 +2099,7 @@ pub const Renderer = struct {
                     }
                     try mverts_cpu.appendSlice(allocator, local_verts[0..v_count]);
                     try meshlets_cpu.append(allocator, .{ .vert_offset = v_off, .tri_offset = t_off, .vert_count = v_count, .tri_count = tris });
+                    if (m.places.len > 0) try known.put(allocator, cl.index_offset, meshlets_cpu.getLast());
                 }
                 vbase += @intCast(m.vertices.len);
             }
@@ -2053,8 +2267,13 @@ pub const Renderer = struct {
 
     /// `allocator.dupe` for the unaligned views of a baked blob.
     fn dupe(allocator: std.mem.Allocator, comptime T: type, items: []align(1) const T) ![]T {
-        const copy = try allocator.alloc(T, items.len);
-        @memcpy(copy, items);
+        return joined(allocator, T, items, &.{});
+    }
+
+    fn joined(allocator: std.mem.Allocator, comptime T: type, items: []align(1) const T, more: []align(1) const T) ![]T {
+        const copy = try allocator.alloc(T, items.len + more.len);
+        @memcpy(copy[0..items.len], items);
+        @memcpy(copy[items.len..], more);
         return copy;
     }
 
@@ -2069,6 +2288,11 @@ pub const Renderer = struct {
         allocator.free(@as([]const baked.VoxelLevel, @alignCast(m.voxel_levels)));
         allocator.free(@as([]const baked.Brick, @alignCast(m.bricks)));
         allocator.free(@as([]const baked.Voxel, @alignCast(m.voxels)));
+        allocator.free(@as([]const baked.Cluster, @alignCast(m.part_clusters)));
+        allocator.free(@as([]const baked.Part, @alignCast(m.parts)));
+        allocator.free(@as([]const baked.Place, @alignCast(m.places)));
+        allocator.free(@as([]const baked.Joints, @alignCast(m.joints)));
+        allocator.free(@as([]const baked.Follow, @alignCast(m.follows)));
     }
 
     fn upload(self: *Renderer, bytes: []const u8, usage: gpu.BufferUsage) !gpu.Buffer {

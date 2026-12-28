@@ -113,6 +113,7 @@ Shaded fs_main(VsOut input) : SV_Target {
     s.metallic = 0;
     s.roughness = pack.look.w;
     s.foliage = false;
+    s.veined = false;
     s.cloth = false;
     s.through = 1;
     s.geo = n;

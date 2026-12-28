@@ -1,14 +1,6 @@
 // Metal 3 mesh shader for far-field voxel splats (Apple Silicon M1+): 1 thread per splat (64 splats per mesh
 // threadgroup), eliminating 3x redundant vertex work and culling sub-pixel rejected / off-screen splats before
 // rasterization.
-#include <metal_stdlib>
-using namespace metal;
-
-struct Wind {
-    float4 field;
-    float4 drift;
-    float4 eye;
-};
 
 struct View {
     float4x4 view_proj;
@@ -68,7 +60,7 @@ struct FarArgs {
 
 constant uint FAR_SLOTS = 512u;
 constant uint FAR_HEADER = 4u * FAR_SLOTS;
-constant uint FAR_RECORDS = 3u * (FAR_SLOTS / 2u);
+constant uint FAR_RECORDS = 4u * (FAR_SLOTS / 2u);
 constant uint VOXEL_BASE = 1u << 29;
 
 struct Counts {
@@ -90,32 +82,20 @@ struct FarLevel {
     uint count;
     float size;
     float switch_px;
+    float4 wind;
 };
 
 static inline FarLevel loadFarLevel(device const uint4* voxels, uint i) {
-    uint4 c = voxels[3u * i + 2u];
+    uint4 c = voxels[4u * i + 2u];
     FarLevel l;
-    l.origin = as_type<float4>(voxels[3u * i]);
-    l.bounds = as_type<float4>(voxels[3u * i + 1u]);
+    l.origin = as_type<float4>(voxels[4u * i]);
+    l.bounds = as_type<float4>(voxels[4u * i + 1u]);
     l.first = c.x;
     l.count = c.y;
     l.size = as_type<float>(c.z);
     l.switch_px = as_type<float>(c.w);
+    l.wind = as_type<float4>(voxels[4u * i + 3u]);
     return l;
-}
-
-static inline float3 rotate_q(float4 q, float3 v) {
-    return v + 2.0f * cross(q.xyz, cross(q.xyz, v) + q.w * v);
-}
-
-static inline float hash01(uint2 p, uint salt) {
-    uint h = p.x * 0x8da6b343u ^ p.y * 0xd8163841u ^ salt * 0xcb1ab31fu;
-    h ^= h >> 16;
-    h *= 0x7feb352du;
-    h ^= h >> 15;
-    h *= 0x846ca68bu;
-    h ^= h >> 16;
-    return float(h >> 8) / 16777216.0f;
 }
 
 constant uint BAYER[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
@@ -201,6 +181,7 @@ void ms_voxel(
         uint pos_word = voxels[view.far_positions + record / 4u][record & 3u];
         float3 local_pos = l.origin.xyz + (float3(pos_word & 1023u, (pos_word >> 10) & 1023u, pos_word >> 20) + 0.5f) * l.origin.w;
         float3 world = inst.pos_scale.xyz + rotate_q(inst.rotation, local_pos) * inst.pos_scale.w;
+        if (view.wind.field.y > 0.0f) world += windBend(windAt(view.wind, inst.pos_scale.xyz, l.wind.x), l.wind.x, max(world.y - inst.pos_scale.y, 0.0f));
         float3 to_eye = view.eye.xyz - world;
         float d2 = dot(to_eye, to_eye);
         float inv_dist = rsqrt(max(d2, 1e-12f));

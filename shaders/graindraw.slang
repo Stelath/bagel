@@ -10,6 +10,7 @@ import shading;
 import drops;
 import grain;
 import flow;
+import extras;
 
 ConstantBuffer<Flight> flight;
 ConstantBuffer<View> view;
@@ -77,6 +78,9 @@ void shade(float3 at, float radius, float many) {
         veil[i + VEIL_SIDE + 1].add(uint(area * f.x * f.y * THICK_UNIT));
         return;
     }
+    // The sun is half a degree wide: what flies high over the ground leaves next to nothing on it.
+    float blurred = 0.00465 / VEIL_TEXEL * max(at.y - flight.ground, 0) / max(sky.sun_direction.y, 0.05);
+    many *= px * px / ((px + blurred) * (px + blurred));
     px = min(px, 12);
     int2 from = int2(p - px);
     int2 to = int2(p + px);
@@ -159,6 +163,8 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     }
     float3 sun = sky.sun_illuminance.rgb * l.seen * exp(-l.deep);
     float3 around = giAt(g.at) * lerp(1, l.open, 0.8) + sky.sun_illuminance.rgb * PI * (scattered(l, 0));
+    float4 cloud = PLUMES ? fromVeil(g.at) : float4(0, 0, 0, 1);
+    if (PLUMES) around = around * cloud.a + cloud.rgb;
     float3 pale = k.colour.rgb / PI;
     // Out of the box most thins out as well: puffs that flew alike would stand there as one smooth ball.
     if (wide > 0) there *= 1 - goneOver(wide, at, 0.75);
@@ -237,11 +243,16 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
 
     LargeGrain it;
     float3x3 axes = float3x3(normalize(view.ray_x.xyz), normalize(view.ray_y.xyz), -normalize(view.ray_z.xyz));
+    if (wideOf(view.view_proj) != 0) {
+        // Seen along its own ray, which a wide lens turns far from the axis.
+        float3 d = normalize(away), between = (d - axes[2]) / max(1 - dot(axes[2], d), 1e-3);
+        axes = float3x3(axes[0] - dot(axes[0], d) * between, axes[1] - dot(axes[1], d) * between, -d);
+    }
     it.way = float4(now - swept, now + swept);
     it.size = float4(px, 1 / ahead, radius, there);
     it.sun = float4(pale * sun, lies(g) ? hash01(uint2(g.seed, 0), 6) * 6.28 : age * (2 + 6 * hash01(uint2(g.seed, 0), 6)));
-    it.above = float4(pale * lerp(around, skyIrradiance(float3(0, 1, 0)), 0.5), 0);
-    it.below = float4(pale * lerp(around, skyIrradiance(float3(0, -1, 0)), 0.5) + pale * sun * 0.06, 0);
+    it.above = float4(pale * lerp(around, skyIrradiance(float3(0, 1, 0)) * cloud.a + cloud.rgb, 0.5), 0);
+    it.below = float4(pale * lerp(around, skyIrradiance(float3(0, -1, 0)) * cloud.a + cloud.rgb, 0.5) + pale * sun * 0.06, 0);
     it.air = air;
     it.to_sun = float4(mul(axes, to_sun), float(g.seed & 0xffff));
     it.up = float4(mul(axes, float3(0, 1, 0)), 0);

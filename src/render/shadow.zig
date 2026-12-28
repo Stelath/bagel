@@ -12,8 +12,9 @@
 //! camera's view past the widened region moves, at most one a frame; the first frame draws all four. What has been
 //! moved (`shared.moves`) is left out of that: it is drawn over a copy of the rest whenever it goes on. The
 //! terrain is not drawn into the cascades: its heights are swept into the fifth layer when the sun moves
-//! (shaders/terrainshadow.slang). Casters are drawn without wind, their depth's lowest bit telling which give way to
-//! it: shading moves those shadows (shaders/shadow.slang).
+//! (shaders/terrainshadow.slang). Under wind the finest is drawn every frame and the others in turn, each once its casters
+//! may have gone half a texel; `Params.winds` tells what each was drawn in. A caster's depth has its lowest bit set if it
+//! gives way to the wind, which rays leave to these.
 
 const std = @import("std");
 const gpu = @import("../gpu.zig");
@@ -23,6 +24,7 @@ const shared = @import("shared.zig");
 const render = @import("renderer.zig");
 const Terrain = @import("terrain.zig").Terrain;
 const Environment = @import("environment.zig").Environment;
+const wind = @import("wind.zig");
 
 /// Mirrored by shaders/shadow.slang's CASCADES.
 pub const cascade_count = 4;
@@ -83,6 +85,12 @@ pub const Settings = struct {
     /// Edges that blur with the way to what casts them, as the sun's width has it: sharp under a chair, soft under a tree.
     /// Off, all blur alike.
     soft: bool = false,
+    /// With `soft`: how many times as wide as the sun the light is, for a lamp that stands in for it.
+    wide: f32 = 1,
+    /// Texels that casters may go in the wind before their cascade is drawn again. Half a texel is
+    /// every frame or two in a breeze; two, 25 mm by the eye, are lost in the soft edge of a crown's shadow, and
+    /// past half a texel none is drawn more than every second frame for it. `App.setQuality` sets it.
+    behind: f32 = 0.5,
     /// Tints the sun's light by the cascade that shadows it: red, green, blue, yellow from the finest, white past them.
     tint: bool = false,
 };
@@ -104,14 +112,18 @@ pub const Params = extern struct {
     frame: u32 = 0,
     /// Pixels of the scene, along each side, to a texel of the near shadows' layer; 0 without them.
     near: u32 = 0,
-    soft: u32 = 0,
+    soft: f32 = 0,
     /// 1 when that layer holds what hides the sun close by, 2 when rays found it (gi.zig), and what hides the light about.
     contact: u32 = 0,
     folds: u32 = 0,
     /// How much of the light about is the game's baked one (bakedlight.zig).
     baked: f32 = 0,
-    _: u32 = 0,
-    wind: shared.Wind = .{},
+    /// 1 when a thick cloud near by (plume.zig) shades by its map, and the rows to that.
+    veiled: u32 = 0,
+    /// What each cascade's casters stood in when it was drawn.
+    winds: [cascade_count]shared.Wind = @splat(.{}),
+    veil: [3][4]f32 = @splat(@splat(0)),
+    glow: [4]f32 = @splat(0),
 };
 
 /// Mirrors `Sweep` in shaders/terrainshadow.slang.
@@ -198,6 +210,8 @@ pub fn square(l: math.Vec3, eye: math.Vec3, k: usize, reach: Reach, low: f32, hi
 /// The planes, as `math.frustumPlanes` gives them, of the region casters are kept for: `view`'s frustum with its
 /// tangents `margin` wider, its apex `back` metres behind the eye.
 fn region(view: render.View, back: f32, margin: f32) [6]math.Vec4 {
+    // No planes bound what a wide lens sees.
+    if (view.wide() != 0) return render.everywhere;
     const f = view.ray[2];
     const apex = view.lod.eye - f * splat(back);
     const c = corners(view, 1 + margin);
@@ -220,8 +234,15 @@ fn corners(view: render.View, widen: f32) [4]math.Vec3 {
     return .{ f + a + b, f - a + b, f - a - b, f + a - b };
 }
 
+/// The wind the casters stand in: none where nothing answers it, so that their cascades are kept.
+fn blowing(r: *const render.Renderer) shared.Wind {
+    if (wind.on(r.wind_now)) for (r.wind.items) |mesh| for (mesh) |response| if (response.moves()) return r.wind_now;
+    return .{};
+}
+
 /// Whether all `view` sees lies inside `planes`, a `region`.
 fn holds(planes: [6]math.Vec4, view: render.View) bool {
+    if (view.wide() != 0) return std.meta.eql(planes, render.everywhere);
     for (planes[0..5]) |p| if (math.dot(math.xyz(p), view.lod.eye) + p[3] < 0) return false;
     for (planes[0..4]) |p| for (corners(view, 1)) |c| if (math.dot(math.xyz(p), c) < 0) return false;
     return true;
@@ -256,6 +277,8 @@ pub const Cascades = struct {
     fine_casters: bool = false,
     reach: Reach = .{},
     lists: [render.list_count]gpu.RenderPipeline,
+    /// Under wind, made with the first frame that has it; on the same groups.
+    windy_lists: ?[render.list_count]gpu.RenderPipeline = null,
     voxels: [2]gpu.RenderPipeline,
     sweep: gpu.ComputePipeline,
     layer: gpu.RenderPipeline,
@@ -301,6 +324,7 @@ pub const Cascades = struct {
     const Drawn = struct {
         square: Square,
         sun: math.Vec3,
+        wind: shared.Wind = .{},
         region: [6]math.Vec4,
         /// How many had been drawn before it.
         turn: u64,
@@ -323,7 +347,7 @@ pub const Cascades = struct {
         const terrain_shadow = try d.createShaderModule(@embedFile("shaders/terrainshadow"));
         const depth: gpu.DepthState = .{ .compare = .greater, .write = true };
         var c: Cascades = .{
-            .lists = undefined,
+            .lists = try casters(d, visibility),
             .voxels = undefined,
             .sweep = try d.createComputePipeline(.{ .module = terrain_shadow, .entry = "cs_sweep", .workgroup_size = 64, .bindings = &.{ .uniform, .storage, .uniform, .texture } }),
             .layer = try d.createRenderPipeline(.{
@@ -358,18 +382,6 @@ pub const Cascades = struct {
                 .bindings = &.{.texture},
             }),
         };
-        for (&c.lists, 0..) |*p, i| {
-            const alpha_tested = i & 2 != 0;
-            p.* = try d.createRenderPipeline(.{
-                .module = visibility,
-                .vertex_entry = if (alpha_tested) "vs_alpha" else "vs_shadow",
-                .fragment_entry = if (alpha_tested) "fs_shadow_alpha" else "fs_shadow",
-                .color_format = null,
-                .depth = depth,
-                .cull_mode = if (i & 1 != 0) .none else .back,
-                .bindings = if (alpha_tested) &render.Renderer.visibility_alpha_bindings else render.Renderer.visibility_alpha_bindings[0 .. render.Renderer.visibility_opaque_bindings + 1],
-            });
-        }
         for (&c.voxels, [_][:0]const u8{ "vs_shadow", "vs_main" }, [_][:0]const u8{ "fs_shadow", "fs_shadow_band" }) |*p, vs_entry, entry| p.* = try d.createRenderPipeline(.{
             .module = voxel,
             .vertex_entry = vs_entry,
@@ -386,6 +398,24 @@ pub const Cascades = struct {
             d.writeBuffer(n.*, 0, std.mem.asBytes(&std.mem.zeroes(shared.Counts)));
         }
         return c;
+    }
+
+    /// The pipelines of the four lists, with shaders/visibility.slang as built into `module`.
+    fn casters(d: *gpu.Device, module: gpu.ShaderModule) ![render.list_count]gpu.RenderPipeline {
+        var lists: [render.list_count]gpu.RenderPipeline = undefined;
+        for (&lists, 0..) |*p, i| {
+            const alpha_tested = i & 2 != 0;
+            p.* = try d.createRenderPipeline(.{
+                .module = module,
+                .vertex_entry = if (alpha_tested) "vs_alpha" else "vs_shadow",
+                .fragment_entry = if (alpha_tested) "fs_shadow_alpha" else "fs_shadow",
+                .color_format = null,
+                .depth = .{ .compare = .greater, .write = true },
+                .cull_mode = if (i & 1 != 0) .none else .back,
+                .bindings = if (alpha_tested) &render.Renderer.visibility_alpha_bindings else render.Renderer.visibility_alpha_bindings[0 .. render.Renderer.visibility_opaque_bindings + 1],
+            });
+        }
+        return lists;
     }
 
     /// Marks every cascade stale, as the world's instances have changed.
@@ -445,6 +475,22 @@ pub const Cascades = struct {
         return pick;
     }
 
+    /// `pick` and what the wind alone has put out, by `swung`, `lag` of each: the finest at once, for near the eye a shadow that goes
+    /// by steps shows, and the one of the others that is furthest behind where the turn went to none.
+    fn sway(pick: [cascade_count]bool, swung: [cascade_count]f32) [cascade_count]bool {
+        var all = pick;
+        if (swung[0] > 1) all[0] = true;
+        const last = 1 + std.mem.indexOfMax(f32, swung[1..]);
+        if (swung[last] > 1 and std.mem.indexOfScalar(bool, &pick, true) == null) all[last] = true;
+        return all;
+    }
+
+    /// How far casters went in the wind since their cascade was drawn, `since` metres, against how far they may: `Settings.behind` of
+    /// its texels. Where that is more than half of one, every second frame is enough: `went` metres are one frame's way.
+    fn lag(texels: f32, texel: f32, went: f32, since: f32) f32 {
+        return since / @max(texels * texel, if (texels > 0.5) 1.5 * went else 0);
+    }
+
     /// Whether the next coarser cascade, stale too, must be drawn no later than `k`.
     fn waits(kept: *const [cascade_count]?Drawn, stale: [cascade_count]bool, k: usize) bool {
         return k + 1 < cascade_count and stale[k + 1] and kept[k + 1].?.finer > 0 and kept[k + 1].?.turn < kept[k].?.turn;
@@ -455,13 +501,18 @@ pub const Cascades = struct {
         const d = r.device;
         const l = e.sunDirection();
         const size = r.targets.?.size;
-        var p: Params = .{ .screen = .{ @floatFromInt(size[0]), @floatFromInt(size[1]) }, .tint = @intFromBool(r.shadows.tint), .soft = @intFromBool(r.shadows.soft), .frame = r.taa.noise()[1], .wind = r.wind_now };
+        var p: Params = .{ .screen = .{ @floatFromInt(size[0]), @floatFromInt(size[1]) }, .tint = @intFromBool(r.shadows.tint), .soft = if (r.shadows.soft) r.shadows.wide else 0, .frame = r.taa.noise()[1] };
         c.redrawn = 0;
         const lit = r.shadows.enabled and l[1] > lowest_sun;
         if (lit) {
             if (r.terrain) |*t| try c.drawTerrain(r, frame, t, l, &p);
             if (r.stream.?.instance_count > 0) try c.drawCascades(r, frame, view, l, &p);
         }
+        if (r.plume) |*cloud| if (lit and cloud.about()) {
+            p.veiled = 1;
+            p.veil = cloud.row.veil;
+            p.glow = cloud.row.glow;
+        };
         p.contact = @intFromBool(lit and r.shadows.contact);
         // Rays find what stands close by themselves.
         const traced = if (r.clipmap.rooms) |x| x.rays != null and r.gi.enabled and r.gi.rays > 0 else false;
@@ -479,14 +530,17 @@ pub const Cascades = struct {
 
     fn drawCascades(c: *Cascades, r: *render.Renderer, frame: *gpu.Frame, view: render.View, l: math.Vec3, p: *Params) !void {
         const st = r.stream.?;
+        const blows = blowing(r);
+        if (wind.on(blows) and c.windy_lists == null) c.windy_lists = try casters(r.device, try r.device.createShaderModule(@embedFile("shaders/visibility_wind")));
         if (c.stream == null or !std.meta.eql(c.stream.?.instances, st.instances)) try c.build(r);
         const low: f32, const high: f32 = if (r.terrain) |*t| .{ t.selection.uniform.low - below, t.selection.uniform.high + above } else no_ground;
         var squares: [cascade_count]Square = undefined;
         var stale: [cascade_count]bool = undefined;
+        var swung: [cascade_count]f32 = @splat(0);
         var first = !r.shadows.cache or c.fine_casters != r.shadows.fine_casters or !std.meta.eql(c.reach, r.shadows.reach);
         c.fine_casters = r.shadows.fine_casters;
         c.reach = r.shadows.reach;
-        for (&squares, &stale, c.drawn, 0..) |*s, *stale_k, drawn, k| {
+        for (&squares, &stale, &swung, c.drawn, 0..) |*s, *stale_k, *swung_k, drawn, k| {
             s.* = square(l, view.lod.eye, k, c.reach, low, high);
             const dr = drawn orelse {
                 first = true;
@@ -494,8 +548,9 @@ pub const Cascades = struct {
                 continue;
             };
             stale_k.* = dr.dirty or !std.meta.eql(dr.sun, l) or !std.meta.eql(dr.square.centre, s.centre) or !holds(dr.region, view);
+            if (!stale_k.*) swung_k.* = lag(r.shadows.behind, s.texel, r.wind_went, wind.way(dr.wind, blows));
         }
-        const pick: [cascade_count]bool = if (first) @splat(true) else choose(&c.drawn, &c.next, stale);
+        const pick: [cascade_count]bool = if (first) @splat(true) else sway(choose(&c.drawn, &c.next, stale), swung);
         for (pick, squares, 0..) |picked, s, k| if (picked) try c.drawOne(r, frame, view, l, k, s);
         for (&c.drawn, 0..) |*x, k| {
             const dr = &x.*.?;
@@ -505,8 +560,9 @@ pub const Cascades = struct {
             dr.way = 0;
         }
         p.count = cascade_count;
-        for (c.drawn, &p.proj, &p.cascade) |dr, *proj, *cascade| {
+        for (c.drawn, &p.proj, &p.cascade, &p.winds) |dr, *proj, *cascade, *w| {
             const s = dr.?.square;
+            w.* = wind.told(dr.?.wind, r.wind_now, r.taa.last_wind);
             proj.* = @bitCast(s.view_proj);
             cascade.* = .{ s.texel, s.depth, 1.0 / @as(f32, resolution), 0 };
         }
@@ -515,6 +571,7 @@ pub const Cascades = struct {
     fn drawOne(c: *Cascades, r: *render.Renderer, frame: *gpu.Frame, view: render.View, l: math.Vec3, k: usize, s: Square) !void {
         const d = r.device;
         const st = r.stream.?;
+        const blows = blowing(r);
         const eye = s.x * splat(s.centre[0]) + s.y * splat(s.centre[1]) + l * splat(sun_distance);
         d.writeBuffer(c.views[k], 0, std.mem.asBytes(&shared.View{
             .view_proj = @bitCast(s.view_proj),
@@ -535,6 +592,7 @@ pub const Cascades = struct {
             .switch_px = r.far.switch_px / voxel_texels,
             .far_positions = st.far_positions,
             .walk_threads = r.walkThreads(),
+            .wind = blows,
         }));
         const back = c.reach.radius(k) * snap;
         const planes = region(view, back, turn_margin[k]);
@@ -567,7 +625,7 @@ pub const Cascades = struct {
         }
         if (split) c.drawCasters(r, frame, k, c.copies[k].?.depth, 0, null) else c.drawCasters(r, frame, k, r.sky.shadows.depth, @intCast(k), null);
         // What moves is still to be drawn over it.
-        c.drawn[k] = .{ .square = s, .sun = l, .region = planes, .finer = finer, .turn = c.redraws, .apart = split, .way = std.math.inf(f32) };
+        c.drawn[k] = .{ .square = s, .sun = l, .wind = blows, .region = planes, .finer = finer, .turn = c.redraws, .apart = split, .way = std.math.inf(f32) };
         c.redrawn += 1;
         c.redraws += 1;
     }
@@ -578,6 +636,8 @@ pub const Cascades = struct {
         const st = r.stream.?;
         const groups = c.stream.?;
         const k = i % cascade_count;
+        const windy = wind.on(blowing(r));
+        const select = if (windy) r.wind_pipelines.?.select else r.select_pipelines;
         var args: shared.Counts = .{ .lists = @splat(.{ .draw = .{ .index_count = baked.max_triangles * 3, .instance_count = 0 } }), .far = undefined };
         for (&args.far, 0..) |*a, slot| a.* = .{ .draw = .{
             .index_count = 3 * st.far_records[slot % shared.far_slots / 2],
@@ -589,13 +649,13 @@ pub const Cascades = struct {
         const label = labels[k];
         var compute = frame.beginComputePass();
         r.label(label[0]);
-        compute.setPipeline(r.select_pipelines[0]);
+        compute.setPipeline(select[0]);
         compute.setBindGroup(groups.select[i][0]);
         compute.dispatch(std.math.divCeil(u32, r.activeCount(), 64) catch unreachable);
         compute.end();
         compute = frame.beginComputePass();
         r.label(label[0]);
-        compute.setPipeline(r.select_pipelines[1]);
+        compute.setPipeline(select[1]);
         compute.setBindGroup(groups.select[i][1]);
         compute.dispatch(r.walkThreads() / 64);
         compute.end();
@@ -615,7 +675,7 @@ pub const Cascades = struct {
             pass.draw(3, 1);
         }
         pass.setIndexBuffer(r.cluster_indices);
-        for (c.lists, groups.lists[k], 0..) |pipeline, group, list| {
+        for (if (windy) c.windy_lists.? else c.lists, groups.lists[k], 0..) |pipeline, group, list| {
             pass.setPipeline(pipeline);
             pass.setBindGroup(group);
             pass.drawIndexedIndirect(c.counts[i], list * @sizeOf(shared.ClusterArgs));
@@ -865,6 +925,30 @@ test "a region holds the view it was made from, a small turn, and not a large on
     try std.testing.expect(!holds(planes, render.View.init(size, eye, eye + turn(0.3), std.math.pi / 3.0, 0.1)));
     // Backing away further than the apex, or stepping aside, leaves it.
     try std.testing.expect(!holds(planes, render.View.init(size, eye + math.Vec3{ 0, 0, 2 }, eye + math.Vec3{ 0, 0, 1 }, std.math.pi / 3.0, 0.1)));
+}
+
+test "in the wind the finest cascade is drawn every frame, or every second, and none of the others is forgotten" {
+    for ([_]f32{ 0.5, 2 }, [_]u32{ 240, 120 }) |behind, finest| {
+        var drawn: [cascade_count]u32 = @splat(0);
+        var since: [cascade_count]f32 = @splat(0);
+        // A gale at 60 frames a second: 3.3 cm a frame.
+        for (0..240) |_| {
+            var swung: [cascade_count]f32 = undefined;
+            for (&swung, &since, [_]f32{ 0.012, 0.051, 0.224, 0.977 }) |*x, *s, texel| {
+                s.* += 0.033;
+                x.* = Cascades.lag(behind, texel, 0.033, s.*);
+            }
+            for (Cascades.sway(@splat(false), swung), &since, &drawn) |picked, *s, *n| if (picked) {
+                s.* = 0;
+                n.* += 1;
+            };
+        }
+        try std.testing.expectEqual(finest, drawn[0]);
+        for (drawn[1..]) |n| try std.testing.expect(n >= 2);
+    }
+    // One that is drawn for another reason takes the others' turn, and what has not gone far enough is kept.
+    try std.testing.expectEqual([_]bool{ true, false, true, false }, Cascades.sway(.{ false, false, true, false }, .{ 2, 2, 0, 2 }));
+    try std.testing.expectEqual(@as([cascade_count]bool, @splat(false)), Cascades.sway(@splat(false), @splat(1)));
 }
 
 test "a head that leans turns the picture and its rays alike" {

@@ -14,6 +14,7 @@ import seawaves;
 import live;
 import livelip;
 import froth;
+import plunge;
 
 ConstantBuffer<View> view;
 ConstantBuffer<Water> water;
@@ -391,14 +392,6 @@ Foam foamLaid(float2 p, float deep, float2 to, float pixel, float along) {
 }
 #endif
 
-/// Of light that turns by an angle with cosine `c` in the water, the share a steradian: silt and plankton throw it on ahead
-/// (Henyey and Greenstein 1941), so a wave with the sun behind it glows. Over the share `Water.scattering` counts, light that
-/// turns far enough to matter: about as much as an even spread for the angles that calm water is seen at.
-static const float AHEAD = 0.8;
-float thrown(float c) {
-    return (1 + AHEAD) / (4 * PI) * pow(1 + AHEAD * AHEAD - 2 * AHEAD * c, -1.5);
-}
-
 /// How full of sand the water at `p` is, 0 to 1, over a ground `ground` metres above the still sea. A wave breaks where the
 /// water is 1.3 times as deep as it is high, about 2.2 times the swell, and beats the ground up from there to the shore; the
 /// sand has not sunk when the next one comes.
@@ -521,8 +514,8 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
         drift = share * live_flow.SampleLevel(sky_sampler, liveUv(live, from), 0).rg;
     }
     // Near the eye, a triangle's depth derivative would stamp its edges into every reflection.
-    float projected = pixel / max(abs(v.y - dot(rise, v.xz)), 0.05);
-    along = lerp(clamp(projected, pixel, 8 * level_along), along, smoothstep(8, 24, away));
+    float slanted = pixel / max(abs(v.y - dot(rise, v.xz)), 0.05);
+    along = lerp(clamp(slanted, pixel, 8 * level_along), along, smoothstep(8, 24, away));
     // A sheet of water a few millimetres deep lies on the ground as the film past its edge does.
     if (under < 0.04) rise = lerp(groundRise(mapUv(sea, p.xz)), rise, smoothstep(0.005, 0.04, under));
 
@@ -679,7 +672,7 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
     spread.xy = max(spread.xy, lerp(0.0025, 4e-5, smoothstep(0.01, 0.08, under))) + 0.015 * churn;
     spread.z = clamp(spread.z, -0.9 * sqrt(spread.x * spread.y), 0.9 * sqrt(spread.x * spread.y));
 
-    float4 clip = mul(sky.view_proj, float4(p, 1));
+    float4 clip = projected(sky.view_proj, sky.eye.xyz, p);
     float2 uv = clip.xy / clip.w * float2(0.5, -0.5) + 0.5;
     uint cascade;
     float3 sun = sky.sun_illuminance.rgb * sunVisibilityUv(p, float3(0, 1, 0), uv, cascade);
@@ -872,7 +865,7 @@ float4 wetted(float2 at, float4 c, float3 q, float under) {
         [unroll] for (uint i = 0; i < 8; i++) {
             float2 way = float2(cos(0.5 * PI * float(i) + 0.4), sin(0.5 * PI * float(i) + 0.4));
             float reach = i < 4 ? 0.015 : 0.007;
-            float4 c4 = mul(view.view_proj, float4(q + reach * float3(way.x, dot(way, fall), way.y), 1));
+            float4 c4 = projected(view.view_proj, view.eye.xyz, q + reach * float3(way.x, dot(way, fall), way.y));
             int2 px = clamp(int2(toPixel(view, c4)), 0, int2(view.size) - 1);
             float d = depth.Load(int3(px, 0));
             if (d <= 0) continue;
@@ -1024,69 +1017,6 @@ float3 submerged(float3 ray, float3 p, float path, float3 light, bool surfaceHit
     return light * transmitted + scatter * (1 - transmitted);
 }
 
-/// A plunging sheet with an elliptical cross section. Its thickness decreases from the face to the falling lip.
-/// shortcut: a prescribed curl without fluid feedback, replace with simulated cross sections for interacting riders.
-float inBarrel(float3 ray, inout Out o) {
-    float radius = sea.barrel.z;
-    float2 across = length(live.wind) > 0.001 ? normalize(live.wind) : float2(1, 0);
-    float2 along = float2(across.y, -across.x);
-    float2 offset = view.eye.xz - sea.barrel.xy;
-    float2 eye = float2(dot(offset, across) / 1.28, view.eye.y - sea.map.z - 0.93 * radius);
-    float2 dir = float2(dot(ray.xz, across) / 1.28, ray.y);
-    float a = dot(dir, dir);
-    float b = dot(eye, dir);
-    float det = b * b - a * (dot(eye, eye) - radius * radius);
-    if (det <= 0 || a < 1e-6) return 0;
-    float t = (-b + sqrt(det)) / a;
-    if (t <= 0) return 0;
-    float z = dot(offset + ray.xz * t, along);
-    // The face steepens towards the breaking end and the roof sags towards the lip.
-    float phase = z / radius + 1.6 * water.time;
-    float2 centre = float2(0.16 * sin(phase * 0.7), 0.12 * sin(phase + 1.2)) * radius;
-    float2 radial = normalize(eye + t * dir - centre);
-    float reach = radius * (1 + 0.13 * radial.x * radial.y + 0.055 * sin(2.4 * phase + 2 * radial.x));
-    t += (dot(centre, radial) + reach - radius) / max(dot(dir, radial), 0.12);
-    if (t <= 0) return 0;
-    z = dot(offset + ray.xz * t, along);
-    float roll = atan2(radial.x, radial.y);
-    float speed = sqrt(9.81 * radius);
-    float2 flow = float2(roll * radius - speed * water.time, z + 0.55 * speed * water.time);
-    float4 fold = noises(flow * float2(1.8, 0.95));
-    float4 chop = noises(flow * float2(9, 4) + fold.xy);
-    float lip = smoothstep(0.05, 1.35, roll);
-    float extent = sea.barrel.w * (0.82 - 0.24 * radial.x) + radius * (fold.x - 0.5 + 0.32 * (chop.x - 0.5));
-    float coverage = smoothstep(0, 0.24 * radius, extent - z) * smoothstep(-0.5, -0.35, z / sea.barrel.w);
-    coverage *= 1 - smoothstep(2.05, 2.85, abs(roll));
-    if (coverage <= 0) return 0;
-    t *= 1 + 0.05 * (fold.z - 0.5) + 0.014 * (chop.y - 0.5);
-    float3 point = view.eye.xyz + t * ray;
-    float4 clip = mul(view.view_proj, float4(point, 1));
-    if (clip.w < view.near || view.near / clip.w <= o.depth) return 0;
-    float4 fine = fine_bands.SampleLevel(band_sampler, flow / FINE_TILE, 0);
-    float2 streaks = float2(flow.x * 0.7, flow.y + fold.z * 0.48 + chop.w * 0.06);
-    float4 lines = noises(streaks * float2(4, 12));
-    float2 tilt = (0.3 + lip) * (fine.xy + fine.zw) + 0.16 * (chop.zw - 0.5) + float2(0.02, 0.24) * (lines.xy - 0.5);
-    float2 side = across * (-radial.x / 1.28 + radial.y * tilt.x) + along * tilt.y;
-    float3 n = normalize(float3(side.x, -radial.y - radial.x * tilt.x, side.y));
-    float f = fresnelSchlick(saturate(-dot(ray, n)), float3(0.02)).x;
-    float3 r = reflect(ray, n);
-    float3 ambient = skyIrradiance(float3(0, 1, 0));
-    float3 sun = sky.sun_illuminance.rgb;
-    float3 mirror = skyDiffuse(normalize(float3(r.x, max(r.y, 0.02), r.z)), false);
-    float thick = radius * lerp(3.8, 0.11, smoothstep(-2.4, 1.2, roll)) * (0.42 + 0.86 * fold.y + 0.36 * lines.z);
-    float3 through = transmittance(water, thick);
-    float3 glow = (ambient + sun * saturate(dot(-n, sky.sun_direction.xyz))) / PI;
-    float3 body = glow * through * (0.14 + 0.42 * lip) + inScattered(water, thick, ambient + sun) * (0.25 + 0.75 * saturate(radial.y + 0.7));
-    float3 colour = lerp(body, mirror, f * (0.2 + 0.8 * smoothstep(0, 0.8, r.y)));
-    colour *= 0.52 + 0.48 * smoothstep(-0.9, 0.3, radial.y) + 0.19 * (lines.z - 0.5) + 0.58 * (fold.z - 0.5) + 0.18 * (chop.x - 0.5);
-    float frothy = smoothstep(0.35, 0.94, lip * 0.66 + fold.w * 0.28 + chop.x * 0.32 + 0.3 * (1 - smoothstep(0, 0.4, extent - z)));
-    float grain = froth(flow, 1 - smoothstep(0.002, 0.008, t / view.proj_px));
-    float white = smoothstep(0.44, 1.2, frothy * (0.24 + 0.72 * fold.y) + 0.24 * grain + 0.29 * lines.w);
-    o.colour = float4(lerp(colour, (ambient + 0.48 * sun) * (0.07 + 0.10 * grain) * (0.55 + 0.9 * fold.x), white), 1 + water.responsive);
-    o.depth = view.near / clip.w;
-    return coverage;
-}
-
 [shader("vertex")]
 float4 vs_main(uint vid : SV_VertexID) : SV_Position {
     return fullScreen(vid);
@@ -1099,21 +1029,17 @@ Out fs_main(float4 position : SV_Position) {
     o.colour = scene.Load(px);
     o.depth = depth.Load(px);
     float d = sea_depth.Load(px);
-    float cover = 0;
-    Out sheet = o;
-    if (view.eye.y < sea.map.z || sea.barrel.z > 0) {
+    if (view.eye.y < sea.map.z) {
         float3 dir = normalize(worldAt(view, position.xy, view.near) - view.eye.xyz);
-        if (view.eye.y < sea.map.z) {
-            bool surfaceHit = d > o.depth;
-            o.depth = max(d, o.depth);
-            float3 point = worldAt(view, position.xy, o.depth);
-            float path = min(length(point - view.eye.xyz), 500);
-            o.colour = float4(submerged(dir, view.eye.xyz + dir * path, path, o.colour.rgb, surfaceHit), 1 + water.responsive);
-            return o;
-        }
-        cover = inBarrel(dir, sheet);
-        if (cover >= 1) return sheet;
+        bool surfaceHit = d > o.depth;
+        o.depth = max(d, o.depth);
+        float3 point = worldAt(view, position.xy, o.depth);
+        float path = min(length(point - view.eye.xyz), 500);
+        o.colour = float4(submerged(dir, view.eye.xyz + dir * path, path, o.colour.rgb, surfaceHit), 1 + water.responsive);
+        return o;
     }
+    // A plunging wave has a surface of its own.
+    if (sea.plunge.at.w > 0 && d > 0 && takesOver(sea.plunge, worldAt(view, position.xy, d))) d = 0;
     if (d > o.depth) {
         // Where it is as thin as the film the last wave left, it is that film.
         float3 ground = worldAt(view, position.xy, o.depth);
@@ -1125,10 +1051,6 @@ Out fs_main(float4 position : SV_Position) {
         o.depth = d;
     } else if (o.depth > 0) {
         o.colour = wetted(position.xy, o.colour, worldAt(view, position.xy, o.depth), 0);
-    }
-    if (cover > 0) {
-        o.colour = lerp(o.colour, sheet.colour, cover);
-        if (cover > 0.5) o.depth = sheet.depth;
     }
     return o;
 }

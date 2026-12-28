@@ -8,6 +8,7 @@ A package takes over one part of the renderer. A game lists the ones it uses in 
 | `lights` | What lights there are besides the sun and the sky | `bagel.daylight`: none | `bagel.lamps`: bulbs, spotlights, soft panels |
 | `air` | What lies between a surface and the camera | `bagel.haze`: haze, the weather's fog and mist, shafts of sun | `bagel.dust`, to stand before the haze: dusty rooms, where the sun shows as a shaft with motes in it |
 | `textures` | Where a material's textures are read | `bagel.plain`: where the mesh says | `bagel.varied`, which hides that they repeat |
+| `sky` | What is seen where nothing stands in front | `bagel.dome`: the sky over flat land, with its weather | `bagel.planet`: a whole planet, from its ground to far out in space |
 
 | `rebuild` | How the picture drawn becomes a steady one of the window's size | temporal anti-aliasing | in [packages/](../packages), for vendors' libraries: `dlss`, `fsr`, `metalfx` |
 
@@ -16,6 +17,21 @@ The parts do not know each other. A cel-shaded game keeps the engine's shadows, 
 ```zig
 bagel.addGame(b, .{ .name = "toon", .root = b.path("game.zig"), .use = &.{bagel.cel} });
 ```
+
+## Extras
+
+Some tools do not take over a part: they add lines to the shaders of many. A game that wants one says so in its build, and all others are built without:
+
+```zig
+bagel.addGame(b, .{ .name = "sled", .root = b.path("game.zig"), .extras = .{ .wide_lens = true, .plumes = true } });
+```
+
+| Extra | What it allows |
+| --- | --- |
+| `wide_lens` | `app.environment.lens.wide`: the true picture of a fisheye or an action camera |
+| `plumes` | `app.drawPlume` and `app.throwPlume`: [thick clouds](loose-ground.md#thick-clouds) of powder, dust or ash |
+
+Asked for in the game and not in its build, they fail with `error.WideLensLeftOut` and `error.PlumesLeftOut`.
 
 ## Finishes
 
@@ -37,6 +53,7 @@ A mesh whose finish the game has no package for is drawn without, and says so in
 | `through` | light that comes out of the other side of a thin sheet: paper, a leaf, a hair. Not with `skin` | `layered` |
 | `glow` | light of its own. It lights what is around it only where bounced light is gathered from the screen (`screen_bounce`) | `layered` |
 | `specular` | how much it mirrors, 1 for as much as others as rough: less for dry, hairy and porous things, a third for leaves | `layered` |
+| `brushed` | highlights drawn out across fine lines, which run along the texture's v: 0.5 for rolled or taped metal, 0.8 for a brushed sheet; OpenPBR's `specular_roughness_anisotropy`. For lights and the sun; what rays mirror stays round | `layered` |
 | `hair` | hairs, lit along their length; the mesh's normals have to point along them | `people` |
 | `vary` | textures shifted from patch to patch, for bark, soil and rust; bricks would break | `varied` |
 
@@ -62,13 +79,34 @@ app.environment.lamps = &lamps;
 app.environment.dust = &dust;
 ```
 
-Every surface answers a lamp as it does the sun, so finishes and cartoons work under them. The 16 lamps whose light is nearest the camera are lit and the 4 nearest boxes of dust drawn. A lamp casts no shadow: give it no more `reach` than its room, or a way to face. The shaft and the motes follow the sun's own shadows, through whatever window or hole there is.
+Every surface answers a lamp as it does the sun, so finishes and cartoons work under them. The 16 lamps whose light is nearest the camera are lit and the 4 nearest boxes of dust drawn; a box with `puff` thins out from its middle, for breath or gas. A lamp casts no shadow: give it no more `reach` than its room, or a way to face. The shaft and the motes follow the sun's own shadows, through whatever window or hole there is.
 
 Glass is no package but a pass of its own, which a game has once it calls `addGlass` or `addBakedGlass`. Pieces show through each other, bend, tint and blur what is behind them and mirror what is before them. `moveGlass` puts one elsewhere, or away. They cast no shadow, and the lens's blur takes them for as far off as what is behind them. For flat windows, `drawPanes` costs less: a pane mirrors the light about it and carries dirt, but bends nothing. Rooms get the less light through one for its sheets and for an insect screen before it (`Pane.screen`); without ray tracing the sun's own patches on the floor do not, yet.
 
+## A planet
+
+`bagel.planet` draws the ball the scene stands on or flies over: its curve, the thin line of its air against space, the clouds as volumes with their shadows, and the sun on its sea. The air is `Environment.atmosphere`, the one a scene on the ground has, so a rocket can start under the sky and end above it.
+
+```zig
+bagel.addGame(b, .{ .name = "orbit", .root = b.path("game.zig"), .use = &.{bagel.planet} });
+```
+
+```zig
+app.environment.planet = .{
+    .altitude = 400_000, // metres from its ground to the world's height 0
+    .turn = bagel.math.axisAngle(.{ 1, 0, 0 }, flown / app.environment.atmosphere.ground_radius), // what lies below
+    .weather = .{ .cloud_cover = 0.5, .cloud_height = 700, .cloud_thickness = 2600, .cloud_depth = 60, .wind_speed = 7 },
+    .stillness = 0.5, // with the wind, what kind of cloud: heaps, gust rings, patches, lanes, closed sheets
+};
+```
+
+Where clouds stand is worked out once, on maps about the place below the eye ([shaders/planetweather.slang](../shaders/planetweather.slang)), and again when it has gone some 160 km. What is too small for them comes from a volume of noise, read at the true height, so sides are steep and tops bulge. A cloud is the same from the ground and from space, and what is smaller than a pixel only softens it.
+
+Its middle is straight below the camera, however far down. Left null, the sky is the engine's own. A sky of your own can stand on the same planet and paint it differently: [examples/toyworld](../examples/toyworld/toy_world.slang) asks it where the ground and the clouds are, in twenty lines. Its `Package` sets `.planet = true`.
+
 ## Write your own
 
-A package is a Slang file with a struct in it. `ISurface`, `ILights`, `IAir` and `ITextures` in [shaders/lighting.slang](../shaders/lighting.slang) say what the struct has to do. A package imports `lighting` for them, `sky` for the sun and the sky, and `shared` for the maths; [shaders/cel.slang](../shaders/cel.slang) is a whole one.
+A package is a Slang file with a struct in it. `ISurface`, `ILights`, `IAir`, `ITextures` and `ISky` in [shaders/lighting.slang](../shaders/lighting.slang) say what the struct has to do. A package imports `lighting` for them, `sky` for the sun and the sky, and `shared` for the maths; [shaders/cel.slang](../shaders/cel.slang) is a whole one.
 
 ```slang
 // ground_fog.slang: fog that lies below ten metres
@@ -111,11 +149,11 @@ Surfaces and lights take `.last`. To mix two in one game, write one that calls e
 .clashes = .{ .rebuild = .first }, // several may be built for one system; without this that stops the build
 ```
 
-The first that runs on the card there is makes the picture. If none does, the engine's own does it and the log says so. `app.setUpscaler("fsr")`, or `--upscaler fsr`, asks for one by name, and `"taa"` for the engine's own. NVIDIA's and AMD's libraries are not in this repository: each folder's README says where to get them, how to build with them and what a game that ships them has to do.
+The first that runs on the card there is makes the picture. If none does, the engine's own does it and the log says so. `app.setUpscaler("fsr")`, or `--upscaler fsr`, asks for one by name, and `"taa"` for the engine's own. The FSR package has only run on an NVIDIA card so far, never on one of AMD's. NVIDIA's and AMD's libraries are not in this repository: each folder's README says where to get them, how to build with them and what a game that ships them has to do.
 
 A `rebuild` package that takes the grain out of light by rays itself says so with `.raw = true`, in its `Package` and in its `Step`. While it makes the picture, such light goes into it with its grain, not filtered and hardly shared between frames, and `picture.guides` has what each surface scatters and mirrors, which way it faces and how rough it is. A game without one has none of those shaders, textures or passes. Rays are Vulkan's alone; where the engine finds light without them its grain is out of it already.
 
-`between` makes a picture to show between every two drawn ones. The engine has none of its own, so without a package, or where none runs, only drawn pictures are shown. `@import("dlss").frames` is one; `app.setBetween("dlss_frames")` or `--between dlss_frames` asks for one by name, and `"none"` for drawn pictures alone.
+`between` makes a picture to show between every two drawn ones. The engine has none of its own, so without a package, or where none runs, only drawn pictures are shown. `@import("dlss").frames`, `@import("fsr").frames` and `@import("metalfx").frames` are three; `app.setBetween("dlss_frames")` or `--between dlss_frames` asks for one by name, and `"none"` for drawn pictures alone.
 
 - The package gets the finished picture as it is shown, with the frame's depth and motion, the camera, the way between this frame's view and the last one's, and, if the lens bends the picture, a map of how. It writes one more picture of the same size.
 - The engine decides the order and the time: the made picture goes to the window as soon as it is done, the drawn one half a frame later. So a drawn picture is always shown late; it looks smoother and answers the hand no sooner. Draw 60 a second or more before you use it.
@@ -146,6 +184,7 @@ Lamps and dust cost what they cover. In the hollow of [examples/squirrel](../exa
 ## Not yet
 
 - Water, foam and falls are drawn through the air part, but light themselves; the surface part does not change them.
+- The planet draws in none of the browsers, and has not been tried on Metal. Its sea has no land in it, its maps are made whole in one frame, its haze does not lie over what stands on the ground, and mirrors and bounced light see the plain sky and one colour of ground. It is marched whole for every pixel: some milliseconds a million of them.
 - The sky draws its own haze and fog. An air package adds to it with `beyond`.
 - One surface part lights the whole game; what differs by material is its finish. A look of your own can have the finishes too: name a `Layered<Mine>` in your file, as [shaders/layered.slang](../shaders/layered.slang) does with the engine's.
 - Lamps light what is drawn as triangles, grass and ground included, and not water, falls, glass, far trees or the air. What they light passes light on only where bounced light is gathered from the screen (`screen_bounce`).

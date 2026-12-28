@@ -24,24 +24,28 @@ const render = @import("renderer.zig");
 const shadow = @import("shadow.zig");
 const gi = @import("gi.zig");
 const clouds = @import("clouds.zig");
+const planets = @import("planet.zig");
 
 /// The seam's bindings, which come last in every pipeline that imports shaders/sky.slang: the `shared.Sky`
 /// uniform, the sky texture and its sampler, then the sun's shadows, then the indirect light. A pipeline that does
-/// not shade, so reads neither, binds only `own_bindings`.
+/// not shade, so reads neither, binds only `own_bindings`. A game with `bagel.planet` has that package's after them.
 pub const own_bindings = [_]gpu.Binding{ .uniform, .texture, .sampler };
-pub const bindings = own_bindings ++ shadow.bindings ++ gi.Light.bindings;
+pub const bindings = own_bindings ++ shadow.bindings ++ gi.Light.bindings ++ (if (round) planets.bindings else [0]gpu.Binding{});
+const round = @import("build_options").planet;
 
 /// As in shaders/air.slang.
 const transmittance_size = .{ 256, 64 };
 const multiscattering_size = 32;
 const sky_view_size = .{ 192, 108 };
 const irradiance_size = 32;
+const dome_size = 32;
 /// The haze's layers side by side, not a texture array: one pass draws them all, where a pass per layer took
 /// 1.2 ms on Metal in pass overheads alone and ran the layers one after another.
 const haze_atlas = .{ 256, 128 };
-/// air.slang's CLOUD_ROW: the cloud map below the tables. Twice their height, so that their coordinates halve exactly.
+/// air.slang's CLOUD_ROW: the cloud map below the tables, and below that what a thick cloud lets through (plume.zig). Four times
+/// the tables' height, so that their coordinates go by a power of two exactly.
 const cloud_row = sky_view_size[1] + irradiance_size + haze_atlas[1];
-const tables_size = .{ haze_atlas[0], 2 * cloud_row };
+const tables_size = .{ haze_atlas[0], (if (@import("build_options").plumes) 4 else 2) * cloud_row };
 
 /// Seconds the clouds' cover and depth, which the irradiance table depends on, are held between changes.
 pub const cloud_step = 0.5;
@@ -67,6 +71,9 @@ pub const Sky = struct {
     shadows: shadow.Maps,
     /// Drawn by the renderer's `gi.Clipmap`.
     gi: gi.Light,
+    /// With `bagel.planet`, and the table of the whole sky's light on level ground, which only it reads.
+    planet: ?planets.Planet = null,
+    dome: ?struct { texture: gpu.Texture, pipeline: gpu.RenderPipeline, group: gpu.BindGroup } = null,
     pipelines: [4]gpu.RenderPipeline,
     /// The sky pass's variant under cloud (shaders/skylight.slang built with WEATHER).
     skylight_weather: gpu.RenderPipeline,
@@ -128,6 +135,11 @@ pub const Sky = struct {
             g.* = try d.createBindGroup(p, if (i == 3) &.{ .{ .buffer = self.air }, .{ .texture = self.sky_view }, .{ .sampler = self.sampler } } else tables[0..count]);
         }
         self.groups[4] = try d.createBindGroup(self.haze_pipeline, &tables);
+        if (round) {
+            const pipeline = try d.createRenderPipeline(.{ .module = module, .vertex_entry = "vs_main", .fragment_entry = "fs_dome", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &all });
+            self.dome = .{ .texture = try d.createTexture(.{ .width = dome_size, .height = dome_size, .format = .rgba16_float, .usage = target }), .pipeline = pipeline, .group = try d.createBindGroup(pipeline, &tables) };
+            self.planet = try .init(d, .{ self.transmittance, self.multiscattering, self.dome.?.texture });
+        }
         // The cloud map below the tables, which the passes then draw over, each keeping what it does not draw.
         // shortcut: the page allocator, since a renderer is made without one; pass the engine's when it is.
         const allocator = std.heap.page_allocator;
@@ -143,7 +155,7 @@ pub const Sky = struct {
 
     /// The seam's resources, in `bindings` order.
     pub fn resources(self: *const Sky) [bindings.len]gpu.Resource {
-        return [_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .texture = self.tables }, .{ .sampler = self.sampler } } ++ self.shadows.resources() ++ self.gi.resources();
+        return [_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .texture = self.tables }, .{ .sampler = self.sampler } } ++ self.shadows.resources() ++ self.gi.resources() ++ (if (round) self.planet.?.resources() else [0]gpu.Resource{});
     }
 
     /// Writes the seam's uniform for `e` and `view`, and draws into `frame`, before anything that shades, the
@@ -151,7 +163,8 @@ pub const Sky = struct {
     pub fn update(self: *Sky, frame: *gpu.Frame, e: environment.Environment, view: render.View, salt: u32) void {
         const a = e.atmosphere;
         const sun = e.sunDirection();
-        const height = std.math.clamp(view.lod.eye[1] / 1000, 0, (a.top_radius - a.ground_radius) / 1000 - 1);
+        // Over flat land it stays inside the air.
+        const height: f32 = if (e.planet) |p| @floatCast(@max(0, (p.altitude + view.lod.eye[1]) / 1000)) else std.math.clamp(view.lod.eye[1] / 1000, 0, (a.top_radius - a.ground_radius) / 1000 - 1);
         const radius = a.ground_radius / 1000 + height;
         const last = self.built;
         const air_changed = last == null or !std.meta.eql(last.?.atmosphere, a) or !std.meta.eql(last.?.albedo, e.ground_albedo);
@@ -194,6 +207,8 @@ pub const Sky = struct {
             .cloud_frame = w.cloudFrame(),
             .cirrus = [2]f32{ std.math.clamp(w.cirrus, 0, 1), std.math.clamp(w.cirrus_cover, 0, 1) } ++ e.cirrusDrift(),
             .haze = .{ a.mie_scattering + a.mie_absorption, a.mie_scale_height, w.cloudScale()[1], w.skylit() * environment.skyIlluminance(sun[1]) },
+            .snow = .{ std.math.clamp(w.snow, 0, 1), e.sky_tint[0], e.sky_tint[1], e.sky_tint[2] },
+            .eclipse = vec4(a.eclipse / splat(1000))[0..3].* ++ .{a.rayleigh_scattering[1] / 13.558e-6 * @exp(-height * 1000 / a.rayleigh_scale_height)},
             .seconds = @floatCast(@mod(e.seconds, 3600)),
             .fog_sun = @max(0, w.fog_sun),
         };
@@ -206,22 +221,22 @@ pub const Sky = struct {
         var dust: [shared.max_dust]environment.Dust = undefined;
         for (environment.nearest(environment.Dust, e.dust, view.lod.eye, &dust)) |x| {
             const side = if (x.motes > 0) std.math.pow(f32, x.motes, -1.0 / 3.0) else 0;
-            values.dust[values.dust_count] = .{ .centre = vec4(x.centre)[0..3].* ++ .{x.density}, .half = vec4(x.half)[0..3].* ++ .{side}, .mote = .{ x.mote_radius, 0.5 * e.lens.aperture, 1 / e.lens.focus, 0 } };
+            values.dust[values.dust_count] = .{ .centre = vec4(x.centre)[0..3].* ++ .{x.density}, .half = vec4(x.half)[0..3].* ++ .{side}, .mote = .{ x.mote_radius, 0.5 * e.lens.aperture, 1 / e.lens.focus, @floatFromInt(@intFromBool(x.puff)) } };
             values.dust_count += 1;
         }
         self.device.writeBuffer(self.uniform, 0, std.mem.asBytes(&values));
-        if (!haze_changed) return;
+        if (!haze_changed and !round) return;
 
         const km = splat(1000);
         const base = held.cloudBase();
-        self.device.writeBuffer(self.air, 0, std.mem.asBytes(&shared.Air{
-            .rayleigh_scattering = vec4(a.rayleigh_scattering * km),
+        const air: shared.Air = .{
+            .rayleigh_scattering = vec4(a.rayleigh_scattering * km)[0..3].* ++ .{a.rayleigh_falloff},
             .ozone_absorption = vec4(a.ozone_absorption * km),
             .ground_albedo = vec4(e.ground_albedo),
             .sun_direction = vec4(sun),
             .ray_x = vec4(view.ray[0]),
             .ray_y = vec4(view.ray[1]),
-            .ray_z = vec4(view.ray[2]),
+            .ray_z = vec4(view.ray[2])[0..3].* ++ .{view.wide()},
             .mie_scattering = a.mie_scattering * 1000,
             .mie_absorption = a.mie_absorption * 1000,
             .rayleigh_scale_height = a.rayleigh_scale_height / 1000,
@@ -232,12 +247,19 @@ pub const Sky = struct {
             .ground_radius = a.ground_radius / 1000,
             .top_radius = a.top_radius / 1000,
             .camera_radius = radius,
+            .high_haze = a.high_haze * 1000,
+            .high_haze_height = a.high_haze_height / 1000,
             .cloud_base = .{ base[0], base[1], base[2], mean.cover },
             .cloud = .{ mean.depth, mean.share, 0, 0 },
-        }));
+            .eclipse = vec4(a.eclipse / km),
+        };
+        if (round) self.planet.?.update(self.device, frame, e, air, view.lod.eye, 1 / view.lod.proj_px);
+        if (!haze_changed) return;
+        self.device.writeBuffer(self.air, 0, std.mem.asBytes(&air));
         if (air_changed) {
             draw(frame, self.transmittance, self.pipelines[0], self.groups[0]);
             draw(frame, self.multiscattering, self.pipelines[1], self.groups[1]);
+            if (self.dome) |x| draw(frame, x.texture, x.pipeline, x.group);
         }
         if (sky_changed) draw(frame, self.sky_view, self.pipelines[2], self.groups[2]);
         if (clouds_changed) draw(frame, self.tables, if (self.weather) self.skylight_weather else self.pipelines[3], self.groups[3]);
@@ -263,6 +285,6 @@ fn vec4(v: math.Vec3) [4]f32 {
 }
 
 test "shaders repeat these constants" {
-    try shared.expectMirrored("air.slang", .{ .{ "TRANSMITTANCE_SIZE", @as([2]u32, transmittance_size) }, .{ "MULTISCATTERING_SIZE", multiscattering_size }, .{ "SKY_VIEW_SIZE", @as([2]u32, sky_view_size) }, .{ "IRRADIANCE_SIZE", irradiance_size }, .{ "CLOUD_TEXELS", clouds.texels } });
+    try shared.expectMirrored("air.slang", .{ .{ "TRANSMITTANCE_SIZE", @as([2]u32, transmittance_size) }, .{ "MULTISCATTERING_SIZE", multiscattering_size }, .{ "SKY_VIEW_SIZE", @as([2]u32, sky_view_size) }, .{ "IRRADIANCE_SIZE", irradiance_size }, .{ "DOME_SIZE", dome_size }, .{ "CLOUD_TEXELS", clouds.texels } });
     try shared.expectMirrored("sky.slang", .{ .{ "CLOUD_TILE", clouds.tile }, .{ "CLOUD_EDGE", environment.Weather.cloud_edge }, .{ "BILLOWS", clouds.billow_side }, .{ "BILLOW_SLICES", clouds.billow_slices } });
 }

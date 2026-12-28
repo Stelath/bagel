@@ -1,4 +1,5 @@
 // Vulkan VK_EXT_mesh_shader far-field voxel splats for NVIDIA RTX and AMD RDNA2+. Mirrors shaders/voxel_mesh.metal.
+// Never run on an AMD card yet.
 import shared;
 import lighting;
 
@@ -56,7 +57,7 @@ void ms_voxel(
         uint index = far_list[FAR_HEADER + far_list[slot] + iid];
         Instance inst = instances[index];
         uint4 r = voxels[FAR_RECORDS + record];
-        float3 world = voxelCentre(l, inst, voxels[view.far_positions + record / 4][record & 3]);
+        float3 world = voxelIn(view.wind, l, inst, voxels[view.far_positions + record / 4][record & 3]);
         float3 to_eye = view.eye.xyz - world;
         float d2 = dot(to_eye, to_eye);
         float inv_dist = rsqrt(max(d2, 1e-12));
@@ -79,9 +80,9 @@ void ms_voxel(
             float2 o0 = float2(-1.0 / 3, -1.0 / 3) * scale_tri + shift;
             float2 o1 = float2( 2.0 / 3, -1.0 / 3) * scale_tri + shift;
             float2 o2 = float2(-1.0 / 3,  2.0 / 3) * scale_tri + shift;
-            c0 = mul(view.view_proj, float4(world + rx * o0.x + ry * o0.y, 1));
-            c1 = mul(view.view_proj, float4(world + rx * o1.x + ry * o1.y, 1));
-            c2 = mul(view.view_proj, float4(world + rx * o2.x + ry * o2.y, 1));
+            c0 = projected(view.view_proj, view.eye.xyz, world + rx * o0.x + ry * o0.y);
+            c1 = projected(view.view_proj, view.eye.xyz, world + rx * o1.x + ry * o1.y);
+            c2 = projected(view.view_proj, view.eye.xyz, world + rx * o2.x + ry * o2.y);
             bool in_frust = !((c0.x < -c0.w && c1.x < -c1.w && c2.x < -c2.w) ||
                               (c0.x >  c0.w && c1.x >  c1.w && c2.x >  c2.w) ||
                               (c0.y < -c0.w && c1.y < -c1.w && c2.y < -c2.w) ||

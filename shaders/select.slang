@@ -33,11 +33,11 @@ RWStructuredBuffer<Pair> draws; // four lists of `view.stride` pairs
 /// Radians the wind may turn the normals of the instance being walked.
 static float wind_tilt = 0;
 
-/// The wind at `inst` of `mesh`: none for a mesh that does not move.
-WindAt windOf(Instance inst, BakedMesh mesh) {
+/// The wind at instance `index`, of `mesh`: none for a mesh that does not move.
+WindAt windOf(uint index, BakedMesh mesh) {
     WindAt a;
     a.s = 0;
-    if (any(mesh.wind > 0) && windStrength(view.wind, inst.position) > 0) a = windAt(view.wind, inst.position);
+    if (any(mesh.wind > 0) && view.wind.field.y > 0) a = windStood(view.wind, instances, index, mesh.wind.x);
     return a;
 }
 
@@ -49,7 +49,7 @@ float4 movedSphere(WindAt a, BakedMesh mesh, Instance inst, Selectable cl, float
 
 /// `radius` of `inst`'s sphere grown by the most its top moves under the wind.
 float grownRadius(Instance inst, BakedMesh mesh, float radius) {
-    float s = windStrength(view.wind, inst.position);
+    float s = view.wind.field.y;
     return s > 0 ? radius + windReach(s, mesh.wind, (mesh.bounds.y + mesh.bounds.w) * inst.scale) : radius;
 }
 #endif
@@ -157,8 +157,8 @@ void walk(uint index, uint lane, uint lanes, Instance inst, BakedMesh mesh, floa
     // are sorted by parent error, every lane's share too, so a lane stops at its first cluster under the bound.
     float nearest = max(length(centre - view.eye.xyz) - radius, view.near);
 #ifdef WIND
-    WindAt a = windOf(inst, mesh);
-    wind_tilt = a.s * (mesh.wind.x + mesh.wind.y) * TILT_BEND + a.s * (mesh.wind.z * TILT_BRANCH + mesh.wind.w * 0.28);
+    WindAt a = windOf(index, mesh);
+    wind_tilt = a.s * (mesh.wind.x + mesh.wind.y) * TILT_BEND + a.s * (mesh.wind.z * a.bob * TILT_BRANCH + mesh.wind.w * 0.28);
 #endif
     for (uint c = mesh.cluster_base + lane; c < mesh.cluster_base + mesh.cluster_count; c += lanes) {
         Selectable cl = clusters[c];
@@ -243,7 +243,7 @@ void cs_walk(uint3 id : SV_DispatchThreadID) {
         float3 centre = inst.position + rotate(inst.rotation, mesh.bounds.xyz) * inst.scale;
         float radius = mesh.bounds.w * inst.scale;
         uint part = (entry & CLUSTER_MASK) >> SLOT_BIT;
-        walk(index, part * WALK_LANES + i % WALK_LANES, walkParts(mesh.cluster_count) * WALK_LANES, inst, mesh, centre, radius + view.wind.field.w, entry >> 28, true);
+        walk(index, part * WALK_LANES + i % WALK_LANES, walkParts(mesh.cluster_count) * WALK_LANES, inst, mesh, centre, radius, entry >> 28, true);
     }
 }
 
@@ -278,7 +278,7 @@ void cs_second(uint3 id : SV_DispatchThreadID) {
         float3 sc = inst.position + rotate(inst.rotation, cl.sphere.xyz) * inst.scale;
 #ifdef WIND
         BakedMesh mesh = meshes[meshOf(instance_meshes[instance])];
-        float4 moved = movedSphere(windOf(inst, mesh), mesh, inst, cl, sc, cl.sphere.w * inst.scale);
+        float4 moved = movedSphere(windOf(instance, mesh), mesh, inst, cl, sc, cl.sphere.w * inst.scale);
         if (!hidden(moved.xyz, moved.w)) emit(instance, c & CLUSTER_MASK, cl, c >> 28, false);
 #else
         if (!hidden(sc, cl.sphere.w * inst.scale)) emit(instance, c & CLUSTER_MASK, cl, c >> 28, false);

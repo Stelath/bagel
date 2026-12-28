@@ -33,7 +33,7 @@ float4 splatClip(uint vid, uint iid, out uint slot, out FarLevel l, out uint loc
     uint index = far_list[FAR_HEADER + far_list[slot] + iid];
     inst = instances[index];
     uint4 r = voxels[FAR_RECORDS + record];
-    float3 world = voxelCentre(l, inst, voxels[view.far_positions + record / 4][record % 4]);
+    float3 world = voxelIn(view.wind, l, inst, voxels[view.far_positions + record / 4][record % 4]);
     float3 to_eye = view.eye.xyz - world;
     float d2 = dot(to_eye, to_eye);
     float inv_dist = rsqrt(max(d2, 1e-12));
@@ -53,7 +53,7 @@ float4 splatClip(uint vid, uint iid, out uint slot, out FarLevel l, out uint loc
     float2 c = float2(corner == 1 ? 2.0 / 3 : -1.0 / 3, corner == 2 ? 2.0 / 3 : -1.0 / 3) * (side * 1.41421356) + shift;
     float3 rx = view.ray_x.xyz * view.ray_x.w;
     float3 ry = view.ray_y.xyz * view.ray_y.w;
-    return mul(view.view_proj, float4(world + rx * c.x + ry * c.y, 1));
+    return projected(view.view_proj, view.eye.xyz, world + rx * c.x + ry * c.y);
 }
 
 [shader("vertex")]

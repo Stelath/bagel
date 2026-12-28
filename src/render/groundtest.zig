@@ -353,7 +353,7 @@ pub const GroundTest = struct {
         const k = @backingInt(self.step);
         const t = &self.terrains[k];
         const v = self.camera();
-        t.prepare(d, v.view_proj, v.lod, v.ray, size);
+        t.prepare(d, v.view_proj, v.lod, v.ray, size, .{});
         var pass = f.beginRenderPass(.{ .color = .{ .texture = self.target, .clear = .{ -1, -1, -1, -1 } }, .depth = .{ .texture = self.depth.? } });
         t.draw(&pass, self.pipelines[k], self.groups[k]);
         pass.end();

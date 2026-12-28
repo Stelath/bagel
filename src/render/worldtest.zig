@@ -269,7 +269,7 @@ pub const WorldTest = struct {
                 }
                 const v = self.view();
                 const t = &self.renderer.terrain.?;
-                t.prepare(d, v.view_proj, v.lod, v.ray, size);
+                t.prepare(d, v.view_proj, v.lod, v.ray, size, .{});
                 var pass = f.beginRenderPass(.{ .color = .{ .texture = self.depth.ids, .clear = @splat(render.no_id) }, .depth = .{ .texture = self.depth.target.? } });
                 t.draw(&pass, self.depth.pipeline, self.depth.group);
                 pass.end();

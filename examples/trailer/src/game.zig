@@ -1,12 +1,11 @@
 //! A film of seventy-odd short shots, each a small scene of its own, played live (README.md). Space stops and starts it,
 //! the arrows go a shot back or on; `--view N` is shot N, from 1000 on the film's frame N - 1000, `--film FRAME` starts there and steps a frame a picture,
-//! with `--run-up N` after N pictures of the way there, in which snow gets into the air.
+//! with `--run-up N` after N pictures of the way there, in which snow gets into the air. `--set NAME=VALUE,…` tries values of a shot's light (`sets`).
 const std = @import("std");
 const bagel = @import("bagel");
 const shots = @import("shots.zig");
 const Stage = @import("stage.zig").Stage;
 const camera = @import("camera.zig");
-const sea = @import("sea.zig");
 const snow = @import("snow.zig");
 
 /// The film's frame, and whether time runs.
@@ -27,14 +26,63 @@ var kept: [2]std.heap.ArenaAllocator = @splat(.init(std.heap.page_allocator));
 var next: usize = 0;
 const turns align(4) = @embedFile("turns").*;
 
+/// Set by `--set grade.power.2=0.9,sun_illuminance=9e4`: values of a shot's environment to try without a build.
+var sets: []const u8 = "";
+
+fn set(target: anytype, path: []const u8, value: f32) !void {
+    const T = @TypeOf(target.*);
+    const dot = std.mem.indexOfScalar(u8, path, '.') orelse path.len;
+    const rest = path[@min(dot + 1, path.len)..];
+    switch (@typeInfo(T)) {
+        .float => target.* = value,
+        .@"enum" => target.* = std.enums.fromInt(T, @as(u32, @intFromFloat(value))) orelse return error.NoSuchValue,
+        .array => |a| {
+            const i = try std.fmt.parseInt(usize, path[0..dot], 10);
+            if (i >= a.len) return error.NoSuchValue;
+            try set(&target[i], rest, value);
+        },
+        .optional => if (target.*) |*x| try set(x, path, value) else return error.NoSuchValue,
+        .vector => |v| {
+            var all: [v.len]v.child = target.*;
+            try set(&all, path, value);
+            target.* = all;
+        },
+        .@"struct" => |t| inline for (t.field_names) |f| {
+            if (std.mem.eql(u8, f, path[0..dot])) return set(&@field(target, f), rest, value);
+        } else return error.NoSuchValue,
+        else => return error.NoSuchValue,
+    }
+}
+
+test set {
+    var e: bagel.Environment = .{};
+    try set(&e, "grade.power.2", 0.5);
+    try set(&e, "atmosphere.rayleigh_scattering.0", 2);
+    try set(&e, "exposure", 9);
+    try std.testing.expectEqual([3]f32{ 1, 1, 0.5 }, e.grade.power);
+    try std.testing.expectEqual(2, e.atmosphere.rayleigh_scattering[0]);
+    try std.testing.expectEqual(9, e.exposure);
+    try std.testing.expectError(error.NoSuchValue, set(&e, "grade.none", 1));
+    try std.testing.expectError(error.NoSuchValue, set(&e, "planet.altitude", 1));
+    e.planet = .{};
+    try set(&e, "planet.weather.cirrus", 0.5);
+    try std.testing.expectEqual(0.5, e.planet.?.weather.cirrus);
+}
+
 /// Called by the entry point for an option that is not the engine's own.
 pub fn option(name: []const u8, value: []const u8) !bool {
     if (std.mem.eql(u8, name, "--run-up")) {
-        early = try std.fmt.parseFloat(f32, value);
+        early += try std.fmt.parseFloat(f32, value);
+        return true;
+    }
+    if (std.mem.eql(u8, name, "--set")) {
+        sets = value;
         return true;
     }
     if (!std.mem.eql(u8, name, "--film")) return false;
     frame = try std.fmt.parseFloat(f32, value);
+    // What is drawn while the scene settles is the frame before, for the first picture to have its motion blur.
+    early += 1;
     stepped = true;
     return true;
 }
@@ -45,9 +93,9 @@ pub fn init(app: *bagel.App) !void {
     app.renderer.terrain.?.on = false;
     app.setQuality(.native);
     // The voxels that stand in for what is small know nothing of a finish, such as snow, and make a car a bush.
-    app.setEffects(.{ .shadows = true, .soft_shadows = true, .voxel_switch_px = 3 });
+    app.setEffects(.{ .shadows = true, .soft_shadows = true, .leaf_folds = true, .voxel_switch_px = 3 });
     app.camera.near = 0.03;
-    try app.drawGrains(&(snow.grains ++ sea.spray));
+    try app.drawGrains(&@import("stage.zig").grains);
 }
 
 fn once(in: *const bagel.Input, key: bagel.Key) bool {
@@ -68,7 +116,7 @@ pub fn update(app: *bagel.App, dt: f32) !void {
     if (once(&app.input, .left)) frame = @floatFromInt(shots.all[now -| 1].from);
     if (stepped) {
         app.frame_seconds = 1.0 / shots.rate;
-        if (dt > 0) {
+        if (dt > 0 or app.input.fresh.count() > 0) {
             if (early > 0) early -= 1 else frame += 1;
         }
     } else if (runs) frame += dt * shots.rate;
@@ -110,7 +158,6 @@ fn show(app: *bagel.App) !void {
             try app.layPack(null);
         }
         snowed = s.snows;
-        app.cameraCut();
         showing = i;
     }
     const elapsed = app.environment.seconds;
@@ -118,6 +165,10 @@ fn show(app: *bagel.App) !void {
     app.environment.lamps = stage.lamps;
     const t = frame - @as(f32, @floatFromInt(from)) - early;
     if (stage.sea != null or stage.strands.len + stage.sheets.len > 0) app.environment.seconds = if (cut) @max(0, t) / shots.rate else elapsed;
+    if (cut) {
+        stage.look(stage.eye(t - 1));
+        app.cameraCutFrom(app.camera);
+    }
     try stage.show(t);
 }
 
@@ -127,11 +178,18 @@ fn build(app: *bagel.App, i: usize) !*Stage {
     const shot = shots.all[i];
     const known: []const [4]f32 = std.mem.bytesAsSlice([4]f32, turns[0 .. turns.len / 16 * 16]);
     s.* = .{ .app = app, .a = a, .shot = shot, .number = i, .turns = if (known.len >= shots.frames) known[shot.from..shots.end(i)] else &.{} };
-    s.environment.lens = .{ .distortion = shot.bend, .glare = 0.02, .corner_softness = 0.6 };
+    s.environment.lens = .{ .distortion = shot.bend, .wide = shot.wide, .glare = 0.02, .corner_softness = 0.6 };
     s.environment.tone_curve = .agx_contrast;
     s.environment.grade.saturation = 1.1;
     app.renderer.shadows.reach.near = 12;
+    app.renderer.gi.ray_detail = null;
+    app.renderer.shadows.contact = false;
     try shot.build(s);
+    var all = std.mem.tokenizeScalar(u8, sets, ',');
+    while (all.next()) |one| {
+        const is = std.mem.indexOfScalar(u8, one, '=') orelse return error.NoSuchValue;
+        try set(&s.environment, one[0..is], try std.fmt.parseFloat(f32, one[is + 1 ..]));
+    }
     if (s.environment.lens.shutter == 0) s.environment.lens.shutter = camera.shutter(s.environment.exposure);
     return s;
 }
