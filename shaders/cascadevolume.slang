@@ -27,7 +27,7 @@ Texture3D<float> torn; // of it what the air has torn off, in cells four times a
 
 /// What one metre of water that fills its place dims.
 #ifdef PARCELS
-static const float THICK=14;
+static const float THICK=7;
 #else
 static const float THICK=6;
 #endif
@@ -61,7 +61,8 @@ float3 pushedBy(float3 q) {
     float out_=0.33*shown(0.4)*(lumps(q,1.3,2.6)-0.5);
     if(covers<0.1) out_+=0.16*shown(0.15)*(lumps(q,0.5,3)-0.5);
     // Beaten to froth in some places, and smooth in others: no two stretches are alike.
-    float beaten=0.15+1.4*smoothstep(0.35,0.75,lumps(q,17,3));
+    if(covers<0.05) out_+=0.09*shown(0.06)*(lumps(q,0.18,5)-0.5)+0.05*shown(0.03)*(lumps(q,0.08,6)-0.5);
+    float beaten=0.6+0.95*smoothstep(0.35,0.75,lumps(q,17,3));
     return q-float3(0,0,beaten*smoothstep(0.1,1,fallen(q))*out_);
 }
 float dense(float3 q,out float lump) {
