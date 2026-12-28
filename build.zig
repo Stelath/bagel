@@ -749,6 +749,7 @@ const variants = [_]Variant{
     .{ .name = "tone", .suffix = "_lens", .defines = &.{"LENS"} },
     .{ .name = "taa", .suffix = "_wind", .defines = &.{"WIND"} },
     .{ .name = "taa", .suffix = "_motion", .defines = &.{ "WIND", "MOTION" } },
+    .{ .name = "taa", .suffix = "_sway", .defines = &.{ "WIND", "SWAY" } },
     .{ .name = "smear", .suffix = "_tiles", .defines = &.{"TILES"} },
     .{ .name = "grassgen", .suffix = "_wind", .defines = &.{"WIND"} },
     .{ .name = "grass", .suffix = "_wind", .defines = &.{"WIND"} },

@@ -43,9 +43,11 @@ struct Camera {
 /// and every pass but the wind variants see it. Phases and the gust field's scroll are wrapped on the CPU in 64 bits.
 struct Wind {
     // xz unit direction it blows towards, y strength (1 at 10 m/s), w where in `instances` shaders/windstand.slang puts what it does
-    // to each, 0 for nowhere
+    // to each and, as far past that, its beats (`beatOf`), 0 for nowhere
     float4 field;
-    float4 drift; // xy the gust field's scroll in metres, wrapped by its tile; z how far into its clock's round, 0 to 1
+    // xy the gust field's scroll in metres, wrapped by its tile; z how far into its clock's round, 0 to 1; w 1 for last frame's
+    // wind, whose part of what lies there is `rotation`
+    float4 drift;
     float4 eye; // xyz the eye, w how many pixels a metre spans a metre from it
 };
 
@@ -712,6 +714,31 @@ float cyclesOf(float often, uint seed) {
     return floor(64 * often * (0.85 + 0.3 * share(seed, 0)));
 }
 
+/// The beats that boughs, twigs and crowns keep: BEATS of each of BEAT_KINDS, of which each takes one by its seed, so that
+/// shaders/windstand.slang can work them out once a frame. First a kind for each class of a limb's length, a bough's three and a
+/// twig's one; then the crown's `sway` and `turned` where the boughs are known, and both where they are guessed.
+static const uint BEATS = 512;
+static const uint BEAT_KINDS = 8;
+
+float4 beatOf(Wind w, uint kind, uint i) {
+    uint seed = windHash((kind < 4 ? kind : kind & 6) * BEATS + i + 1);
+    if (kind < 4) {
+        float cycles = cyclesOf(LIMB_BEAT[kind], seed);
+        return float4(wander(w, cycles, seed, BOUGH_UNREST), wander(w, cycles, windHash(seed)).x);
+    }
+    bool guessed = kind >= 6, turned = (kind & 1) != 0;
+    float often = (guessed ? 0.8 : 0.55) * (turned ? 1.1 : 1);
+    return float4(roughly(w, cyclesOf(often, seed), turned ? windHash(seed) : seed, guessed ? UNREST : 0), 0);
+}
+
+/// `beatOf` for `seed`, as shaders/windstand.slang left it if it did.
+float4 beatIn(Wind w, StructuredBuffer<Instance> instances, uint kind, uint seed) {
+    uint i = seed % BEATS;
+    if (w.field.w == 0) return beatOf(w, kind, i);
+    Instance beat = instances[2 * uint(w.field.w) + kind * BEATS + i];
+    return w.drift.w == 0 ? float4(beat.position, beat.scale) : beat.rotation;
+}
+
 /// How hard the wind presses on grass at `at`, 0 to 1. It lies down under a gust as that comes over the field; within it patches
 /// a few metres wide swell and die where they are, as in films of a field, each a mix of its own of the same two swings. `own`,
 /// -1 to 1, is what one tuft or blade does by itself; `wide` how many metres a pixel spans, for what is smaller fades out.
@@ -741,15 +768,16 @@ WindAt windSeen(Wind w, float3 base) {
     return a;
 }
 
-/// `windAt` of instance `i` in this frame's wind, as shaders/windstand.slang left it. A material limp on a mesh that is not, or
-/// the other way round, works out its own.
+/// `windAt` of instance `i`, as shaders/windstand.slang left it if it did. A material limp on a mesh that is not, or the other way
+/// round, works out its own. Of last frame's wind only for an instance that has not moved since.
 WindAt windStood(Wind w, StructuredBuffer<Instance> instances, uint i, float bends) {
     float3 base = instances[i].position;
     Instance stood = instances[uint(w.field.w) + i];
     if (w.field.w == 0 || (stood.scale > 0) != (bends > LIMP)) return windAt(w, base, bends);
     WindAt a = windSeen(w, base);
-    a.lean = stood.position.xy;
-    a.bob = stood.position.z;
+    float3 gust = w.drift.w == 0 ? stood.position : stood.rotation.xyz;
+    a.lean = gust.xy;
+    a.bob = gust.z;
     return a;
 }
 
@@ -861,7 +889,7 @@ struct WindJoint {
     float limb; // metres the crown's shapes move what is far out, 0 for none
 };
 
-WindJoint windJoint(Wind w, WindAt a, float4 r, float4 rotation, float scale, Feet f) {
+WindJoint windJoint(Wind w, StructuredBuffer<Instance> instances, WindAt a, float4 r, float4 rotation, float scale, Feet f) {
     WindJoint j = (WindJoint)0;
     if (!any(r.yz > 0)) return j;
     // Where nobody says which bough a leaf is on, the crown's shapes are all that moves it. Else they are the thick limbs' sway.
@@ -869,17 +897,16 @@ WindJoint windJoint(Wind w, WindAt a, float4 r, float4 rotation, float scale, Fe
     j.limb *= shown(a, j.limb);
     if (j.limb > 0) {
         uint seed = windHash(a.seed + 1);
-        float often = f.guessed ? 0.8 : 0.55;
-        float unrest = f.guessed ? UNREST : 0;
-        j.sway = roughly(w, cyclesOf(often, seed), seed, unrest);
-        j.turned = roughly(w, cyclesOf(1.1 * often, seed), windHash(seed), unrest);
+        uint kind = f.guessed ? 6 : 4;
+        j.sway = beatIn(w, instances, kind, seed).xyz;
+        j.turned = beatIn(w, instances, kind + 1, seed).xyz;
     }
     float3 across = float3(w.field.z, 0, -w.field.x);
     if (f.bough.w > 0) {
         uint seed = windHash(f.seeds.z ^ a.seed);
         float long = LIMB_USUAL * f.bough.w * scale;
         j.bough = float4(rotate(rotation, f.bough.xyz) * scale, 1 / (long * long));
-        j.waves = wander(w, cyclesOf(LIMB_BEAT[f.classes.y], seed), seed, BOUGH_UNREST);
+        j.waves = beatIn(w, instances, f.classes.y, seed).xyz;
         j.heave = r.y * BRANCH * LIMB_GIVES[f.classes.y];
         j.heave *= shown(a, j.heave);
     }
@@ -892,7 +919,7 @@ WindJoint windJoint(Wind w, WindAt a, float4 r, float4 rotation, float scale, Fe
         float long = (f.guessed ? 1 : LIMB_USUAL) * f.twig.w * scale;
         j.twig = float4(rotate(rotation, f.twig.xyz) * scale, 1 / (long * long));
         j.twig_axis = normalize(across + float3(share(twig, 12), share(twig, 16), share(twig, 20)) - 0.5);
-        j.swing = gives * wander(w, cyclesOf(LIMB_BEAT[f.classes.x], twig), twig).x;
+        j.swing = gives * beatIn(w, instances, f.classes.x, twig).w;
     }
     if (r.z > 0 && f.seeds.x != 0 && a.detail > 0) {
         // The leaves of a twig wake together, only now and then, and shiver one a little after the other, as a puff passes along
@@ -908,8 +935,8 @@ WindJoint windJoint(Wind w, WindAt a, float4 r, float4 rotation, float scale, Fe
 }
 
 /// What the wind adds to a vertex at `position` of an instance turned by `rotation` and scaled.
-float3 windOffset(Wind w, WindAt a, float4 r, float4 rotation, float scale, float3 position, Feet f) {
-    return windOffsetAt(w, a, r, windJoint(w, a, r, rotation, scale, f), rotate(rotation, position) * scale);
+float3 windOffset(Wind w, StructuredBuffer<Instance> instances, WindAt a, float4 r, float4 rotation, float scale, float3 position, Feet f) {
+    return windOffsetAt(w, a, r, windJoint(w, instances, a, r, rotation, scale, f), rotate(rotation, position) * scale);
 }
 
 /// The bend's part of `windOffset`, `h` metres above the base of what answers it by `bends`: all of it for far voxels.

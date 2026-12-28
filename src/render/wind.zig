@@ -64,6 +64,34 @@ pub fn on(w: shared.Wind) bool {
     return w.field[1] > 0;
 }
 
+/// `was`, a wind that something was drawn in, with where shaders/windstand.slang left what it does if that was this frame's wind
+/// `now` or `last` frame's: of any other nothing lies there any more.
+pub fn told(was: shared.Wind, now: shared.Wind, last: shared.Wind) shared.Wind {
+    var w = was;
+    for ([_]shared.Wind{ now, last }) |x| {
+        w.field[3] = x.field[3];
+        w.drift[3] = x.drift[3];
+        if (std.meta.eql(w, x)) return w;
+    }
+    w.field[3] = 0;
+    return w;
+}
+
+test told {
+    var now: shared.Wind = .{ .field = .{ 1, 1, 0, 7 }, .drift = .{ 0, 0, 0.5, 0 } };
+    const last: shared.Wind = .{ .field = .{ 1, 1, 0, 7 }, .drift = .{ 0, 0, 0.4, 1 } };
+    var older = now;
+    older.drift[2] = 0.3;
+    try std.testing.expectEqual(now, told(now, now, last));
+    // As it was kept while it was this frame's.
+    var kept = last;
+    kept.drift[3] = 0;
+    try std.testing.expectEqual(last, told(kept, now, last));
+    try std.testing.expectEqual(0, told(older, now, last).field[3]);
+    now.field[3] = 0; // nothing answers the wind
+    try std.testing.expectEqual(0, told(now, now, last).field[3]);
+}
+
 /// Metres, about, that what the wind moves goes from `was` to `now`: a tall top or a bough's end, one a second at strength 1.
 pub fn way(was: shared.Wind, now: shared.Wind) f32 {
     return @max(was.field[1], now.field[1]) * @mod(now.drift[2] - was.drift[2], 1) * round + @abs(now.field[1] - was.field[1]);
