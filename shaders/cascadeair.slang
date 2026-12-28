@@ -10,6 +10,9 @@ import cascade;
 #ifndef DENSE
 #define DENSE 6
 #endif
+#ifndef ROCK
+#define ROCK 0
+#endif
 ConstantBuffer<Basin> b;
 Texture3D<float4> air;
 SamplerState linearClamp;
@@ -29,6 +32,7 @@ float4 carried(int3 c, float3 back) {
     float3 from=(back-corner(b))/b.grid.z-0.5;
     float3 gone=float3(c)-from, whole=floor(gone), part=gone-whole;
     float4 again=0, least=1e9, most=-1e9;
+    float held=0, free=0;
     [unroll] for(int k=0;k<8;k++) {
         int3 side=int3(k&1,(k>>1)&1,k>>2);
         float3 share=lerp(1-part,part,float3(side)), q=from+whole+float3(side);
@@ -37,8 +41,13 @@ float4 carried(int3 c, float3 back) {
         float4 near=air.Load(int4(clamp(int3(floor(from))+side,int3(0,4,0),int3(BOX)-1),0));
         least=min(least,near);
         most=max(most,near);
+        float3 of=lerp(1-frac(from),frac(from),float3(side));
+        if(near.w>=0) { held+=of.x*of.y*of.z*near.w; free+=of.x*of.y*of.z; }
     }
-    return clamp(was(back)+0.5*(air.Load(int4(c,0))-again),least,most);
+    float4 now=clamp(was(back)+0.5*(air.Load(int4(c,0))-again),least,most);
+    // Rock is marked by a number below 0 (flowpress.slang): mixed in, it would eat the spray before it cell by cell.
+    if((ROCK&1)!=0 && least.w<0) now.w=held/max(free,0.05);
+    return now;
 }
 
 [shader("compute")]
@@ -170,5 +179,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float over=length(crossing)-lipAt(b,alongRim(b,crossing));
     float shade=smoothstep(-3,1,over);
     next.Store(c,rock ? float4(0,0,0,-1-state.w) : state);
-    light.Store(c,float4(c.y<4 ? 0 : state.w,shadow+3.5*shade,saturate(h/high),torn));
+    // In the rock stands what is before it, or the spray would end there in the steps of the cells.
+    float seen=(ROCK&2)!=0 && rock ? max(was(p-(radius-lip+1.5*b.grid.z)*float3(dir.x,0,dir.y)).w,0) : state.w;
+    light.Store(c,float4(c.y<4 ? 0 : seen,shadow+3.5*shade,saturate(h/high),torn));
 }
