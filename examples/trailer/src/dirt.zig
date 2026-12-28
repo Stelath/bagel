@@ -566,8 +566,8 @@ pub fn rampSide(s: *Stage) !void {
     if (!try moto.add(s, "night_moto", "night_leap", 0)) return;
     s.move = struct {
         fn move(st: *Stage, t: f32) !void {
-            // His flight off the lip, as measured from the reel: by its curve he falls as one does. He leaves it nose up, and tips over to the left.
-            const turn = stage.times(stage.times(turned(0, 0, -19 - 1.45 * @max(t - 6, 0)), turned(0, 90, 0)), turned(0, 0, 30));
+            // His flight off the lip, as measured from the reel: by its curve he falls as one does. He leaves it nose up with his back to the camera, and tips over to the left.
+            const turn = stage.times(st.eye(t).turn, stage.times(stage.times(turned(0, 0, -33 - 1.4 * @max(t - 6, 0)), turned(0, 90, 0)), turned(0, 0, 25)));
             const middle: V = .{ -1.71 - 0.121 * t + 0.0005 * t * t, 9.73 + 0.457 * t - 0.0053 * t * t, -7 };
             try moto.put(st, 0, .{ .position = middle - math.rotate(turn, V{ 0, 0.75, 0 }), .scale = 1, .rotation = turn }, 0.6 * t, 0);
         }
