@@ -172,6 +172,32 @@ FarLevel farLevel(StructuredBuffer<uint4> voxels, uint i) {
     return l;
 }
 
+/// Which voxel a splat draws: of far level `level` of instance `instance`, the record `record`.
+struct Splat {
+    FarLevel level;
+    uint instance, record;
+};
+
+/// The splat numbered `splat` in the order of the far list's splat starts: the last voxel draw starting at or before
+/// it, then its instance and record there.
+Splat splatOf(StructuredBuffer<uint> far_list, StructuredBuffer<uint4> voxels, uint splat) {
+    uint base = far_list[2 * FAR_SLOTS + FAR_SLOTS] <= splat ? FAR_SLOTS : 0;
+    // Most scenes have <= 8 voxel levels (16 slots per pass); narrow the search window before bisecting.
+    uint lo = base;
+    uint hi = far_list[2 * FAR_SLOTS + base + 16] > splat ? base + 15 : base + FAR_SLOTS - 1;
+    while (lo < hi) {
+        uint mid = (lo + hi + 1) >> 1;
+        if (far_list[2 * FAR_SLOTS + mid] <= splat) lo = mid;
+        else hi = mid - 1;
+    }
+    Splat s;
+    s.level = farLevel(voxels, (lo % FAR_SLOTS) / 2);
+    uint local = splat - far_list[2 * FAR_SLOTS + lo];
+    s.instance = far_list[FAR_HEADER + far_list[lo] + local / s.level.count];
+    s.record = s.level.first + local % s.level.count;
+    return s;
+}
+
 /// World space, the centre of the voxel at `position` (x | y << 10 | z << 20) of level `l` of `inst`, without wind.
 float3 voxelCentre(FarLevel l, Instance inst, uint position) {
     float3 local = l.origin.xyz + (float3(position & 1023, (position >> 10) & 1023, position >> 20) + 0.5) * l.origin.w;
@@ -945,6 +971,12 @@ float3 windBend(WindAt a, float bends, float h) {
     return float3(a.lean.x * bend, -dropAt(bend * length(a.lean), h), a.lean.y * bend);
 }
 
+/// A smooth field over a crown, some 4 m from crest to trough at `m` in metres, that swings by six beats and does not travel.
+float3 standingWave(float3 m, float3 one, float3 other) {
+    float3 at = float3(dot(m, float3(0.55, 0.40, -0.35)), dot(m, float3(-0.50, 0.30, 0.65)), dot(m, float3(0.25, 0.60, 0.30)));
+    return tamed(sin(at) * one + cos(at) * other);
+}
+
 /// `windOffset` at `m`, metres from the instance's base along the world's axes.
 float3 windOffsetAt(Wind w, WindAt a, float4 r, WindJoint j, float3 m) {
     float h = max(m.y, 0.0);
@@ -976,8 +1008,7 @@ float3 windOffsetAt(Wind w, WindAt a, float4 r, WindJoint j, float3 m) {
     float3 foot = j.bough.w > 0 ? j.bough.xyz : m;
     float reach = length(foot.xz);
     float3 arm = foot - float3(0, max(0.0, foot.y - 0.35 * reach), 0);
-    float3 at = float3(dot(foot, float3(0.55, 0.40, -0.35)), dot(foot, float3(-0.50, 0.30, 0.65)), dot(foot, float3(0.25, 0.60, 0.30)));
-    float3 wave = tamed(sin(at) * j.sway + cos(at) * j.turned);
+    float3 wave = standingWave(foot, j.sway, j.turned);
     float3 spin = cross(arm, along) * (LIMB_STREAM / max(length(arm), 1e-3)) + across * (0.50 * wave.x) + float3(foot.z, 0, -foot.x) * (0.50 * wave.y / max(reach, 1.0)) + float3(0, 0.45 * wave.z, 0);
     // Two of the three may add up: 0.73 keeps them within BRANCH_MOST.
     spin *= 0.73 * j.limb * strength * saturate(reach / BRANCH_REACH) / max(length(arm), 3.5);
@@ -985,10 +1016,41 @@ float3 windOffsetAt(Wind w, WindAt a, float4 r, WindJoint j, float3 m) {
     return o + (tip - m) + moved + 0.5 * cross(spin, moved);
 }
 
-/// `voxelCentre` in the wind `w`.
-float3 voxelIn(Wind w, FarLevel l, Instance inst, uint position) {
+/// Voxels do not know their bough or twig. In their place pieces of a crown, so many metres wide, go each as one, for a field that
+/// changed from voxel to voxel would draw their grid apart into streaks. Where two meet they mingle.
+static const float FAR_PIECE = 1.2;
+/// How a piece goes as a bough and as a twig: how much finer a `standingWave` than the limbs' it takes, the share of BRANCH it
+/// goes and how far it streams. Set by the leaves of the same trees drawn near by.
+static const float3 FAR_BOUGH = float3(2.2, 0.2, 0.2);
+static const float3 FAR_TWIG = float3(5, 0.1, 0);
+
+/// What a far `piece` goes as FAR_BOUGH or FAR_TWIG, `like`, at beats of `kind`, where the wind moves branches by `gives` metres.
+float3 farStir(Wind w, StructuredBuffer<Instance> instances, WindAt a, float gives, float3 like, uint kind, float3 piece) {
+    float far = gives * like.y;
+    far *= shown(a, far);
+    if (far <= 0) return 0;
+    uint seed = windHash(a.seed + kind);
+    float3 wave = standingWave(piece * like.x, beatIn(w, instances, kind, seed).xyz, beatIn(w, instances, kind, windHash(seed)).xyz);
+    return far * (wave + float3(w.field.x, 0, w.field.z) * (like.z / like.y));
+}
+
+/// `windOffset` of a far voxel `m` metres from its instance's base, along the world's axes, in `piece` of the crown.
+float3 farOffset(Wind w, StructuredBuffer<Instance> instances, WindAt a, float4 r, float3 m, float3 piece) {
+    // The trunk stands.
+    float strength = a.s * a.bob * smoothstep(0.0, 0.65, m.y) * saturate(length(m.xz) / 2);
+    float gives = r.y * BRANCH;
+    return windOffsetAt(w, a, r, windJoint(w, instances, a, r, float4(0, 0, 0, 1), 1, (Feet)0), m)
+        + strength * (farStir(w, instances, a, gives, FAR_BOUGH, 2, piece) + farStir(w, instances, a, gives, FAR_TWIG, 1, piece));
+}
+
+/// `voxelCentre` of instance `i`, `inst`, in the wind `w`: moved as the leaves it stands for are.
+float3 voxelIn(Wind w, StructuredBuffer<Instance> instances, uint i, FarLevel l, Instance inst, uint position) {
     float3 p = voxelCentre(l, inst, position);
-    return w.field.y > 0 ? p + windBend(windAt(w, inst.position, l.wind.x), l.wind.x, max(p.y - inst.position.y, 0)) : p;
+    if (w.field.y <= 0 || !any(l.wind > 0)) return p;
+    WindAt a = windStood(w, instances, i, l.wind.x);
+    uint own = windHash(position ^ a.seed);
+    float3 piece = floor(float3(position & 1023, (position >> 10) & 1023, position >> 20) * (l.origin.w / FAR_PIECE) + 0.5 * float3(share(own, 0), share(own, 10), share(own, 20))) * FAR_PIECE;
+    return p + farOffset(w, instances, a, float4(l.wind.xzw, 0), p - inst.position, piece);
 }
 
 /// The most `windOffset` moves any point of an instance at most `top` metres up its mesh's axes, for its sphere, of a
