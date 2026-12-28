@@ -39,6 +39,9 @@ static const float DEEP = 4;
 static const float2 EDDY = float2(3.2, 1.3);
 static const float STIRS = 0.09;
 
+/// How often a second foam goes under where the water is white with air.
+static const float SINKS = 6;
+
 float random(inout uint seed) {
     seed = seed * 747796405u + 2891336453u;
     uint h = ((seed >> ((seed >> 28) + 4)) ^ seed) * 277803737u;
@@ -158,6 +161,12 @@ void cs_flecks(uint3 id : SV_DispatchThreadID) {
         return;
     }
     f.age = max(f.age, 0);
+    // Where a roll churns the water, what lay on it goes under, if there is any depth to go to: the bubbles that come up behind it are new.
+    if (THROWN && random(seed) < SINKS * dt * smoothstep(0.1, 0.5, beaten) * smoothstep(0.1, 0.3, deep)) {
+        f.life = -1;
+        flecks[id.x] = f;
+        return;
+    }
     // In a roller the foam on top runs with the wave, faster than the water under it. White water that rolls by itself
     // (shaders/surfparcel.slang) runs over the foam and leaves it behind instead, or each wave would take all of it ashore.
     float fast = length(flow);
