@@ -113,7 +113,7 @@ pub const Taa = extern struct {
     blend: f32,
     accumulate: f32,
     sharpness: f32,
-    /// 0 for no history, 2 for history from the same view (the camera stood still), 1 for another.
+    /// 0 for no history, 1 for history from another view, n + 1 in the nth frame of the same view (the camera stands still).
     valid: u32,
     /// For the variant with wind, column-major: an output pixel's (ndc x, ndc y, reversed depth, 1) to its world
     /// position times its depth; last frame's view without jitter; the wind of this frame and of the last.

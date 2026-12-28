@@ -174,7 +174,7 @@ pub fn build(b: *std.Build) void {
         .web_world = web_world,
         .use = std.mem.concat(b.allocator, bagel.Package, &.{
             if (upscalers) &.{ @import("dlss").upscaler, @import("fsr").upscaler, @import("metalfx").upscaler } else &.{},
-            if (frames) &.{ @import("dlss").frames, @import("metalfx").frames } else &.{},
+            if (frames) &.{ @import("dlss").frames, @import("fsr").frames, @import("metalfx").frames } else &.{},
         }) catch @panic("OOM"),
         .clashes = .{ .rebuild = .first, .between = .first },
     });

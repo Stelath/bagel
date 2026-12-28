@@ -82,6 +82,8 @@ pub const Taa = struct {
     fixed: ?[2]f32 = null,
     /// Last frame's view without jitter; null for no history. And its wind, all zero for none.
     last: ?math.Mat4 = null,
+    /// Frames for which the view has been the last one's.
+    still: u32 = 0,
     last_eye: math.Vec3 = @splat(0),
     /// Where the camera was a frame before the first after a cut, for that one's motion blur; it leaves no history.
     came: ?struct { math.Mat4, math.Vec3 } = null,
@@ -285,7 +287,9 @@ pub const Taa = struct {
             picture.from_last = if (self.last == null) picture.to_last else across(view.unjittered, self.last_ray, near, self.last_eye - view.lod.eye);
         }
         const o = self.jitter();
-        const valid: u32 = if (self.last == null or self.fixed != null) 0 else if (std.meta.eql(self.last.?, view.unjittered) and @reduce(.And, @as(@Vector(3, f32), self.ball[0][0..3].*) == @as(@Vector(3, f32), @splat(0))) and self.ball[1][3] == 0) 2 else 1;
+        const turned = self.ball[1][3] != 0 or @reduce(.Or, @as(@Vector(3, f32), self.ball[0][0..3].*) != @as(@Vector(3, f32), @splat(0)));
+        self.still = if (self.last != null and std.meta.eql(self.last.?, view.unjittered) and !turned) self.still +| 1 else 0;
+        const valid = if (self.last == null or self.fixed != null) 0 else self.still +| 1;
         const back = math.mul(previous, relative);
         self.worn += std.math.clamp((if (valid == 1) @min(4 * travel(back, near, out), 1) else 0) - self.worn, -0.125, 0.125);
         d.writeBuffer(self.uniform, 0, std.mem.asBytes(&shared.Taa{
