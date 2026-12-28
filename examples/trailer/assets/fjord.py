@@ -400,9 +400,9 @@ def fly_helmet(p, dark, words):
     u, v = (0.095 + at[..., 0]) * k, (0.035 - (at[..., 2] - 0.075)) * k; front = at[..., 1] < 0.05; ink, letters = (cv2.remap(q, u.astype(np.float32), v.astype(np.float32), cv2.INTER_AREA, borderValue=0) * front for q in (edge, m))
     grime = np.clip(0.5 + 0.35 * lump(0.05, 5) + 0.3 * lump(0.009, 6), 0, 1.5); marks = np.zeros((n, 2 * n), np.uint8); g = np.random.default_rng(7)
     for _ in range(420): a = g.uniform(0, 1, 2) * (2 * n, n); q = a + g.normal(size=2) * (34, 22); cv2.line(marks, tuple(int(i) for i in a), tuple(int(i) for i in q), int(g.uniform(30, 150)), 1, cv2.LINE_AA)
-    marks = marks.astype(np.float32) / 255; colour = np.float32((0.008, 0.26, 0.19)) * (1 - 0.35 * line + 0.05 * lump(0.03, 8))[..., None]
+    marks = marks.astype(np.float32) / 255; colour = np.float32((0.014, 0.39, 0.27)) * (1 - 0.35 * line + 0.05 * lump(0.03, 8))[..., None]
     for mask, tone in ((ink, (0.010, 0.012, 0.014)), (letters, (0.60, 0.60, 0.59))): colour = colour * (1 - mask[..., None]) + np.float32(tone) * mask[..., None]
-    colour = colour * (1 - 0.10 * grime - 0.25 * marks)[..., None] + np.float32((0.20, 0.17, 0.13)) * (0.05 * grime + 0.18 * marks)[..., None]; paint = lot.painted(np.clip(colour, 0, 1), 0.36 + 0.10 * grime + 0.2 * marks)
+    colour = colour * (1 - 0.10 * grime - 0.25 * marks)[..., None] + np.float32((0.20, 0.17, 0.13)) * (0.05 * grime + 0.18 * marks)[..., None]; square = lambda a: cv2.resize(a.astype(np.float32), (2 * n, 2 * n)); paint = lot.painted(np.clip(square(colour), 0, 1), square(0.36 + 0.10 * grime + 0.2 * marks))
     c, s_ = np.cos(np.radians(58)), np.sin(np.radians(58)); M = np.array([[-1, 0, 0], [0, -s_, c], [0, c, s_]]); O = np.array([0, 1.677, -0.014])
     v, nn, t = shell; d = v - middle; uv = np.stack([(np.arctan2(d[:, 0], -d[:, 1]) + np.pi) / (2 * np.pi), (90 - np.degrees(np.arcsin(np.clip(d[:, 2] / np.linalg.norm(d, axis=1), -1, 1)))) / 150], 1)
     # What crosses the back's seam gets corners of its own there.
@@ -414,18 +414,18 @@ def fly_wing():
     """The flier's wings as the air fills them: from the shoulders out over arms and hands to a dark tip, down a nearly straight edge to the ankles, in the stance of `suit_fly`;
     cells sewn from front to back, creased where they are sewn. And the mount of a camera on his helmet."""
     from scipy.interpolate import PchipInterpolator as through
-    p = Parts(); cloth, dark = lot.plain((0.0025, 0.26, 0.46), 0.5, dust=0.02), lot.plain((0.012, 0.013, 0.016), 0.5, dust=0.0); m, n = 180, 200; u, v = np.meshgrid(np.linspace(0, 1, m), np.linspace(0, 1, n) ** 1.6); r = np.random.default_rng(8)
+    p = Parts(); cloth, dark = lot.plain((0.002, 0.21, 0.42), 0.40, dust=0.02), lot.plain((0.012, 0.013, 0.016), 0.5, dust=0.0); m, n = 180, 200; u, v = np.meshgrid(np.linspace(0, 1, m), np.linspace(0, 1, n) ** 1.6); r = np.random.default_rng(8)
     # The front edge over the arm, the back edge from between the feet, which it covers, out and up to the tip, and how far his limbs lie from the plane of his chest.
-    front, back = (lambda t, *q: np.stack([through(t, k)(u) for k in zip(*q)], -1) for _ in 'ab'); a = front((0, 0.25, 0.55, 0.8, 1), (0.0, 1.42), (0.29, 1.405), (0.52, 1.245), (0.69, 1.120), (0.80, 1.010)); b = back((0, 0.22, 0.40, 0.7, 1), (0.0, 0.03), (0.52, -0.04), (0.60, 0.17), (0.70, 0.58), (0.815, 0.90))
+    front, back = (lambda t, *q: np.stack([through(t, k)(u) for k in zip(*q)], -1) for _ in 'ab'); a = front((0, 0.25, 0.55, 0.8, 1), (0.0, 1.42), (0.29, 1.405), (0.52, 1.245), (0.69, 1.120), (0.80, 1.010)); b = back((0, 0.22, 0.40, 0.7, 1), (0.0, 0.06), (0.52, -0.04), (0.575, 0.17), (0.635, 0.52), (0.815, 0.90))
     along = b - a; chord = np.linalg.norm(along, axis=-1); d = v * chord; deep = through((0.1, 0.3, 0.5, 0.7, 0.9, 1.5), (0.125, 0.135, 0.13, 0.05, -0.012, -0.018))
-    thick = through((0, 0.55, 0.85, 1), (0.078, 0.072, 0.060, 0.020))(u); nose = np.sqrt(np.clip(1 - (1 - np.clip(d / thick, 0, 1)) ** 2, 0, 1)); half = thick * nose * (0.16 + 0.84 * np.exp(-(np.maximum(d - thick, 0) / 0.26) ** 2)) * np.clip((chord - d) / 0.05, 0, 1) ** 0.5
+    thick = through((0, 0.3, 0.55, 0.8, 1), (0.098, 0.090, 0.069, 0.038, 0.014))(u); nose = np.sqrt(np.clip(1 - (1 - np.clip(d / thick, 0, 1)) ** 2, 0, 1)); half = thick * nose * (0.16 + 0.84 * np.exp(-(np.maximum(d - thick, 0) / 0.26) ** 2)) * np.clip((chord - d) / 0.05, 0, 1) ** 0.5
     # Cells bulge between their seams; short creases run out from each seam and from the cap.
-    cell = 9 * u; bulge = np.abs(np.sin(np.pi * cell)) ** 0.45 - 0.75; near = np.exp(-np.abs(np.mod(cell + 0.5, 1) - 0.5) / 0.16) + 1.6 * np.exp(-np.abs(u - 0.86) / 0.05)
+    cell = 9 * u; bulge = np.abs(np.sin(np.pi * cell)) ** 0.45 - 0.75; near = np.exp(-np.abs(np.mod(cell + 0.5, 1) - 0.5) / 0.16) + 1.6 * np.exp(-np.abs(u - 0.66) / 0.05) + 1.2 * np.exp(-np.abs(u - 0.29) / 0.05)
     noise = lambda y, x: (lambda g: g / g.std())(gaussian_filter(r.normal(size=u.shape), (y, x)))
     for k in (-1, 1):
         for face in (-1, 1):
-            out = half + (0.0022 * bulge + 0.0030 * near * (1.3 * np.abs(noise(2.0, 16)) ** 0.7 - 1) + 0.0016 * noise(9, 9)) * np.clip(half / 0.02, 0, 1) * np.clip(d / 0.03, 0, 1); q = a + along * v[..., None]; g = np.stack([k * q[..., 0], q[..., 1], deep(q[..., 1]) + face * out], -1); w, nn, t = sheet(g, flip=k * face > 0)[:3]
-            ink = ((u > 0.875) | (np.abs(u - 0.135) < 0.012) | (np.abs(d - 0.10) < 0.0035) & (u < 0.875)).ravel()[t].mean(1) > 0.5
+            out = half + (0.0022 * bulge + 0.0048 * near * (1.3 * np.abs(noise(2.0, 16)) ** 0.7 - 1) + 0.0016 * noise(9, 9)) * np.clip(half / 0.02, 0, 1) * np.clip(d / 0.03, 0, 1); q = a + along * v[..., None]; g = np.stack([k * q[..., 0], q[..., 1], deep(q[..., 1]) + face * out], -1); w, nn, t = sheet(g, flip=k * face > 0)[:3]
+            ink = ((u > 0.66 + 0.03 * np.sin(9 * v)) | (np.abs(u - 0.29) < 0.022) | (np.abs(d - 0.10) < 0.0035) & (u < 0.66)).ravel()[t].mean(1) > 0.5
             for some, look in ((ink, dark), (~ink, cloth)): keep, at = np.unique(t[some], return_inverse=True); p.add(look, (*raised(w[keep], nn[keep]), at.reshape(-1, 3)))
     # The camera's mount stands on his helmet over the brow, which leans 40 degrees forward there.
     M, O = fly_helmet(p, dark, 'BAGEL'); head = lambda y, z: M @ (0, y, z) + O
