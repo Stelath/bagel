@@ -1259,7 +1259,7 @@ pub const Renderer = struct {
             .most = environment.follow_most,
         }));
         if (self.terrain) |*t| {
-            t.prepare(d, view.view_proj, v, view.ray, size);
+            t.prepare(d, view.view_proj, v, view.ray, size, self.wind_now);
             if (self.marks) |*m| if (m.follow(d, frame, v.eye)) |squares| {
                 t.ground.marks = squares;
                 d.writeBuffer(t.ground_buffer, 0, std.mem.asBytes(&t.ground));
