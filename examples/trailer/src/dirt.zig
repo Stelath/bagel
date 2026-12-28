@@ -384,6 +384,7 @@ fn evening(s: *Stage) !void {
     s.environment.exposure -= 0.054;
     // Dust hangs in the air, and lights the shade less blue; the reel's camera lifts what is dark besides, twice over.
     s.environment.atmosphere.mie_scattering = 18.4e-6;
+    s.environment.atmosphere.rayleigh_scattering[0] *= 0.7;
     s.environment.sky_light = 2.9;
     s.environment.grade = .{ .white = .{ 0.687, 1, 0.691 }, .mix = .{ .{ 1.663, -0.083, -0.580 }, .{ 0.103, 1.009, -0.112 }, .{ -0.249, 0.294, 0.956 } }, .slope = .{ 0.884, 1.095, 1.191 }, .offset = .{ 0.0150, 0.0396, 0.1756 }, .power = .{ 0.916, 1.547, 2.479 }, .saturation = 0.809 };
 }
@@ -416,13 +417,14 @@ fn himself(s: *Stage) !bool {
     if (!try moto.add(s, "night_moto", null, 0)) return false;
     s.movers[4] = try s.addAt(try s.model("night_shade") orelse return false, place.still);
     for (s.movers[5..7], [_][]const u8{ "night_arms_left", "night_arms_right" }) |*m, name| m.* = try s.addAt(try worn(s, name) orelse return false, place.still);
+    s.movers[7] = try s.addAt(try s.model("night_lid") orelse return false, place.still);
     return true;
 }
 
 /// Puts `himself` where his bike is, its wheels and bars as `Machine.put` has them; his hands stay on the grips as those turn.
 fn rides(s: *Stage, bike: bagel.Instance, rolled: f32, steer: f32) !void {
     try moto.put(s, 0, bike, rolled, steer);
-    try shadowed(s, s.movers[4], bike);
+    for ([_]usize{ s.movers[4], s.movers[7] }) |m| try shadowed(s, m, bike);
     for (s.movers[5..7]) |m| try s.put(m, on(s.parts.items[s.movers[1]].at, .{ 0, 0.029, -0.018 }, stage.no_turn));
 }
 

@@ -166,7 +166,7 @@ def raised(bend, left, right, lo, hi, z=0.0, shift=0, fine=True, up=0):
 def trim(parts, left, right, bend, lo, hi, z=0.0, wide=0.018):
     """The flat strips that hold such a mat down along both its edges, earth on them; they cover half a hole that the strands stand out."""
     out = MAT[0] / HOLES[0] / 2 + 0.004
-    m = plain((0.060, 0.044, 0.038), 0.85, dust=0.05); s = np.linspace(lo, hi, 240); y, d, e = along(bend, s, z); up = np.stack([0 * e, np.cos(e), np.sin(e)], 1); mid = np.stack([0 * y, y, d], 1)
+    m = plain((0.022, 0.018, 0.017), 0.85, dust=0.03); s = np.linspace(lo, hi, 240); y, d, e = along(bend, s, z); up = np.stack([0 * e, np.cos(e), np.sin(e)], 1); mid = np.stack([0 * y, y, d], 1)
     for x, k in ((left, 1), (right, -1)):
         g = np.stack([mid + [x + a, 0, 0] + up * h for a, h in ((-out * k, -0.02), (-out * k, HIGH + 0.003), (wide * k, HIGH + 0.003))], 1); parts.add(m, sheet(g, flip=k < 0), 1.5)
 
@@ -201,7 +201,7 @@ def ribbon(parts, material, points, wide, up):
 
 
 def ramps():
-    p = Parts(); mat, flat = {'name': 'ramp_mat_raised'}, {'name': 'ramp_mat'}; side, metal = plain((0.016, 0.016, 0.018), 0.7, dust=0.05), plain((0.03, 0.03, 0.032), 0.5, 0.6, 0.35, 5); pale, gold, sea = (0.68, 0.68, 0.65), (0.62, 0.40, 0.05), (0.10, 0.45, 0.42)
+    p = Parts(); mat, flat = {'name': 'ramp_mat_raised'}, {'name': 'ramp_mat', 'factor': (0.77, 1.05, 2.0)}; side, metal = plain((0.016, 0.016, 0.018), 0.7, dust=0.05), plain((0.03, 0.03, 0.032), 0.5, 0.6, 0.35, 5); pale, gold, sea = (0.68, 0.68, 0.65), (0.62, 0.40, 0.05), (0.10, 0.45, 0.42)
     # Level mats before it, as dusty as its foot, then the strands ever plainer the farther up.
     half = 61 * MAT[1] / HOLES[1]  # the level mats show the foot's part of the tile, past its first seam's earth
     for lo, hi, fine, up in ((-4.5, -half, True, 140), (-half, 0, True, 76), (0, 6.98, True, 0), (6.93, LONG, False, 0)): p.add(mat, raised(BEND, *EDGES, lo, hi, fine=fine, up=up))
@@ -226,7 +226,7 @@ def ramps():
         x, d, wide, tall, a = -3.6 + 5.4 * r.uniform(), 4.0 + 5.8 * r.uniform(), r.uniform(1.2, 2.6), r.uniform(0.7, 1.7), np.linspace(0.05, r.uniform(1.8, 3.0), 26); mark(rubber, [on(x + wide * np.cos(c), d - tall * np.sin(c), 0.012 + 0.0006 * k) for c in a], r.uniform(0.06, 0.17) * np.sin(np.linspace(0.25, 3.0, 26)) ** 0.5)
     lie = lambda x0, x1, d0, d1: quad(*(place(on(x, d, 0.02)) for x, d in ((x0, d1), (x1, d1), (x1, d0), (x0, d0)))); p.add(BANNER[1], lie(-5.6, -2.2, 3.1, 3.7)); p.add(BANNER[2], lie(-5.6, -2.7, 4.8, 5.4))
     # Its right side is cloth with names on it, cut to the slope and laced to the frame under it.
-    foot = 2.9; low_, run_ = foot, run * (h - foot) / (h - low); art = np.zeros((2048, 2048, 3), np.float32) + np.float32((0.016, 0.017, 0.020)); at = lambda z, y: (2048 - z / run_ * 2048, (h - y) / (h - foot) * 2048)
+    foot = 2.9; low_, run_ = foot, run * (h - foot) / (h - low); art = np.zeros((2048, 2048, 3), np.float32) + np.float32((0.012, 0.027, 0.060)); at = lambda z, y: (2048 - z / run_ * 2048, (h - y) / (h - foot) * 2048)
     for y, z, size, words, ink in ((h - 3.35, 0.7, 118, 'BAGEL', pale), (h - 4.15, 0.7, 92, 'NO ENGINE', pale), (h - 5.0, 0.7, 104, 'BUT OURS', pale), (h - 5.95, 0.7, 104, 'BAGEL HIGH AIR', gold), (h - 6.95, 0.7, 118, 'BUILT BY HAND', pale)): wide = cv2.getTextSize(words, cv2.FONT_HERSHEY_DUPLEX, size / 21.0, int(size * 0.17))[0][0]; x_, y_ = at(z, y); text(art, words, (x_ - wide, y_), size, ink, 0.12)
     # A ring with a bite out of it, under the lip.
     o = at(1.0, h - 1.7); o = (int(o[0]), int(o[1])); cv2.ellipse(art, o, (130, 190), 0, -30, 285, gold, 66, cv2.LINE_AA)
@@ -348,6 +348,8 @@ def mound(x, z):
 
 # The lot's earth, trodden and dug up, by the names of the materials that draw it (materials/), metres to a tile; and the sides of `heap`'s finer sheet: left, right, back and front.
 TRODDEN, LOOSE, TILE = {'name': 'lot_earth'}, {'name': 'lot_earth_loose'}, 4.0
+# Dug from below, the bank is a yellower earth than the lot, which wheels and water have darkened.
+DUG = [{**m, 'factor': (1.20, 1.13, 1.20)} for m in (TRODDEN, LOOSE)]; DRIVEN = [{**m, 'factor': (0.62, 0.68, 0.95)} for m in (TRODDEN, LOOSE)]
 HEAP = (-21.6, -3.5, -6.6, 8.4)
 
 
@@ -403,7 +405,7 @@ def crumbled(p, x, z):
     v, n, t, _ = sheet(np.stack([x, h, z], -1), np.stack([x, z], -1) / TILE, flip=True); t = t[(keep.reshape(-1)[t]).all(1)]; of = lambda q: q.reshape(-1)[t].mean(1); dug = (1 - 0.62 * ahead) * rubble * rim + 0.35 * unit(crust) * (gap < 0.03) * rim; dug = of(dug + 0.12 * f(0.12, 43, x, z) * (dug > 0.05)) > 0.42; down = of(e) > 0.12
     # Most of the side has crumbled; where it held together it is as smooth as the top.
     dug |= down & (of(crumbly + 0.25 * f(0.09, 49, x, z)) > 0.55)
-    for m_, k in ((TRODDEN, ~dug), (LOOSE, dug)): used, index = np.unique(t[k], return_inverse=True); p.add(m_, (v[used], n[used], index.reshape(-1, 3), v[used][:, (0, 2)] / TILE))
+    for m_, k in ((DUG[0], ~dug), (DUG[1], dug)): used, index = np.unique(t[k], return_inverse=True); p.add(m_, (v[used], n[used], index.reshape(-1, 3), v[used][:, (0, 2)] / TILE))
     return h, unit(rubble + 0.30 * unit(crust) * side) * rim * bare
 
 
@@ -419,7 +421,7 @@ def heap():
         if b > -1.0 and r.uniform() < (0.97 if size < 0.022 else 0.94): continue  # in front lies powder with single clods: low sun makes gravel of many small ones
         if r.uniform() > (q ** 1.5 if size > 0.018 else 0.02 + 0.98 * q ** 1.3) or (a > LOWER['left'] - 0.4 * size and b < front + 0.05) or a > EDGES[0] - size: continue
         spot = lambda da, db: np.array([a + da, look(h, a + da, b + db) - 0.2 * size, b + db]); many.append(clod(r, kinds[r.integers(16) if size > 0.028 else 16 + r.integers(20)], spot, size))
-    p.add(LOOSE, joined(many)); p.write('heap')
+    p.add(DUG[1], joined(many)); p.write('heap')
 
 
 
@@ -480,9 +482,9 @@ def lot():
     lanes = cv2.GaussianBlur(lanes, (0, 0), 1.2) + 0.20 * r(9, (14, 1), (50, 0.8)) + 0.16 * r(10, (200, 1), (420, 1)); pressed = lanes.reshape(-1)[t].mean(1) > 0.0
     fine, hole = tracks(at(h, 3), at(lanes, 1))
     clear = ~hole(v[t]); t, pressed = t[clear], pressed[clear]
-    for m_, k in ((LOOSE, ~pressed), (TRODDEN, pressed)): used, index = np.unique(t[k], return_inverse=True); q.add(m_, (v[used], nn[used], index.reshape(-1, 3), w[used]))
+    for m_, k in ((DRIVEN[1], ~pressed), (DRIVEN[0], pressed)): used, index = np.unique(t[k], return_inverse=True); q.add(m_, (v[used], nn[used], index.reshape(-1, 3), w[used]))
     v, nn, t, w, kind = fine
-    for m_, k in ((LOOSE, kind == 0), (TRODDEN, kind == 1)): used, index = np.unique(t[k], return_inverse=True); q.add(m_, (v[used], nn[used], index.reshape(-1, 3), w[used]))
+    for m_, k in ((DRIVEN[1], kind == 0), (DRIVEN[0], kind == 1)): used, index = np.unique(t[k], return_inverse=True); q.add(m_, (v[used], nn[used], index.reshape(-1, 3), w[used]))
     q.write('lot')
 
 
@@ -511,8 +513,15 @@ def clutter():
     w = np.linspace(0, 1, 60); p.add(black, pipe(np.stack([20 - 3.4 * w + 0.4 * np.sin(9 * w), 0.03 + 0 * w, -7 + 4.4 * w + 0.5 * np.sin(7 * w)], 1), 0.012, 6)); p.write('clutter')
 
 
+def lid():
+    """A closed helmet with its chin bar and the camera on top, in his bike's frame, for the shadow of the one who looks (`night_shade` has a bare head)."""
+    p = Parts(); a, b = np.meshgrid(np.linspace(0, 2 * np.pi, 33), np.linspace(0, np.pi, 17)); black = plain((0.02, 0.02, 0.022), 0.4)
+    for (x, y, z), (rx, ry, rz) in (((0, 1.75, 0.07), (0.158, 0.185, 0.175)), ((0, 1.66, -0.07), (0.105, 0.085, 0.10))): p.add(black, sheet(np.stack([x + rx * np.sin(b) * np.cos(a), y + ry * np.cos(b), z + rz * np.sin(b) * np.sin(a)], -1)))
+    p.add(black, box((0, 1.965, 0.03), (0.07, 0.055, 0.045))); p.write('night_lid')
+
+
 def crane():
-    p = Parts(); red, steel, black, white = plain((0.30, 0.012, 0.012), 0.35, dust=0.15), plain((0.035, 0.037, 0.04), 0.7, 0.0, 0.05), plain((0.008, 0.008, 0.009), 0.9, dust=0.01), plain((0.7, 0.7, 0.68), 0.5, dust=0.05)
+    p = Parts(); red, steel, black, white = plain((0.14, 0.001, 0.008), 0.35, dust=0.02), plain((0.028, 0.036, 0.055), 0.7, 0.0, 0.02), plain((0.003, 0.004, 0.010), 0.9, dust=0.0), plain((0.7, 0.7, 0.68), 0.5, dust=0.05)
     foot, tip, top = np.array([10.6, 2.0, -35.0]), np.array([-6.4, 24.9, -20.2]), np.array([-7.75, 21.3, -19.75]); way = tip - foot; far = np.linalg.norm(way); way /= far
     m = np.stack([np.cross(way, np.cross(way, [0, 1, 0])), way, np.cross(way, [0, 1, 0])], 1); m /= np.linalg.norm(m, axis=0)
     for a, b, w in ((0, 0.40, 0.62), (0.38, 0.72, 0.50), (0.70, 1.0, 0.38)): p.add(steel, box(foot + way * far * (a + b) / 2, (w, far * (b - a), w * 0.8), m)); p.add(black, box(foot + way * far * b, (w * 1.12, 0.10, w * 0.9), m))
@@ -528,7 +537,7 @@ def crane():
     # The measure hangs by the cage: a flat board, a white mark and the feet every ten of them, on a cord.
     o = np.array([-9.0, 0, -19.36]); way = turn(-26)
     for k in range(6):
-        low = 0.3048 * (10 * k + 45); high = low + 3.02 if k < 5 else 0.3048 * 96.5; art = np.zeros((1024, 256, 3), np.float32) + np.float32((0.007, 0.007, 0.008)); rows = 1024 / 3.02; y = (high - 0.3048 * (10 * k + 50)) * rows if k < 5 else 1e4; words = str(10 * k + 50); size = 100; wide = cv2.getTextSize(words, cv2.FONT_HERSHEY_DUPLEX, size / 21.0, 17)[0][0]; text(art, words, (128 - wide / 2, y - 10), size, (0.85, 0.85, 0.82)); cv2.rectangle(art, (24, int(min(y, 9999))), (232, int(min(y, 9999)) + 14), (0.85, 0.85, 0.82), -1); lean = lambda y: np.array([0.028 * (y - 13), 0, -0.02 * (y - 13)])
+        low = 0.3048 * (10 * k + 45); high = low + 3.02 if k < 5 else 0.3048 * 96.5; art = np.zeros((1024, 256, 3), np.float32) + np.float32((0.003, 0.004, 0.010)); rows = 1024 / 3.02; y = (high - 0.3048 * (10 * k + 50)) * rows if k < 5 else 1e4; words = str(10 * k + 50); size = 100; wide = cv2.getTextSize(words, cv2.FONT_HERSHEY_DUPLEX, size / 21.0, 17)[0][0]; text(art, words, (128 - wide / 2, y - 10), size, (0.85, 0.85, 0.82)); cv2.rectangle(art, (24, int(min(y, 9999))), (232, int(min(y, 9999)) + 14), (0.85, 0.85, 0.82), -1); lean = lambda y: np.array([0.028 * (y - 13), 0, -0.02 * (y - 13)])
         v = [o + lean(y_) + [0, y_, 0] + way @ np.array([x, 0, 0.03]) for x, y_ in ((-0.31, low), (0.31, low), (0.31, high), (-0.31, high))]; q = quad(*v); share = (high - low) / 3.02; q[3][:, 1] *= share; p.add(painted(cv2.resize(art, (1024, 1024), interpolation=cv2.INTER_LINEAR), np.full((64, 64), 0.95, np.float32)), q)
         mid = o + lean((low + high) / 2) + [0, (low + high) / 2, 0]; p.add(black, box(mid, (0.62, high - low, 0.05), way))
     p.add(steel, pipe([o + [0, 13.75, 0], o + [-0.35, 9.0, 0.1]], 0.008, 6)); p.write('crane')
@@ -608,5 +617,5 @@ def stands():
 
 if __name__ == '__main__':
     BANNER += [board([w], ink=i, w=2048, h=512, size=250) for w, i in (('BAGEL HIGH AIR', (0.62, 0.40, 0.05)), ('BAGEL', (0.72, 0.72, 0.70)), ('NO ENGINE BUT OURS', (0.10, 0.45, 0.42)))]
-    want = sys.argv[3:]; jobs = dict(clutter=clutter, takeoff=takeoff, heap=heap, ramps=ramps, horizon=horizon, lot=lot, crane=crane, stands=stands, cars=lambda: [car(*a) for a in (('car_white', (0.6, 0.6, 0.58), 'car'), ('car_dark', (0.02, 0.022, 0.03), 'car'), ('car_red', (0.3, 0.015, 0.012), 'car'), ('van', (0.62, 0.62, 0.6), 'van'), ('truck', (0.5, 0.5, 0.5), 'truck'), ('truck_dark', (0.03, 0.035, 0.05), 'truck'))])
+    want = sys.argv[3:]; jobs = dict(clutter=clutter, takeoff=takeoff, heap=heap, ramps=ramps, horizon=horizon, lot=lot, crane=crane, lid=lid, stands=stands, cars=lambda: [car(*a) for a in (('car_white', (0.6, 0.6, 0.58), 'car'), ('car_dark', (0.02, 0.022, 0.03), 'car'), ('car_red', (0.3, 0.015, 0.012), 'car'), ('van', (0.62, 0.62, 0.6), 'van'), ('truck', (0.5, 0.5, 0.5), 'truck'), ('truck_dark', (0.03, 0.035, 0.05), 'truck'))])
     for k in want or jobs: jobs[k]()
