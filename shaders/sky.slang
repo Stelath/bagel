@@ -80,7 +80,7 @@ struct ShadowParams {
     float2 screen; // the scene's pixels
     uint count; // cascades to read, 0 without shadows
     uint terrain; // 1 when the terrain's layer is to be read
-    uint tint; // 1 tints each cascade's light
+    uint show; // `Show` in src/render/shadow.zig: 0 the picture, else what is drawn in its place
     uint frame; // with temporal anti-aliasing, changing every frame; 0 without it
     uint near; // pixels, along each side, to a texel of the near shadows' layer; 0 without them
     uint soft; // 1 when edges blur with the way to what casts them

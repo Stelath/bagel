@@ -205,10 +205,20 @@ float2 nearShadow(float2 px) {
     return float2(shadow.contact != 0 ? both >> 8 : 255, both & 255) / 255;
 }
 
+// Values of `Show` in src/render/shadow.zig. From SHOW_COLOUR on it is a part of the picture, without the air.
+static const uint SHOW_CASCADES = 1;
+static const uint SHOW_COLOUR = 3;
+static const uint SHOW_NORMALS = 4;
+static const uint SHOW_ROUGHNESS = 5;
+static const uint SHOW_DEPTH = 6;
+static const uint SHOW_CLAY = 7;
+static const uint SHOW_DIRECT = 8;
+static const uint SHOW_INDIRECT = 9;
+
 /// A colour per cascade, white for none, for the debugging tint.
 float3 cascadeTint(uint k) {
     static const float3 tints[CASCADES + 1] = { float3(1, 0.35, 0.35), float3(0.35, 1, 0.35), float3(0.4, 0.55, 1), float3(1, 1, 0.3), float3(1, 1, 1) };
-    return shadow.tint != 0 ? tints[min(k, CASCADES)] : 1;
+    return shadow.show == SHOW_CASCADES ? tints[min(k, CASCADES)] : 1;
 }
 
 /// 1 where the sun reaches `p` in the air, past the first cascade that holds it.

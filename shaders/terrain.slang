@@ -536,7 +536,7 @@ Shaded fs_main(VsOut input) : SV_Target {
     // The share of what a slope or a dent sees that is ground close by, not sky; in the sun that ground lights it.
     float walls = min(0.5 * (1 - s.normal.y) + 8 * max(-pressed.height, 0), 0.5);
     float3 thrown = 0;
-    if (walls > 0.02 && sun.y > 0) {
+    if (walls > 0.02 && sun.y > 0 && shadow.show < SHOW_COLOUR) {
         uint cascade;
         // What faces away from the sun looks at walls that face it.
         float facing = lerp(sun.y, 0.6, saturate(-dot(s.normal.xz, sun.xz) / max(length(s.normal.xz), 1e-3)) * walls * 2);

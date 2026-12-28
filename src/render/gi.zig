@@ -465,7 +465,7 @@ pub const Clipmap = struct {
         const turn: i32 = @intCast(c.frame & 3);
         g.at = if (rays != null and factor == 2) .{ (turn + 1) >> 1 & 1, turn & 1 } else @splat(@intCast(factor / 2));
         if (c.last) |l| if (r.taa.last != null and l.factor == factor and std.meta.eql(l.size, size)) {
-            g.history = 1;
+            g.history = if (@backingInt(r.show) >= @backingInt(@import("shadow.zig").Show.colour)) 2 else 1;
             g.last_view_proj = @bitCast(l.view_proj);
             g.last_view_proj[3] = .{ 0, 0, l.view_proj[3][2], 0 };
             g.last_eye = .{ l.eye[0], l.eye[1], l.eye[2], 0 };

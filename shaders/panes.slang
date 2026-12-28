@@ -64,7 +64,7 @@ float4 fs_mirror(MirrorOut input) : SV_Target {
     float2 px = input.position.xy * 2;
     // The pane itself hidden.
     if (view.near / input.position.z > view.near / max(depth.Load(int3(int2(px), 0)), 1e-7) + 0.02) discard;
-    if (gi.history == 0) return 0;
+    if (gi.history != 1) return 0;
     Pane p = panes[input.pane];
     float3 local = input.world - view.eye.xyz;
     float3 d = reflect(normalize(local), facing(p, view.eye.xyz));

@@ -33,6 +33,7 @@ pub fn main(init: std.process.Init) !u8 {
     var split = false;
     var culling: bagel.Culling = .{};
     var shadows: bagel.Shadows = .{};
+    var show: bagel.Show = .picture;
     var effects: bagel.Effects = .{};
     var rays: ?u32 = null;
     var canopy = true;
@@ -72,7 +73,7 @@ pub fn main(init: std.process.Init) !u8 {
             continue;
         }
         if (std.mem.eql(u8, args[i], "--tint-cascades")) {
-            shadows.tint = true;
+            show = .cascades;
             continue;
         }
         if (std.mem.eql(u8, args[i], "--sound")) {
@@ -132,6 +133,12 @@ pub fn main(init: std.process.Init) !u8 {
                 .lens => lens = false,
                 .grade => grade = false,
             }
+        } else if (std.mem.eql(u8, args[i], "--show")) {
+            var shows: std.ArrayList(bagel.Show) = .empty;
+            var parts = std.mem.splitScalar(u8, value orelse return usage(), ',');
+            while (parts.next()) |name| try shows.append(init.arena.allocator(), std.meta.stringToEnum(bagel.Show, name) orelse return usage());
+            show = shows.items[0];
+            shot.also = shows.items[1..];
         } else if (std.mem.eql(u8, args[i], "--error")) {
             error_px = std.fmt.parseFloat(f32, value orelse return usage()) catch return usage();
         } else if (std.mem.eql(u8, args[i], "--relax")) {
@@ -283,7 +290,7 @@ pub fn main(init: std.process.Init) !u8 {
     app.renderer.culling = culling;
     app.setEffects(effects);
     if (!shadows.cache) app.renderer.shadows.cache = false;
-    if (shadows.tint) app.renderer.shadows.tint = true;
+    app.renderer.show = show;
     if (rays) |n| app.renderer.gi.rays = n;
     if (!lens) app.renderer.lens_on = false;
     if (!grade) app.renderer.grade_on = false;
@@ -396,12 +403,13 @@ const Breakdown = struct {
 /// one after the other, `--rate` a second (60), the camera moving by `--move DX,DY,DZ,TURN` (metres and radians to the right) each frame,
 /// written as FILE with its frame's number before the extension, and with `--between` as FILE_between_NNN what is shown before it.
 /// `--warm N` draws N more frames before those, neither written nor timed: smoke is in the air and snow thrown up by the first.
+/// `--show A,B,...` writes the last frame once more in each further view type, as FILE_B.
 /// `--reference` draws a 4x4 supersampled reference instead: 16 frames, each alone and at one point of a 4x4 grid in
 /// the pixel, averaged as displayed. `--steady` lets `Quality.auto` work in the benchmark and `--times`, as in play.
-const Shot = struct { key: ?bagel.Key = null, path: ?[]const u8 = null, views: []const u32 = &.{}, time: ?f32 = null, wind: ?f32 = null, look: ?[6]f32 = null, sequence: u32 = 0, warm: u32 = 0, stop: u32 = std.math.maxInt(u32), move: [4]f32 = @splat(0), reference: bool = false, times: bool = false, steady: bool = false, step: f64 = 1.0 / 60.0 };
+const Shot = struct { key: ?bagel.Key = null, path: ?[]const u8 = null, views: []const u32 = &.{}, also: []const bagel.Show = &.{}, time: ?f32 = null, wind: ?f32 = null, look: ?[6]f32 = null, sequence: u32 = 0, warm: u32 = 0, stop: u32 = std.math.maxInt(u32), move: [4]f32 = @splat(0), reference: bool = false, times: bool = false, steady: bool = false, step: f64 = 1.0 / 60.0 };
 
 fn usage() u8 {
-    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, --scale FRACTION, and --frame FILE.ppm with --view N[,N...], --look X,Y,Z,X,Y,Z, --time HOURS, --sequence N, --warm N, --rate FRAMES_A_SECOND, --hold KEY, --stop FRAME, --move DX,DY,DZ,TURN, --sound, --times and --reference, --quality auto|ultra|native|high|balanced|fast, --upscaler taa|PACKAGE, --between none|PACKAGE, --wind 0..20, --handover METRES, --weather clear|partly|overcast|foggy_morning|after_rain for the frame and the benchmark; for diagnostics --steady, --passes, --split, --without occlusion|instances|clusters|frustum|cones|shadows|shadow-cache|contact-shadows|folds|soft-shadows|gi|baked-light|screen-bounce|probes|rooms|meter|taa|canopy|water|ripples|live-water|grass|lens|grade, --tint-cascades, --error PIXELS, --relax SHARE, --switch PIXELS and --rays N, 0 for none; --time HOURS and --look also set the benchmark's time of day and camera, and --view N[,N...] the views it measures\n", .{});
+    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, --scale FRACTION, and --frame FILE.ppm with --view N[,N...], --look X,Y,Z,X,Y,Z, --time HOURS, --sequence N, --warm N, --rate FRAMES_A_SECOND, --hold KEY, --stop FRAME, --move DX,DY,DZ,TURN, --sound, --times and --reference, --quality auto|ultra|native|high|balanced|fast, --upscaler taa|PACKAGE, --between none|PACKAGE, --wind 0..20, --handover METRES, --weather clear|partly|overcast|foggy_morning|after_rain for the frame and the benchmark; for diagnostics --steady, --passes, --split, --without occlusion|instances|clusters|frustum|cones|shadows|shadow-cache|contact-shadows|folds|soft-shadows|gi|baked-light|screen-bounce|probes|rooms|meter|taa|canopy|water|ripples|live-water|grass|lens|grade, --tint-cascades, --show picture|cascades|plain|colour|normals|roughness|depth|clay|direct|indirect[,...], --error PIXELS, --relax SHARE, --switch PIXELS and --rays N, 0 for none; --time HOURS and --look also set the benchmark's time of day and camera, and --view N[,N...] the views it measures\n", .{});
     return 2;
 }
 
@@ -504,6 +512,20 @@ fn writeFrame(app: *bagel.App, device: *bagel.gpu.Device, io: std.Io, path: []co
         }
     }
     if (heard.len > 0) try writeWav(app.allocator, io, path, heard);
+    const first = app.renderer.show;
+    const step = app.frame_seconds;
+    defer app.renderer.show = first;
+    defer app.frame_seconds = step;
+    for (shot.also) |show| {
+        app.renderer.show = show;
+        app.frame_seconds = 0;
+        app.renderer.taa.cut();
+        if (app.renderer.taa.on) for (0..15) |_| try app.render();
+        const extension = std.fs.path.extension(path);
+        const name = try std.fmt.allocPrint(app.allocator, "{s}_{s}{s}", .{ path[0 .. path.len - extension.len], @tagName(show), extension });
+        defer app.allocator.free(name);
+        _ = try writePpm(device, io, name, try capture(app, device));
+    }
     return 0;
 }
 

@@ -500,6 +500,7 @@ float3 answer<A : ISurface>(Surface s, float2 uv, float3 v, float gloss, float2 
         sun.colour = sky.sun_illuminance.rgb * sun.seen * cascadeTint(cascade) * crown;
         sent = A.respond(s, sun, v, gloss);
     }
+    if (shadow.show == SHOW_DIRECT) return sent;
     Around a;
     a.open = skyIrradiance(n);
     a.light = s.foliage || s.cloth ? a.open + skyIrradiance(-n) : a.open;
@@ -565,7 +566,7 @@ float3 answer<A : ISurface>(Surface s, float2 uv, float3 v, float gloss, float2 
         a.light *= inside;
         a.open *= inside;
     }
-    return sent + A.respondAround(s, a, v, gloss);
+    return (shadow.show == SHOW_INDIRECT ? 0 : sent) + A.respondAround(s, a, v, gloss);
 }
 
 /// The lights that stand about, besides the sun: asked for one at a time, and each answered by the surface part.

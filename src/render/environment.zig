@@ -81,6 +81,8 @@ pub const ToneCurve = enum(u32) {
     agx_detail,
     /// The response of the eye's cones: the steepest through the middle. Made for `Environment.eyes`.
     cones,
+    /// None: light in proportion, cut off at white. For measuring.
+    plain,
 };
 
 /// What the camera's lens and film do to the light that reaches them. All zero is a perfect lens, which looks and costs

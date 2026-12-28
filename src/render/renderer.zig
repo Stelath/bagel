@@ -359,6 +359,8 @@ pub const Renderer = struct {
     /// Off, the environment's lens, or its grade but for the white balance, is left out, for diagnostics.
     lens_on: bool = true,
     grade_on: bool = true,
+    /// Draws one part of the picture in its place, for diagnostics.
+    show: shadow.Show = .picture,
     frame_seconds: f32 = 1.0 / 60.0,
     last_wind: ?shared.Wind = null,
     /// The world's water, from `drawWater` on: `water.on`, `water.ripples`.
@@ -1155,6 +1157,14 @@ pub const Renderer = struct {
         var environment = wanted;
         if (!self.lens_on) environment.lens = .{};
         if (!self.grade_on) environment.grade = .{ .white = environment.grade.white };
+        if (@backingInt(self.show) >= @backingInt(shadow.Show.plain)) {
+            environment.lens = .{ .wide = environment.lens.wide, .distortion = environment.lens.distortion };
+            environment.grade = .{};
+            environment.tone_curve = .plain;
+            environment.follow_scene = 0;
+            // What is not light comes out as it is.
+            if (@backingInt(self.show) >= @backingInt(shadow.Show.colour) and @backingInt(self.show) <= @backingInt(shadow.Show.depth)) environment.exposure = @log2(light_unit * (1.0 / 1.2)) + environment.exposure_compensation;
+        }
         const d = self.device;
         if (!self.taa.on) self.taa.cut();
         const size = self.taa.sceneSize(d.size());

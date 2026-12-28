@@ -248,7 +248,7 @@ void cs_look(uint3 id : SV_DispatchThreadID) {
         }
         float4 clip = projected(params.last_view_proj, 0, q - params.last_eye.xyz);
         float2 uv = clip.xy / clip.w * float2(0.5, -0.5) + 0.5;
-        if (params.history != 0 && clip.w > 0 && all(uv > 0) && all(uv < 1)) ray.light = last_lit.Load(int3(int2(uv * params.scene), 0)).rgb;
+        if (params.history == 1 && clip.w > 0 && all(uv > 0) && all(uv < 1)) ray.light = last_lit.Load(int3(int2(uv * params.scene), 0)).rgb;
     }
     // Out of the cell the surface itself lies in, and of those that what stands beside it fills but the picture sees past:
     // towards the eye, since that way is open for certain. Along the normal it could come out behind a door.

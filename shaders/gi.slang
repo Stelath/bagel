@@ -310,7 +310,7 @@ float3 lightMet(float3 from, float past, float3 d, float spread, float3 u, out f
     if (hit.t < 0) return !open_air ? openRadiance(params, d) : farLight(from + RAY_FAR * d, d, 0.1, params.cell.x);
     // Behind a surface that something all but touches the ray set off within that.
     if (hit.within) return 0;
-    if (params.history != 0 && dot(hit.n, params.last_eye.xyz - at) > 0) {
+    if (params.history == 1 && dot(hit.n, params.last_eye.xyz - at) > 0) {
         float4 clip = projected(params.last_view_proj, 0, at - params.last_eye.xyz);
         float2 uv = clip.xy / clip.w * float2(0.5, -0.5) + 0.5;
         if (clip.w > 0 && all(uv > 0) && all(uv < 1)) {
@@ -1123,7 +1123,7 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
     float side = foliage ? -1.0 : 1.0;
     if (!raw && params.history != 0) {
 #ifndef RAYS
-        if (params.screen_bounce != 0 && dist < 32 * params.cell.x && !isGrass(id) && id != CANOPY_ID
+        if (params.screen_bounce != 0 && params.history == 1 && dist < 32 * params.cell.x && !isGrass(id) && id != CANOPY_ID
 #ifdef ROOMS
             // Cells and lookouts know what stands about, and the folds what is nearer (shaders/folds.slang), without the noise.
             && near.w <= 0.5
@@ -1702,7 +1702,7 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
         light += ray.kept * (cone.light + cone.kept * openRadiance(params, r));
         reach += 30 * ray.kept;
     }
-    if (params.history != 0 && ray.kept < 0.5) {
+    if (params.history == 1 && ray.kept < 0.5) {
         float3 met = from + r * (ray.t + 0.5 * ROOM_SIDES[0]);
         float4 clip = projected(params.last_view_proj, 0, met - params.last_eye.xyz);
         float2 uv = clip.xy / clip.w * float2(0.5, -0.5) + 0.5;

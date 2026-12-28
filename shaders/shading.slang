@@ -17,6 +17,7 @@ float4 airTo(float3 p) {
 
 /// The sky along unit `dir`, where nothing hides it.
 float3 skyBehind(float3 dir) {
+    if (shadow.show >= SHOW_COLOUR) return 0;
     return seenThrough(AirPart.beyond(dir), skyRadiance(dir));
 }
 
@@ -63,6 +64,18 @@ Shaded shaded(float3 light, float alpha = 1) {
 }
 #endif
 
+float3 srgbDecode(float3 c) {
+    return select(c <= 0.04045, c / 12.92, pow((c + 0.055) / 1.055, 2.4));
+}
+
+/// What `--show` draws of a surface `away` from the eye, for SHOW_COLOUR to SHOW_DEPTH. All but the colour come out of the
+/// tone pass as the display values they are here: a normal n as (n + 1) / 2, depth as log2(1 + metres) / 16.
+float3 partOf(float3 base_color, float3 normal, float roughness, float3 away) {
+    if (shadow.show == SHOW_COLOUR) return base_color;
+    if (shadow.show == SHOW_NORMALS) return srgbDecode(0.5 + 0.5 * normal);
+    return srgbDecode(float3(shadow.show == SHOW_ROUGHNESS ? roughness : log2(1 + length(away)) / 16));
+}
+
 /// Radiance leaving `s` towards `eye`, as the camera sees it, with the sun's light times `contact.x`, light
 /// bounced indoors by what `contact.y` leaves of it, and the specular times `specular`.
 float3 shade(Surface s, float3 eye, float2 contact = 1, float specular = 1, float crown = 1, bool groundLight = false) {
@@ -71,13 +84,19 @@ float3 shade(Surface s, float3 eye, float2 contact = 1, float specular = 1, floa
 #endif
     // A leaf's ribs and curl break up its gloss. Grass comes with its own.
     if (s.foliage && !groundLight) specular *= 0.4;
+    if (shadow.show == SHOW_CLAY) {
+        s.base_color = 0.5;
+        s.metallic = 0;
+        specular = 0;
+    }
     float2 uv = screenUv(s.position);
     float3 v = normalize(eye - s.position);
 #ifdef RAW
     guide(s.base_color, s.metallic, s.roughness, s.normal, v);
 #endif
+    if (shadow.show >= SHOW_COLOUR && shadow.show <= SHOW_DEPTH) return partOf(s.base_color, s.normal, s.roughness, s.position - eye);
     float3 sent = answer<SurfacePart>(s, uv, v, specular, contact, crown, groundLight);
-    for (uint i = 0; i < LightsPart.count(); i++) {
+    for (uint i = 0; i < LightsPart.count() && shadow.show != SHOW_INDIRECT; i++) {
         Light light = LightsPart.at(i, s.position);
         float facing = dot(s.normal, light.to);
         if (light.seen <= 0 || (facing <= 0 && !SurfacePart.lightBehind(s))) continue;
@@ -91,7 +110,7 @@ float3 shade(Surface s, float3 eye, float2 contact = 1, float specular = 1, floa
         wider.roughness = sqrt(saturate(s.roughness * s.roughness + 0.5 * light.wide));
         sent += SurfacePart.respond(wider, light, v, specular * (1 - light.dull));
     }
-    return seenThrough(AirPart.between(s.position, uv), sent);
+    return shadow.show >= SHOW_COLOUR ? sent : seenThrough(AirPart.between(s.position, uv), sent);
 }
 
 /// Radiance leaving `f` towards `eye`, as the camera sees it.
@@ -102,18 +121,19 @@ float3 shadeFar(Far f, float3 eye) {
 #endif
     shadows_sway = false; // too far off to see its shadows move
     float3 v = normalize(eye - f.position);
+    if (shadow.show == SHOW_CLAY) f.albedo = 0.5;
 #ifdef RAW
     guide(f.albedo, 0, f.roughness, f.facing(v), v);
 #endif
+    if (shadow.show >= SHOW_COLOUR && shadow.show <= SHOW_DEPTH) return partOf(f.albedo, f.facing(v), f.roughness, f.position - eye);
     float3 sent = SurfacePart.respondFar(f, v);
-    return seenThrough(AirPart.between(f.position, screenUv(f.position)), sent);
+    return shadow.show >= SHOW_COLOUR ? sent : seenThrough(AirPart.between(f.position, screenUv(f.position)), sent);
 }
 
 /// Radiance leaving voxel record `r` (`baked.Voxel`) of an instance turned by `q`, at `world`, towards `eye`, through
 /// the air; `seed` shifts the samples.
 float3 shadeVoxel(uint4 r, uint seed, float4 q, float3 world, float3 eye, float4 origin) {
-    float3 albedo = float3(unorm8(r.x, 0), unorm8(r.x, 8), unorm8(r.x, 16));
-    albedo = select(albedo <= 0.04045, albedo / 12.92, pow((albedo + 0.055) / 1.055, 2.4));
+    float3 albedo = srgbDecode(float3(unorm8(r.x, 0), unorm8(r.x, 8), unorm8(r.x, 16)));
     float3 md = float3(unorm8(r.y, 16), unorm8(r.y, 24), unorm8(r.z, 0));
     float3 mo = 0.5 * float3(snorm8(r.z, 8), snorm8(r.z, 16), snorm8(r.z, 24)); // xy, xz, yz
     float thin = saturate(2 * dot(md, float3(1)) - 1);

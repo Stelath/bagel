@@ -83,8 +83,28 @@ pub const Settings = struct {
     /// Edges that blur with the way to what casts them, as the sun's width has it: sharp under a chair, soft under a tree.
     /// Off, all blur alike.
     soft: bool = false,
-    /// Tints the sun's light by the cascade that shadows it: red, green, blue, yellow from the finest, white past them.
-    tint: bool = false,
+};
+
+/// What is drawn in place of the picture (`Renderer.show`), to find the part a fault comes from. All but the first two are without
+/// print, lens and tone curve, and from `colour` on without the air: `direct` and `indirect` and the air add up to `plain`.
+/// Water, glass and smoke draw over them as ever.
+pub const Show = enum(u32) {
+    picture,
+    /// The picture with the sun's light tinted by the cascade that shadows it: red, green, blue, yellow from the finest, white past them.
+    cascades,
+    plain,
+    /// The materials' own colours, unlit.
+    colour,
+    /// In the world, each axis from -1 to 1 as 0 to 1 of a display value.
+    normals,
+    roughness,
+    /// log2(1 + metres) / 16 as a display value.
+    depth,
+    /// The light on it all as if of one matt grey that sends back half.
+    clay,
+    /// What the sun and the lamps light, and what all else does.
+    direct,
+    indirect,
 };
 
 /// Mirrors `ShadowParams` in shaders/sky.slang.
@@ -99,7 +119,7 @@ pub const Params = extern struct {
     screen: [2]f32 = .{ 1, 1 },
     count: u32 = 0,
     terrain: u32 = 0,
-    tint: u32 = 0,
+    show: Show = .picture,
     /// From `Taa`: turns the filter's disc anew each frame, so its taps resolve over time; 0 without it.
     frame: u32 = 0,
     /// Pixels of the scene, along each side, to a texel of the near shadows' layer; 0 without them.
@@ -461,7 +481,7 @@ pub const Cascades = struct {
         const d = r.device;
         const l = e.sunDirection();
         const size = r.targets.?.size;
-        var p: Params = .{ .screen = .{ @floatFromInt(size[0]), @floatFromInt(size[1]) }, .tint = @intFromBool(r.shadows.tint), .soft = @intFromBool(r.shadows.soft), .frame = r.taa.noise()[1], .wind = r.wind_now };
+        var p: Params = .{ .screen = .{ @floatFromInt(size[0]), @floatFromInt(size[1]) }, .show = r.show, .soft = @intFromBool(r.shadows.soft), .frame = r.taa.noise()[1], .wind = r.wind_now };
         c.redrawn = 0;
         const lit = r.shadows.enabled and l[1] > lowest_sun;
         if (lit) {
