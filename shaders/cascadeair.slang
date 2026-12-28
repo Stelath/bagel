@@ -149,7 +149,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             // The wind brings that air in dry on one side and takes it away moist on the other, where the haze lasts.
             // Over the crest it is the open wind, dry all along.
             float down=dot(offset,b.arc.zw)/(max(length(b.arc.zw),0.1)*b.rim.z);
-            state.w=max(state.w-loose*dt*0.025*lerp(lerp(0.3,0.03,smoothstep(-0.5,0.5,down)),3,smoothstep(0.85,1.15,h/high))/quick,0);
+            state.w=max(state.w-loose*dt*0.025*lerp(lerp(0.75,0.03,smoothstep(-0.5,0.5,down)),3,smoothstep(0.85,1.15,h/high))/quick,0);
         }
         uint j=id.x*5;
         float mass=float(deposit[j])/32;
