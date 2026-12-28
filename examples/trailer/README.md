@@ -28,7 +28,8 @@ Space stops and starts the film; the arrows go a shot back or on. `--view N` is 
 | `lot.py` | The ramps, the lot they stand on, the bank of loose earth beside them (`heap`), its crane, stands, cars and clutter, and what stands round it: heaps, a shed, tents, low buildings and wires (`horizon`). The earth (`materials/lot_earth*.zig`) and the mat on the ramps are code, `materials/ramp_mat.zig`; near the ground its strands are triangles as well |
 | `tools/bike.zig` (built and run by `build.zig`) | What turns with the bars of the motocross bike: fork, clamps, bars, levers, hoses, gauge, plate and mudguard, from the material tool's machine parts, in `materials/moto_*.zig` and the spacecraft's metals |
 | `earth.py` | Dirt and ochre earth to ride on, the hills about it, weeds in flower, a banner and a tank, and where its plants grow (`earth.bin`), from survey heights |
-| `fjord.py` | A road along the side of a deep valley, a summit, a bay in a wall of rock over a fjord, the land round them, and where the road and its plants are (`fjord.bin`), from survey heights; and the road one flies along (`fly_near`, `fly_road`, `fly_hill`, `fly_far`, and `fly_horn`, a mountain made from its skyline) |
+| `fjord.py` | A road along the side of a deep valley, a summit, a bay in a wall of rock over a fjord, the land round them, and where the road and its plants are (`fjord.bin`), from survey heights; and the wings and helmet of the one who flies (`suit_wing`) |
+| `surveyed.py` | Real ground to fly over: the road one flies down, its hill, its valley and the land beyond (`fly_near`, `fly_crags`, `fly_road`, `fly_hill`, `fly_far`, `fly_beyond`) and where its plants stand (`heath.bin`), from survey heights, map lines, measured colours and scans of rock |
 
 The spacecraft needs none of these: `tools/craft.zig` makes it during the build, in the materials of `materials/`.
 
@@ -42,5 +43,7 @@ The range's closer pieces are 160 m across. Their middles, in metres east and so
 | `ridge` | 470 | -866 | summit ridge |
 | `wood` | 1204 | -1196 | pillow fall, powder forest, rock gully without `basin` |
 | `field` | -2076 | 3450 | snow vehicle, snow tow |
+
+`surveyed.py`'s land is not in this repository. Its heights are © Kartverket ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), cut out, turned and carved for the road; its lines © OpenStreetMap contributors ([ODbL](https://www.openstreetmap.org/copyright)); its colours contain modified Copernicus Sentinel data 2022. What the script makes from them needs the same credits wherever it is shown.
 
 From [Poly Haven](https://polyhaven.com/license) (CC0): `fir_sapling_medium`, `fir_tree_01`, `namaqualand_boulder_03`; for dirt and ramps also the plants and rocks that `build.zig` lists, and in `textures/` the pictures `red_dirt_mud_01`, `rocky_trail_02`, `sandstone_cracks`, `lichen_rock`, `leafy_grass`, `aerial_grass_rock`, `aerial_rocks_02`, `aerial_rocks_04`, `rock_face_03`, `mossy_rock`, `asphalt_01`, `dirt_floor`, `brown_mud_dry`, `rocks_ground_02` and `walnut_veneer`. From [ambientCG](https://ambientcg.com) (CC0): Snow006, Snow009A, Snow010A. The people are the MakeHuman project's base mesh, and some of its community's skins and brows (CC0), in clothes of our own.

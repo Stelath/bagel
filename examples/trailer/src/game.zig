@@ -181,7 +181,7 @@ fn build(app: *bagel.App, i: usize) !*Stage {
     s.environment.lens = .{ .distortion = shot.bend, .wide = shot.wide, .glare = 0.02, .corner_softness = 0.6 };
     s.environment.tone_curve = .agx_contrast;
     s.environment.grade.saturation = 1.1;
-    app.renderer.shadows.reach.near = 12;
+    app.renderer.shadows.reach = .{};
     app.renderer.gi.ray_detail = null;
     app.renderer.shadows.contact = false;
     try shot.build(s);

@@ -116,8 +116,6 @@ const stands align(4) = @embedFile("heath").*;
 pub fn wingsuitRoad(s: *Stage) !void {
     light(s, 191.5, 30.7);
     s.environment.exposure += 0.21;
-    // His shadow on the tarmac is 0.155, 0.224 and 0.259 of the sunlit road beside it.
-    s.environment.sky_tint = .{ 3.6, 2.7, 1.1 };
     // The film's print, solved by its colours in 18 places.
     s.environment.grade = .{
         .white = .{ 1.054, 1, 0.946 },
@@ -132,9 +130,15 @@ pub fn wingsuitRoad(s: *Stage) !void {
     s.environment.atmosphere.mie_absorption = 1e-7;
     s.environment.atmosphere.mie_scale_height = 20_000;
     s.environment.atmosphere.mie_anisotropy = 0.65;
+    // The mountains shade a valley four kilometres long.
+    s.app.renderer.shadows.reach.far = 4000;
     // Small clouds all round and high streaks.
     s.environment.weather.cloud_cover = 0.2;
     s.environment.weather.cirrus = 0.4;
+    // Drifted to where none of them shades the road.
+    s.environment.weather.wind_speed = 1;
+    s.environment.weather.wind_direction = 0.9;
+    s.environment.seconds = 6000;
     s.turns = &.{};
     // As measured off the film, by the road's lines and the mountains: metres, then degrees.
     s.keys = &.{
@@ -160,15 +164,17 @@ pub fn wingsuitRoad(s: *Stage) !void {
     if (!try bicycle.add(s, "road_bike", "road_ride", 0)) return;
     s.movers[5] = try person(s, "suit_fly", &.{11}) orelse return;
     s.movers[6] = try s.addAt(try s.model("suit_wing") orelse return, place.still);
+    s.lamps = &fill;
     s.move = struct {
         fn move(st: *Stage, t: f32) !void {
             const e = st.eye(t);
-            // The reel's camera shuts down as it turns to the sun.
-            st.app.environment.exposure = st.environment.exposure + 0.5 * smooth(20, 36, t);
             const hangs = @import("camera.zig").eye(&beside, &.{}, t);
             const him = flying(e.at + hangs.at + V{ 0, 0.004 * @sin(t / 5), 0 }, hangs.turn);
             try st.put(st.movers[5], him);
             try st.put(st.movers[6], him);
+            // His front is in his own shade, and in the film half as bright as the road in the sun, thrice what sky and road give it: a crew's fill light, from before him and on him alone.
+            const eyes = e.at + hangs.at;
+            fill = .{.{ .position = eyes + V{ 0, 0.25, -1.5 }, .light = .{ 50_000, 47_000, 43_000 }, .radius = 0.3, .reach = 2.6, .facing = .{ 0, -0.25, 1.5 }, .spread = 0.45, .highlight = 0 }};
             // Smoke at his feet, that hangs where he has gone: one sees its shade on the road.
             const app = st.app;
             const low = @max(onFly(0, e.at[2] + 4)[1], e.at[1] - 3.2);
@@ -199,6 +205,8 @@ const beside = [_]stage.Key{
     .{ .frame = 69, .at = .{ -0.004, -0.086, 0.316 }, .yaw = 3.2, .pitch = 4.7, .roll = -3.7 },
     .{ .frame = 74, .at = .{ 0.016, -0.080, 0.318 }, .yaw = 2.8, .pitch = 4.5, .roll = -5.8 },
 };
+/// What lights his face.
+var fill = [1]bagel.Lamp{.{ .position = @splat(0) }};
 /// The frame that smoke was last thrown at.
 var smoked: f32 = 0;
 

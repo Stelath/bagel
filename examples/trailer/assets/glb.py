@@ -6,6 +6,7 @@ import numpy as np
 
 def png(image, level=3):
     """An RGB or grey image of bytes as a file's: PNG, and JPEG for a large picture, which takes a fifth of the room."""
+    n, m = image.shape[:2]; assert n == m and n & (n - 1) == 0, f'{m}x{n}: the engine takes squares with a side that is a power of two only'
     image = image[..., ::-1] if image.ndim == 3 else image
     large = [cv2.IMWRITE_JPEG_QUALITY, 96, cv2.IMWRITE_JPEG_SAMPLING_FACTOR, cv2.IMWRITE_JPEG_SAMPLING_FACTOR_444]
     ok, data = cv2.imencode('.jpg', image, large) if image.ndim == 3 and len(image) >= 2048 else cv2.imencode('.png', image, [cv2.IMWRITE_PNG_COMPRESSION, level])

@@ -5,15 +5,15 @@ const plant = @import("plant");
 pub const materials = .{
     .bark = plant.Bark(.{ .size = .{ 0.1, 0.2 }, .texels = 256, .ridge = .{ 0.006, 0.05 }, .deep = 0.0002, .plate = .{ 0.005, 0.015 }, .lift = 0.0001, .furrow = .{ 0.050, 0.030, 0.022 }, .side = .{ 0.105, 0.066, 0.048 }, .crest = .{ 0.17, 0.125, 0.10 }, .algae = 0, .lichen = 0.1 }),
     // Broad at the foot and coarsely toothed.
-    .leaf = plant.Leaf(.{ .long = 0.045, .texels = 1024, .wide = 0.68, .widest = 0.34, .foot = 0.6, .tip = 1.0, .stalk = 0.2, .teeth = 7, .bite = 0.1, .veins = 6, .slant = 0.75, .curl = 0.3, .roll = -0.15, .rows = 1, .across = 1, .roughness = 0.45, .tones = &.{
-        .{ .young = .{ 0.075, 0.130, 0.022 }, .old = .{ 0.105, 0.155, 0.026 }, .vein = .{ 0.17, 0.21, 0.07 } },
-        .{ .young = .{ 0.056, 0.102, 0.020 }, .old = .{ 0.082, 0.125, 0.024 }, .vein = .{ 0.14, 0.18, 0.06 } },
+    .leaf = plant.Leaf(.{ .long = 0.065, .texels = 1024, .wide = 0.68, .widest = 0.34, .foot = 0.6, .tip = 1.0, .stalk = 0.2, .teeth = 7, .bite = 0.1, .veins = 6, .slant = 0.75, .curl = 0.3, .roll = -0.15, .rows = 1, .across = 1, .roughness = 0.45, .tones = &.{
+        .{ .young = .{ 0.090, 0.170, 0.026 }, .old = .{ 0.120, 0.200, 0.030 }, .vein = .{ 0.17, 0.21, 0.07 } },
+        .{ .young = .{ 0.066, 0.130, 0.022 }, .old = .{ 0.094, 0.158, 0.026 }, .vein = .{ 0.14, 0.18, 0.06 } },
         .{ .young = .{ 0.120, 0.150, 0.024 }, .old = .{ 0.190, 0.165, 0.026 }, .vein = .{ 0.21, 0.20, 0.07 }, .dry = 0.03, .spots = 0.3 },
     } }),
 };
 
 pub fn make(p: *plant.Plant) !void {
-    const stems = 7;
+    const stems = 9;
     for (0..stems) |i| {
         const turn = plant.golden * @as(f32, @floatFromInt(i));
         const lean = 0.12 + 0.75 * @sqrt(@as(f32, @floatFromInt(i)) / stems);
@@ -23,8 +23,8 @@ pub fn make(p: *plant.Plant) !void {
         for (try p.along(stem, .{ .count = 10, .from = 0.2 })) |b| {
             const twig = try p.grow(.{ .at = b.at, .way = b.lean(if (b.t == 1) 0 else 0.8), .long = p.between(0.14, 0.30) * (1.2 - 0.6 * b.t), .thick = .{ 0.0016, 0.0008 }, .wander = 0.4, .pull = .{ 0, 0.3, 0 }, .steps = 3 });
             try p.wood("bark", twig);
-            for (try p.along(twig, .{ .count = 7, .from = 0.15 })) |l|
-                try p.leaf("leaf", l.at, l.lean(0.8), l.way + plant.up + p.stray(0.5), p.between(0.030, 0.052));
+            for (try p.along(twig, .{ .count = 9, .from = 0.15 })) |l|
+                try p.leaf("leaf", l.at, l.lean(0.8), l.way + plant.up + p.stray(0.5), p.between(0.042, 0.075));
         }
     }
 }
