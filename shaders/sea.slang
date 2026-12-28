@@ -289,6 +289,15 @@ Froth frothLaid(float2 p, float2 to, float pixel, float along) {
     return o;
 }
 
+/// Metres that the water a breaking wave has churned bulges at most.
+static const float BULGES = 0.06;
+
+/// How high it bulges at `rest`, a place that goes with it: round on top, with creases between.
+float bulging(float2 rest) {
+    float3 a = 2 * float3(noises(rest / 0.21 + 2.3).x, noises(rest / 0.105 + 5.1).y, noises(rest / 0.055 + 0.7).z) - 1;
+    return dot(sqrt(a * a + 0.015), float3(1, 0.6, 0.35));
+}
+
 /// The share of its light that is left to what lies under it.
 float3 leftUnder(FrothSeen seen, float3 sun, float3 around) {
     return (sun * seen.sun + around * seen.open) / max(sun + around, 1e-6);
@@ -768,6 +777,23 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
     over.amount -= 1.5 * smoothstep(0.1, 0.6, fresh);
     // A face as steep as this has its own roll before it, white and mostly in the sun, which lights it from below.
     float3 all_round = around + 0.2 * (sun * saturate(l.y) + around) * smoothstep(0.2, 0.6, length(rise));
+    // The eddies in water that has just broken lift its surface by their speed squared over twice the pull of the earth, some centimetres,
+    // until they have died down (Brocchini and Peregrine 2001). Froth lies on that in lumps.
+    float2 heaved = rise;
+    // By the front of a wash what goes with the water is still that of the wash before.
+    float churned = share * smoothstep(0.08, 0.6, s.foam) * (1 - smoothstep(0.03, 0.09, pixel)) * smoothstep(0.2, 1, over.behind);
+    if (churned > 0.01 && over.amount > -2.5) {
+        static const float E = 0.012;
+        float3 bulge = 0;
+        [loop] for (uint b = 0; b < 2; b++) if (over.shows[b] > 0.01) {
+            float2 q = over.rest[b];
+            float here = bulging(q);
+            bulge += over.shows[b] * float3(here, bulging(q + float2(E, 0)) - here, bulging(q + float2(0, E)) - here);
+        }
+        heaved += BULGES * churned * bulge.yz / E;
+        // The creases see less of the sky.
+        all_round *= lerp(1, smoothstep(0, 0.9, bulge.x), 0.5 * churned);
+    }
     // Froth beats bubbles into the first hands of water, which take no light and send much of it back: two streams through a
     // layer 20 deep, where one ray in seven is turned. Milk, tinted by the water it goes through.
     // A sixth of the first hands under a breaking crest is air, in bubbles about a millimetre large (Deane and Stokes 2002): so many metres of
@@ -799,7 +825,7 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
 #ifdef THROWS
     FrothSeen froth_ = { 0, float3(0), 1, 1, 0, 0 };
     // It lies over the ripples.
-    if (share > 0) froth_ = seeFroth(speckle, band_sampler, over, rise, normalize(float3(-rise.x, 1, -rise.y)), v, pixel, l, sun, all_round);
+    if (share > 0) froth_ = seeFroth(speckle, band_sampler, over, heaved, normalize(float3(-heaved.x, 1, -heaved.y)), v, pixel, l, sun, all_round);
     foam.cover *= 1 - share;
     reflected = lerp(reflected, froth_.light, share * froth_.rims);
     glint *= 1 - share * froth_.rims;
