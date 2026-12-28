@@ -30,6 +30,8 @@ const Uniform = extern struct { corner: [4]f32, clock: [4]f32, eye: [4]f32, drop
 /// marked and numbered, what there is to clear and fill told; water and push cleared, the parcels counted, the counts of larger
 /// cells taken together, the texture filled.
 const passes = 12;
+/// What the list of times calls them.
+const names = [passes][]const u8{ "roll tally", "roll crests", "roll parcels", "roll bricks cleared", "roll marks", "roll numbers", "roll counts", "roll water cleared", "roll push cleared", "roll parcels counted", "roll heaps", "roll bricks filled" };
 
 pub const Surf = struct {
     count: u32,
@@ -137,13 +139,13 @@ pub const Surf = struct {
         const cells = live.detail.side * live.detail.side;
         const counts = [passes]?u32{ 1, cells, self.count, cells * fine * fine * tall / 4, self.count, cells * fine * fine * tall, 1, null, null, self.count, null, null };
         var indirect: u64 = at_clears;
-        for (self.pipelines, self.groups[live.current], counts, 0..) |pipeline, group, count, i| {
+        for (self.pipelines, self.groups[live.current], counts, names, 0..) |pipeline, group, count, name, i| {
             if (count) |n| {
-                flow.run(frame, r, "white water", pipeline, group, if (i == 0 or i == 6) 1 else (n + 255) / 256);
+                flow.run(frame, r, name, pipeline, group, if (i == 0 or i == 6) 1 else (n + 255) / 256);
                 continue;
             }
             var pass = frame.beginComputePass();
-            r.label("white water");
+            r.label(name);
             pass.setPipeline(pipeline);
             pass.setBindGroup(group);
             pass.dispatchIndirect(self.buffers[4], indirect);
@@ -156,7 +158,7 @@ pub const Surf = struct {
     pub fn draw(self: *Surf, r: *Renderer, frame: *gpu.Frame, scene: gpu.Texture, depth: gpu.Texture, weather: bool) !void {
         const water = &r.water.?;
         if (self.view == null) self.view = try r.device.createBindGroup(self.views[0], &([_]R{ .{ .buffer = r.view_buffer }, .{ .buffer = self.uniform }, .{ .buffer = water.live.uniform }, .{ .buffer = water.sea.?.medium }, .{ .buffer = self.buffers[1] }, .{ .texture = self.texture }, .{ .sampler = self.clamp }, .{ .texture = depth } } ++ r.sky.resources()));
-        r.label("white water");
+        r.label("roll drawn");
         var pass = frame.beginRenderPass(.{ .color = .{ .texture = scene, .load = .load } });
         pass.setPipeline(self.views[@intFromBool(weather)]);
         pass.setBindGroup(self.view.?);

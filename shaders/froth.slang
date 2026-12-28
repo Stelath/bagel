@@ -126,7 +126,7 @@ float2 uneven(Texture2D<float4> speckle, SamplerState repeating, float2 p, float
     float2 o = 0;
     float2 at = p / DRIFT;
     float2 patch = floor(at);
-    float2 over = smoothstep(0.3, 0.7, at - patch);
+    float2 over = smoothstep(0.4, 0.6, at - patch);
     float all = 0;
     [unroll] for (uint c = 0; c < 4; c++) {
         float2 corner = float2(c & 1, c >> 1);
