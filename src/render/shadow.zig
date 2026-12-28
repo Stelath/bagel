@@ -473,14 +473,20 @@ pub const Cascades = struct {
         return pick;
     }
 
-    /// `pick` and what the wind alone has put out, by `swung` texels: the finest every frame, for near the eye a shadow that goes by
-    /// steps shows, and the one of the others that is furthest behind where the turn went to none.
+    /// `pick` and what the wind alone has put out, by `swung`, `lag` of each: the finest at once, for near the eye a shadow that goes
+    /// by steps shows, and the one of the others that is furthest behind where the turn went to none.
     fn sway(pick: [cascade_count]bool, swung: [cascade_count]f32) [cascade_count]bool {
         var all = pick;
-        if (swung[0] > 0.5) all[0] = true;
-        const behind = 1 + std.mem.indexOfMax(f32, swung[1..]);
-        if (swung[behind] > 0.5 and std.mem.indexOfScalar(bool, &pick, true) == null) all[behind] = true;
+        if (swung[0] > 1) all[0] = true;
+        const last = 1 + std.mem.indexOfMax(f32, swung[1..]);
+        if (swung[last] > 1 and std.mem.indexOfScalar(bool, &pick, true) == null) all[last] = true;
         return all;
+    }
+
+    /// How far casters went in the wind since their cascade was drawn, `since` metres, against how far they may: `Settings.behind` of
+    /// its texels. Where that is more than half of one, every second frame is enough: `went` metres are one frame's way.
+    fn lag(texels: f32, texel: f32, went: f32, since: f32) f32 {
+        return since / @max(texels * texel, if (texels > 0.5) 1.5 * went else 0);
     }
 
     /// Whether the next coarser cascade, stale too, must be drawn no later than `k`.
@@ -528,7 +534,6 @@ pub const Cascades = struct {
         const low: f32, const high: f32 = if (r.terrain) |*t| .{ t.selection.uniform.low - below, t.selection.uniform.high + above } else no_ground;
         var squares: [cascade_count]Square = undefined;
         var stale: [cascade_count]bool = undefined;
-        // Texels that casters may have gone in the wind since.
         var swung: [cascade_count]f32 = @splat(0);
         var first = !r.shadows.cache or c.fine_casters != r.shadows.fine_casters or !std.meta.eql(c.reach, r.shadows.reach);
         c.fine_casters = r.shadows.fine_casters;
@@ -541,10 +546,7 @@ pub const Cascades = struct {
                 continue;
             };
             stale_k.* = dr.dirty or !std.meta.eql(dr.sun, l) or !std.meta.eql(dr.square.centre, s.centre) or !holds(dr.region, view);
-            // Where a shadow may lag at all, every second frame is enough.
-            const frames: f32 = if (r.shadows.behind > 0.5) 1.5 else 0;
-            const most = @max(r.shadows.behind * s.texel, frames * wind.way(r.taa.last_wind, blows));
-            if (!stale_k.* and most > 0) swung_k.* = wind.way(dr.wind, blows) / most * 0.5;
+            if (!stale_k.*) swung_k.* = lag(r.shadows.behind, s.texel, r.wind_went, wind.way(dr.wind, blows));
         }
         const pick: [cascade_count]bool = if (first) @splat(true) else sway(choose(&c.drawn, &c.next, stale), swung);
         for (pick, squares, 0..) |picked, s, k| if (picked) try c.drawOne(r, frame, view, l, k, s);
@@ -923,23 +925,28 @@ test "a region holds the view it was made from, a small turn, and not a large on
     try std.testing.expect(!holds(planes, render.View.init(size, eye + math.Vec3{ 0, 0, 2 }, eye + math.Vec3{ 0, 0, 1 }, std.math.pi / 3.0, 0.1)));
 }
 
-test "in the wind the finest cascade is drawn every frame and none of the others is forgotten" {
-    var drawn: [cascade_count]u32 = @splat(0);
-    var swung: [cascade_count]f32 = @splat(0);
-    // A gale at 60 frames a second: 3.3 cm a frame.
-    for (0..120) |_| {
-        for (&swung, [_]f32{ 0.012, 0.051, 0.224, 0.977 }) |*s, texel| s.* += 0.033 / texel;
-        const pick = Cascades.sway(@splat(false), swung);
-        for (pick, &swung, &drawn) |picked, *s, *n| if (picked) {
-            s.* = 0;
-            n.* += 1;
-        };
+test "in the wind the finest cascade is drawn every frame, or every second, and none of the others is forgotten" {
+    for ([_]f32{ 0.5, 2 }, [_]u32{ 240, 120 }) |behind, finest| {
+        var drawn: [cascade_count]u32 = @splat(0);
+        var since: [cascade_count]f32 = @splat(0);
+        // A gale at 60 frames a second: 3.3 cm a frame.
+        for (0..240) |_| {
+            var swung: [cascade_count]f32 = undefined;
+            for (&swung, &since, [_]f32{ 0.012, 0.051, 0.224, 0.977 }) |*x, *s, texel| {
+                s.* += 0.033;
+                x.* = Cascades.lag(behind, texel, 0.033, s.*);
+            }
+            for (Cascades.sway(@splat(false), swung), &since, &drawn) |picked, *s, *n| if (picked) {
+                s.* = 0;
+                n.* += 1;
+            };
+        }
+        try std.testing.expectEqual(finest, drawn[0]);
+        for (drawn[1..]) |n| try std.testing.expect(n >= 2);
     }
-    try std.testing.expectEqual(120, drawn[0]);
-    for (drawn[1..]) |n| try std.testing.expect(n >= 4);
     // One that is drawn for another reason takes the others' turn, and what has not gone far enough is kept.
-    try std.testing.expectEqual([_]bool{ true, false, true, false }, Cascades.sway(.{ false, false, true, false }, .{ 1, 1, 0, 1 }));
-    try std.testing.expectEqual(@as([cascade_count]bool, @splat(false)), Cascades.sway(@splat(false), @splat(0.5)));
+    try std.testing.expectEqual([_]bool{ true, false, true, false }, Cascades.sway(.{ false, false, true, false }, .{ 2, 2, 0, 2 }));
+    try std.testing.expectEqual(@as([cascade_count]bool, @splat(false)), Cascades.sway(@splat(false), @splat(1)));
 }
 
 test "a head that leans turns the picture and its rays alike" {
