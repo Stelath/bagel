@@ -97,25 +97,70 @@ pub fn roadRider(s: *Stage) !void {
     }.move;
 }
 
-/// Low along the road, until the eye turns round to the one who flies there; the rider he passes goes by.
+/// The road one flies down in `wingsuitRoad`, in metres of its own: straight and level, its middle `right` metres beside it at `z`.
+fn onFly(right: f32, z: f32) V {
+    return .{ right + 0.05 - 0.0385 * z, 0, z };
+}
+
+/// Low down a road over the valley, his own shadow before him, until the eye turns round to him.
 pub fn wingsuitRoad(s: *Stage) !void {
-    light(s, 176, 38);
+    light(s, 194, 36);
+    s.environment.exposure -= 0.65;
+    s.environment.sky_tint = .{ 2.3, 2.5, 2.1 };
+    s.environment.grade.power = @splat(1.45);
+    s.environment.grade.saturation = 1.3;
+    // One sees every ledge a mile off.
+    s.environment.atmosphere.mie_scattering = 4e-6;
+    // A few small clouds and high streaks.
+    s.environment.weather.cloud_cover = 0.08;
+    s.environment.weather.cirrus = 0.4;
     s.turns = &.{};
-    const over = [_]struct { f32, V, f32, f32, f32 }{ .{ 0, .{ -5, 26, 112 }, -14, 5, 0 }, .{ 24, .{ -2.5, 13, 76 }, -15, 4, 2 }, .{ 40, .{ 0.3, 5.2, 52 }, -17, 14, 5 }, .{ 50, .{ 0.4, 3.6, 37 }, -13, 92, 2 }, .{ 59, .{ 0.2, 3.0, 24 }, -9, 172, 0 }, .{ 75, .{ -0.2, 2.6, 1 }, -8, 180, 0 } };
-    const keys = try s.a.alloc(stage.Key, over.len);
-    for (keys, over) |*k, o| k.* = .{ .frame = o[0], .at = onRoad(o[1][0], o[1][2]) + V{ 0, o[1][1], 0 }, .pitch = o[2], .yaw = o[3], .roll = o[4] };
-    s.keys = keys;
-    if (!try road(s) or !try bicycle.add(s, "road_bike", "road_ride", 0)) return;
+    // As measured off the film to frame 48: metres, then degrees.
+    s.keys = &.{
+        .{ .frame = 0, .at = .{ -0.95, 25.8, 121.5 }, .yaw = -7.8, .pitch = -24.9, .roll = 10.6 },
+        .{ .frame = 5, .at = .{ -0.63, 22.1, 107 }, .yaw = -7.2, .pitch = -25.1, .roll = 10.7 },
+        .{ .frame = 11, .at = .{ -0.4, 17.8, 90 }, .yaw = -6.1, .pitch = -25.4, .roll = 10.8 },
+        .{ .frame = 17, .at = .{ -0.3, 14.1, 73.7 }, .yaw = -4.6, .pitch = -25.7, .roll = 10.9 },
+        .{ .frame = 23, .at = .{ -0.4, 10.9, 57.9 }, .yaw = -2.6, .pitch = -26.0, .roll = 10.9 },
+        .{ .frame = 29, .at = .{ -0.6, 8.2, 42.7 }, .yaw = 0.5, .pitch = -26.3, .roll = 10.9 },
+        .{ .frame = 35, .at = .{ -0.9, 6.1, 28.1 }, .yaw = 7.6, .pitch = -27.1, .roll = 10.6 },
+        .{ .frame = 41, .at = .{ -1.0, 4.7, 13.9 }, .yaw = 24.2, .pitch = -29.0, .roll = 9.6 },
+        .{ .frame = 47, .at = .{ -0.9, 3.9, 0 }, .yaw = 56.7, .pitch = -31.5, .roll = 6.6 },
+        .{ .frame = 53, .at = .{ -0.7, 3.4, -14 }, .yaw = 118, .pitch = -24, .roll = 0 },
+        .{ .frame = 61, .at = .{ -0.3, 3.1, -32 }, .yaw = 172, .pitch = -14, .roll = 0 },
+        .{ .frame = 75, .at = .{ 0.6, 2.9, -63 }, .yaw = 177, .pitch = -12, .roll = 0 },
+    };
+    inline for (.{ "fly_near", "fly_road", "fly_hill", "fly_far", "fly_horn" }) |name| _ = try s.use(name, .ground, place.still);
+    if (!try bicycle.add(s, "road_bike", "road_ride", 0)) return;
     s.movers[5] = try person(s, "suit_fly", &.{11}) orelse return;
+    s.movers[6] = try s.addAt(try s.model("suit_wing") orelse return, place.still);
     s.move = struct {
         fn move(st: *Stage, t: f32) !void {
             const e = st.eye(t);
-            try st.put(st.movers[5], flying(e.at + V{ -0.04, 0.03 + 0.02 * @sin(t / 5), 0.52 }, turned(0, 6, 3 * @sin(t / 11))));
-            const z = 36 - 0.3 * (t - 50);
-            try bicycle.put(st, 0, riding(2.2, z), -0.3 * t, 0);
+            // The reel's camera shuts down as it turns to the sun.
+            st.app.environment.exposure = st.environment.exposure + 0.5 * smooth(20, 36, t);
+            const comes = stage.smooth(66, 54, t);
+            const him = flying(e.at + V{ -0.03 + 0.034 * comes, 0.01 + 0.01 * @sin(t / 5), 0.31 - 0.05 * comes }, turned(2, 6, 3 * @sin(t / 11)));
+            try st.put(st.movers[5], him);
+            try st.put(st.movers[6], him);
+            // Smoke at his feet, that hangs where he has gone: one sees its shade on the road.
+            const app = st.app;
+            const low = @max(onFly(0, e.at[2] + 8)[1], e.at[1] - 3.2);
+            if (app.renderer.plume == null) try app.drawPlume(.{ .cells = .{ 48, 56, 288 }, .cell = 0.08, .from = .{ -1.9, -0.05, 1.6 }, .ground = low, .colour = .{ 0.90, 0.89, 0.875 }, .sinks = 0.05, .thins = 0.5, .torn = 0.9 });
+            app.renderer.plume.?.box.ground = low;
+            const went = e.at - st.eye(t - 1).at;
+            const feet = him.position + V{ 0, 0.05, 0.1 };
+            const frames = std.math.clamp(t - smoked, 0, 2);
+            smoked = t;
+            if (frames > 0) for ([_]f32{ -0.16, 0.16 }) |x|
+                app.throwPlume(.{ .at = feet + V{ x, 0, 0 }, .round = 0.18, .moved = went * @as(V, @splat(frames)), .velocity = went * @as(V, @splat(4)), .turmoil = 2.2, .thick = 7, .uneven = 0.8 });
+            try bicycle.put(st, 0, .{ .position = onFly(1.7, 7.7 - 0.34 * t) + V{ 0, 0.02, 0 }, .scale = 1, .rotation = turned(2.2, 0, 0) }, 0.34 * t, 0);
         }
     }.move;
 }
+
+/// The frame that smoke was last thrown at.
+var smoked: f32 = 0;
 
 /// From before a rider's bars, back to him, then round to the one who flies past and on down the valley.
 pub fn roadPass(s: *Stage) !void {

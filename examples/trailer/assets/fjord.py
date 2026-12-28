@@ -1,7 +1,7 @@
 """fjord.py HEIGHTS_FOLDER TEXTURES OUT_FOLDER [NAME…]: a road along the side of a deep valley (`pass_near`, `pass_road`, `pass_mid` about the origin, which
 lies on the road and looks along it down -z), the valley (`pass_valley`) and the land round it (`pass_far`), a summit to stand on (`crag`, `summit`, `summit_mid`),
 a bay in a wall of rock to fall into (`gorge`) and still water (`fjord_water`); and fjord.bin: where the road runs, where plants grow beside it, and
-where the summit lies. HEIGHTS_FOLDER has p1.npy, 6144 m of relief at 2 m, p2.npy, 65.5 km at 32 m about the same middle, and p3.npy, 768 m at 0.5 m about
+where the summit lies; and another road to fly along (`fly_near`, `fly_road`, `fly_hill`, `fly_far`, `fly_horn`). HEIGHTS_FOLDER has p1.npy, 6144 m of relief at 2 m, p2.npy, 65.5 km at 32 m about the same middle, and p3.npy, 768 m at 0.5 m about
 the origin: squares of numpy floats, north first. East and west are changed over in it."""
 import sys
 from concurrent.futures import ProcessPoolExecutor
@@ -86,9 +86,11 @@ class Kinds:
     """What the ground is made of; the first two are pictures from the air, 50 and 80 m across."""
     def __init__(k): k.of = {}
     def __call__(k, name):
-        if name not in k.of: k.of[name] = dict(slabs=lambda: surface(TEXTURES, 'aerial_rocks_02', 4096, (0.74, 0.79, 0.80)), meadow=lambda: surface(TEXTURES, 'aerial_rocks_04', 4096, (0.62, 1.12, 0.40)), heath=lambda: surface(TEXTURES, 'aerial_rocks_04', 4096, (0.66, 0.80, 0.42)), stone=lambda: surface(TEXTURES, 'mossy_rock', 2048, (0.78, 0.80, 0.80)), turf=lambda: surface(TEXTURES, 'leafy_grass', 2048, (0.58, 0.66, 0.30)), gravel=lambda: surface(TEXTURES, 'rocky_trail_02', 2048, (1, 1, 1), dye=grey(0.13, 1.1)), tarmac=lambda: surface(TEXTURES, 'asphalt_01', 2048, dye=grey(0.18, 2.4)), concrete=lambda: surface(TEXTURES, 'asphalt_01', 2048, dye=grey(0.30, 0.9)), crag=lambda: surface(TEXTURES, 'lichen_rock', 4096, (1.0, 1.0, 0.98)))[name]()
+        if name not in k.of: k.of[name] = dict(slabs=lambda: surface(TEXTURES, 'aerial_rocks_02', 4096, (0.74, 0.79, 0.80)), meadow=lambda: surface(TEXTURES, 'aerial_rocks_04', 4096, (0.62, 1.12, 0.40)), heath=lambda: surface(TEXTURES, 'aerial_rocks_04', 4096, (0.66, 0.80, 0.42)), stone=lambda: surface(TEXTURES, 'mossy_rock', 2048, (0.78, 0.80, 0.80)), turf=lambda: surface(TEXTURES, 'leafy_grass', 2048, (0.58, 0.66, 0.30)), gravel=lambda: surface(TEXTURES, 'rocky_trail_02', 2048, (1, 1, 1), dye=grey(0.13, 1.1)), tarmac=lambda: surface(TEXTURES, 'asphalt_01', 2048, dye=grey(0.18, 2.4)), tarmac_dry=lambda: surface(TEXTURES, 'asphalt_01', 2048, dye=grey(0.165, 2.6)), concrete=lambda: surface(TEXTURES, 'asphalt_01', 2048, dye=grey(0.30, 0.9)), crag=lambda: surface(TEXTURES, 'lichen_rock', 4096, (1.0, 1.0, 0.98)),
+            # Made by examples/materials: the build puts their pictures in.
+            fly_rock=lambda: {'name': 'lichen_rock', 'factor': (1.40, 1.22, 1.30)}, heath_rust=lambda: {'name': 'heath_rust', 'factor': (1.5, 1.5, 1.5)}, heath_green=lambda: {'name': 'heath_green', 'factor': (1.6, 1.6, 1.6)})[name]()
         return k.of[name]
-KIND = Kinds(); TILE = dict(slabs=50, heath=80, meadow=80, stone=3.0, turf=2.0, gravel=2.2, tarmac=2.08, concrete=1.6, crag=2.4)
+KIND = Kinds(); TILE = dict(slabs=50, heath=80, meadow=80, stone=3.0, turf=2.0, gravel=2.2, tarmac=2.08, concrete=1.6, crag=2.4, fly_rock=1.5, heath_rust=2.4, heath_green=2.4)
 
 
 def cover(parts, x, y, z, kinds, keep=None):
@@ -167,13 +169,16 @@ def standing():
     u, v = -(SUMMIT[1] - COLUMN) * 2, (SUMMIT[0] - ROW) * 2; return u * CO - v * SI, v * CO + u * SI, float(WIDE[int(SUMMIT[0]) - 2:int(SUMMIT[0]) + 3, int(SUMMIT[1]) - 2:int(SUMMIT[1]) + 3].max() - LEVEL)
 
 
-def painted_land(h, d, seed):
+def painted_land(h, d, seed, walls=1.0):
     """What the land looks like from afar, 0.5 km and more: rock where it is steep, heath, scree, meadows and woods lower down, water where it is level."""
     n = len(h); g = lambda s: gaussian_filter(h, s); gy, gx = np.gradient(gaussian_filter(h, 1.0), d); steep = np.hypot(gx, gy); hollow = g(24 / d if d < 8 else 2) - g(4 / d if d < 8 else 0.8); r = np.random.default_rng(seed); q = lambda *k: lumps(n, seed + 1, *k); fine = gaussian_filter(r.normal(size=(n, n)).astype(np.float32), 0.7); fine /= fine.std(); high = h - LEVEL
     a, b = q((40, 1), (90, 0.8), (200, 0.6)), lumps(n, seed + 2, (15, 1), (45, 0.7), (400, 0.6)); bands = np.sin(h / 6.5 + 1.2 * a) + 0.6 * np.sin(h / 2.3 + 2 * b); stone = np.float32((0.135, 0.124, 0.108)) * np.exp(0.22 * a + 0.10 * bands + 0.16 * fine)[..., None]; stone = stone * (1 + np.clip(b, -1, 1)[..., None] * np.float32((0.10, 0.0, -0.10)))
-    heath = np.float32((0.100, 0.088, 0.034)) * np.exp(0.20 * b + 0.14 * fine)[..., None] * (1 + np.clip(a, -1.4, 1.4)[..., None] * np.float32((0.22, 0.0, -0.10))); meadow = np.float32((0.060, 0.092, 0.024)) * np.exp(0.14 * a + 0.12 * fine)[..., None]; wood = np.float32((0.018, 0.028, 0.012)) * np.exp(0.35 * fine)[..., None]
-    low = smooth(-250, -480, high + 60 * a); c = heath * (1 - low[..., None]) + meadow * low[..., None]; w = (smooth(-330, -520, high + 90 * b) * smooth(0.9, 0.6, steep) * smooth(-0.3, 0.4, a + 0.4 * b))[..., None]; c = c * (1 - w) + wood * w
+    heath = np.float32((0.100, 0.088, 0.034)) * np.exp(0.20 * b + 0.14 * fine)[..., None] * (1 + np.clip(a, -1.4, 1.4)[..., None] * np.float32((0.22, 0.0, -0.10))); meadow = np.float32((0.060, 0.092, 0.024)) * np.exp(0.14 * a + 0.12 * fine)[..., None]; wood = np.float32((0.030, 0.042, 0.018)) * np.exp(0.35 * fine)[..., None]
+    low = smooth(-150, -400, high + 60 * a); c = heath * (1 - low[..., None]) + meadow * low[..., None]; w = (smooth(-200, -420, high + 90 * b) * smooth(1.05, 0.75, steep) * smooth(-0.3, 0.4, a + 0.4 * b))[..., None]; c = c * (1 - w) + wood * w
     rocky = smooth(0.52, 1.10, steep + 0.16 * a + 0.08 * fine + 0.16 * smooth(-100, 500, high))[..., None]; c = c * (1 - rocky) + stone * rocky; scree = (smooth(0.5, 0.75, steep) * smooth(0.95, 0.8, steep) * smooth(0.6, 2.5, hollow))[..., None]; c = c * (1 - 0.7 * scree) + 0.7 * scree * np.float32((0.20, 0.19, 0.175)); snow = (smooth(800, 1100, high + 90 * b) * smooth(0.75, 0.5, steep) * smooth(0.8, 2.6, hollow))[..., None]; c = c * (1 - snow) + 0.75 * snow
+    if d < 8:
+        # Walls: pale buttresses between black wet gullies, which run down them, for so fine a pattern on the map is drawn out by their steepness.
+        gullies = lumps(n, seed + 3, *((round(n * d / m), a) for m, a in ((24, 1), (9, 0.8), (4.5, 0.6)))); wall = smooth(0.85, 1.5, steep); c = c * np.exp(walls * ((0.30 * rocky[..., 0] + 0.75 * wall) * gullies - 0.30 * wall))[..., None]
     flat = (gaussian_filter(steep, 1.5) < 0.004) & (d < 8); return np.where(flat[..., None], np.float32((0.010, 0.030, 0.038)), c), flat
 
 
@@ -304,7 +309,128 @@ def grown():
     return np.concatenate(out)
 
 
-JOBS = dict(near=near, road=road, mid=lambda: mid('pass_mid', 0, 0, lambda x, z: (lambda y, b, s: (y - 1.5 * beside(x, z) - 0.25 * (np.abs(s) < HALF + 0.4), b))(*ground(x, z, False)), hole=beside), valley=valley, far=far, summit=summit, crag=crag, gorge=gorge, water=water)
+# The road one flies down in `wingsuit_road`, in metres of its own: straight, level, about (0, 0, 0); heights beside it by how far it still is (rows, z) and how far right of its middle (columns), as read off a film.
+FLY_S = np.array([-147, -100, -60, -45, -28, -17, -12, -9, -7, -5.5, -4.5, -3.5, 3.1, 3.9, 4.6, 6, 8, 11, 17, 28, 45.0])
+FLY_Z = np.array([-260, -130, -85, -30, -10, 10, 30, 55, 85, 125.0])
+FLY_Y = np.array([(112, 86, 63, 52, 39, 26, 19, 14, 10, 6, 3, .2, 0, -.8, -1.2, -2, -3.2, -5.5, -10, -15, -22), (104, 76, 51, 42, 28, 17, 12, 9, 6.5, 4, 2, .2, 0, -.8, -1.2, -2, -3.2, -5.5, -10, -15, -22), (106, 70, 38, 29, 20, 12, 8.5, 6.5, 5, 3.5, 1.8, .2, 0, -.8, -1.2, -2.2, -3.4, -5.8, -11, -14.6, -22),
+    (104, 62, 29, 21.6, 15.9, 9.4, 7, 5.5, 4.4, 3.3, 1.7, .2, 0, -.8, -1.2, -2.2, -3.4, -5.8, -11, -14.6, -22), (100, 58, 28.6, 20, 14.8, 10.2, 7.2, 5.1, 3.8, 2.5, 1.2, .1, 0, -.8, -1.2, -2.1, -3.3, -5.7, -10.6, -14.6, -21.5), (91, 53, 26.6, 20.2, 13.3, 9, 7.2, 5.3, 3.8, 1.9, .9, .1, 0, -.7, -1.1, -2, -3.2, -5.6, -9.3, -13, -20.5),
+    (81, 48, 26, 19.9, 13, 8.4, 6.4, 5, 3.5, 1.6, .4, 0, 0, -.6, -1, -2, -3, -5.2, -7.6, -11.9, -20), (72, 44, 24.6, 19.2, 11.2, 6.8, 5.2, 3.6, 1.7, -.2, -.5, -.1, 0, -.6, -1, -1.9, -2.8, -4.3, -7.5, -10.5, -19.5), (65, 40, 20, 17, 11.2, 6, 4.4, 2.3, .2, -1.2, -1.2, -.1, 0, -.5, -.8, -1.3, -2.1, -3.9, -7.8, -12, -19.2), (65, 40, 20, 17, 11.2, 6, 4.4, 2.3, .2, -1.2, -1.2, -.1, 0, -.5, -.8, -1.3, -2.1, -3.9, -7.8, -12, -19.2)])
+FLY_Y[:, 11:13] = np.minimum(FLY_Y[:, 11:13], 0)  # nothing stands above the road itself
+FLY_AT, FLY_FROM, HORN = 210, np.array([-0.4, 0.0, 57.9]), (-326.0, -206.0); FLY_SUN, FLY_FAR = (194, 36), np.float32((0.28, 0.26, 0.24))
+# The shade of a mountain that the survey has not got, as the road sees its edge in the film: degrees to the right, and up.
+FLY_SHADE = np.array([(12, -40), (16, -26), (30, -20), (45, -17.5), (52, -11), (58, -6), (70, -4), (90, -3), (105, 4), (120, 12), (144, 25), (186, 25), (196, -40)])
+def in_its_shade(q):
+    d = q - np.array([0, 8.0, 60.0]); far = np.hypot(d[..., 0], d[..., 2]); a = np.degrees(np.arctan2(d[..., 0], -d[..., 2])) % 360; up = np.degrees(np.arctan2(d[..., 1], far)); return smooth(-0.7, 0.7, np.interp(a, *FLY_SHADE.T, left=-90, right=-90) - up + 0.9 * N1(q[..., 0], q[..., 2], 130) + 0.5 * N2(q[..., 0], q[..., 2], 45)) * smooth(150, 260, far)
+def fly_mid(z): return 0.05 - 0.0385 * z
+
+
+def fly_lay():
+    """How those metres lie in the survey: the place there of FLY_FROM (row, column, height) and the turn from ours to its east, up and south."""
+    u, v = lie(LINE[:, 0], LINE[:, 1]); r, c = ROW + v / 2, COLUMN - u / 2; k = FLY_AT; a = np.arctan2(c[k + 6] - c[k - 6], r[k - 6] - r[k + 6]) + np.radians(7.8); p, q = np.radians([3.2, -6.7]); s, o = np.sin, np.cos
+    m = np.array([[o(a), 0, -s(a)], [0, 1, 0], [s(a), 0, o(a)]]) @ np.array([[1, 0, 0], [0, o(p), -s(p)], [0, s(p), o(p)]]) @ np.array([[o(q), -s(q), 0], [s(q), o(q), 0], [0, 0, 1]])
+    return r[k], c[k], float(map_coordinates(WIDE, [[r[k]], [c[k]]], order=1)[0]), m
+
+
+def fly_survey(x, z):
+    r, c, h, m = fly_lay(); y = np.zeros(np.shape(x))
+    for _ in range(4):
+        q = np.stack([x - FLY_FROM[0], y, z - FLY_FROM[2]], -1) @ m.T; y = y + map_coordinates(WIDE, [r + q[..., 2] / 2, c + q[..., 0] / 2], order=1, mode='nearest') - h - q[..., 1]
+    return y
+
+
+def fly(x, z, fine=True):
+    """Heights beside that road; how far bare rock stands above (below 0: lies under) the heath that fills its hollows; and metres right of its middle."""
+    s = x - fly_mid(z); i = map_coordinates(FLY_Y, [np.interp(z, FLY_Z, np.arange(len(FLY_Z))), np.interp(s, FLY_S, np.arange(len(FLY_S)))], order=1, mode='nearest') + 0.27 * np.maximum(-147 - s, 0)
+    # The land goes over into the survey; a horn of rock stands on the hill, and ahead the road goes over the brow.
+    r = np.hypot(x - HORN[0], z - HORN[1]) * (1 + 0.16 * N1(x, z, 60)); slope = np.clip(1 - r / 175, 0, 1); two = [np.hypot(x - HORN[0] - a, 1.25 * (z - HORN[1])) * (1 + 0.20 * N1(x, z, 19) + 0.10 * N2(x, z, 7)) for a in (-15, 17)]; tooth = np.maximum(smooth(25, 11, two[0]), 0.88 * smooth(27, 9, two[1])); i = i + 78 * slope + 52 * tooth + 9 * slope * N2(x, z, 34) - 0.0016 * np.maximum(-235 - z, 0) ** 2 * smooth(-60, 0, s); w = np.maximum.reduce([smooth(45, 130, s), smooth(-300, -600, z), smooth(-420, -620, s), smooth(118, 165, z)])
+    if (w > 0).any(): i = i * (1 - w) + w * fly_survey(x, z)
+    off = np.maximum(-s - 3.35, (s - 4.0) * 1.0); a, ca = facets(x, z, 8.5, 1, 2.1, 0.35); b, cb = facets(x, z, 2.9, 2, 1.8, 0.5); cut = smooth(11, 5.5, -s) * (s < 0) * smooth(75, 35, z)
+    bare = N1(x, z, 31) + 0.6 * N2(x, z, 11) + 0.35 * N3(x, z, 4.2) + 1.1 * cut + 0.35 * smooth(-60, -10, s) + 2.5 * tooth + 1.6 * slope + 0.6 * smooth(60, 160, -s) + 0.45 * smooth(-4, -9, s) - 0.55
+    rock = 0.75 * bare + 0.95 * a + 0.50 * b - 0.35 * ca - 0.16 * cb; heath = 0.30 * N2(x, z, 9) + 0.10 * N3(x, z, 1.3); big = facets(x, z, 26, 5, 1.7, 0.2)[0] * 7 * np.maximum(tooth, 0.8 * slope) + facets(x, z, 9, 6, 2.2, 0.3)[0] * 3.5 * tooth
+    if fine: c, cc = facets(x, z, 0.85, 3, 1.6, 0.2); d, _ = facets(x, z, 0.27, 4, 1.4, 0.8); rock = rock + 0.20 * c + 0.06 * d - 0.06 * cc; heath = heath + 0.10 * N4(x, z, 0.42) + 0.05 * N3(x, z, 0.17)
+    beside = smooth(0.4, 2.6, off); return i + beside * np.maximum(rock, heath) + big + (0.03 * N4(x, z, 0.5) + 0.05 * N3(x, z, 0.21)) * smooth(0, 0.4, off) * (1 - beside) - 0.05 * (off < 0), np.where(off < 0.75, -9.0, rock - heath), s
+
+
+def fly_kinds(m, n):
+    """What each place of it is: rock, brown heath, green, gravel."""
+    x, z = m[:, 0], m[:, 2]; _, b, s = fly(x, z); green = N3(x, z, 13) + 0.7 * N4(x, z, 3.1) + 0.9 * smooth(8, 4.5, -s) * (s < 0) + 0.5 * (s > 4) + 0.7 * smooth(60, 140, -s) + 0.45 * N4(x, z, 0.55) + 0.35 * N3(x, z, 0.19) > 0.35
+    return ('fly_rock', 'heath_rust', 'heath_green', 'gravel'), np.where((s > 3.0) & (s < 5.6 + 0.8 * N4(x, z, 1.1)), 3, np.where((b > 0) | (n[:, 1] < 0.5), 0, np.where(green, 2, 1)))
+
+
+def fly_near():
+    c = lambda *ps: np.concatenate([np.linspace(a, b, int(round((b - a) / d)), endpoint=False) for a, b, d in ps]); s, z = np.meshgrid(c((-46, -22, 0.2), (-22, -12, 0.11), (-12, 8, 0.075), (8, 20, 0.12), (20, 34, 0.25)), c((-120, -50, 0.3), (-50, -15, 0.13), (-15, 60, 0.085), (60, 112, 0.13))); x = s + fly_mid(z); y = fly(x, z)[0]; p = Parts(); cover(p, x, y, z, fly_kinds)
+    # Blocks that lie about, and the rubble the road was banked up with.
+    r = np.random.default_rng(5); count = 0
+    for many, low, high, spread, sizes in ((900, -40, -4.6, 11.0, (-0.9, 0.55)), (1700, 4.4, 9.5, 1.5, (-1.25, 0.45)), (350, 5.0, 34, 9.0, (-0.9, 0.5))):
+        for k in range(many):
+            zz = r.uniform(-118, 110) if r.uniform() < 0.4 else r.uniform(-25, 70); far = r.exponential(spread); s = low + far if low > 0 else high - far
+            if not low <= s <= high: continue
+            big = float(np.clip(r.lognormal(*sizes), 0.10, 1.9)); x = s + fly_mid(zz); y, b, _ = fly(np.array([x]), np.array([zz]))
+            if low < 0 and b[0] < -0.5 and r.uniform() < 0.7: continue
+            put(p, 'fly_rock', rock(big * r.uniform(0.6, 1.25, 3) * [1, 0.7, 1], 3000 + count, 14, 26 if big > 0.5 else 16), (x, float(y[0]) - 0.22 * big, zz), r.uniform(0, 6.3), r.normal(0, 0.28, 2)); count += 1
+    # A row of big ones along the kerb over the valley.
+    zz = 62.0
+    while zz > -118:
+        big = r.uniform(0.55, 1.25); zz -= 0.6 * big + abs(r.normal(0.5, 0.9)); x = 4.55 + 0.25 * big + r.normal(0, 0.12) + fly_mid(zz); y = float(fly(np.array([x]), np.array([zz]))[0][0]); put(p, 'fly_rock', rock(big * r.uniform(0.7, 1.2, 3) * [1, 0.75, 1.2], 9000 + count, 13, 34), (x, max(y, -0.55) - 0.12 * big, zz), r.uniform(0, 6.3), r.normal(0, 0.2, 2)); count += 1
+    p.write('fly_near'); print(count, 'blocks')
+
+
+def fly_wing():
+    """The flier's wings as the air fills them, from his wrists to his ankles and between his legs, in the stance of `suit_fly`: cells sewn side by side."""
+    p = Parts(); sky = lot.plain((0.003, 0.24, 0.46), 0.55, dust=0.02); u, v = np.meshgrid(np.linspace(0, 1, 60), np.linspace(0, 1, 120)); deep = lambda y: np.interp(y, (0.15, 0.3, 0.6, 0.9, 1.2), (0.16, 0.15, 0.11, 0.0, -0.03))
+    for k in (-1, 1):
+        y = 1.13 - 0.95 * v; inner, outer = np.interp(y, (0.15, 0.6, 0.9, 1.2), (0.40, 0.33, 0.28, 0.28)), np.interp(v, (0, 1), (0.60, 0.46)) - 0.05 * np.sin(np.pi * v)
+        for face in (-1, 1): x = inner + (outer - inner) * u; puff = 0.022 * np.sqrt(np.abs(np.sin(np.pi * 7 * v))) * np.sin(np.pi * np.clip(u, 0.02, 1)) ** 0.5 + 0.008 * (1 - u); g = np.stack([k * x, y - 0.05 * u * (1 - v), deep(y) + face * puff], -1); p.add(sky, sheet(g, flip=k * face > 0)[:3])
+    p.write('suit_wing')
+
+
+def fly_road():
+    """Its tarmac with worn lines, 3 m painted and 4 left out, and the kerb towards the valley."""
+    z = np.concatenate([np.arange(-420, -40, 0.25), np.arange(-40, 122, 0.06)]); r = np.random.default_rng(3); p = Parts(); fall = lambda z: -0.0016 * np.maximum(-235 - z, 0) ** 2; zz, a = np.meshgrid(z, np.linspace(-3.05, 3.14, 41), indexing='ij'); edge = (np.abs(a) > 2.9) * (0.06 * N3(zz, a, 0.9) + 0.03 * N4(zz, a, 0.22)); level = lambda s, z: 0.02 * (1 - (s / 3.1) ** 2) + 0.006 * N2(s, z, 1.7) + fall(z)
+    p.add(KIND('tarmac_dry'), sheet(np.stack([a + edge * (a < 0) + fly_mid(zz), level(a, zz) - 0.05 * (a < -3.0), zz], -1), np.stack([a, zz], -1) / TILE['tarmac'], flip=True)); paint = lot.plain((0.60, 0.59, 0.55), 0.7, dust=0.10)
+    for side, shift in ((-1, 0.0), (1, 2.2)):
+        q = np.concatenate([np.arange(-420, -40, 0.1), np.arange(-40, 120, 0.02)]); zz, w = np.meshgrid(q, np.linspace(-0.055, 0.055, 6), indexing='ij'); s = 2.47 * side + w; v, n, t = sheet(np.stack([s + fly_mid(zz), level(s, zz) + 0.004, zz], -1), flip=True)[:3]; m = v[t].mean(1)
+        p.add(paint, (v, n, t[(np.mod(m[:, 2] + shift, 7.0) < 3.0) & (N3(m[:, 0], m[:, 2], 0.06) + 0.8 * N4(m[:, 0], m[:, 2], 0.021) + 0.6 * N2(m[:, 0], m[:, 2], 0.9) > -1.25)]))
+    for z0 in np.arange(-300, 118, 4.0):
+        z = z0 + np.linspace(0.02, 3.98, 50); prof = np.array([(-0.38, -0.3), (-0.375, 0.09), (-0.34, 0.13), (-0.1, 0.145), (0.2, 0.14), (0.35, 0.12), (0.385, 0.07), (0.39, -0.9)]); s = 3.52 + r.normal(0, 0.015); lean = r.normal(0, 0.015); q = np.stack([np.stack([fly_mid(z) + s + a + 0.012 * N3(z, 0 * z + a, 0.3), b + lean * a + fall(z) + 0.008 * N3(z, 0 * z + a * 9, 0.23), z], -1) for a, b in prof], 0); p.add(KIND('concrete'), sheet(q, flip=False)[:3], 1.7)
+    p.write('fly_road')
+
+
+def fly_hill():
+    """The hill over that road with its horn, and the slope under it, as far as the survey is too coarse."""
+    c = lambda *ps: np.concatenate([np.linspace(a, b, int(round((b - a) / d)), endpoint=False) for a, b, d in ps]); s, z = np.meshgrid(c((-640, -400, 3), (-400, -200, 1.1), (-200, -47, 0.5), (-47, 34, 0.5), (34, 60, 0.45), (60, 171, 1.8)), c((-640, -300, 3), (-300, -120, 0.6), (-120, 112, 0.5), (112, 172, 0.35))); x = s + fly_mid(z); inside = lambda x, z, e: (x - fly_mid(z) > -46 + e) & (x - fly_mid(z) < 34 - e) & (z > -120 + e) & (z < 112 - e)
+    y = fly(x, z)[0] - 0.5 * inside(x, z, 0.2) - 0.3 * (np.abs(s) < 4.2); p = Parts(); cover(p, x, y, z, lambda m, n: fly_kinds(m, n), lambda m: ~inside(m[:, 0], m[:, 2], 2.0)); p.write('fly_hill')
+
+
+def shaded(h, d, m):
+    """What of ground `h`, `d` metres a sample, lies in the shade of other ground, 0 to 1: the engine's own shadows end a few hundred metres off. `m` turns it into the shot's axes."""
+    a, e = np.radians(FLY_SUN); sun = np.array([np.sin(a) * np.cos(e), np.sin(e), -np.cos(a) * np.cos(e)]) @ m.T; way = sun[[0, 2]] / np.hypot(sun[0], sun[2]); rise = sun[1] / np.hypot(sun[0], sun[2]); over = np.full(h.shape, -99, np.float32)
+    for far in np.arange(3 * d, 4200, 3 * d if d < 8 else d): over = np.maximum(over, cv2.warpAffine(h, np.float32([[1, 0, way[0] * far / d], [0, 1, way[1] * far / d]]), h.shape[::-1], flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE) - h - rise * far)
+    return smooth(-2, 6, over)
+
+
+def fly_far():
+    """The survey as one sees it from there, near and far."""
+    r0, c0, h0, m = fly_lay(); lay = lambda rows, cols, y: np.stack([cols * 2, y - h0, rows * 2], -1) @ m + FLY_FROM; hole = lambda q: (q[:, 0] - fly_mid(q[:, 2]) > -632) & (q[:, 0] - fly_mid(q[:, 2]) < 166) & (q[:, 2] > -632) & (q[:, 2] < 168); parts = Parts()
+    n = len(WIDE); h = WIDE; colour, water = painted_land(h, 2.0, 41); k = 4096; colour = colour * FLY_FAR; rr, cc = np.meshgrid(np.arange(n), np.arange(n), indexing='ij'); gy, gx = np.gradient(gaussian_filter(h, 1.0), 2.0); colour = colour * (1 - 0.5 * smooth(0.9, 2.2, np.hypot(gx, gy)))[..., None]; dark = np.maximum(shaded(h, 2.0, m), in_its_shade(lay(rr - r0, cc - c0, h))); print('in shade', dark.mean()); colour = colour * (1 - dark[..., None] * np.float32((0.985, 0.98, 0.97))); stuff = maps(h, 2.0, gaussian_filter(h, 2.2), np.zeros((n, n), np.float32), np.clip(cv2.resize(colour.astype(np.float32), (k, k), interpolation=cv2.INTER_CUBIC), 0.002, 1)); rough = np.zeros((n, n, 3), np.uint8); rough[..., 1] = np.where(water, 12, 235); stuff['rough'] = glb.png(cv2.resize(rough, (2048, 2048), interpolation=cv2.INTER_AREA))
+    w = np.linspace(-1, 1, 1500); w = (0.35 * w + 0.65 * w ** 3) * n; row, col = (np.unique(np.clip(q, 0, n - 1)) for q in (r0 + w, c0 + w)); cc, rr = np.meshgrid(col, row); y = map_coordinates(gaussian_filter(h, 0.6), [rr, cc], order=1); v, nn, t, uv = sheet(lay(rr - r0, cc - c0, y), np.stack([(cc + 0.5) / n, (rr + 0.5) / n], -1), flip=True); parts.add(stuff, (v, nn, t[~hole(v[t].mean(1))], uv)); assert nn[:, 1].mean() > 0.3
+    n = len(FAR); d = 32.0; colour, _ = painted_land(FAR, d, 51); s = (n - 1) / 2; rr, cc = np.meshgrid(np.arange(n), np.arange(n), indexing='ij'); colour = colour * FLY_FAR * (1 - np.maximum(shaded(FAR, d, m), in_its_shade(lay((rr - s) * d / 2 + 1535.5 - r0, (cc - s) * d / 2 + 1535.5 - c0, FAR)))[..., None] * 0.92); w = np.linspace(-1, 1, 700); e = s + (0.3 * w + 0.7 * w ** 3) * s; cc, rr = np.meshgrid(e, e); inner = np.maximum(np.abs(cc - s), np.abs(rr - s)) * d; y = map_coordinates(FAR, [rr, cc], order=1) - 60 * smooth(3300, 2700, inner); v, nn, t, uv = sheet(lay((rr - s) * d / 2 + 1535.5 - r0, (cc - s) * d / 2 + 1535.5 - c0, y), np.stack([(cc + 0.5) / n, (rr + 0.5) / n], -1), flip=True)
+    parts.add(maps(FAR, d, gaussian_filter(FAR, 1.5), np.zeros((n, n), np.float32), np.clip(colour, 0.002, 1).astype(np.float32)), (v, nn, t[inner.reshape(-1)[t].max(1) > 2950], uv)); parts.write('fly_far')
+
+
+# That mountain, as the road sees its rim against the sky in the film: degrees to the right, and up. Its foot goes under the survey's ground.
+FLY_HORN = np.array([(58, -8), (66, 4), (76, 13), (93, 15.3), (104, 16.2), (112, 15.1), (117, 18.2), (121.4, 25.2), (124.3, 26.7), (126, 29.2), (130, 31.4), (134.4, 33.6), (138, 34.6), (143.7, 34.1), (147.3, 31.8), (154, 29.1), (158.3, 25.9), (159.5, 24.1), (166.5, 22.2), (174.6, 19.3), (185, 15), (200, 9), (216, 2), (226, -10)])
+def fly_horn():
+    """The mountain beside the sun: a shelf over a cliff, and the horn that stands on it, all but its left end in its own shade; its foot runs out into the survey's ground."""
+    n, d, far, shelf = 2048, 3000 / 2047, 1300.0, 15.0; x, z = np.meshgrid(np.arange(n) * d - 1100, np.arange(n) * d - 935); off = np.hypot(x, z + 35); a = np.degrees(np.arctan2(x, -z - 35)) % 360 + 1.2 * N1(x, z, 210) + 0.5 * N2(x, z, 60)
+    rim = np.interp(a, *FLY_HORN.T); tan = lambda q: np.tan(np.radians(q)); t = (off - 420) / (far - 420); low = np.interp(t, (0, 0.3, 0.42, 0.8, 1), (-0.5, 0.05, 0.62, 0.85, 1)) * tan(np.minimum(rim, shelf)); high = np.interp(t, (0, 0.55, 0.72, 0.86, 1), (0, 0, 0.3, 0.55, 1)) * np.maximum(tan(rim) - tan(shelf), 0)
+    h = np.where(off < far, off * (low + high), far * (low + high) - 0.8 * (off - far)) + 3; h = h + smooth(0.1, 0.4, t) * (9 * N1(x, z, 130) + 6 * np.abs(N2(x, z, 48)) + 3 * np.abs(N3(x, z, 17)) + 1.2 * N4(x, z, 6)); near = smooth(620, 1000, off + 60 * N1(x, z, 150)); h = (h * near + (fly_survey(x, z) - 6) * (1 - near)).astype(np.float32)
+    colour, _ = painted_land(h + LEVEL, d, 61, 0.35); sunny = (1.0 * smooth(128, 104, a) * smooth(0.32, 0.45, t))[..., None]; shade = np.float32((0.020, 0.020, 0.017)) + smooth(0.30, 0.55, t)[..., None] * np.float32((0.13, 0.10, 0.045)); colour = colour * FLY_FAR * (shade + sunny * (1 - shade)); p = Parts(); k = np.arange(0, n, 2); at = np.ix_(k, k)
+    v, nn, tri, uv = sheet(np.stack([x, h, z], -1)[at], np.stack([(np.meshgrid(k, k)[0] + 0.5) / n, (np.meshgrid(k, k)[1] + 0.5) / n], -1), flip=True); m = v[tri].mean(1); ok = (np.hypot(m[:, 0], m[:, 2] + 35) > 640) & (np.interp(np.degrees(np.arctan2(m[:, 0], -m[:, 2] - 35)) % 360, *FLY_HORN.T) > -7); assert nn[:, 1].mean() > 0.3
+    p.add(maps(h, d, gaussian_filter(h, 2.0), np.zeros((n, n), np.float32), np.clip(colour, 0.002, 1).astype(np.float32)), (v, nn, tri[ok], uv)); p.write('fly_horn')
+
+
+JOBS = dict(near=near, road=road, mid=lambda: mid('pass_mid', 0, 0, lambda x, z: (lambda y, b, s: (y - 1.5 * beside(x, z) - 0.25 * (np.abs(s) < HALF + 0.4), b))(*ground(x, z, False)), hole=beside), valley=valley, far=far, summit=summit, crag=crag, gorge=gorge, water=water, fly_near=fly_near, fly_road=fly_road, fly_hill=fly_hill, fly_far=fly_far, fly_horn=fly_horn, fly_wing=fly_wing)
 if __name__ == '__main__':
     for name in sys.argv[4:] or JOBS: JOBS[name]()
     if not sys.argv[4:] or {'near', 'road'} & set(sys.argv[4:]):

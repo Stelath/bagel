@@ -35,10 +35,13 @@ struct Cloud : IVolume {
         // What the cells hold, pushed about by what they are too coarse for, and finer where a pixel can show it.
         float fine = saturate(1.5 - wide / 0.012);
         float4 finer = fine > 0 ? noise.SampleLevel(tiled, q * 4.7 + 0.31, 0) : 0;
-        p += plume.clock.z * (0.07 * torn.yzw + 0.02 * fine * finer.yzw);
+        p += plume.clock.z * (0.16 * torn.yzw + 0.05 * fine * finer.yzw);
         float m = matter.SampleLevel(clamped, plumeUv(plume, p), 0).x;
-        float puffed = lerp(torn.x, 0.6 * torn.x + 0.4 * finer.x, fine);
+        float puffed = lerp(torn.x, 0.55 * torn.x + 0.45 * saturate(1.15 - finer.x), fine);
         if (m < 0.01) return 0;
+        // Close by, the clumps of a centimetre or four that thrown snow is made of: some dense, with clear air between.
+        float finest = saturate(1.5 - wide / 0.005);
+        if (finest > 0) m *= lerp(1, lerp(0.15, 2.3, smoothstep(0.25, 0.7, noise.SampleLevel(tiled, q * 13.3 + 0.62, 0).x)), plume.clock.z * finest);
         return plumeWorn(plume, m, puffed);
     }
     static float coarse(float3 p) {

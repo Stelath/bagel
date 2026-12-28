@@ -27,7 +27,7 @@ Space stops and starts the film; the arrows go a shot back or on. `--view N` is 
 | `lake.py` | A snowed-in lake among dry hills, or with another name a wooded basin under deep snow (`basin`, 40 km east, below the rock gully), from survey heights |
 | `lot.py` | The ramps, the lot they stand on, its crane, stands, cars and clutter |
 | `earth.py` | Dirt and ochre earth to ride on, the hills about it, weeds in flower, a banner and a tank, and where its plants grow (`earth.bin`), from survey heights |
-| `fjord.py` | A road along the side of a deep valley, a summit, a bay in a wall of rock over a fjord, the land round them, and where the road and its plants are (`fjord.bin`), from survey heights |
+| `fjord.py` | A road along the side of a deep valley, a summit, a bay in a wall of rock over a fjord, the land round them, and where the road and its plants are (`fjord.bin`), from survey heights; and the road one flies along (`fly_near`, `fly_road`, `fly_hill`, `fly_far`, and `fly_horn`, a mountain made from its skyline) |
 
 The range's closer pieces are 160 m across. Their middles, in metres east and south of the range's, are where `src/snow.zig` has its shots:
 

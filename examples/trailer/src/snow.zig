@@ -182,8 +182,8 @@ fn forest(s: *Stage, spot: Spot, middle: V, reach: f32, count: usize, trees: [3]
 /// What flies off loose snow: dust that hangs in the air, powder, clods.
 pub const grains = [_]bagel.GrainKind{
     .{ .count = 160_000, .colour = .{ 0.95, 0.97, 0.99 }, .density = 700, .forward = 0.5, .many = 16000, .apart = .{ 0.015, 0.06 }, .bounce = 0, .friction = 0.8, .flies = 4, .lies = 0 },
-    .{ .count = 700_000, .colour = .{ 0.93, 0.95, 0.97 }, .density = 700, .forward = 0.6, .glint = 1, .bounce = 0.05, .friction = 0.7, .flies = 5, .lies = 0 },
-    .{ .count = 60_000, .colour = .{ 0.88, 0.9, 0.93 }, .density = 280, .forward = 0.05, .bounce = 0.12, .friction = 0.62, .flies = 5, .lies = 6 },
+    .{ .count = 700_000, .colour = .{ 0.93, 0.95, 0.97 }, .density = 700, .forward = 0.6, .glint = 1, .bounce = 0.05, .friction = 0.7, .flies = 1.6, .lies = 0 },
+    .{ .count = 160_000, .colour = .{ 0.60, 0.56, 0.50 }, .density = 280, .forward = 0.05, .bounce = 0.12, .friction = 0.62, .flies = 5, .lies = 2 },
     // A wall of it: puffs of a hand's width and more, so many grains in each that a few hide what is behind.
     .{ .count = 160_000, .colour = .{ 0.95, 0.97, 0.99 }, .density = 700, .forward = 0.5, .many = 1_000_000, .apart = .{ 0.08, 0.1 }, .bounce = 0, .friction = 0.8, .flies = 4, .lies = 0 },
 };
@@ -566,29 +566,31 @@ const Tow = struct {
         if (sitter != null) {
             const leans = turned(0, 0, 0.6 * (lean + 3.5));
             for (helmet, [_]V{ .{ 0, -0.2, 0.34 }, .{ 0, -0.02, 0.12 } }, [_]f32{ 0.28, 0.07 }) |h, from, across| if (h) |i| try s.put(i, .{ .position = on(x, z) + V{ 0, eye, 0 } + bagel.math.rotate(leans, from), .scale = across, .rotation = leans });
-            try s.put(sits, .{ .position = bar + bagel.math.rotate(leans, on(x, z) - V{ 0.08, 0, 0.07 } - bar), .scale = 1, .rotation = stage.times(leans, turned(180, 0, 0)) });
+            try s.put(sits, .{ .position = bar + bagel.math.rotate(leans, on(x, z) + V{ -0.08, 0.04, -0.07 } - bar), .scale = 1, .rotation = stage.times(leans, turned(180, 0, 0)) });
         }
 
         // The wall stands as high as it is thrown from the first, for so fine a powder hardly flies; then what falls out of it, and lumps.
         const moved: V = .{ aside * frames, 0, -pace * frames };
-        if (s.app.renderer.plume == null) try s.app.drawPlume(.{ .cells = .{ 128, 48, 288 }, .cell = 0.08, .from = .{ -7.7, -0.2, -14.5 }, .ground = on(0, z)[1], .torn = 0.88, .thins = 0.12 });
+        if (s.app.renderer.plume == null) try s.app.drawPlume(.{ .cells = .{ 128, 48, 288 }, .cell = 0.08, .from = .{ -7.7, -0.2, -14.5 }, .ground = on(0, z)[1], .torn = 1, .thins = 1.5, .colour = .{ 0.960, 0.953, 0.951 } });
         s.app.renderer.plume.?.box.ground = on(0, z)[1];
         // It turns harder and throws his way, 22 frames before that comes by him: what stands over him at the end is near, not high.
         const grows = smooth(-8, 8, t);
         if (frames > 0) {
             // Off its track's left side and its left ski, and a low fan past its right ski.
-            s.app.throwPlume(.{ .at = sled - ahead * splat(0.4) - right * splat(1.05) + V{ 0, 0.35, 0 }, .along = ahead * splat(0.7) - V{ 0, 0.15, 0 }, .round = 0.6 + 0.3 * grows, .moved = moved, .velocity = V{ 0, 8.5 + 5 * grows, -3 } - right * splat(0.6 - 3 * grows), .turmoil = 4.2 + 1.1 * grows, .thick = 10, .uneven = 0.25 });
-            s.app.throwPlume(.{ .at = sled + ahead * splat(0.2) + right * splat(0.6) + V{ 0, 0.12, 0 }, .along = ahead * splat(0.4), .round = 0.3, .moved = moved, .velocity = V{ 0, 0.8, -4 } + right * splat(0.8), .turmoil = 2.5, .thick = 3, .uneven = 0.9 });
+            s.app.throwPlume(.{ .at = sled - ahead * splat(0.4) - right * splat(1.05) + V{ 0, 0.35, 0 }, .along = ahead * splat(0.7) - V{ 0, 0.15, 0 }, .round = 0.6 + 0.3 * grows, .moved = moved, .velocity = V{ 0, 4.7 + 0.4 * grows, -3 } + right * splat(3.2 + 1.2 * grows), .turmoil = 8 + 4.5 * grows, .thick = 22, .uneven = 2 });
+            // What it flings highest is thin, and one sees the sky through it.
+            s.app.throwPlume(.{ .at = sled - ahead * splat(0.4) - right * splat(1.05) + V{ 0, 0.35, 0 }, .along = ahead * splat(0.7), .round = 0.8, .moved = moved, .velocity = V{ 0, 6 + 4 * grows, -3 } + right * splat(3.2 + 1.2 * grows), .turmoil = 9, .thick = 1, .uneven = 1.4 });
+            s.app.throwPlume(.{ .at = sled + ahead * splat(0.2) + right * splat(0.6) + V{ 0, 0.12, 0 }, .along = ahead * splat(0.4), .round = 0.4, .moved = moved, .velocity = V{ 0, 0.8, -4 } + right * splat(5), .turmoil = 3, .thick = 20, .uneven = 0.6 });
         }
         // About the dense of it a thin veil that one sees through.
-        if (frames > 0) s.app.throwPlume(.{ .at = sled - ahead * splat(0.9) - right * splat(1.5) + V{ 0, 0.7, 0 }, .along = ahead * splat(0.8), .round = 0.9, .moved = moved, .velocity = V{ 0, 2.2, -2 } - right * splat(1.2), .turmoil = 4.5, .thick = 18, .uneven = 0.15 });
+        if (frames > 0) s.app.throwPlume(.{ .at = sled - ahead * splat(0.9) - right * splat(1.5) + V{ 0, 0.7, 0 }, .along = ahead * splat(0.8), .round = 0.9, .moved = moved, .velocity = V{ 0, 2.2, -2 } + right * splat(1.6), .turmoil = 4.5, .thick = 28 * (1 - 0.6 * grows), .uneven = 0.15 });
         const from = sled - ahead * splat(0.6) - right * splat(0.4) + V{ 0, 0.4, 0 };
         s.app.throwGrains(.{ .kind = 2, .count = @intFromFloat(60 * frames), .at = from, .along = ahead * splat(0.5), .round = 0.2, .moved = moved, .velocity = V{ 0, 5, -4 } - right * splat(2.5), .scatter = 2.2, .size = sizes[2], .uneven = 0.8 });
         // Lumps that the wall lets go as he comes by.
-        s.app.throwGrains(.{ .kind = 2, .count = @intFromFloat((15 + 75 * smooth(8, 20, t)) * frames), .at = on(Tow.went(z - 4) - 1.8, z - 4) + V{ 0, 0.9, 0 }, .along = .{ 0, 0, 4 }, .round = 0.6, .moved = moved, .velocity = .{ -0.8, 1.4, -3 }, .scatter = 1.8, .size = sizes[2], .uneven = 0.8 });
+        s.app.throwGrains(.{ .kind = 2, .count = @intFromFloat((4800 + 7200 * smooth(8, 20, t)) * frames), .at = on(Tow.went(z - 4) - 1.2, z - 4) + V{ 0, 1.1, 0 }, .along = .{ 0, 0, 5 }, .round = 0.9, .moved = moved, .velocity = .{ -0.8, 1.4, -3 }, .scatter = 1.8, .size = .{ 0.002, 0.012 }, .uneven = 0.9 });
         // Coarse ones outfly the powder, in streaks out of its crest.
         s.app.throwGrains(.{ .kind = 1, .count = @intFromFloat(1500 * frames), .at = from, .along = ahead * splat(0.5), .round = 0.3, .moved = moved, .velocity = V{ 0, 4.8, -3 } - right * splat(2.6), .scatter = 1.3, .size = .{ 0.003, 0.009 }, .uneven = 0.9 });
-        s.app.throwGrains(.{ .kind = 1, .count = @intFromFloat(5000 * frames), .at = from, .along = ahead * splat(0.5), .round = 0.3, .moved = moved, .velocity = V{ 0, 5.5, -4 } - right * splat(2.5), .scatter = 2.2, .size = sizes[1], .uneven = 0.8 });
+        s.app.throwGrains(.{ .kind = 1, .count = @intFromFloat(45_000 * (1 + 6 * grows) * frames), .at = from, .along = ahead * splat(0.5), .round = 0.3, .moved = moved, .velocity = V{ 0, 5.5, -4 } - right * splat(2.5), .scatter = 2.2, .size = sizes[1], .uneven = 0.8 });
     }
 };
 
@@ -612,7 +614,7 @@ pub fn snowTow(s: *Stage) !void {
     s.environment.grade.power = .{ 1.25, 1.25, 1.14 };
     s.environment.exposure -= 0.9;
     // Snow melted on the camera's glass.
-    s.environment.lens.droplets = 0.08;
+    s.environment.lens.droplets = 0.055;
     s.environment.lens.droplet_blur = 0.022;
     s.environment.lens.droplet_odd = 1;
     s.environment.lens.glare = 0.05;
@@ -622,8 +624,8 @@ pub fn snowTow(s: *Stage) !void {
     const spot: Spot = .{ .at = lake + V{ -180, 0, 0 }, .turn = turned(-289, 0, 0) };
     if (try stands(s, spot, lake, &.{ "lake", "lake_far" })) {
         // Thickest on the ridge at the right, the one that is near.
-        try forest(s, spot, .{ 550, 0, -100 }, 700, 45_000, .{ "far_fir_a", "far_fir_b", "far_fir_c" }, 3, 0.12, 4);
-        try forest(s, spot, @splat(0), 1500, 50_000, .{ "far_fir_a", "far_fir_b", "far_fir_c" }, 3.4, 0.8, 4);
+        try forest(s, spot, .{ 550, 0, -100 }, 700, 100_000, .{ "far_juniper_a", "far_juniper_b", "far_juniper_c" }, 4.2, 0.06, 4);
+        try forest(s, spot, @splat(0), 1500, 70_000, .{ "far_juniper_a", "far_juniper_b", "far_juniper_c" }, 4.4, 0.06, 4);
     } else {
         var flat = s.shape();
         try flat.ground(0, -40, 900, 240, struct {
@@ -884,7 +886,7 @@ pub fn rockGully(s: *Stage) !void {
         };
         // Its shape has its materials' own relief: nothing may shift them on it, as their recipes ask for elsewhere, nor roughen the snow once more as snow.slang does.
         const rock = (try s.model("crack")).?;
-        const white: bagel.Finish = .{ .specular = 0.3, .skin = .{ 0.05, 0.08, 0.13 }, .skin_depth = 0.03 };
+        const white: bagel.Finish = .{ .specular = 0.3, .skin = .{ 0.10, 0.11, 0.12 }, .skin_depth = 0.03 };
         for ([_]bagel.Finish{ .{ .specular = 0.15 }, .{ .specular = 0.15 }, white, white }, 0..) |f, i| try s.app.setFinish(rock, @intCast(i), f);
         return;
     }

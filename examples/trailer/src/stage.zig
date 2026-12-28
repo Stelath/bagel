@@ -330,6 +330,7 @@ pub const Stage = struct {
 
     /// Lets go of what only the shots before it had.
     pub fn clear(s: *Stage) !void {
+        if (s.app.renderer.plume != null) try s.app.drawPlume(null);
         for (plain[0].items) |mesh| try s.app.removeMesh(mesh);
         plain[0].clearRetainingCapacity();
         std.mem.swap(std.ArrayList(bagel.MeshId), &plain[0], &plain[1]);

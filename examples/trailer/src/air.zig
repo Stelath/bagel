@@ -22,20 +22,67 @@ pub fn airless(s: *Stage) void {
     s.environment.ground_albedo = splat(0);
 }
 
-pub fn gildedClouds(s: *Stage) !void {
-    s.sun(2, 5, .{ .cloud_cover = 0.5, .cloud_depth = 3, .cloud_height = 1500, .cirrus = 0.8, .fog_density = 0.0009, .fog_base = -40, .fog_falloff = 60, .fog_tint = .{ 1.6, 1, 0.55 } });
-    s.environment.grade.white = .{ 1.25, 0.95, 0.55 };
-    s.turns = &.{};
-    s.keys = &.{ .{ .at = .{ 0, 60, 0 }, .pitch = -9 }, .{ .frame = 62, .at = .{ 8, 60, -40 }, .pitch = -9, .yaw = 2 } };
-    try snow.clouds(s, -30, 2600);
-    s.sea = .{ .level = -100, .wind_speed = 4, .swell = 0 };
-    var land = s.shape();
-    try land.ground(0, -1300, 3600, 200, struct {
-        fn at(x: f32, z: f32) f32 {
-            return -160 + 290 * smooth(120, 700, @abs(x + 20)) * (0.4 + 0.4 * stage.ridges(x / 420, z / 420)) * smooth(-300, -900, z) * smooth(2700, 1500, -z);
+/// A sea of cloud in a bay between dark ridges, the sun low over the water beyond. All of it is built at a fortieth of its
+/// size, so that the cloud is as large to `drawPlume` as the powder it was made for.
+const Bay = struct {
+    var filled: u32 = 0;
+
+    fn near(x: f32, z: f32, a: [2]f32, b: [2]f32) [2]f32 {
+        const way = [2]f32{ b[0] - a[0], b[1] - a[1] };
+        const along = std.math.clamp(((x - a[0]) * way[0] + (z - a[1]) * way[1]) / (way[0] * way[0] + way[1] * way[1]), 0, 1);
+        return .{ std.math.hypot(x - a[0] - along * way[0], z - a[1] - along * way[1]), along };
+    }
+
+    /// A ridge from `a` to `b`, `tall` at either end and `wide` down to a third of that.
+    fn ridge(x: f32, z: f32, a: [2]f32, b: [2]f32, tall: [2]f32, wide: f32) f32 {
+        const at = near(x, z, a, b);
+        return std.math.lerp(tall[0], tall[1], at[1]) * @exp(-std.math.pow(f32, at[0] / wide, 1.6));
+    }
+
+    fn land(x: f32, z: f32) f32 {
+        const rough = stage.hills(x / 16 + 3, z / 16);
+        const left = @max(ridge(x, z, .{ -95, -46 }, .{ -30, -62 }, .{ 13.5, 11.5 }, 13), ridge(x, z, .{ -26, -57 }, .{ -12, -55 }, .{ 12.5, 10 }, 6.5));
+        const right = @max(ridge(x, z, .{ 8, -66 }, .{ 90, -62 }, .{ 5, 17 }, 15), ridge(x, z, .{ 48, -122 }, .{ 130, -118 }, .{ 25, 35 }, 24));
+        const isles = 2.4 * smooth(0.55, 0.9, stage.noise(x / 11, z / 5)) * smooth(-150, -190, z);
+        const tall = @max(@max(left, right), isles);
+        return -1.5 + tall * (0.92 + 0.22 * rough) + 0.2 * stage.hills(x / 3, z / 3) * smooth(0, 4, tall);
+    }
+
+    fn move(s: *Stage, _: f32) !void {
+        if (s.app.renderer.plume == null) {
+            try s.app.drawPlume(.{ .cells = .{ 256, 40, 256 }, .cell = 0.4, .from = .{ -51.2, 0, -92 }, .ground = 0, .torn = 0.9, .thins = 0, .sinks = 0, .colour = .{ 0.99999, 0.99999, 0.99999 } });
+            filled = 0;
         }
-    }.at);
-    _ = try s.add(.{ 0.04, 0.03, 0.025 }, land);
+        // A bank that fills the near half of the bay, highest at the left, in heaps of every size with thin places between; what lies beyond its edge
+        // clings to the ridges. All of it in the first twenty frames.
+        if (filled < 20) for (0..16) |n| {
+            const k: i32 = @intCast(filled * 16 + n);
+            const x = 46 * stage.hash(k, 3);
+            const z = -18 + 24 * stage.hash(k, 5);
+            const edge = -30 - 7 * stage.noise(x / 8, 3) - 0.10 * x;
+            if (z < edge and stage.hash(k, 13) > -0.6) continue;
+            const big = 0.5 + 0.5 * stage.hash(k, 7);
+            const round = 1.6 + 3.4 * big * big;
+            const top = 5.2 + 7.5 * smooth(-4, -34, x) + 1.8 * stage.noise(x / 9, z / 9);
+            s.app.throwPlume(.{ .at = .{ x, @max(round * 0.6, top - round - 3.0 * (0.5 + 0.5 * stage.hash(k, 15))), z }, .along = .{ round * 0.9, 0.3 * stage.hash(k, 17), 0.5 * stage.hash(k, 19) }, .round = round, .velocity = .{ 1.6 * stage.hash(k, 9), 0.7, 1.2 * stage.hash(k, 11) }, .turmoil = 3.5, .thick = (0.5 + 1.1 * (0.5 + 0.5 * stage.hash(k, 21))) * @as(f32, if (z < edge) 0.35 else 1), .uneven = 0.7 });
+        };
+        filled += 1;
+    }
+};
+
+pub fn gildedClouds(s: *Stage) !void {
+    s.sun(-0.5, 5.4, .{ .cloud_cover = 0.62, .cloud_depth = 5, .cloud_height = 1500, .cirrus = 0.7, .fog_density = 0.0016, .fog_base = 0, .fog_falloff = 14, .fog_tint = .{ 1.5, 1, 0.6 } });
+    s.environment.grade.white = .{ 1.3, 0.93, 0.42 };
+    s.environment.grade.power = @splat(1.5);
+    s.environment.grade.saturation = 1.2;
+    s.environment.lens.glare = 0.3;
+    s.turns = &.{};
+    s.keys = &.{ .{ .at = .{ 0, 15, 0 }, .pitch = -18.5 }, .{ .frame = 62, .at = .{ 1.6, 15, -2.6 }, .pitch = -18.5, .yaw = 4 } };
+    s.sea = .{ .level = 0, .wind_speed = 1.2, .swell = 0 };
+    var land = s.shape();
+    try land.ground(0, -110, 300, 620, Bay.land);
+    _ = try s.add(.{ 0.028, 0.026, 0.018 }, land);
+    s.move = Bay.move;
 }
 
 const earth_radius = 6371;

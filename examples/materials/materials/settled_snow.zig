@@ -7,7 +7,7 @@ const mix = material.mix;
 const shade = material.shade;
 
 pub const size = .{ 0.8, 0.8 };
-pub const finish: material.Finish = .{ .vary = 0.8, .specular = 0.5, .skin = .{ 0.05, 0.08, 0.13 }, .skin_depth = 0.03 };
+pub const finish: material.Finish = .{ .vary = 0.8, .specular = 0.5, .skin = .{ 0.10, 0.11, 0.12 }, .skin_depth = 0.03 };
 
 pub fn make(m: material.Maker) !material.Surface {
     const swell = try m.noise(.{ .size = .{ 0.20, 0.16 }, .seed = 1, .octaves = 2 });
