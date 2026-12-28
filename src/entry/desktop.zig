@@ -360,16 +360,28 @@ pub fn main(init: std.process.Init) !u8 {
 }
 
 /// `--passes`: GPU time per kind of pass, summed over the benchmark's frames. A frame's times arrive with a later
-/// frame, whose labels are the same while the camera holds still; the sky's passes come first and are unlabelled.
+/// frame, so labels wait as long: even with a still camera the frames differ, by the shadows that are drawn again. The sky's
+/// passes come first and are unlabelled.
 const Breakdown = struct {
     // Every label `Renderer.pass_labels` can hold, and the sky.
     names: [129][]const u8 = undefined,
     seconds: [129]f64 = @splat(0),
     count: usize = 0,
     frames: u32 = 0,
+    /// The labels of this frame and those before it, and how many each has.
+    waiting: [lag + 1][128][]const u8 = undefined,
+    waits: [lag + 1]?usize = @splat(null),
+    begun: usize = 0,
 
-    fn add(b: *Breakdown, times: ?[]const f64, labels: []const []const u8) void {
+    const lag = bagel.gpu.Device.pass_lag;
+
+    fn add(b: *Breakdown, times: ?[]const f64, new: []const []const u8) void {
+        @memcpy(b.waiting[b.begun % (lag + 1)][0..new.len], new);
+        b.waits[b.begun % (lag + 1)] = new.len;
+        b.begun += 1;
+        const own = b.begun % (lag + 1);
         const t = times orelse return;
+        const labels = b.waiting[own][0 .. b.waits[own] orelse return];
         if (t.len < labels.len) return;
         const sky = t.len - labels.len;
         for (t, 0..) |seconds, i| b.at(if (i < sky) "sky" else labels[i - sky]).* += seconds;

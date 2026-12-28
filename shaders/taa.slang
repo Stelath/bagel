@@ -156,7 +156,7 @@ float4 windMotion(int2 p, float2 ndc, float d, out bool is_grass) {
     float seconds = frac(taa.wind.drift.z - taa.last_wind.drift.z + 1) * 64;
     float focal = length(taa.last_view_proj[1].xyz) * taa.size.y * 0.5;
     if (!movedInstance && speed * seconds * focal * d < SLOW * taa.near) return 0;
-    WindAt now = windAt(taa.wind, inst.position, r.x);
+    WindAt now = windStood(taa.wind, instances, pair.instance, r.x);
     WindAt old = windAt(taa.last_wind, previous.position, r.x);
     // The point itself, not its triangle's three corners, which all turn about the same: where it stands at rest, found in two
     // steps, for a bough turns too far for one, and then what each wind adds to that.

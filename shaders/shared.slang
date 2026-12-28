@@ -42,7 +42,9 @@ struct Camera {
 /// The wind as `windAt` and `windOffset` take it, mirrored by `shared.Wind`: all zero for none, as the sun's cascades
 /// and every pass but the wind variants see it. Phases and the gust field's scroll are wrapped on the CPU in 64 bits.
 struct Wind {
-    float4 field; // xz unit direction it blows towards, y strength (1 at 10 m/s)
+    // xz unit direction it blows towards, y strength (1 at 10 m/s), w where in `instances` shaders/windstand.slang puts what it does
+    // to each, 0 for nowhere
+    float4 field;
     float4 drift; // xy the gust field's scroll in metres, wrapped by its tile; z how far into its clock's round, 0 to 1
     float4 eye; // xyz the eye, w how many pixels a metre spans a metre from it
 };
@@ -728,14 +730,32 @@ float grassSheen(float press, float s) {
     return 1 + 0.8 * min(s, 1) * (press - GRASS_PRESS);
 }
 
-/// The wind at an instance that stands at `base`, for what bends by `bends` (a response's).
-WindAt windAt(Wind w, float3 base, float bends) {
-    WindAt a;
+/// What is quickly told of the wind at an instance that stands at `base`: all but `lean` and `bob`.
+WindAt windSeen(Wind w, float3 base) {
+    WindAt a = (WindAt)0;
     float away = length(base - w.eye.xyz);
     a.s = w.field.y;
     a.shows = w.field.y * w.eye.w / max(away, 1);
     a.detail = windDetail(w, away);
     a.seed = windHash(asuint(base.x) ^ asuint(base.z) * 0x85ebca6bu);
+    return a;
+}
+
+/// `windAt` of instance `i` in this frame's wind, as shaders/windstand.slang left it. A material limp on a mesh that is not, or
+/// the other way round, works out its own.
+WindAt windStood(Wind w, StructuredBuffer<Instance> instances, uint i, float bends) {
+    float3 base = instances[i].position;
+    Instance stood = instances[uint(w.field.w) + i];
+    if (w.field.w == 0 || (stood.scale > 0) != (bends > LIMP)) return windAt(w, base, bends);
+    WindAt a = windSeen(w, base);
+    a.lean = stood.position.xy;
+    a.bob = stood.position.z;
+    return a;
+}
+
+/// The wind at an instance that stands at `base`, for what bends by `bends` (a response's).
+WindAt windAt(Wind w, float3 base, float bends) {
+    WindAt a = windSeen(w, base);
     float2 at = base.xz - w.drift.xy;
     float gust = valueNoise(at / GUST_CELL, GUST_PERIOD);
     float eddy = valueNoise((base.xz - w.drift.xy * 0.5) / 8.0, 160);

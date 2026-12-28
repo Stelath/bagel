@@ -82,7 +82,7 @@ Shaded fs_main(float4 position : SV_Position) : SV_Target {
     // Its first corner's leaf for all three: only a reduced triangle joins two, and those are drawn far off.
     Feet feet = feetOf(cl, vertices[indices[first]].joints);
     if (moves) {
-        a = windAt(view.wind, inst.position, m.wind.x);
+        a = windStood(view.wind, instances, p.instance, m.wind.x);
         joint = windJoint(view.wind, a, m.wind, inst.rotation, inst.scale, feet);
     }
 #endif

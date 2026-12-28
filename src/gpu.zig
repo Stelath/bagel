@@ -91,6 +91,8 @@
 //!       seconds the GPU spent on each pass of a recently finished frame begun while `timePasses` was on, in the
 //!       order the passes were begun. Never blocks. Returns each frame's times at most once; the slice stays valid
 //!       until the next `beginFrame`. Null when there are no new times or the backend cannot time passes.
+//!   pass_lag: comptime_int
+//!       how many frames before the last one begun `passTimes` tells of.
 //!
 //! Frame:
 //!   buildRayScene(*Frame, RayScene, []const RayInstance) void

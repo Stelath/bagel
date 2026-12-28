@@ -458,6 +458,7 @@ pub const Renderer = struct {
         /// the materials too.
         visibility_groups: [2 * list_count]gpu.BindGroup,
         wind_groups: ?[2 * list_count]gpu.BindGroup = null,
+        stand_group: gpu.BindGroup = undefined,
         mesh_vis_groups: ?[2 * list_count]gpu.BindGroup = null,
         mesh_wind_groups: ?[2 * list_count]gpu.BindGroup = null,
         mesh_voxel_groups: ?[2 * shared.far_slots]gpu.BindGroup = null,
@@ -468,7 +469,7 @@ pub const Renderer = struct {
     };
 
     /// The resolve's without and with weather.
-    const WindPipelines = struct { select: [3]gpu.ComputePipeline, visibility: [list_count]gpu.RenderPipeline, mesh_visibility: ?[list_count]gpu.RenderPipeline = null, resolve: [2]Shading };
+    const WindPipelines = struct { select: [3]gpu.ComputePipeline, visibility: [list_count]gpu.RenderPipeline, mesh_visibility: ?[list_count]gpu.RenderPipeline = null, resolve: [2]Shading, stand: gpu.ComputePipeline };
 
     pub const Targets = struct {
         size: [2]u32,
@@ -673,6 +674,10 @@ pub const Renderer = struct {
         .bindings = &(resolve_bindings ++ sky_bindings),
     };
 
+    /// Whether mesh shaders draw what moves in the wind too. On an RTX 5080 they take a third longer than the vertex shader for it,
+    /// though they are quicker at what stands still. Not measured on Metal.
+    const wind_meshes = @import("build_options").gpu == .metal;
+
     /// The wind's pipelines, made with the first frame that has wind, and the stream's groups for them.
     fn windPipelines(self: *Renderer) !*const WindPipelines {
         const d = self.device;
@@ -681,17 +686,24 @@ pub const Renderer = struct {
             p.mesh_visibility = null;
             try selectPipelines(d, try d.createShaderModule(@embedFile("shaders/select_wind")), &p.select);
             try visibilityPipelines(d, try d.createShaderModule(@embedFile("shaders/visibility_wind")), visibility_opaque_bindings + 1, &p.visibility);
-            if (self.mesh_visibility != null) {
+            if (wind_meshes and self.mesh_visibility != null) {
                 var mv: [list_count]gpu.RenderPipeline = undefined;
                 try meshVisibilityPipelines(d, try d.createShaderModule(@embedFile("shaders/visibility_mesh_wind")), mesh_visibility_opaque_bindings + 1, &mv);
                 p.mesh_visibility = mv;
             }
             p.resolve = .{ try .init(d, resolving, "resolve_wind"), try .init(d, resolving, "resolve_weather_wind") };
+            p.stand = try d.createComputePipeline(.{
+                .module = try d.createShaderModule(@embedFile("shaders/windstand")),
+                .entry = "cs_main",
+                .workgroup_size = 64,
+                .bindings = &.{ .uniform, .storage, .storage, .storage },
+            });
             self.wind_pipelines = p;
         }
         const p = &self.wind_pipelines.?;
         const s = self.stream.?;
         if (s.wind_groups == null) {
+            s.stand_group = try d.createBindGroup(p.stand, &.{ .{ .buffer = self.view_buffer }, .{ .buffer = s.instances }, .{ .buffer = s.instance_meshes }, .{ .buffer = s.meshes } });
             var groups: [2 * list_count]gpu.BindGroup = undefined;
             for (&groups, s.visibility_groups, self.list_buffers, 0..) |*g, own, list, i| g.* = if (i & 2 != 0) own else try d.createBindGroup(p.visibility[i % list_count], &.{
                 .{ .buffer = self.view_buffer }, .{ .buffer = list },      .{ .buffer = s.instances }, .{ .buffer = s.clusters },
@@ -1225,6 +1237,7 @@ pub const Renderer = struct {
         self.wind_now = wind.of(environment, v.eye, v.proj_px);
         const windy = wind.on(self.wind_now) and stream.instance_count > 0;
         const wind_pipelines = if (windy) try self.windPipelines() else null;
+        if (windy) self.wind_now.field[3] = @floatFromInt(stream.instance_count);
         const select_pipelines = if (wind_pipelines) |p| p.select else self.select_pipelines;
         d.writeBuffer(self.view_buffer, 0, std.mem.asBytes(&shared.View{
             .view_proj = @bitCast(view.view_proj),
@@ -1345,6 +1358,14 @@ pub const Renderer = struct {
 
         // Unjittered: the haze volume is rebuilt whenever the view changes.
         self.sky.update(frame, environment, unjittered, salt);
+        if (wind_pipelines) |p| {
+            var stand = frame.beginComputePass();
+            self.label("wind");
+            stand.setPipeline(p.stand);
+            stand.setBindGroup(stream.stand_group);
+            stand.dispatch(std.math.divCeil(u32, self.activeCount(), 64) catch unreachable);
+            stand.end();
+        }
         var compute = frame.beginComputePass();
         self.label("select 1");
         for (self.sets.items) |set| {
@@ -1603,7 +1624,7 @@ pub const Renderer = struct {
         const stream = self.stream.?;
         if (self.reference or stream.instance_count == 0) return;
         const windy = wind.on(self.wind_now);
-        if (self.mesh_visibility) |mv| if (stream.mesh_vis_groups) |mg| {
+        if (self.mesh_visibility) |mv| if (!windy or wind_meshes) if (stream.mesh_vis_groups) |mg| {
             const pipelines = if (windy) self.wind_pipelines.?.mesh_visibility.? else mv;
             const groups = if (windy) stream.mesh_wind_groups.? else mg;
             for (from..to) |i| {
@@ -1964,7 +1985,8 @@ pub const Renderer = struct {
             for (self.baked.items) |m| most = @max(most, moreParts(m.clusters.len));
             more_parts += (count - own) * most;
         }
-        const instances = try d.createBuffer(.{ .size = @max(1, count) * @sizeOf(Instance), .usage = storage });
+        // Twice, for what the wind does to each: shaders/windstand.slang.
+        const instances = try d.createBuffer(.{ .size = 2 * @max(1, count) * @sizeOf(Instance), .usage = storage });
         const instance_meshes = try d.createBuffer(.{ .size = @max(1, count) * 4, .usage = storage });
         if (own > 0) {
             d.writeBuffer(instances, 0, std.mem.sliceAsBytes(self.baked_instances.items));

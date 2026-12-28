@@ -90,7 +90,7 @@ pub const View = extern struct {
 
 /// The wind as shaders/shared.slang's `windAt` and `windOffset` take it (src/render/wind.zig): all zero for none.
 pub const Wind = extern struct {
-    /// xz the unit direction it blows towards, y the strength (1 at 10 m/s).
+    /// xz the unit direction it blows towards, y the strength (1 at 10 m/s), w where shaders/windstand.slang writes, 0 for nowhere.
     field: [4]f32 = @splat(0),
     /// xy the gust field's scroll in metres, wrapped by its tile; z how far into its clock's round, 0 to 1.
     drift: [4]f32 = @splat(0),
