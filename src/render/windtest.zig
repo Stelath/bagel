@@ -261,7 +261,7 @@ pub const WindTest = struct {
     /// (n1): what each wind variant binds, as core WebGPU counts them per stage.
     fn checkBindings(self: *WindTest) void {
         const resolve = bound(&(render.Renderer.resolve_bindings ++ sky.bindings));
-        const aa = bound(&taa.Taa.wind_bindings);
+        const aa = bound(&taa.Taa.sway_bindings);
         const visibility = bound(&render.Renderer.visibility_alpha_bindings);
         const select = bound(&render.Renderer.select_bindings);
         const ok = @max(resolve[0], aa[0], visibility[0]) <= 16 and @max(resolve[1], aa[1], visibility[1], select[1]) <= 8;

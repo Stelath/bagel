@@ -85,6 +85,9 @@ pub const Settings = struct {
     /// Edges that blur with the way to what casts them, as the sun's width has it: sharp under a chair, soft under a tree.
     /// Off, all blur alike.
     soft: bool = false,
+    /// Texels that casters may go in the wind before their cascade is drawn again. Half a texel is
+    /// every frame or two in a breeze; two, 25 mm by the eye, are lost in the soft edge of a crown's shadow. `App.setQuality` sets it.
+    behind: f32 = 0.5,
     /// Tints the sun's light by the cascade that shadows it: red, green, blue, yellow from the finest, white past them.
     tint: bool = false,
 };
@@ -537,7 +540,7 @@ pub const Cascades = struct {
                 continue;
             };
             stale_k.* = dr.dirty or !std.meta.eql(dr.sun, l) or !std.meta.eql(dr.square.centre, s.centre) or !holds(dr.region, view);
-            if (!stale_k.*) swung_k.* = wind.way(dr.wind, blows) / s.texel;
+            if (!stale_k.*) swung_k.* = wind.way(dr.wind, blows) / s.texel * 0.5 / r.shadows.behind;
         }
         const pick: [cascade_count]bool = if (first) @splat(true) else sway(choose(&c.drawn, &c.next, stale), swung);
         for (pick, squares, 0..) |picked, s, k| if (picked) try c.drawOne(r, frame, view, l, k, s);

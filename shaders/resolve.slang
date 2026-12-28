@@ -117,7 +117,9 @@ Shaded fs_main(float4 position : SV_Position) : SV_Target {
     wind_rested = true;
     if (moves) {
         Wind then = windThen(wind_rest);
-        if (then.field.y > 0) {
+        // Drawn in this frame, it has the leaf where it is seen.
+        if (all(then.drift == view.wind.drift) && all(then.field == view.wind.field)) wind_stood = world;
+        else if (then.field.y > 0) {
             WindAt was = windAt(then, inst.position, m.wind.x);
             wind_stood += windOffsetAt(then, was, m.wind, windJoint(then, was, m.wind, inst.rotation, inst.scale, feet), wind_rest - inst.position);
         }

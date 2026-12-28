@@ -54,9 +54,15 @@ pub const Taa = struct {
     /// The last frame as a package finds it, for the steps after this one (src/render/between.zig).
     picture: steps.Picture = undefined,
     motion_pipeline: ?gpu.RenderPipeline = null,
+    sway_pipeline: ?gpu.RenderPipeline = null,
     /// Draws `motion` whatever the method, for the blur of what moves. The renderer sets it each frame.
     wants_motion: bool = false,
-    motion: ?Motion = null,
+    /// How far each of the scene's pixels has come since the last frame, `rg16_float`: its way back, in pixels.
+    motion: ?Drawn(Way.motion.bindings().len) = null,
+    /// How far what moves by itself has, `rgba16_float`, for `motion` and the wind pipeline: shaders/taa.slang's SWAY.
+    sway: ?Drawn(Way.sway.bindings().len) = null,
+    /// Whether the last frame drew `sway`.
+    followed: bool = false,
     /// This frame's, for a package that takes raw light; null while none does. The scene is lit as they say.
     guides: ?steps.Guides = null,
     guided_size: [2]u32 = undefined,
@@ -102,14 +108,10 @@ pub const Taa = struct {
     /// The first of `packages`, at work.
     const Open = struct { package: steps.Open, tone: gpu.BindGroup };
 
-    /// How far each of the scene's pixels has come since the last frame, `rg16_float`: its way back, in pixels.
-    const Motion = struct {
-        size: [2]u32,
-        texture: gpu.Texture,
-        group: ?gpu.BindGroup = null,
-        depth: gpu.Texture = undefined,
-        resources: WindResources = undefined,
-    };
+    /// What a pass over the scene's pixels draws, from `n` resources.
+    fn Drawn(comptime n: usize) type {
+        return struct { size: [2]u32, texture: gpu.Texture, group: ?struct { own: [n]gpu.Resource, made: gpu.BindGroup } = null };
+    }
 
     const History = struct {
         size: [2]u32,
@@ -130,15 +132,17 @@ pub const Taa = struct {
         /// The pass writing texture k reads the other.
         groups: [2]gpu.BindGroup,
         /// The wind pipeline's, made with the first frame with wind, and again when what it reads changes.
-        wind: ?struct { resources: WindResources, groups: [2]gpu.BindGroup } = null,
+        wind: ?struct { own: [2]gpu.Resource, groups: [2]gpu.BindGroup } = null,
     };
 
     /// The visibility pass's ids, then the stream's pairs, clusters, instances and materials; last the live water's flow, or how far a great waterfall's water has come.
     pub const WindResources = [10]gpu.Resource;
-    /// This frame's wind, and what the wind pipeline reads to recompute last frame's motion.
+    /// This frame's wind, and what `sway` is drawn from, to recompute last frame's motion.
     pub const Wind = struct { wind: shared.Wind, water: [4]f32, opaque_scene: gpu.Texture, resources: WindResources };
     const bindings = [_]gpu.Binding{ .uniform, .texture, .texture, .texture, .sampler };
-    pub const wind_bindings = bindings ++ [_]gpu.Binding{ .texture, .storage, .storage, .storage, .storage, .storage, .storage, .storage, .storage, .texture };
+    /// The wind pipeline's: `sway`, then the last of `WindResources`.
+    const wind_bindings = bindings ++ [_]gpu.Binding{ .texture, .texture };
+    pub const sway_bindings = [_]gpu.Binding{ .uniform, .texture, .texture, .texture, .storage, .storage, .storage, .storage, .storage, .storage, .storage, .storage, .texture };
 
     fn pipelineOf(d: *gpu.Device, code: []const u8, b: []const gpu.Binding) !gpu.RenderPipeline {
         return d.createRenderPipeline(.{
@@ -252,7 +256,7 @@ pub const Taa = struct {
             picture.* = .{
                 .color = scene,
                 .depth = depth,
-                .motion = if (self.packaged() or self.wants_motion) try self.motionTexture(d, size) else undefined,
+                .motion = if (self.packaged() or self.wants_motion) try self.motionTexture(.motion, d, size) else undefined,
                 .output = undefined,
                 .guides = self.guides,
                 .size = size,
@@ -313,7 +317,11 @@ pub const Taa = struct {
             .ball_turn = self.ball[0],
             .ball = self.ball[1],
         }));
-        if (self.open != null or self.wants_motion) try self.drawMotion(d, frame, size, depth, wind.?);
+        // Before the lens: what it blurs no longer says which object it is.
+        const from = [_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .texture = if (wind) |w| w.opaque_scene else scene }, .{ .texture = depth } };
+        self.followed = if (wind) |w| self.transform_count != 0 or w.wind.field[1] > 0 or self.last_wind.field[1] > 0 else false;
+        if (self.followed) try self.drawOwn(.sway, d, frame, size, from ++ wind.?.resources);
+        if (self.open != null or self.wants_motion) try self.drawOwn(.motion, d, frame, size, from ++ self.swayed(wind.?));
         const tone_group = if (steps.rebuild.len > 0 and self.open != null) packaged: {
             const p = self.open.?.package;
             var pass = frame.beginRenderPass(.{ .color = .{ .texture = picture.exposure } });
@@ -325,7 +333,7 @@ pub const Taa = struct {
             try p.step.draw(p.self, frame, picture.*);
             break :packaged self.open.?.tone;
         } else builtin_taa: {
-            const groups = if (wind) |w| try self.windGroups(d, input.?, w.resources) else input.?.groups;
+            const groups = if (wind) |w| try self.windGroups(d, input.?, self.swayed(w)) else input.?.groups;
             const h = &self.history.?;
             const write = ~h.current;
             var pass = frame.beginRenderPass(.{ .color = .{ .texture = h.textures[write] } });
@@ -379,37 +387,54 @@ pub const Taa = struct {
         return self.exposure.?.texture;
     }
 
-    /// Where `drawMotion` draws.
-    fn motionTexture(self: *Taa, d: *gpu.Device, size: [2]u32) !gpu.Texture {
-        if (self.motion) |m| if (!std.meta.eql(m.size, size)) {
+    const Way = enum {
+        motion,
+        sway,
+
+        fn format(way: Way) gpu.TextureFormat {
+            return if (way == .motion) .rg16_float else .rgba16_float;
+        }
+
+        fn bindings(comptime way: Way) []const gpu.Binding {
+            return if (way == .motion) &.{ .uniform, .texture, .texture, .texture, .texture } else &sway_bindings;
+        }
+    };
+
+    /// Where `drawOwn` draws.
+    fn motionTexture(self: *Taa, comptime way: Way, d: *gpu.Device, size: [2]u32) !gpu.Texture {
+        const kept = &@field(self, @tagName(way));
+        if (kept.*) |m| if (!std.meta.eql(m.size, size)) {
             d.destroyTexture(m.texture);
-            self.motion = null;
+            kept.* = null;
         };
-        if (self.motion == null) self.motion = .{ .size = size, .texture = try d.createTexture(.{ .width = size[0], .height = size[1], .format = .rg16_float, .usage = .{ .render_target = true, .sampled = true } }) };
-        return self.motion.?.texture;
+        if (kept.* == null) kept.* = .{ .size = size, .texture = try d.createTexture(.{ .width = size[0], .height = size[1], .format = way.format(), .usage = .{ .render_target = true, .sampled = true } }) };
+        return kept.*.?.texture;
     }
 
-    fn drawMotion(self: *Taa, d: *gpu.Device, frame: *gpu.Frame, size: [2]u32, depth: gpu.Texture, wind: Wind) !void {
-        if (self.motion_pipeline == null) self.motion_pipeline = try d.createRenderPipeline(.{
-            .module = try d.createShaderModule(@embedFile("shaders/taa_motion")),
+    fn drawOwn(self: *Taa, comptime way: Way, d: *gpu.Device, frame: *gpu.Frame, size: [2]u32, own: [way.bindings().len]gpu.Resource) !void {
+        const pipeline = &@field(self, @tagName(way) ++ "_pipeline");
+        if (pipeline.* == null) pipeline.* = try d.createRenderPipeline(.{
+            .module = try d.createShaderModule(@embedFile("shaders/taa_" ++ @tagName(way))),
             .vertex_entry = "vs_main",
             .fragment_entry = "fs_main",
-            .color_format = .rg16_float,
+            .color_format = way.format(),
             .cull_mode = .none,
-            .bindings = &([_]gpu.Binding{ .uniform, .texture, .texture } ++ wind_bindings[bindings.len..].*),
+            .bindings = way.bindings(),
         });
-        _ = try self.motionTexture(d, size);
-        const m = &self.motion.?;
-        if (m.group == null or !std.meta.eql(depth, m.depth) or !std.meta.eql(wind.resources, m.resources)) {
-            m.group = try d.createBindGroup(self.motion_pipeline.?, &([_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .texture = wind.opaque_scene }, .{ .texture = depth } } ++ wind.resources));
-            m.depth = depth;
-            m.resources = wind.resources;
-        }
-        var pass = frame.beginRenderPass(.{ .color = .{ .texture = m.texture } });
-        pass.setPipeline(self.motion_pipeline.?);
-        pass.setBindGroup(m.group.?);
+        const texture = try self.motionTexture(way, d, size);
+        const group = &@field(self, @tagName(way)).?.group;
+        if (group.* == null or !std.meta.eql(group.*.?.own, own)) group.* = .{ .own = own, .made = try d.createBindGroup(pipeline.*.?, &own) };
+        var pass = frame.beginRenderPass(.{ .color = .{ .texture = texture } });
+        pass.setPipeline(pipeline.*.?);
+        pass.setBindGroup(group.*.?.made);
         pass.draw(3, 1);
         pass.end();
+    }
+
+    /// `sway`, for which the flow stands in where nothing sways and no shader reads it, and the flow.
+    fn swayed(self: *const Taa, wind: Wind) [2]gpu.Resource {
+        const flow = wind.resources[wind.resources.len - 1];
+        return .{ if (self.followed) .{ .texture = self.sway.?.texture } else flow, flow };
     }
 
     /// What the last `draw` wrote, which the tone pass reads.
@@ -449,12 +474,12 @@ pub const Taa = struct {
         return .{ .{ .buffer = self.uniform }, .{ .texture = scene }, .{ .texture = depth }, .{ .texture = self.history.?.textures[1 - k] }, .{ .sampler = self.sampler } };
     }
 
-    fn windGroups(self: *Taa, d: *gpu.Device, input: *Input, resources: WindResources) ![2]gpu.BindGroup {
-        if (input.wind) |w| if (std.meta.eql(w.resources, resources)) return w.groups;
+    fn windGroups(self: *Taa, d: *gpu.Device, input: *Input, own: [2]gpu.Resource) ![2]gpu.BindGroup {
+        if (input.wind) |w| if (std.meta.eql(w.own, own)) return w.groups;
         if (self.wind_pipeline == null) self.wind_pipeline = try pipelineOf(d, @embedFile("shaders/taa_wind"), &wind_bindings);
         var groups: [2]gpu.BindGroup = undefined;
-        for (&groups, 0..) |*g, k| g.* = try d.createBindGroup(self.wind_pipeline.?, &(self.inputResources(input.scene, input.depth, k) ++ resources));
-        input.wind = .{ .resources = resources, .groups = groups };
+        for (&groups, 0..) |*g, k| g.* = try d.createBindGroup(self.wind_pipeline.?, &(self.inputResources(input.scene, input.depth, k) ++ own));
+        input.wind = .{ .own = own, .groups = groups };
         return groups;
     }
 };

@@ -1560,8 +1560,6 @@ pub const Renderer = struct {
         const blurs = lens != null and environment.lens.shutter > 0;
         if (self.taa.on) {
             self.taa.wants_motion = blurs or self.between.wanted();
-            if (self.taa.wants_motion or self.taa.packaged()) self.label("motion");
-            if (self.taa.packaged()) self.label("exposure");
             const rolling: ?gpu.Texture = if (cascade == null) if (self.water) |*w| if (w.sea) |*s| if (s.on and s.settings.plunge != null) self.plunge.?.moves else null else null else null else null;
             const lively: ?*const live.Live = if (rolling != null) null else if (self.water) |*w| if (w.live.drawn) &w.live else null else null;
             const moving: ?Taa.Wind = if (lively != null or cascade != null or rolling != null or self.taa.packaged() or self.taa.wants_motion or self.taa.transform_count != 0 or wind.on(self.taa.last_wind) or windy or (grass != null and wind.on(self.wind_now))) .{ .wind = self.wind_now, .water = if (lively) |l| l.window(self.frame_seconds) else .{ 0, 0, 0, if (cascade != null or rolling != null) -1 else 0 }, .opaque_scene = targets.scene, .resources = .{
@@ -1570,6 +1568,9 @@ pub const Renderer = struct {
             } } else null;
             if (self.sky.planet) |p| self.taa.ball = p.motion;
             tone_group = try self.taa.draw(d, frame, unjittered, scene, depth, environment.exposureScale() * light_unit, self.tone_pipeline, self.tone_buffer, self.meter.adapted, moving, self.frame_seconds);
+            if (self.taa.followed) self.label("sway");
+            if (self.taa.wants_motion or self.taa.packaged()) self.label("motion");
+            if (self.taa.packaged()) self.label("exposure");
             self.label(if (self.taa.open) |o| o.package.step.name else "taa");
         }
         var from = if (self.taa.on) self.taa.resolved() else scene;
