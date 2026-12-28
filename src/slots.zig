@@ -48,3 +48,12 @@ test trimmed {
     try std.testing.expectEqual(3, trimmed(&slots, 6));
     try std.testing.expectEqual(3, trimmed(&slots, 3));
 }
+
+test "a scene that goes and one that comes within one frame" {
+    const still: shared.Instance = .{ .position = @splat(0), .scale = 0, .rotation = .{ 0, 0, 0, 1 } };
+    var slots: [4]Slot = undefined;
+    for (&slots, 0..) |*slot, i| slot.* = .{ .mesh = 0, .index = i, .active = i == 3, .previous = still, .current = still };
+    // With the new scene's already behind them, the old one's places stay: hence `App.addInstance` looks through them first.
+    try std.testing.expectEqual(4, trimmed(&slots, 4));
+    try std.testing.expectEqual(0, trimmed(slots[0..3], 3));
+}
