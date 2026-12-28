@@ -95,10 +95,10 @@ float spray(float3 p,float3 drift,out float3 shot) {
         float old=plain*lerp(1,saturate((n-least)/(1-least)*1.6),0.7*lerp(0.75,1,whole))*lerp(0.35,2,smoothstep(0.3,0.6,n));
         // Fresh by the foot it stands in bulges: they move the face of the whole body, not only its edge, and the face is crisp where it
         // is dense. What the body holds is drawn together in them, but for its thin edge, where they would be scraps.
-        float foot=(lipAt(b,alongRim(b,off))-b.grid.y*b.pool.y-length(off))/size, fresh=(1-smoothstep(12,45,foot))*(1-smoothstep(0.45,0.75,(p.y-b.pool.x)/(54*size)));
+        float foot=(lipAt(b,alongRim(b,off))-b.grid.y*b.pool.y-length(off))/size, fresh=(1-smoothstep(8,35,foot))*(1-smoothstep(0.45,0.75,(p.y-b.pool.x)/(54*size)));
         // Haze hangs low down, close to where the water lands: farther out it would fill the gaps between the bulges, and higher up the
         // falling water draws clear air along with it.
-        float haze=min(old,0.3*(1-smoothstep(4,8,foot))*(1-smoothstep(0.25,0.55,(p.y-b.pool.x)/(54*size))));
+        float haze=min(old,0.3*(1-smoothstep(16,32,foot))*(1-smoothstep(0.25,0.55,(p.y-b.pool.x)/(54*size))));
         if(fresh>0) n=thrown(p,foot,size);
         // What is shot up is one body with the bank, and has one face with it: only its billows are its own.
         float bank=within(plain), share=shot.x/max(shot.x+bank,0.001), body=1-(1-bank)*(1-shot.x);
@@ -135,7 +135,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     int3 near=int3(int2(2*c/uint(b.weft.w)),0);
     float at=far.Load(near).x;
     if(at>0) end=lerp(min(end,at),end,smoothstep(0.3,0.9,body.Load(near).a));
-    float plane=ray.y<0 ? b.pool.x : b.rim.w+6;
+    float plane=ray.y<0 ? b.pool.x : b.rim.w+lerp(6,0.6*(b.rim.w-b.pool.x),b.clear.w);
     end=min(end,(plane-origin.y)/(ray.y<0 ? min(ray.y,-0.0001) : max(ray.y,0.0001)));
     if(end<=0) { fog.Store(c,float4(0,0,0,1)); away.Store(c,0); return; }
     float step=min(1.65,max(0.23,end/86));
@@ -194,7 +194,11 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     }
     // Fine spray carried clear of the bank hangs over all of it, thinner upwards.
     float met=tr<0.999 ? seen/(1-tr) : 0;
-    float veil=1-exp(-0.0001*min(end,250)*exp(-9*max(ray.y,0)));
+    // Only over the pool: from where the way comes inside the rim and under the crest to where it leaves.
+    float2 from=origin.xz-b.rim.xy;
+    float along=max(dot(ray.xz,ray.xz),1e-6), mid=-dot(from,ray.xz)/along, half_=sqrt(max(mid*mid-(dot(from,from)-b.rim.z*b.rim.z)/along,0));
+    float over=max(min(end,mid+half_)-max(max(0,mid-half_),ray.y<0 ? (b.rim.w-origin.y)/ray.y : 0),0);
+    float veil=1-exp(-lerp(0.0001,0.003,b.clear.w)*min(over,250)*exp(-9*max(ray.y,0)));
     total+=tr*veil*(0.12*sunlight*float3(0.7,1,1)+open);
     fog.Store(c,float4(total,tr*(1-veil)));
     away.Store(c,float4(met,0,0,0));

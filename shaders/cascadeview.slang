@@ -91,7 +91,7 @@ float3 pool(float3 p,float3 ray) {
     fft*=saturate(0.4/(3*covers)-0.33);
     streaks*=saturate(2.1/(3*covers)-0.33);
     long_*=saturate(5.5/(3*covers)-0.33);
-    float2 grad=float2(way.y,-way.x)*(0.25*long_.x+0.2*streaks.y)+0.12*fft.xy+0.2*swell.xy+0.5*a.xy+0.3*m.zw+0.08*n.yz+radial(b,u)*slope;
+    float2 grad=float2(way.y,-way.x)*(0.25*long_.x+0.2*streaks.y)+0.12*fft.xy+0.2*swell.xy+0.75*a.xy+0.45*m.zw+0.08*n.yz+radial(b,u)*slope;
     float3 normal=normalize(float3(grad.x,1,grad.y));
     float2 origin=bentSun(q);
     float2 dx=bentSun(q+float2(0.12,0))-origin;
