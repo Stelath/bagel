@@ -16,6 +16,7 @@ Keys 1 to 9 pick a plant, the arrows go round it and nearer, W and S look up and
 | `oak_young`, `oak_autumn` | make other ages and seasons of a tree out of the same file |
 | `spruce` | set boughs in whorls, and draw needles |
 | `scrub_oak` | grow a thicket with the same crown |
+| `mesquite` | make another thicket of the same file by its colours and leaves |
 | `scrub`, `sumac` | build bushes of the dry coast from their stems |
 | `ivy` | let one plant climb another, here a dead tree |
 | `fern` | cut leaflets deep and set them in two ranks |

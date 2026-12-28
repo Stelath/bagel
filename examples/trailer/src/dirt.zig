@@ -309,16 +309,20 @@ pub fn dryTrail(s: *Stage) !void {
     s.move = W.move;
 }
 
+/// The lot's models: as the shots from the ramp's foot need them, and as those from farther off do.
+const near = [_][]const u8{ "lot", "heap", "ramps", "crane", "horizon" };
+const yard = [_][]const u8{ "yard_lot", "yard_bank", "yard_ramps", "yard_crane", "yard_town" };
+
 /// The lot with a take-off ramp and a landing beside it, and a pole that a crane holds between them; the ramp's foot at the
 /// origin, up it -z (assets/lot.py). The sun `right` of -z and `up` high.
-fn ramps(s: *Stage, right: f32, up: f32) !void {
+fn ramps(s: *Stage, right: f32, up: f32, models: []const []const u8) !void {
     s.sun(right, up, .clear);
     s.environment.exposure -= 0.5;
     // The mat's strands shade each other, by rays: finer than a texel of the shadow maps.
     s.app.renderer.gi.ray_detail = 0.0002;
     s.app.renderer.shadows.contact = true;
     s.environment.lens.sharpen = 1;
-    for ([_][]const u8{ "lot", "heap", "ramps", "crane", "horizon" }) |name| if (!try s.use(name, .ground, place.still)) return;
+    for (models) |name| if (!try s.use(name, .ground, place.still)) return;
     // Trees and scrub past the cars.
     for (0..150) |k| {
         const i: i32 = @intCast(k);
@@ -379,8 +383,8 @@ pub fn rampRider(s: *Stage) !void {
 const dusk = [2]f32{ 155, 5.1 };
 
 /// The lot on that evening: its sun, the camera's exposure, the reel's white and its colourist's hand, fitted to sky, paint, earth and mat at once (ramp_foot).
-fn evening(s: *Stage) !void {
-    try ramps(s, dusk[0], dusk[1]);
+fn evening(s: *Stage, models: []const []const u8) !void {
+    try ramps(s, dusk[0], dusk[1], models);
     s.environment.exposure -= 0.054;
     // Dust hangs in the air, and lights the shade less blue; the reel's camera lifts what is dark besides, twice over.
     s.environment.atmosphere.mie_scattering = 18.4e-6;
@@ -437,7 +441,7 @@ fn climbing(x: f32, up: f32, roll: f32) bagel.Instance {
 }
 
 pub fn rampFoot(s: *Stage) !void {
-    try evening(s);
+    try evening(s, &near);
     // As the reel's own camera went, found from its picture.
     s.turns = &.{};
     s.keys = &.{ .{ .frame = 0, .at = .{ 1.217, 1.699, 1.932 }, .yaw = -22.83, .pitch = -4.28, .roll = -5.22 }, .{ .frame = 4, .at = .{ 1.008, 1.699, 1.666 }, .yaw = -22.10, .pitch = -2.51, .roll = -5.02 }, .{ .frame = 8, .at = .{ 0.826, 1.693, 1.411 }, .yaw = -21.53, .pitch = -0.78, .roll = -4.78 }, .{ .frame = 12, .at = .{ 0.662, 1.690, 1.183 }, .yaw = -20.98, .pitch = 1.06, .roll = -4.60 }, .{ .frame = 16, .at = .{ 0.523, 1.698, 0.979 }, .yaw = -20.54, .pitch = 2.92, .roll = -4.35 }, .{ .frame = 20, .at = .{ 0.401, 1.700, 0.786 }, .yaw = -20.14, .pitch = 4.79, .roll = -4.11 }, .{ .frame = 24, .at = .{ 0.304, 1.700, 0.606 }, .yaw = -19.99, .pitch = 6.27, .roll = -3.89 }, .{ .frame = 28, .at = .{ 0.230, 1.697, 0.440 }, .yaw = -20.04, .pitch = 7.45, .roll = -3.71 }, .{ .frame = 32, .at = .{ 0.182, 1.697, 0.298 }, .yaw = -20.24, .pitch = 8.53, .roll = -3.48 }, .{ .frame = 33, .at = .{ 0.174, 1.699, 0.265 }, .yaw = -20.32, .pitch = 8.79, .roll = -3.42 } };
@@ -457,16 +461,47 @@ pub fn rampFoot(s: *Stage) !void {
 }
 
 pub fn rampWide(s: *Stage) !void {
-    try ramps(s, 100, 47);
-    s.environment.exposure -= 0.31;
+    s.sun(118, 36.5, .clear);
+    // The reel's camera has a deeper blue than the air's.
+    s.environment.atmosphere.rayleigh_scattering *= V{ 0.4, 0.72, 0.95 };
+    s.environment.lens.glare = 0.06;
+    s.environment.exposure -= 0.81;
+    s.app.renderer.shadows.contact = true;
+    s.environment.lens.sharpen = 1;
     s.environment.grade = .{ .white = .{ 0.88, 1, 1.05 }, .mix = .{ .{ 0.994, 0.120, -0.148 }, .{ -0.077, 1.061, -0.020 }, .{ -0.209, 0.026, 1.124 } }, .saturation = 1.05, .power = @splat(1.12) };
-    try crowd(s);
-    // Found from the ramps' corners and the horizon in the reel's picture.
-    s.keys = &.{ .{ .at = .{ -34, 3.48, 17.1 }, .yaw = 45.6, .pitch = 7.4, .roll = -2.2 }, .{ .frame = 52, .at = .{ -31.45, 3.5, 14.6 }, .yaw = 45.6, .pitch = 7.4, .roll = -2.2 } };
+    for (yard) |name| if (!try s.use(name, .ground, place.still)) return;
+    // A belt of scrub to the left, and here and there by the ways.
+    for (0..260) |k| {
+        const i: i32 = @intCast(k);
+        const belt = k < 200;
+        const at: V = if (belt) .{ -30 - 50 * @abs(stage.hash(i, 1)) - 1.5 * stage.hash(i, 5), -0.3, -64 - 34 * @abs(stage.hash(i, 2)) } else .{ 220 * stage.hash(i, 1) + 60, -0.4, -190 - 60 * @abs(stage.hash(i, 2)) };
+        _ = try s.use("lot_scrub", .ground, .{ .position = at, .scale = (if (belt) @as(f32, 1.25) else 1.6) + 0.45 * stage.hash(i, 3), .rotation = turned(180 * stage.hash(i, 4), 0, 0) });
+    }
+    for ([_][3]f32{ .{ -26.6, -9.9, 0.16 }, .{ -36.5, -28.4, 0.2 }, .{ -34, -11, 0.12 }, .{ -33, -58, 0.3 }, .{ -28, -62, 0.25 }, .{ 40, 20, 0.35 }, .{ 48, 28, 0.4 }, .{ 53, 34, 0.4 } }, 0..) |b, k|
+        _ = try s.use("lot_scrub", .ground, .{ .position = .{ b[0], -0.05, b[1] }, .scale = b[2], .rotation = turned(77 * @as(f32, @floatFromInt(k)), 0, 0) });
+    // Cars where the reel has them, and rows of them far off beyond the ways.
+    for ([_]struct { []const u8, f32, f32, f32 }{ .{ "car_white", -17.3, -61.1, 80 }, .{ "car_white", -15.2, -66, 70 }, .{ "car_dark", -11.8, -57.3, 95 }, .{ "car_dark", -20.4, -65, 60 }, .{ "car_white", -9.4, -68, 20 }, .{ "car_dark", -7.2, -64, 15 }, .{ "car_white", -4.4, -70, 10 }, .{ "car_red", -22.6, -66.5, 85 }, .{ "car_white", 34.5, 5.4, 80 }, .{ "car_dark", 36.5, 1.2, 85 }, .{ "car_dark", 62, 24, 20 }, .{ "car_dark", 66, 31, 20 } }) |v|
+        _ = try s.use(v[0], .ground, .{ .position = .{ v[1], 0, v[2] }, .scale = 1, .rotation = turned(v[3], 0, 0) });
+    const kinds = [_][]const u8{ "car_white", "car_dark", "car_red", "car_white", "car_dark", "van", "car_white", "car_dark", "truck" };
+    for (0..190) |k| {
+        const i: i32 = @intCast(k);
+        if (stage.hash(i, 9) > 0.5) continue;
+        const row: f32 = @floatFromInt(k % 4);
+        _ = try s.use(kinds[@intFromFloat(@abs(stage.hash(i, 3)) * 8.99)], .ground, .{ .position = .{ 118 + 7.5 * row, -0.25, -95 + 2.7 * @as(f32, @floatFromInt(k / 4)) }, .scale = 1, .rotation = turned(90 + 5 * stage.hash(i, 6), 0, 0) });
+    }
+    // One bends to the ground before the ramp and one stands on it; others behind the far barrier.
+    for (0..26) |k| {
+        const i: i32 = @intCast(k);
+        const at: V = if (k == 0) .{ 2.7, 0, 1.6 } else if (k == 1) .{ 3.3, 0.84, -2.83 } else .{ 41.5 + 0.43 * 0.9 * @as(f32, @floatFromInt(k)) + 1.2 * stage.hash(i, 31), 0, 10 + 0.9 * @as(f32, @floatFromInt(k)) + stage.hash(i, 32) };
+        _ = try s.use(([_][]const u8{ "watcher_a", "watcher_b", "watcher_c", "watcher_d" })[k % 4], .ground, .{ .position = at, .scale = 1 + 0.06 * stage.hash(i, 33), .rotation = turned(180 * stage.hash(i, 34), 0, 0) });
+    }
+    // Found from the corners of ramps, landing and measure in two of the reel's pictures at once.
+    s.turns = &.{};
+    s.keys = &.{ .{ .at = .{ -28.31, 4.70, 8.63 }, .yaw = 51.63, .pitch = 6.70, .roll = 0.91 }, .{ .frame = 52, .at = .{ -25.00, 6.84, 7.25 }, .yaw = 50.16, .pitch = 5.66, .roll = 1.82 } };
 }
 
 pub fn rampLeap(s: *Stage) !void {
-    try evening(s);
+    try evening(s, &near);
     try crowd(s);
     // Found from the ramps' corners in the reel's picture, and in the air from the measure on its crane, the landing and the horizon.
     s.turns = &.{};
@@ -488,23 +523,59 @@ pub fn rampLeap(s: *Stage) !void {
     }.move;
 }
 
+/// The height of a heap `high` metres high and some `wide` across its foot, `x` and `z` from its middle.
+fn heaped(x: f32, z: f32, wide: f32, high: f32) f32 {
+    const r = @sqrt(x * x + z * z) / (0.5 * wide) + 0.25 * stage.noise(0.35 * x, 0.35 * z);
+    return high * stage.smooth(1.1, 0.1, r) * (1 + 0.12 * stage.noise(1.7 * x, 1.7 * z)) - 0.1;
+}
+
 pub fn rampSide(s: *Stage) !void {
-    try evening(s);
-    try crowd(s);
-    // Found from the ramps' corners; he from where the reel has him, and he falls as he must.
+    // An hour before the evening of the shots from the ramp's foot.
+    try ramps(s, dusk[0], 16, &.{ "yard_lot", "yard_bank", "yard_ramps_dim", "yard_crane", "yard_town" });
+    s.environment.exposure += 0.23;
+    // Fitted to the reel's sky, earth and mats.
+    s.environment.grade = .{ .white = .{ 1.07, 1, 1.178 }, .mix = .{ .{ 1.004, 0.002, -0.005 }, .{ 0.003, 0.994, 0.034 }, .{ -0.087, -0.032, 1.01 } }, .slope = .{ 1.148, 1.133, 1.173 }, .offset = .{ 0.0131, 0.008, 0.0205 }, .power = .{ 1.153, 1.152, 1.219 }, .saturation = 1.27 };
+    // Found from the ramps' corners.
     s.turns = &.{};
-    s.keys = &.{.{ .at = .{ -8.39, 0.885, 5.96 }, .yaw = 6.17, .pitch = 33.08, .roll = 4.05 }};
+    s.keys = &.{.{ .at = .{ -10.22, 0.35, 5.33 }, .yaw = 16.81, .pitch = 36.68, .roll = 9.86 }};
+    // Heaps of dug earth: one behind the stand, a red lifter before it, and one at the end of the lot on whose crest the next rider waits.
+    var heaps = s.shape();
+    try heaps.ground(14.5, -33.5, 50, 90, struct {
+        fn at(x: f32, z: f32) f32 {
+            return heaped(x - 14.5, z + 33.5, 26, 8.4);
+        }
+    }.at);
+    try heaps.ground(37, -12, 40, 90, struct {
+        fn at(x: f32, z: f32) f32 {
+            return heaped(x - 37, z + 12, 15, 1.3);
+        }
+    }.at);
+    _ = try s.add(.{ 0.30, 0.125, 0.05 }, heaps);
+    var lifter = s.shape();
+    try lifter.box(.{ 11, 1.5, -21 }, .{ 2.6, 0.9, 1.6 }, turned(20, 0, 0));
+    try lifter.box(.{ 9.6, 2.7, -21 }, .{ 0.35, 2.8, 0.35 }, turned(20, 0, -20));
+    _ = try s.add(.{ 0.45, 0.012, 0.012 }, lifter);
+    var tyre = s.shape();
+    try tyre.ball(.{ 11.2, 0.62, -20 }, .{ 0.62, 0.62, 0.2 });
+    _ = try s.add(.{ 0.02, 0.02, 0.02 }, tyre);
+    var hub = s.shape();
+    try hub.ball(.{ 11.2, 0.62, -19.9 }, .{ 0.36, 0.36, 0.2 });
+    _ = try s.add(.{ 0.6, 0.55, 0.4 }, hub);
+    if (!try moto.add(s, "night_moto", "night_leap", 5)) return;
+    try moto.put(s, 5, .{ .position = .{ 31, heaped(-6, -2, 15, 1.3), -14 }, .scale = 1, .rotation = turned(-50, 0, 0) }, 0, 0);
     if (!try moto.add(s, "night_moto", "night_leap", 0)) return;
     s.move = struct {
         fn move(st: *Stage, t: f32) !void {
-            const u = t / 40;
-            try moto.put(st, 0, .{ .position = .{ -0.85 - 0.142 * t, 12.51 + 0.509 * t - 0.0049 * t * t, -12 }, .scale = 1, .rotation = stage.times(turned(-30 * u, 72 + 60 * u, 0), turned(0, 0, 25 * u)) }, 0.6 * t, 0);
+            // His flight off the lip, as measured from the reel: by its curve he falls as one does. He leaves it nose up, and tips over to the left.
+            const turn = stage.times(stage.times(turned(0, 0, -19 - 1.45 * @max(t - 6, 0)), turned(0, 90, 0)), turned(0, 0, 30));
+            const middle: V = .{ -1.71 - 0.121 * t + 0.0005 * t * t, 9.73 + 0.457 * t - 0.0053 * t * t, -7 };
+            try moto.put(st, 0, .{ .position = middle - math.rotate(turn, V{ 0, 0.75, 0 }), .scale = 1, .rotation = turn }, 0.6 * t, 0);
         }
     }.move;
 }
 
 pub fn rampFlip(s: *Stage) !void {
-    try evening(s);
+    try evening(s, &near);
     try crowd(s);
     // High over the lot, from his bars back at him, the ground he hangs above behind him.
     s.turns = &.{};
