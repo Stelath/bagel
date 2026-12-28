@@ -56,6 +56,7 @@ struct Sky {
     float4 cirrus; // x the opacity, y the cover, zw the drift in metres
     float4 haze; // x the haze's extinction per metre at sea level, y the height in metres over which it falls by e, z one over the clouds' size, w the open sky's illuminance on their tops, of the sun's outside
     float4 snow; // x Weather.snow, yzw Environment.sky_tint
+    float4 eclipse; // xyz as air.slang's, w the air's density at the eye against that at sea level
     // What stands near the camera, for the packages that draw it.
     uint lamp_count;
     uint dust_count;
@@ -83,7 +84,7 @@ struct ShadowParams {
     uint tint; // 1 tints each cascade's light
     uint frame; // with temporal anti-aliasing, changing every frame; 0 without it
     uint near; // pixels, along each side, to a texel of the near shadows' layer; 0 without them
-    uint soft; // 1 when edges blur with the way to what casts them
+    float soft; // over 0 when edges blur with the way to what casts them: how many times as wide as the sun the light is
     uint contact; // 1 when that layer holds what hides the sun close by, 2 when rays found it, four pixels to a texel
     uint folds; // 1 when it holds what hides the bounced light too (shaders/folds.slang)
     float baked; // how much of the light about is a game's baked one (shaders/bakedlight.slang), 0 to 1
@@ -230,6 +231,25 @@ float billow(float3 p) {
     return lerp(v.x, v.y, z - slice);
 }
 
+/// The air's transmittance between heights `from` and `to` metres along a direction rising by `rise`, in closed form
+/// over the exponential Rayleigh and Mie layers.
+/// shortcut: the default atmosphere's Rayleigh coefficients; read the game's when games change the air.
+float3 airThrough(float from, float to, float rise) {
+    float3 rayleigh = float3(5.802e-6, 13.558e-6, 33.1e-6) * 8000 * (exp(-from / 8000) - exp(-to / 8000));
+    float mie = sky.haze.x * sky.haze.y * (exp(-from / sky.haze.y) - exp(-to / sky.haze.y));
+    return exp(-(rayleigh + mie) / rise);
+}
+
+/// The sun's light on what stands at `p`: the camera's, but under an eclipse what the moon leaves of it there, reddened by the air on its way
+/// from there to the eye, for that is far off.
+float3 sunOn(float3 p) {
+    if (sky.eclipse.x <= 0) return sky.sun_illuminance.rgb;
+    float3 way = p - sky.eye.xyz;
+    float far = length(way);
+    float3 kept = pow(airThrough(min(p.y, sky.eye.y), max(p.y, sky.eye.y), max(abs(way.y), 1) / max(far, 1)), sky.eclipse.w);
+    return sky.top_illuminance * moonless(sky.eclipse, way / 1000, sky.sun_direction.xyz, 0) * kept;
+}
+
 #ifdef WEATHER
 /// The cloud layer (src/render/clouds.zig's map), fog and mist, in the variants built with WEATHER defined.
 
@@ -313,15 +333,6 @@ float cloudShadow(float3 position) {
 /// Two-stream diffuse transmission through optical depth `tau` of cloud: `Weather.diffuseThrough`.
 float diffuseThrough(float tau) {
     return 1 / (1 + 0.75 * 0.15 * tau);
-}
-
-/// The air's transmittance between heights `from` and `to` metres along a direction rising by `rise`, in closed form
-/// over the exponential Rayleigh and Mie layers.
-/// shortcut: the default atmosphere's Rayleigh coefficients; read the game's when games change the air.
-float3 airThrough(float from, float to, float rise) {
-    float3 rayleigh = float3(5.802e-6, 13.558e-6, 33.1e-6) * 8000 * (exp(-from / 8000) - exp(-to / 8000));
-    float mie = sky.haze.x * sky.haze.y * (exp(-from / sky.haze.y) - exp(-to / sky.haze.y));
-    return exp(-(rayleigh + mie) / rise);
 }
 
 /// How far along the layer's map gives way to its means: from 2 km, wholly by 30 km, where its texels are far below a

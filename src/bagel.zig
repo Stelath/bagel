@@ -535,6 +535,8 @@ pub const App = struct {
     }
 
     slots: std.ArrayList(Slot) = .empty,
+    /// Some of `slots` were given up since they were last looked through.
+    removed: bool = false,
     motion: std.ArrayList(shared.Motion) = .empty,
     /// Whether the log has said that a package is missing.
     warned: bool = false,
@@ -935,9 +937,20 @@ pub const App = struct {
         r.stale = true;
     }
 
+    fn trim(self: *App) void {
+        const r = &self.renderer;
+        const left = @import("slots.zig").trimmed(self.slots.items, r.baked_instances.items.len);
+        if (left != r.baked_instances.items.len) r.stale = true;
+        r.baked_instances.shrinkRetainingCapacity(left);
+        r.instance_meshes.shrinkRetainingCapacity(left);
+        self.removed = false;
+    }
+
     /// Individually editable objects. Use addInstances for static batches.
     pub fn addInstance(self: *App, m: MeshId, value: Instance) !InstanceId {
         const r = &self.renderer;
+        // Before anything lands behind them: a scene takes all of itself away and the next one adds its own within one frame.
+        if (self.removed) self.trim();
         if (m >= r.meshes.items.len) return error.InvalidMesh;
         for (self.slots.items, 0..) |*slot, i| {
             if (slot.active or slot.mesh != m and !slot.free) continue;
@@ -1005,6 +1018,7 @@ pub const App = struct {
         self.writeInstance(slot, .{ .position = @splat(0), .scale = 0, .rotation = .{ 0, 0, 0, 1 } });
         slot.active = false;
         slot.generation +%= 1;
+        self.removed = true;
     }
 
     /// Draws one frame of the scene from `camera`, lit by `environment`, with culling.
@@ -1012,11 +1026,7 @@ pub const App = struct {
         const r = &self.renderer;
         const device = r.device;
         // The instances are all sent anew in this frame, so now fewer of them cost nothing.
-        if (r.stale) {
-            const left = @import("slots.zig").trimmed(self.slots.items, r.baked_instances.items.len);
-            r.baked_instances.shrinkRetainingCapacity(left);
-            r.instance_meshes.shrinkRetainingCapacity(left);
-        }
+        if (r.stale) self.trim();
         if (r.streamed != null) r.applyWorld(try self.world.?.update(self.camera.position));
         for (self.cover.items) |*layer| layer.update(self.world.?.ground, self.world.?.index.texels, self.camera.position, r);
         self.motion.clearRetainingCapacity();

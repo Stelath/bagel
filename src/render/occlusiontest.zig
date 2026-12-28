@@ -9,8 +9,9 @@
 //! shot's own. (o2) For shots marked `reference`, every pair the CPU reference selects whose instance sphere
 //! and cluster sphere are not wholly behind the frame's own depth, read back at full resolution, was drawn:
 //! the GPU's pyramid only ever holds depth from farther away and over more pixels, so it hides less. The same for
-//! instances drawn as voxels, by the boxes up their height, which are in the depth as occluders themselves; and over all the shots, culling drops
-//! at least half as many far instances as the CPU reference finds wholly behind the depth.
+//! instances drawn as voxels, by the boxes up their height, which are in the depth as occluders themselves; and over
+//! all the shots, culling drops at least half as many far instances as the CPU reference finds wholly behind the
+//! depth, and some of the pairs it finds there: without any, nothing hid and the checks above say nothing.
 
 const std = @import("std");
 const gpu = @import("../gpu.zig");
@@ -63,6 +64,9 @@ pub const OcclusionTest = struct {
     far_on: u64 = 0,
     /// Far instances the CPU reference finds wholly behind the depth, over the shots so far.
     far_hidden: u64 = 0,
+    /// Pairs the CPU reference finds wholly behind the depth, by their own sphere or their instance's, and those of them not drawn.
+    pairs_hidden: u64 = 0,
+    pairs_dropped: u64 = 0,
     /// The far list read back for (o2).
     far_list: []u32 = &.{},
     on_args: [2 * render.list_count]shared.ClusterArgs = undefined,
@@ -117,6 +121,9 @@ pub const OcclusionTest = struct {
         };
         if (self.index == self.shots.len) {
             self.report(self.far_on <= self.far_off and 2 * (self.far_off - self.far_on) >= self.far_hidden, "occlusion, {s}: far instances drawn over every shot: {d} with all culling off, {d} with it on, where the CPU reference finds {d} wholly behind the depth (at least half of them culled)", .{ self.scene, self.far_off, self.far_on, self.far_hidden });
+            // With an empty pyramid every check above passes, having checked nothing.
+            const rounding = pair_tolerance * @as(f32, @floatFromInt(self.pairs_hidden));
+            self.report(@as(f32, @floatFromInt(self.pairs_dropped)) > rounding, "occlusion, {s}: of {d} pairs the CPU reference finds wholly behind the depth, culling dropped {d} (more than {d:.1} needed)", .{ self.scene, self.pairs_hidden, self.pairs_dropped, rounding });
             r.freeze = false;
             r.culling = .{};
             return !self.failed;
@@ -279,6 +286,8 @@ pub const OcclusionTest = struct {
         }
         var visible: usize = 0;
         var missing: usize = 0;
+        var behind: usize = 0;
+        var dropped: usize = 0;
         var first_missing: ?shared.Pair = null;
         const own = r.baked_instances.items.len;
         for (0..r.stream.?.instance_count) |i| {
@@ -288,15 +297,10 @@ pub const OcclusionTest = struct {
             const s = @as(math.Vec3, @splat(inst.scale));
             const centre = @as(math.Vec3, inst.position) + math.rotate(inst.rotation, mesh.bounds[0..3].*) * s;
             const f = lod.farClass(v.lod, mesh, r.farOf(m), inst);
-            if (hidden(v, size, depth, centre, mesh.bounds[3] * inst.scale)) {
+            const whole = hidden(v, size, depth, centre, mesh.bounds[3] * inst.scale);
+            if (whole or f.voxels and !f.clusters and hiddenFar(v, size, depth, inst, r.detail.items[m].slices, mesh.voxel_levels[f.level].voxel_size)) {
                 self.far_hidden += @intFromBool(f.voxels);
-                continue;
-            }
-            if (f.voxels and !f.clusters and hiddenFar(v, size, depth, inst, r.detail.items[m].slices, mesh.voxel_levels[f.level].voxel_size)) {
-                self.far_hidden += 1;
-                continue;
-            }
-            if (f.voxels) {
+            } else if (f.voxels) {
                 far_visible += 1;
                 far_missing += @intFromBool(!far_drawn.contains(@intCast(i)));
             }
@@ -307,17 +311,24 @@ pub const OcclusionTest = struct {
                 if (!lod.terminal(c) and c.parent_error * inst.scale * v.lod.proj_px / (nearest * lod.relaxed(v.lod, nearest)) <= v.lod.threshold_px) break;
                 if (!lod.drawn(v.lod, inst, c) or !lod.kept(v.lod, inst, b)) continue;
                 const sc = @as(math.Vec3, inst.position) + math.rotate(inst.rotation, b.sphere[0..3].*) * s;
-                if (hidden(v, size, depth, sc, b.sphere[3] * inst.scale)) continue;
-                visible += 1;
                 const pair: shared.Pair = .{ .instance = @intCast(i), .cluster = bases.items[m] + @as(u32, @intCast(k)) };
-                if (!drawn.contains(@as(u64, pair.instance) << 32 | pair.cluster)) {
+                const left_out = !drawn.contains(@as(u64, pair.instance) << 32 | pair.cluster);
+                if (whole or hidden(v, size, depth, sc, b.sphere[3] * inst.scale)) {
+                    behind += 1;
+                    dropped += @intFromBool(left_out);
+                    continue;
+                }
+                visible += 1;
+                if (left_out) {
                     missing += 1;
                     if (first_missing == null) first_missing = pair;
                 }
             }
         }
+        self.pairs_hidden += behind;
+        self.pairs_dropped += dropped;
         const allowed = pair_tolerance * @as(f32, @floatFromInt(visible));
-        self.report(visible + far_visible > 0 and @as(f32, @floatFromInt(missing)) <= allowed, "occlusion, {s}, {s}{s}: of {d} pairs the CPU reference finds not wholly behind the frame's depth, {d} were not drawn (at most {d:.0} allowed; first {any}), of {d} drawn", .{ self.scene, shot.name, self.note, visible, missing, allowed, first_missing, drawn.count() });
+        self.report(visible + far_visible > 0 and @as(f32, @floatFromInt(missing)) <= allowed, "occlusion, {s}, {s}{s}: of {d} pairs the CPU reference finds not wholly behind the frame's depth, {d} were not drawn (at most {d:.0} allowed; first {any}), of {d} drawn; of {d} behind it culling dropped {d}", .{ self.scene, shot.name, self.note, visible, missing, allowed, first_missing, drawn.count(), behind, dropped });
         if (far_visible > 0 or far_drawn.count() > 0) {
             const far_allowed = pair_tolerance * @as(f32, @floatFromInt(far_visible));
             self.report(@as(f32, @floatFromInt(far_missing)) <= far_allowed, "occlusion, {s}, {s}{s}: of {d} far instances the CPU reference finds not wholly behind the frame's depth, {d} were not drawn as voxels (at most {d:.0} allowed), of {d} drawn", .{ self.scene, shot.name, self.note, far_visible, far_missing, far_allowed, far_drawn.count() });
@@ -359,7 +370,7 @@ fn hidden(v: render.View, size: [2]u32, depth: []const f32, centre: math.Vec3, r
         lo[k] = @min((clip[k] - r[k]) / near_w, (clip[k] - r[k]) / far_w);
         hi[k] = @max((clip[k] + r[k]) / near_w, (clip[k] + r[k]) / far_w);
     }
-    return behind(v, size, depth, lo, hi, near_w);
+    return rectBehind(v, size, depth, lo, hi, near_w);
 }
 
 /// As shaders/select.slang's: whether each of the mesh's `slices` lies behind, grown by two of its voxels, `voxel` mesh units wide.
@@ -381,12 +392,12 @@ fn hiddenFar(v: render.View, size: [2]u32, depth: []const f32, inst: shared.Inst
             }
             near_w = @min(near_w, clip[3]);
         }
-        if (!behind(v, size, depth, lo, hi, near_w)) return false;
+        if (!rectBehind(v, size, depth, lo, hi, near_w)) return false;
     }
     return true;
 }
 
-fn behind(v: render.View, size: [2]u32, depth: []const f32, lo: [2]f32, hi: [2]f32, near_w: f32) bool {
+fn rectBehind(v: render.View, size: [2]u32, depth: []const f32, lo: [2]f32, hi: [2]f32, near_w: f32) bool {
     const w: f32 = @floatFromInt(size[0]);
     const h: f32 = @floatFromInt(size[1]);
     const a: [2]f32 = .{ @max((lo[0] * 0.5 + 0.5) * w, 0), @max((0.5 - hi[1] * 0.5) * h, 0) };
