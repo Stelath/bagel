@@ -206,9 +206,11 @@ test "a leaf hangs on its twig, that on its bough, and the bough on a trunk that
     try std.testing.expectEqual([3][4]f32{ none, none, none }, k[limb]);
     try std.testing.expectApproxEqAbs(0.5 * (stiff + 1.0), k[on[0]][2][2], 1e-3);
     try std.testing.expectEqual(k[on[0]][2], k[on[3]][2]);
-    // Nor does wood that a piece is put on, down to the trunk; what is beside it does.
+    // Nor does wood that a piece is put on, down to the trunk: the branch on it is the bough now, and the twig hangs on that.
     const middle: V = r.mesh.positions.items[on[1]];
     const held = (try of(gpa, r.mesh, r.grown.items, false, &.{middle})).?;
     try std.testing.expectEqual([3][4]f32{ none, none, none }, held[on[0]]);
-    try std.testing.expectApproxEqAbs(0.4, held[on[2]][2][3], 1e-3);
+    try std.testing.expectApproxEqAbs(1, held[on[1]][2][3], 1e-3);
+    try std.testing.expectApproxEqAbs(0.4, held[on[2]][1][3], 1e-3);
+    try std.testing.expectEqual(held[on[1]][2], held[on[3]][2]);
 }
