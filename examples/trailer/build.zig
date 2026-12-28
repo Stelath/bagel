@@ -22,7 +22,6 @@ pub fn build(b: *std.Build) void {
             var files = dir.iterate();
             while (files.next(io) catch null) |file| if (std.mem.endsWith(u8, file.name, ".glb")) {
                 var mesh: bagel.MeshSource = .{ .name = b.dupe(file.name[0 .. file.name.len - 4]), .source = .{ .cwd_relative = b.pathJoin(&.{ folder, file.name }) } };
-                if (std.mem.eql(u8, mesh.name, "fly_near") or std.mem.eql(u8, mesh.name, "fly_hill")) mesh.materials = ours(b, &.{ "lichen_rock", "heath_rust", "heath_green" }, 2048);
                 if (std.mem.eql(u8, mesh.name, "crack")) mesh.materials = ours(b, &.{ "lichen_rock", "lichen_rock_dark", "packed_snow", "settled_snow" }, 4096);
                 meshes.append(b.allocator, mesh) catch @panic("OOM");
             };
@@ -36,14 +35,8 @@ pub fn build(b: *std.Build) void {
             mesh.alpha_masks = masks[0 .. @as(usize, @intFromBool(scan.leaves.len > 0)) + @intFromBool(scan.twigs.len > 0)];
             meshes.append(b.allocator, mesh) catch @panic("OOM");
         }
-        // Heath, as tools/plant grows it: a folder each, with its materials in it.
-        for ([_][]const u8{ "heath_olive", "heath_olive_other", "heath_rusty", "heath_rusty_other" }) |name| {
-            const from = b.pathJoin(&.{ root, "made", name });
-            std.Io.Dir.cwd().access(io, b.pathJoin(&.{ from, "plant.gltf" }), .{}) catch continue;
-            meshes.append(b.allocator, .{ .name = name, .source = .{ .cwd_relative = b.pathJoin(&.{ from, "plant.gltf" }) }, .materials_in = .{ .cwd_relative = b.pathJoin(&.{ from, "materials" }) } }) catch @panic("OOM");
-        }
-        for ([_][]const u8{ "birch_shoot", "birch_shoot_other" }, 1..) |name, seed|
-            meshes.append(b.allocator, bagel.makePlant(b, name, b.path("plants/birch_shoot.zig"), seed)) catch @panic("OOM");
+        for ([_][3][]const u8{ .{ "turf", "turf_other", "plants/turf.zig" }, .{ "turf_rusty", "turf_rusty_other", "plants/turf_rusty.zig" }, .{ "birch_shoot", "birch_shoot_other", "plants/birch_shoot.zig" } }) |two| for (two[0..2], 1..) |name, seed|
+            meshes.append(b.allocator, bagel.makePlant(b, name, b.path(two[2]), seed)) catch @panic("OOM");
         std.mem.sort(bagel.MeshSource, meshes.items, {}, struct {
             fn less(_: void, x: bagel.MeshSource, y: bagel.MeshSource) bool {
                 return std.mem.lessThan(u8, x.name, y.name);

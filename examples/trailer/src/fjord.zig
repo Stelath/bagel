@@ -105,7 +105,7 @@ fn onFly(right: f32, z: f32) V {
 
 /// Real plants beside that road, as assets/surveyed.py's `planted` has them stand: place, size, turn, and which kind.
 fn heath(s: *Stage) !void {
-    const kinds = [_][2][]const u8{ .{ "heath_olive", "heath_olive_other" }, .{ "heath_rusty", "heath_rusty_other" }, .{ "birch_shoot", "birch_shoot_other" } };
+    const kinds = [_][2][]const u8{ .{ "turf", "turf_other" }, .{ "turf_rusty", "turf_rusty_other" }, .{ "birch_shoot", "birch_shoot_other" } };
     for (kinds) |two| for (two) |name| if (try s.model(name) == null) return;
     const rows: []const [9]f32 = @ptrCast(&stands);
     for (rows, 0..) |p, i| _ = try s.use(kinds[@intFromFloat(p[8])][i % 2], .ground, .{ .position = p[0..3].*, .scale = p[3], .rotation = p[4..8].* });
@@ -116,7 +116,8 @@ const stands align(4) = @embedFile("heath").*;
 pub fn wingsuitRoad(s: *Stage) !void {
     light(s, 191.5, 30.7);
     s.environment.exposure += 0.21;
-    s.environment.sky_tint = .{ 2.3, 2.5, 2.1 };
+    // His shadow on the tarmac is 0.155, 0.224 and 0.259 of the sunlit road beside it.
+    s.environment.sky_tint = .{ 3.6, 2.7, 1.1 };
     // The film's print, solved by its colours in 18 places.
     s.environment.grade = .{
         .white = .{ 1.054, 1, 0.946 },
@@ -126,10 +127,13 @@ pub fn wingsuitRoad(s: *Stage) !void {
         .power = @splat(1.157),
         .saturation = 1.177,
     };
-    // One sees every ledge a mile off.
-    s.environment.atmosphere.mie_scattering = 4e-6;
-    // A few small clouds and high streaks.
-    s.environment.weather.cloud_cover = 0.08;
+    // One sees every ledge a mile off, even below the sun, and yet the sky is white for 40 degrees round it: what little dust there is hangs high, as thin ice does.
+    s.environment.atmosphere.mie_scattering = 3e-6;
+    s.environment.atmosphere.mie_absorption = 1e-7;
+    s.environment.atmosphere.mie_scale_height = 20_000;
+    s.environment.atmosphere.mie_anisotropy = 0.65;
+    // Small clouds all round and high streaks.
+    s.environment.weather.cloud_cover = 0.2;
     s.environment.weather.cirrus = 0.4;
     s.turns = &.{};
     // As measured off the film, by the road's lines and the mountains: metres, then degrees.
@@ -151,7 +155,7 @@ pub fn wingsuitRoad(s: *Stage) !void {
         .{ .frame = 70, .at = .{ 1.22, 2.10, -39.67 }, .yaw = 174.5, .pitch = -24.2, .roll = -1.4 },
         .{ .frame = 75, .at = .{ 1.37, 2.05, -47.97 }, .yaw = 174.5, .pitch = -23.2, .roll = -1.5 },
     };
-    inline for (.{ "fly_near", "fly_road", "fly_hill", "fly_far", "fly_beyond" }) |name| _ = try s.use(name, .ground, place.still);
+    inline for (.{ "fly_near", "fly_crags", "fly_road", "fly_hill", "fly_far", "fly_beyond" }) |name| _ = try s.use(name, .ground, place.still);
     try heath(s);
     if (!try bicycle.add(s, "road_bike", "road_ride", 0)) return;
     s.movers[5] = try person(s, "suit_fly", &.{11}) orelse return;
@@ -161,8 +165,8 @@ pub fn wingsuitRoad(s: *Stage) !void {
             const e = st.eye(t);
             // The reel's camera shuts down as it turns to the sun.
             st.app.environment.exposure = st.environment.exposure + 0.5 * smooth(20, 36, t);
-            const comes = stage.smooth(66, 54, t);
-            const him = flying(e.at + V{ -0.03 + 0.034 * comes, 0.01 + 0.01 * @sin(t / 5), 0.31 - 0.05 * comes }, turned(2, 6, 3 * @sin(t / 11)));
+            const hangs = @import("camera.zig").eye(&beside, &.{}, t);
+            const him = flying(e.at + hangs.at + V{ 0, 0.004 * @sin(t / 5), 0 }, hangs.turn);
             try st.put(st.movers[5], him);
             try st.put(st.movers[6], him);
             // Smoke at his feet, that hangs where he has gone: one sees its shade on the road.
@@ -182,6 +186,19 @@ pub fn wingsuitRoad(s: *Stage) !void {
     }.move;
 }
 
+/// Where the wingsuit's flier hangs from the camera, metres and degrees, off marks on the film: his helmet, his wings' tips and his shadow on the road.
+const beside = [_]stage.Key{
+    .{ .frame = 47, .at = .{ -0.042, -0.082, 0.199 }, .yaw = 2.2, .pitch = 0.1, .roll = 19.5 },
+    .{ .frame = 49, .at = .{ -0.032, -0.076, 0.196 }, .yaw = -0.8, .pitch = 2.2, .roll = 18.3 },
+    .{ .frame = 51, .at = .{ -0.016, -0.087, 0.248 }, .yaw = 0.3, .pitch = 0.9, .roll = 19.9 },
+    .{ .frame = 53, .at = .{ 0.001, -0.082, 0.273 }, .yaw = 1.1, .pitch = 2.8, .roll = 17.5 },
+    .{ .frame = 55, .at = .{ -0.001, -0.091, 0.289 }, .yaw = 3.0, .pitch = 4.2, .roll = 20.3 },
+    .{ .frame = 57, .at = .{ 0.008, -0.077, 0.293 }, .yaw = 1.4, .pitch = 3.8, .roll = 9.9 },
+    .{ .frame = 60, .at = .{ 0.001, -0.054, 0.288 }, .yaw = 3.3, .pitch = 7.0, .roll = 5.2 },
+    .{ .frame = 65, .at = .{ -0.012, -0.058, 0.302 }, .yaw = 4.6, .pitch = 6.8, .roll = 1.7 },
+    .{ .frame = 69, .at = .{ -0.004, -0.086, 0.316 }, .yaw = 3.2, .pitch = 4.7, .roll = -3.7 },
+    .{ .frame = 74, .at = .{ 0.016, -0.080, 0.318 }, .yaw = 2.8, .pitch = 4.5, .roll = -5.8 },
+};
 /// The frame that smoke was last thrown at.
 var smoked: f32 = 0;
 

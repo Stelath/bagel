@@ -85,7 +85,15 @@ def relief(h, steep):
 def field(seed):
     """Smooth noise anywhere on the plane, about -1 to 1: f(x, z, size)."""
     a = np.random.default_rng(seed).normal(size=(64, 64)).astype(np.float32); a = gaussian_filter(a, 0.6, mode='wrap'); a /= 1.6 * a.std()
-    return lambda x, z, size: map_coordinates(a, [np.asarray(z) / size + 17.3 * seed, np.asarray(x) / size + 7.7 * seed], order=3, mode='grid-wrap')
+    exact = lambda z, x: map_coordinates(a, [z, x], order=3, mode='grid-wrap'); drawn = []
+
+    def at(x, z, size):
+        z, x = np.asarray(z) / size + 17.3 * seed, np.asarray(x) / size + 7.7 * seed
+        if z.ndim != 2 or z.size < 200000 or max(z.shape) > 32000 or z.shape != x.shape: return exact(z, x)
+        # Many at once are read off a fine drawing of it, a tenth of the time.
+        if not drawn: g = np.arange(64 * 16) / 16; drawn.append(exact(*np.meshgrid(g, g, indexing='ij')))
+        return cv2.remap(drawn[0], (x % 64 * 16).astype(np.float32), (z % 64 * 16).astype(np.float32), cv2.INTER_CUBIC, borderMode=cv2.BORDER_WRAP)
+    return at
 
 
 def painted(colour, rough, normal=None, metal=None):

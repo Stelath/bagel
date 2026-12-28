@@ -373,12 +373,68 @@ def fly_heath():
     np.concatenate([np.stack([x, y - 0.03, z, r.uniform(0.8, 1.35, x.size)], -1), q, (kind == 1)[:, None]], 1).astype('<f4').tofile(f'{OUT}/heath.bin'); print(x.size, 'patches of heath')
 
 
+def raised(p, n, up=23.7):
+    """The flier's arms and wings lifted in a V from 20 cm beside his spine, as a glide has them, his legs left as they are; points and normals."""
+    w = np.clip((p[:, 1] - 0.2) / 0.7, 0, 1); x = np.maximum(np.abs(p[:, 0]) - 0.2, 0); side = np.sign(p[:, 0]); a = np.radians(up) * w * w * (3 - 2 * w); full = a * np.clip(x / 0.05, 0, 1) * side
+    return np.stack([p[:, 0] - side * x * (1 - np.cos(a)), p[:, 1], p[:, 2] + x * np.sin(a)], 1), np.stack([n[:, 0] * np.cos(full) - n[:, 2] * np.sin(full), n[:, 1], n[:, 0] * np.sin(full) + n[:, 2] * np.cos(full)], 1)
+
+
+def fly_helmet(p, dark, words):
+    """A light shell as climbers wear, steep at its sides, with slits by the temples, a pale rim and fine lines like a map's, and `words` on its brow; in the head's own metres,
+    from between the eyes, x to his left, y back, z up. Returns what turns it into the frame of `suit_fly`, whose head is thrown back by 58 degrees."""
+    import decal; from PIL import Image; from sculpt import smin
+    middle, size, e = np.array([0, 0.080, 0.036]), np.array([0.111, 0.142, 0.119]), 2.5; b = Block((-0.125, -0.085, -0.060), (0.125, 0.250, 0.185), 0.0015); x, y, z = b.x, b.y, b.z
+    dome = lambda o: (1 - (np.abs((x - middle[0]) / (size[0] + o)) ** e + np.abs((y - middle[1]) / (size[1] + o)) ** e + np.abs((z - middle[2]) / (size[2] + o)) ** e) ** (1 / e)) * size[0]
+    rim = z - 0.036 + 0.050 * smooth(0.02, 0.15, y); c, s_ = np.cos(np.radians(32)), np.sin(np.radians(32)); slits = -1
+    for at, high, long, wide in ((0.022, 0.056, 0.020, 0.0050), (0.082, 0.058, 0.024, 0.0055), (0.150, 0.062, 0.020, 0.0050), (0.115, 0.098, 0.018, 0.0045)):
+        u, v = (y - at) * c + (z - high) * s_, (z - high) * c - (y - at) * s_; slits = np.maximum(slits, np.minimum(1 - np.sqrt((u / long) ** 4 + (v / (wide * (1 + 0.35 * u / long))) ** 4) ** 0.5, 60 * (np.abs(x) - 0.045)) * wide)
+    # Its crown stands a millimetre proud of its sides, as they are moulded.
+    own = dome(0.0) + 0.0011 * smooth(0.004, -0.004, np.abs(x) - 0.060 - 0.10 * (y - 0.05))
+    solid = lambda f: nets(np.pad(np.broadcast_to(f, b.shape).astype(np.float32)[1:-1, 1:-1, 1:-1], 1, constant_values=-1), b.low, b.d)
+    shell = solid(np.minimum(np.minimum(smin(own, -slits, 0.004), -dome(-0.011)), rim)); band = solid(np.minimum(np.minimum(dome(0.0016), -dome(-0.012)), np.minimum(rim + 0.0015, 0.0052 - rim))); foam = solid(np.minimum(np.minimum(dome(-0.010), -dome(-0.026)), rim - 0.003))
+    # The shell's picture lies round it by the compass from its middle, and is made from the place each texel has on it.
+    n = 2048; lon, lat = np.meshgrid((np.arange(2 * n) + 0.5) / (2 * n) * 2 * np.pi - np.pi, np.radians(90 - (np.arange(n) + 0.5) / n * 150)); way = np.stack([np.sin(lon) * np.cos(lat), -np.cos(lon) * np.cos(lat), np.sin(lat)], -1); at = way / (np.abs(way / size) ** e).sum(-1, keepdims=True) ** (1 / e) + middle
+    lump = lambda metres, seed: (lambda g: map_coordinates(g / g.std(), np.moveaxis(at / metres * 4 + 200, -1, 0), order=1, mode='grid-wrap'))(gaussian_filter(np.random.default_rng(seed).normal(size=(64, 64, 64)), 2.0, mode='wrap')).astype(np.float32)
+    height = 2.6 * lump(0.040, 3) + 0.7 * lump(0.017, 4); gy, gx = np.gradient(height); gx = gx / np.maximum(np.cos(lat), 0.05); line = np.clip(1.6 - np.abs(np.mod(height + 0.5, 1) - 0.5) / np.maximum(np.hypot(gx, gy), 1e-4), 0, 1)
+    k = 12000; m = Image.new('RGB', (int(0.19 * k), int(0.07 * k))); decal.words(m, words, (m.width / 2, m.height / 2), 0.034 * k, (255, 255, 255), gap=0.02); m = np.asarray(m)[..., 0].astype(np.float32) / 255; edge = cv2.GaussianBlur(cv2.dilate(m, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (31, 31))), (0, 0), 1.5)
+    u, v = (0.095 + at[..., 0]) * k, (0.035 - (at[..., 2] - 0.075)) * k; front = at[..., 1] < 0.05; ink, letters = (cv2.remap(q, u.astype(np.float32), v.astype(np.float32), cv2.INTER_AREA, borderValue=0) * front for q in (edge, m))
+    grime = np.clip(0.5 + 0.35 * lump(0.05, 5) + 0.3 * lump(0.009, 6), 0, 1.5); marks = np.zeros((n, 2 * n), np.uint8); g = np.random.default_rng(7)
+    for _ in range(420): a = g.uniform(0, 1, 2) * (2 * n, n); q = a + g.normal(size=2) * (34, 22); cv2.line(marks, tuple(int(i) for i in a), tuple(int(i) for i in q), int(g.uniform(30, 150)), 1, cv2.LINE_AA)
+    marks = marks.astype(np.float32) / 255; colour = np.float32((0.008, 0.26, 0.19)) * (1 - 0.35 * line + 0.05 * lump(0.03, 8))[..., None]
+    for mask, tone in ((ink, (0.010, 0.012, 0.014)), (letters, (0.60, 0.60, 0.59))): colour = colour * (1 - mask[..., None]) + np.float32(tone) * mask[..., None]
+    colour = colour * (1 - 0.10 * grime - 0.25 * marks)[..., None] + np.float32((0.20, 0.17, 0.13)) * (0.05 * grime + 0.18 * marks)[..., None]; paint = lot.painted(np.clip(colour, 0, 1), 0.36 + 0.10 * grime + 0.2 * marks)
+    c, s_ = np.cos(np.radians(58)), np.sin(np.radians(58)); M = np.array([[-1, 0, 0], [0, -s_, c], [0, c, s_]]); O = np.array([0, 1.677, -0.014])
+    v, nn, t = shell; d = v - middle; uv = np.stack([(np.arctan2(d[:, 0], -d[:, 1]) + np.pi) / (2 * np.pi), (90 - np.degrees(np.arcsin(np.clip(d[:, 2] / np.linalg.norm(d, axis=1), -1, 1)))) / 150], 1)
+    # What crosses the back's seam gets corners of its own there.
+    over = np.ptp(uv[t][..., 0], axis=1) > 0.5; new = t[over].ravel(); more = uv[new] + np.stack([(uv[new, 0] < 0.5) * 1.0, 0 * new], 1); t = t.copy(); t[over] = len(v) + np.arange(len(new)).reshape(-1, 3); v, nn, uv = np.concatenate([v, v[new]]), np.concatenate([nn, nn[new]]), np.concatenate([uv, more])
+    p.add(paint, (v @ M.T + O, nn @ M.T, t, uv)); p.add(lot.plain((0.62, 0.62, 0.60), 0.42, dust=0.10), (band[0] @ M.T + O, band[1] @ M.T, band[2])); p.add(dark, (foam[0] @ M.T + O, foam[1] @ M.T, foam[2])); return M, O
+
+
 def fly_wing():
-    """The flier's wings as the air fills them, from his wrists to his ankles and between his legs, in the stance of `suit_fly`: cells sewn side by side."""
-    p = Parts(); sky = lot.plain((0.003, 0.24, 0.46), 0.55, dust=0.02); u, v = np.meshgrid(np.linspace(0, 1, 60), np.linspace(0, 1, 120)); deep = lambda y: np.interp(y, (0.15, 0.3, 0.6, 0.9, 1.2), (0.16, 0.15, 0.11, 0.0, -0.03))
+    """The flier's wings as the air fills them: from the shoulders out over arms and hands to a dark tip, down a nearly straight edge to the ankles, in the stance of `suit_fly`;
+    cells sewn from front to back, creased where they are sewn. And the mount of a camera on his helmet."""
+    from scipy.interpolate import PchipInterpolator as through
+    p = Parts(); cloth, dark = lot.plain((0.0025, 0.26, 0.46), 0.5, dust=0.02), lot.plain((0.012, 0.013, 0.016), 0.5, dust=0.0); m, n = 180, 200; u, v = np.meshgrid(np.linspace(0, 1, m), np.linspace(0, 1, n) ** 1.6); r = np.random.default_rng(8)
+    # The front edge over the arm, the back edge from between the feet, which it covers, out and up to the tip, and how far his limbs lie from the plane of his chest.
+    front, back = (lambda t, *q: np.stack([through(t, k)(u) for k in zip(*q)], -1) for _ in 'ab'); a = front((0, 0.25, 0.55, 0.8, 1), (0.0, 1.42), (0.29, 1.405), (0.52, 1.245), (0.69, 1.120), (0.80, 1.010)); b = back((0, 0.22, 0.40, 0.7, 1), (0.0, 0.03), (0.52, -0.04), (0.60, 0.17), (0.70, 0.58), (0.815, 0.90))
+    along = b - a; chord = np.linalg.norm(along, axis=-1); d = v * chord; deep = through((0.1, 0.3, 0.5, 0.7, 0.9, 1.5), (0.125, 0.135, 0.13, 0.05, -0.012, -0.018))
+    thick = through((0, 0.55, 0.85, 1), (0.078, 0.072, 0.060, 0.020))(u); nose = np.sqrt(np.clip(1 - (1 - np.clip(d / thick, 0, 1)) ** 2, 0, 1)); half = thick * nose * (0.16 + 0.84 * np.exp(-(np.maximum(d - thick, 0) / 0.26) ** 2)) * np.clip((chord - d) / 0.05, 0, 1) ** 0.5
+    # Cells bulge between their seams; short creases run out from each seam and from the cap.
+    cell = 9 * u; bulge = np.abs(np.sin(np.pi * cell)) ** 0.45 - 0.75; near = np.exp(-np.abs(np.mod(cell + 0.5, 1) - 0.5) / 0.16) + 1.6 * np.exp(-np.abs(u - 0.86) / 0.05)
+    noise = lambda y, x: (lambda g: g / g.std())(gaussian_filter(r.normal(size=u.shape), (y, x)))
     for k in (-1, 1):
-        y = 1.13 - 0.95 * v; inner, outer = np.interp(y, (0.15, 0.6, 0.9, 1.2), (0.40, 0.33, 0.28, 0.28)), np.interp(v, (0, 1), (0.60, 0.46)) - 0.05 * np.sin(np.pi * v)
-        for face in (-1, 1): x = inner + (outer - inner) * u; puff = 0.022 * np.sqrt(np.abs(np.sin(np.pi * 7 * v))) * np.sin(np.pi * np.clip(u, 0.02, 1)) ** 0.5 + 0.008 * (1 - u); g = np.stack([k * x, y - 0.05 * u * (1 - v), deep(y) + face * puff], -1); p.add(sky, sheet(g, flip=k * face > 0)[:3])
+        for face in (-1, 1):
+            out = half + (0.0022 * bulge + 0.0030 * near * (1.3 * np.abs(noise(2.0, 16)) ** 0.7 - 1) + 0.0016 * noise(9, 9)) * np.clip(half / 0.02, 0, 1) * np.clip(d / 0.03, 0, 1); q = a + along * v[..., None]; g = np.stack([k * q[..., 0], q[..., 1], deep(q[..., 1]) + face * out], -1); w, nn, t = sheet(g, flip=k * face > 0)[:3]
+            ink = ((u > 0.875) | (np.abs(u - 0.135) < 0.012) | (np.abs(d - 0.10) < 0.0035) & (u < 0.875)).ravel()[t].mean(1) > 0.5
+            for some, look in ((ink, dark), (~ink, cloth)): keep, at = np.unique(t[some], return_inverse=True); p.add(look, (*raised(w[keep], nn[keep]), at.reshape(-1, 3)))
+    # The camera's mount stands on his helmet over the brow, which leans 40 degrees forward there.
+    M, O = fly_helmet(p, dark, 'BAGEL'); head = lambda y, z: M @ (0, y, z) + O
+    up, round_ = np.meshgrid(np.linspace(-np.pi / 2, np.pi / 2, 49), np.linspace(-np.pi, np.pi, 97), indexing='ij'); bent = lambda q, e: np.sign(q) * np.abs(q) ** e; way = lambda e: np.stack([bent(np.cos(up), e) * bent(np.cos(round_), e), bent(np.sin(up), e), bent(np.cos(up), e) * bent(np.sin(round_), e)], -1)
+    for h, size in ((0.0, (0.0195, 0.006, 0.029)), (0.010, (0.0155, 0.011, 0.023)), (0.022, (0.009, 0.007, 0.014))):
+        # A block with rounded edges, its normals those of its surface.
+        turn = np.asarray(lot.turn(0, 18)); q = way(0.3) * size; n_ = way(1.7) / size; n_ = n_ / np.linalg.norm(n_, axis=-1, keepdims=True); v_, _, t_ = sheet(q)[:3]; t_ = t_[np.linalg.norm(np.cross(v_[t_[:, 1]] - v_[t_[:, 0]], v_[t_[:, 2]] - v_[t_[:, 0]]), axis=1) > 1e-12]
+        if (np.cross(v_[t_[:, 1]] - v_[t_[:, 0]], v_[t_[:, 2]] - v_[t_[:, 0]]) * v_[t_].mean(1)).sum() < 0: t_ = t_[:, ::-1]
+        p.add(dark, (v_ @ turn.T + head(-0.020 - 0.643 * h, 0.119 + 0.766 * h), n_.reshape(-1, 3) @ turn.T, t_))
     p.write('suit_wing')
 
 
