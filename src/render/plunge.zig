@@ -25,6 +25,8 @@ pub const Settings = struct {
     roll: ?f32 = null,
     /// Metres before where its lip comes down that the foam begins which the wave before it has left on the water. Null for clean water.
     foam: ?f32 = null,
+    /// Its water, where air and sand that it stirs up make that cloudier than the open sea's. Null for the same.
+    medium: ?@import("water.zig").Medium = null,
 
     /// How fast the whole wave goes, metres a second along x and z: what goes along with it and with the breaking sees it stand still.
     pub fn velocity(s: Settings) [2]f32 {
@@ -106,7 +108,7 @@ pub const Plunge = struct {
             .color_format = .rgba16_float,
             .depth = .{ .compare = .greater, .write = true },
             .cull_mode = .none,
-            .bindings = &([_]gpu.Binding{ .uniform, .uniform, .uniform, .texture, .texture, .sampler, .texture, .sampler, .texture } ++ sky.bindings),
+            .bindings = &([_]gpu.Binding{ .uniform, .uniform, .uniform, .texture, .texture, .sampler, .texture, .sampler, .texture, .uniform } ++ sky.bindings),
         });
         return .{
             .landed = table.landed,
@@ -158,7 +160,7 @@ pub const Plunge = struct {
         const sea = &r.water.?.sea.?;
         if (!self.filled) flow.run(frame, r, "wave", self.fill, self.fill_group, cells[0] * cells[1] * slices / 256);
         self.filled = true;
-        if (self.view == null) self.view = try r.device.createBindGroup(self.views[0], &([_]R{ .{ .buffer = r.view_buffer }, .{ .buffer = sea.medium }, .{ .buffer = sea.uniform }, .{ .texture = self.gap }, .{ .texture = self.label }, .{ .sampler = self.clamp }, .{ .texture = sea.speckle }, .{ .sampler = sea.bands_sampler }, .{ .texture = scene_depth } } ++ r.sky.resources()));
+        if (self.view == null) self.view = try r.device.createBindGroup(self.views[0], &([_]R{ .{ .buffer = r.view_buffer }, .{ .buffer = sea.wave_medium }, .{ .buffer = sea.uniform }, .{ .texture = self.gap }, .{ .texture = self.label }, .{ .sampler = self.clamp }, .{ .texture = sea.speckle }, .{ .sampler = sea.bands_sampler }, .{ .texture = scene_depth }, .{ .buffer = sea.medium } } ++ r.sky.resources()));
         r.label("wave");
         var pass = frame.beginRenderPass(.{ .color = .{ .texture = colour, .load = .load }, .depth = .{ .texture = depth, .load = .load } });
         pass.setPipeline(self.views[@intFromBool(weather)]);

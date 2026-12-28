@@ -70,12 +70,13 @@ fn barrel(s: *Stage, bright: bool, wave: bagel.WorldSea.Plunge) void {
     }
     s.sea = .{
         .level = -1.2,
-        .wind_speed = if (bright) 2.5 else 5.5,
+        .wind_speed = if (bright) 9 else 5.5,
         .fetch = if (bright) 3000 else 600,
         .swell = 0,
         .plunge = wave,
-        .medium = if (bright) .{ .absorption = .{ 1.7, 0.26, 0.12 }, .scattering = .{ 0.2, 0.85, 0.115 } } else .{ .absorption = .{ 1.6, 0.54, 0.32 }, .scattering = .{ 0.02, 0.09, 0.14 } },
     };
+    // The reef it breaks on clouds the bright one; the sea about that is clear.
+    if (bright) s.sea.?.plunge.?.medium = .{ .absorption = .{ 1.7, 0.26, 0.12 }, .scattering = .{ 0.2, 0.85, 0.115 } } else s.sea.?.medium = .{ .absorption = .{ 1.6, 0.54, 0.32 }, .scattering = .{ 0.02, 0.09, 0.14 } };
     held = &.{};
     arm = null;
     walled = null;

@@ -242,6 +242,8 @@ pub const Sea = struct {
     visible: bool = false,
     uniform: gpu.Buffer,
     medium: gpu.Buffer,
+    /// The plunging wave's.
+    wave_medium: gpu.Buffer,
     shore_map: gpu.Texture,
     speckle: gpu.Texture,
     indices: gpu.Buffer,
@@ -356,6 +358,7 @@ pub const Sea = struct {
             .ground = ground,
             .uniform = uniform,
             .medium = try d.createBuffer(.{ .size = @sizeOf(water.Uniform), .usage = .{ .uniform = true, .copy_dst = true } }),
+            .wave_medium = try d.createBuffer(.{ .size = @sizeOf(water.Uniform), .usage = .{ .uniform = true, .copy_dst = true } }),
             .shore_map = shore_map,
             .speckle = speckle,
             .indices = indices,
@@ -433,6 +436,7 @@ pub const Sea = struct {
         };
         d.writeBuffer(self.uniform, 0, std.mem.asBytes(&u));
         d.writeBuffer(self.medium, 0, std.mem.asBytes(&water.Uniform.of(s.medium, @floatCast(time), moving)));
+        if (s.plunge) |wave| d.writeBuffer(self.wave_medium, 0, std.mem.asBytes(&water.Uniform.of(wave.medium orelse s.medium, @floatCast(time), moving)));
         // Written even when hidden: the pass still copies the scene with them when a stream is in view.
         return self.visible;
     }

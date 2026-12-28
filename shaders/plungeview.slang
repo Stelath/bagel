@@ -15,7 +15,7 @@ import heap;
 import plunge;
 
 ConstantBuffer<View> view;
-ConstantBuffer<Water> water;
+ConstantBuffer<Water> wave_water;
 ConstantBuffer<Sea> sea;
 Texture3D<float2> gap; // units to the surface, less than 0 in the water, and along it from there to the lip's edge
 Texture3D<float> label; // the mark of the water there
@@ -23,6 +23,10 @@ SamplerState linearClamp;
 Texture2D<float4> speckle;
 SamplerState repeating;
 Texture2D<float> depth; // of the scene before any water, reversed
+ConstantBuffer<Water> open_water; // the sea's about it
+
+/// The water that is seen: the wave's, and where that ends the sea's.
+static Water water;
 
 [shader("vertex")]
 float4 vs_main(uint vid : SV_VertexID) : SV_Position { return fullScreen(vid); }
@@ -172,6 +176,30 @@ float2 rippled(float2 m, float pixel, uint first = 0) {
     return sum;
 }
 
+/// The slope of the waves on water that falls through the air, at `m`, metres: short trains of a few each, `size` metres long and one to
+/// a cell of `cell` metres, running more along the first of `m` than across it, a few of them strong. Those too fine for `pixel` metres are left out.
+float2 trains(float2 m, float cell, float size, float pixel) {
+    float kept = 1 - smoothstep(0.25, 1, 2.5 * pixel / size);
+    if (kept <= 0) return 0;
+    float2 q = m / cell + 1000 * size;
+    int2 c = int2(floor(q));
+    float2 sum = 0;
+    [unroll] for (int i = -1; i <= 1; i++) [unroll] for (int j = -1; j <= 1; j++) {
+        int2 at = c + int2(i, j);
+        float4 luck = speckle.Load(int3(at & (int(NOISE_SIDE) - 1), 0));
+        float4 more = speckle.Load(int3((at + int2(71, 29)) & (int(NOISE_SIDE) - 1), 0));
+        float2 off = q - float2(at) - luck.xy;
+        float turn = 0.9 * (2 * luck.z - 1);
+        float2 way = float2(cos(turn), sin(turn));
+        float2 lies = float2(dot(off, way), dot(off, float2(-way.y, way.x)));
+        // Their crests are a little bent.
+        lies.x += 0.6 * (2 * more.x - 1) * lies.y * lies.y;
+        float in_it = saturate(1 - dot(lies / float2(0.6, 0.45), lies / float2(0.6, 0.45)));
+        sum += luck.w * luck.w * in_it * in_it * sin(2 * PI * (lies.x * cell / (size * (0.7 + 0.6 * more.y)) + more.z)) * way;
+    }
+    return kept * sum;
+}
+
 /// Likewise of those that the wind has made since, on water of which a metre was once `drawn` metres long: the more it has been drawn out
 /// the finer the pattern that is taken there, so that they are always as long as they are wide and yet lie still on the water.
 float2 freshly(float2 m, float drawn, float pixel) {
@@ -307,14 +335,20 @@ Face faceAt(float3 p, float pixel) {
     // The water that went over has been pushed together: those have broken there, and it has others, of its fall, longer along the crest
     // as a sheet's are that is thrown with what waves it had.
     float flown = 0.25 * (q.z - 54);
+    float2 blown = 0;
     float fresh = smoothstep(flown, 0.7 * flown, in_from) * smoothstep(1.15, 0.6, abs(which.y - THROWN_MARK)) * smoothstep(58, 74, q.z);
     if (fresh > 0) {
-        static const float LONG = 1.7;
-        // Bent this way and that, as the sheet is drawn out by its fall.
-        float2 lain = float2(in_from, m.y / LONG) + 0.08 * noises(speckle, repeating, float2(in_from, m.y) / 0.3 + 5.9).xy;
-        // A few wide folds, and fine wrinkles that keep to clusters with smooth water between them.
-        float crowded = lerp(0.35, 1.6, smoothstep(0.42, 0.68, 0.6 * noises(speckle, repeating, lain / 0.55 + 8.3).y + 0.4 * noises(speckle, repeating, lain / 0.21 + 3.1).z));
-        float2 of_fall = (BEATEN * (1.1 * rippled(1.6 * lain, pixel) + crowded * rippled(2 * lain, pixel, 1)) + 11 * film * rippled(3.2 * lain, pixel, 1)) / float2(1, LONG);
+        // One place after the other the edge comes down, so that it hangs aslant; what the air makes there lies level. So much further from
+        // the edge that is for each metre of the crest.
+        float slant = 0.375 * sqrt(2 * FALLS_BY) * w.at.w * APART * w.way.z;
+        float2 lain = float2(in_from + slant * m.y, m.y);
+        lain += 0.02 * (noises(speckle, repeating, lain / float2(0.07, 0.1) + 5.9).xy - 0.5);
+        // A few wide folds, and trains of waves that keep to clusters with smooth water between them.
+        float crowded = lerp(0.2, 1.8, smoothstep(0.35, 0.65, 0.6 * noises(speckle, repeating, lain / 0.3 + 8.3).y + 0.4 * noises(speckle, repeating, lain / 0.11 + 3.1).z));
+        blown = crowded * (trains(lain, 0.042, 0.016, pixel) + trains(lain + 31.7, 0.054, 0.021, pixel) + trains(lain, 0.075, 0.029, pixel)) + 0.3 * trains(lain, 0.141, 0.054, pixel);
+        float2 of_fall = BEATEN * rippled(1.6 * lain, max(pixel, 0.01)) + 11 * film * rippled(3.2 * lain, pixel, 1);
+        blown.y += slant * blown.x;
+        of_fall.y += slant * of_fall.x;
         // The air has crinkled that film all ways.
         of_fall += 11 * film * smoothstep(0.28, 0.1, left) * rippled(9 * float2(in_from, m.y), pixel, 1);
         by_along = lerp(by_along, dot(of_fall, float2((hemAt(p + e * along) - hemAt(p - e * along)) / (2 * e), dot(along, crest))), fresh);
@@ -325,6 +359,10 @@ Face faceAt(float3 p, float pixel) {
     float worn = lerp(1 / sqrt(1 + steepness * steepness), 1, max(level, film));
     by_along *= worn;
     by_across *= worn;
+    if (fresh > 0) {
+        by_along += fresh * dot(blown, float2((hemAt(p + e * along) - hemAt(p - e * along)) / (2 * e), dot(along, crest)));
+        by_across += fresh * dot(blown, float2((hemAt(p + e * across) - hemAt(p - e * across)) / (2 * e), dot(across, crest)));
+    }
     o.lean = by_along - by_across;
     o.lean /= 1 + abs(o.lean);
     o.n = normalize(smooth_n - by_along * along - by_across * across);
@@ -388,7 +426,7 @@ float3 within(float3 p, float3 ray, Face face, float pixel, uint steps, uint loo
         float3 glow = PI * inScattered(water, 100, sky.sun_illuminance.rgb);
         // Steep wrinkles show little more than small ones: a real curtain is a tenth lighter and darker all over, a fifth at most.
         float steep = face.lean / max(1 - abs(face.lean), 0.05);
-        float wrinkled = 0.3 * steep / sqrt(1 + 0.6 * steep * steep);
+        float wrinkled = 0.3 * steep / sqrt(1 + 0.6 * steep * steep) * (steep < 0 ? 1.3 : 1);
         float3 lit = lerp(0.55 * behind + 0.6 * glow, 1.05 * behind + 0.25 * glow, smoothstep(0, 2, face.in_from)) / PI * (1 + wrinkled);
         // In a sheet that is thinner than its bubbles are apart that way leads along it to them.
         float3 more = lerp(light / max(1 - exp(-lost * path), 0.1), lerp(lit, behind / PI * (1 + wrinkled), face.film), max(back.torn, back.film) * smoothstep(0.6, 0.2, path));
@@ -543,6 +581,12 @@ Out fs_main(float4 position : SV_Position) {
     if (s >= to) discard;
     float3 p = eye + s * ray;
     float pixel = s / view.proj_px;
+    // It is the wave that stirs its water up: towards where the sea takes over (`takesOver`) that is as clear as the sea's.
+    float3 there = inWave(w, p);
+    float stirred = smoothstep(12, 60, there.z) * smoothstep(2 * PI - 0.3, 2 * PI - 3, there.x);
+    water = wave_water;
+    water.absorption = lerp(open_water.absorption, wave_water.absorption, stirred);
+    water.scattering = lerp(open_water.scattering, wave_water.scattering, stirred);
     Face face = faceAt(p, pixel);
     float3 n = face.n;
     if (dot(n, ray) > -0.02) n = normalize(n - (dot(n, ray) + 0.02) * ray);
