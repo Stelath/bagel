@@ -1,4 +1,4 @@
-// The self-test's probe of the wind (src/render/windtest.zig): the fastest that `windOffset` moves any of many points from
+// The self-test's probe of the wind (src/render/windtest.zig): the fastest that `windOffset` or `farOffset` moves any of many points from
 // one frame to the next, as a share of what `windSpeed` says, the farthest it moves one, as a share of `windReach`, and how far
 // apart, in metres, it moves one by what shaders/windstand.slang left of a frame's winds and by what is worked out here.
 import shared;
@@ -50,7 +50,9 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
         float4 turn = float4(0, sin(PI * x[10]), 0, cos(PI * x[10]));
         float3 there = windOffset(now, instances, windAt(now, base, r.x), r, turn, 1, m, feet);
         float3 moved = there - windOffset(last, instances, windAt(last, base, r.x), r, turn, 1, m, feet);
-        most = max(most, float3(length(moved) / STEP / windSpeed(STRENGTH, r, m.y), length(there) / windReach(STRENGTH, float4(r.x, 0, r.yz), m.y),
+        float3 far = farOffset(now, instances, windAt(now, base, r.x), r, m, m);
+        float3 far_moved = far - farOffset(last, instances, windAt(last, base, r.x), r, m, m);
+        most = max(most, float3(max(length(moved), length(far_moved)) / STEP / windSpeed(STRENGTH, r, m.y), max(length(there), length(far)) / windReach(STRENGTH, float4(r.x, 0, r.yz), m.y),
             max(apart(view.wind, r, m, feet), apart(last_wind, r, m, feet))));
     }
     for (int k = 0; k < 3; k++) results[3 * id.x + k] = most[k];

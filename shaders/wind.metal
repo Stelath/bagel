@@ -121,13 +121,18 @@ static inline float4 beatOf(Wind w, uint kind, uint i) {
     float often = (guessed ? 0.8f : 0.55f) * (turned ? 1.1f : 1);
     return float4(roughly(w, cyclesOf(often, seed), turned ? windHash(seed) : seed, guessed ? UNREST : 0), 0);
 }
-static inline WindAt windAt(Wind w, float3 base, float bends) {
-    WindAt a;
+static inline WindAt windSeen(Wind w, float3 base) {
+    WindAt a = {};
     float away = length(base - w.eye.xyz);
     a.s = w.field.y;
     a.shows = w.field.y * w.eye.w / max(away, 1.0);
     a.detail = 1 - smoothstep(0.00257, 0.01026, away / max(w.eye.w, 1.0));
     a.seed = windHash(as_type<uint>(base.x) ^ as_type<uint>(base.z) * 0x85ebca6bu);
+    return a;
+}
+
+static inline WindAt windAt(Wind w, float3 base, float bends) {
+    WindAt a = windSeen(w, base);
     float2 at = base.xz - w.drift.xy;
     float gust = valueNoise(at / GUST_CELL, GUST_PERIOD);
     float eddy = valueNoise((base.xz - w.drift.xy * 0.5) / 8.0, 160);
@@ -262,6 +267,11 @@ static inline float3 windBend(WindAt a, float bends, float h) {
     return float3(a.lean.x * bend, -dropAt(bend * length(a.lean), h), a.lean.y * bend);
 }
 
+static inline float3 standingWave(float3 m, float3 one, float3 other) {
+    float3 at = float3(dot(m, float3(0.55, 0.40, -0.35)), dot(m, float3(-0.50, 0.30, 0.65)), dot(m, float3(0.25, 0.60, 0.30)));
+    return tamed(sin(at) * one + cos(at) * other);
+}
+
 /// `windOffset` at `m`, metres from the instance's base along the world's axes.
 static inline float3 windOffsetAt(Wind w, WindAt a, float4 r, WindJoint j, float3 m) {
     float h = max(m.y, 0.0);
@@ -293,8 +303,7 @@ static inline float3 windOffsetAt(Wind w, WindAt a, float4 r, WindJoint j, float
     float3 foot = j.bough.w > 0 ? j.bough.xyz : m;
     float reach = length(foot.xz);
     float3 arm = foot - float3(0, max(0.0, foot.y - 0.35 * reach), 0);
-    float3 at = float3(dot(foot, float3(0.55, 0.40, -0.35)), dot(foot, float3(-0.50, 0.30, 0.65)), dot(foot, float3(0.25, 0.60, 0.30)));
-    float3 wave = tamed(sin(at) * j.sway + cos(at) * j.turned);
+    float3 wave = standingWave(foot, j.sway, j.turned);
     float3 spin = cross(arm, along) * (LIMB_STREAM / max(length(arm), 1e-3f)) + across * (0.50 * wave.x) + float3(foot.z, 0, -foot.x) * (0.50 * wave.y / max(reach, 1.0)) + float3(0, 0.45 * wave.z, 0);
     // Two of the three may add up: 0.73 keeps them within BRANCH_MOST.
     spin *= 0.73 * j.limb * strength * saturate(reach / BRANCH_REACH) / max(length(arm), 3.5);
