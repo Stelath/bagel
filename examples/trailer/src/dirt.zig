@@ -505,10 +505,11 @@ pub fn rampLeap(s: *Stage) !void {
     try crowd(s);
     // Found from the ramps' corners in the reel's picture, and in the air from the measure on its crane, the landing and the horizon.
     s.turns = &.{};
-    s.keys = &.{ .{ .at = .{ -0.51, 2.38, 19.7 }, .yaw = -1.2, .pitch = -12, .roll = -4 }, .{ .frame = 4, .at = .{ -0.51, 2.38, 15.4 }, .yaw = -1.2, .pitch = -11, .roll = -4 }, .{ .frame = 9, .at = .{ -0.51, 2.38, 10.0 }, .yaw = -1.2, .pitch = -9, .roll = -5 }, .{ .frame = 16, .at = .{ -0.51, 2.38, 2.47 }, .yaw = -1.2, .pitch = -4.4, .roll = -10.5 }, .{ .frame = 26, .at = .{ -0.92, 5.46, -5.97 }, .yaw = -14, .pitch = 13.1, .roll = -17.4 }, .{ .frame = 34, .at = .{ -2.0, 9.8, -8.8 }, .yaw = -31.7, .pitch = 1.1, .roll = -27.9 }, .{ .frame = 40, .at = .{ -2.7, 12.8, -9.7 }, .yaw = -36.7, .pitch = 3.9, .roll = -38.7 }, .{ .frame = 48, .at = .{ -3.4, 15.4, -10.2 }, .yaw = -49.3, .pitch = 1.2, .roll = -60.8 }, .{ .frame = 64, .at = .{ -4.6, 21.2, -11.3 }, .yaw = -60.4, .pitch = -13, .roll = -99.7 }, .{ .frame = 78, .at = .{ -6.2, 25.2, -11 }, .yaw = -68, .pitch = -23.5, .roll = -131.2 } };
+    // The keys before the first let the camera ride in with him, so that his long shadow has settled when the shot begins.
+    s.keys = &.{ .{ .frame = -12, .at = .{ -0.51, 2.38, 32.6 }, .yaw = -1.2, .pitch = -12, .roll = -4 }, .{ .frame = -8, .at = .{ -0.51, 2.38, 28.3 }, .yaw = -1.2, .pitch = -12, .roll = -4 }, .{ .frame = -4, .at = .{ -0.51, 2.38, 24.0 }, .yaw = -1.2, .pitch = -12, .roll = -4 }, .{ .at = .{ -0.51, 2.38, 19.7 }, .yaw = -1.2, .pitch = -12, .roll = -4 }, .{ .frame = 4, .at = .{ -0.51, 2.38, 15.4 }, .yaw = -1.2, .pitch = -11, .roll = -4 }, .{ .frame = 9, .at = .{ -0.51, 2.38, 10.0 }, .yaw = -1.2, .pitch = -9, .roll = -5 }, .{ .frame = 16, .at = .{ -0.51, 2.38, 2.47 }, .yaw = -1.2, .pitch = -4.4, .roll = -10.5 }, .{ .frame = 26, .at = .{ -0.92, 5.46, -5.97 }, .yaw = -14, .pitch = 13.1, .roll = -17.4 }, .{ .frame = 34, .at = .{ -2.0, 9.8, -8.8 }, .yaw = -31.7, .pitch = 1.1, .roll = -27.9 }, .{ .frame = 40, .at = .{ -2.7, 12.8, -9.7 }, .yaw = -36.7, .pitch = 3.9, .roll = -38.7 }, .{ .frame = 48, .at = .{ -3.4, 15.4, -10.2 }, .yaw = -49.3, .pitch = 1.2, .roll = -60.8 }, .{ .frame = 64, .at = .{ -4.6, 21.2, -11.3 }, .yaw = -60.4, .pitch = -13, .roll = -99.7 }, .{ .frame = 78, .at = .{ -6.2, 25.2, -11 }, .yaw = -68, .pitch = -23.5, .roll = -131.2 } };
     if (!try himself(s)) return;
     // He looks down on himself in the air.
-    s.movers[7] = try s.addAt(try s.model("night_arms_rest") orelse return, place.still);
+    s.movers[8] = try s.addAt(try s.model("night_arms_rest") orelse return, place.still);
     s.move = struct {
         fn move(st: *Stage, t: f32) !void {
             // Up the ramp a good metre a frame; from its steep part on it turns under him, and its keys are in his own view, from grips, mudguard and gauge.
@@ -518,7 +519,7 @@ pub fn rampLeap(s: *Stage) !void {
             const b = camera.eye(&under_him, &.{}, t);
             const bike: bagel.Instance = if (t < 26) climbing(-0.17 - 0.078 * std.math.clamp(t - 16, 0, 10), up, std.math.clamp(3 + 0.8 * (t - 26), -5, 3)) else .{ .position = e.at + math.rotate(e.turn, b.at), .scale = 1, .rotation = stage.times(e.turn, b.turn) };
             try rides(st, bike, up, 0);
-            try st.put(st.movers[7], bike);
+            try st.put(st.movers[8], bike);
         }
     }.move;
 }
