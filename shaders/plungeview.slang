@@ -546,7 +546,7 @@ Out fs_main(float4 position : SV_Position) {
     // The water throws most light on nearly the way it went, but many times over, which evens out where each ripple bends the sight to.
     float3 inward = normalize(n + 4 * (1 - face.torn) * (1 - face.film) * face.still);
     // Facets too small to follow mirror each its own way, by its Fresnel and by how much of it the eye sees: three of them over their slopes along
-    // the view. The level water outside is ruffled by the wind; what the wave has drawn up is smoother.
+    // the view. They lean little: the ripples of the wind are drawn, down to a pixel, and would else count twice.
     float level = smoothstep(0.4, 0.85, face.still.y) * (1 - face.torn);
     float3 mean = normalize(n + lerp(2.4, 0.3, level) * face.still);
     float3 off = normalize(ray - dot(ray, mean) * mean);
@@ -554,7 +554,7 @@ Out fs_main(float4 position : SV_Position) {
     float f = 0;
     float seen = 0;
     [loop] for (int k = -1; k <= 1; k++) {
-        float3 facet = normalize(mean - 1.732 * lerp(0.08, 0.22, level) * float(k) * off);
+        float3 facet = normalize(mean - 1.732 * 0.05 * float(k) * off);
         float c = max(-dot(facet, ray), 0.05);
         float3 on = reflect(ray, facet);
         on = normalize(on + max(0.02 - dot(on, face.still), 0) * face.still);
