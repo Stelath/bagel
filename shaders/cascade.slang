@@ -25,6 +25,11 @@ struct Shot {
     float thick; // 0 for none
     float young, since, seed, up; // 1 until it comes apart and falling then; seconds since; where in the noise it has its form; metres a second
 };
+#ifndef RISE
+#define RISE 0
+#endif
+/// The air that a throw has given its push to goes on up with it, ever slower.
+Shot risen(Shot s, float size) { s.head.y+=RISE*size*(1-exp(-s.since/1.2)); return s; }
 static const uint ALIVE = 4; // of those for each stretch at once
 static const uint3 BOX = uint3(128,40,128);
 static const uint GLASS = 128*40*128*5;

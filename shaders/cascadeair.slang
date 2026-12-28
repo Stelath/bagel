@@ -1,6 +1,15 @@
 // xyz velocity; w suspended mist above the water and entrained air below. The lower four slices form the
 // local particle-in-cell impact layer. flowpress projects both velocities before the next step.
 import cascade;
+#ifndef THIN
+#define THIN 0.05
+#endif
+#ifndef LIFT
+#define LIFT 14
+#endif
+#ifndef DENSE
+#define DENSE 6
+#endif
 ConstantBuffer<Basin> b;
 Texture3D<float4> air;
 SamplerState linearClamp;
@@ -115,14 +124,14 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             float strong=clamp(0.5+1.7*burst.x,0,1.6), out_=(d-3*size)/max(8*size,cell);
             float foot=loose*wall*(1-exp(-5*dt*exp(-out_*out_)*(1-smoothstep(2,6,h/max(size,b.grid.z/6)))));
             float2 throws=-(0.5+4*strong)*dir+8*burst.z*float2(-dir.y,dir.x);
-            if(strong>0.2) state.y=lerp(state.y,14*quick*strong,foot);
+            if(strong>0.2) state.y=lerp(state.y,LIFT*quick*strong,foot);
             state.xz=lerp(state.xz,quick*throws,foot);
             state.w=max(lerp(state.w,0.06+3*strong*strong,foot),state.w);
             // What is shot up there takes the air along, out over the pool, and leaves a little of its water in it: the rest falls back.
             if(h<42*size && d>-6*size && d<42*size && wall>0) {
                 int at=int(alongRim(b,offset)*b.weft_was.z);
                 [loop] for(int i=max(at-2,0)*int(ALIVE);i<(min(at+2,int(b.weft_was.z)-1)+1)*int(ALIVE);i++) {
-                    Shot s=shots[i];
+                    Shot s=risen(shots[i],size);
                     if(s.thick<=0 || s.since>1.2) continue;
                     float3 x=p-s.head, stem=s.root-s.head;
                     float low=saturate(dot(x,stem)/max(dot(stem,stem),0.001)), deep=s.wide*lerp(1,0.5,low)-length(x-low*stem);
@@ -138,7 +147,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             float high_=h/size;
             float3 blown=1-exp(-dt*(float3(0.15,0.05,0.15)+0.6*smoothstep(45,60,high_)));
             state.xyz=lerp(state.xyz,float3(b.arc.z,0,b.arc.w)*(0.6+0.4*smoothstep(25,75,high_)),loose*blown);
-            state.w*=lerp(1,exp(-dt*(lerp(0.05,1,smoothstep(0.03,0.3,state.w))/(6*quick)+(c.y==4 ? 0.8/b.grid.z : 0))),loose);
+            state.w*=lerp(1,exp(-dt*(lerp(THIN,1,smoothstep(0.03,0.3,state.w))/(DENSE*quick)+(c.y==4 ? 0.8/b.grid.z : 0))),loose);
         }
         uint j=id.x*5;
         float mass=float(deposit[j])/32;

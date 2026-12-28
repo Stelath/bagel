@@ -52,7 +52,7 @@ float3 shotUp(float3 p,float size) {
     if(u>1 || p.y>b.pool.x+36*size) return o;
     int at=int(u*many);
     [loop] for(int i=max(at-2,0)*int(ALIVE);i<(min(at+2,int(many)-1)+1)*int(ALIVE);i++) {
-        Shot s=shots[i];
+        Shot s=risen(shots[i],size);
         if(s.thick<=0) continue;
         float3 x=p-s.head, stem=s.root-s.head;
         float low=saturate(dot(x,stem)/max(dot(stem,stem),0.001)), far=length(x-low*stem);
