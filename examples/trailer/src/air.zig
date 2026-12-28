@@ -95,9 +95,9 @@ pub fn orbit(s: *Stage) !void {
     // A print of film: black stays black, what is dark is lifted, and red gives way to green and blue, which turns the air's rim to sky
     // blue and the lit cloud to salmon.
     s.environment.tone_curve = .aces;
-    s.environment.grade = .{ .white = .{ 0.959, 1, 1.166 }, .mix = .{ .{ 1.3, -0.2, -0.1 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } }, .slope = splat(1.084), .offset = .{ 0, 0.012, 0.004 }, .power = splat(0.666), .saturation = 0.8 };
+    s.environment.grade = .{ .white = .{ 0.959, 1, 1.166 }, .mix = .{ .{ 1.3, -0.2, -0.1 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } }, .slope = splat(1.084), .offset = .{ 0.002, 0.010, -0.012 }, .power = splat(0.666), .saturation = 0.8 };
     s.environment.lens.glare = 0;
-    s.environment.lens.vignette = 0.35;
+    s.environment.lens.vignette = 0.55;
     // Soft all over, as through a thick pane.
     s.environment.lens.softness = 3;
     s.environment.lens.corner_softness = 3;
@@ -113,10 +113,18 @@ pub fn orbit(s: *Stage) !void {
     for (seen, 0..) |*turn, i| turn.* = about(.{ 0.000492, 0.002729, 0.000969 }, @floatFromInt(i));
     s.turns = seen;
     s.move = struct {
-        var from: math.Quat = undefined;
         fn move(st: *Stage, t: f32) !void {
-            const turn = &st.environment.planet.?.turn;
-            if (t <= 0) from = turn.* else turn.* = math.product(from, about(math.rotate(st.eye(0).turn, .{ -0.000789, 0.00065, 0.000642 }), t));
+            const planet = &st.app.environment.planet.?;
+            planet.turn = math.product(st.environment.planet.?.turn, about(math.rotate(st.eye(0).turn, .{ -0.000789, 0.00065, 0.000642 }), t));
+            // The sun on the window's glass, brighter and fainter as the ship rolls: frame and light, as measured.
+            const pane = &planet.pane;
+            pane.towards = st.seen(t, 40.0 / 960.0, 420.0 / 540.0, 1) - st.eye(t).at;
+            const keys: []const [4]f32 = if (st.shot.from == 194) &.{ .{ 0, 2180, 2020, 1400 }, .{ 8, 2000, 1810, 1320 }, .{ 16, 2360, 2100, 1490 }, .{ 24, 3640, 3230, 2320 }, .{ 36, 4410, 3940, 3050 }, .{ 55, 4500, 4070, 3140 } } else &.{ .{ 0, 3590, 4820, 6010 }, .{ 4, 2380, 3170, 4440 }, .{ 10, 1000, 1350, 1920 }, .{ 20, 1140, 1450, 1990 }, .{ 30, 580, 730, 960 }, .{ 50, 180, 270, 290 }, .{ 70, 140, 210, 210 }, .{ 80, 330, 400, 380 }, .{ 90, 720, 710, 540 }, .{ 100, 970, 870, 590 }, .{ 110, 1630, 1480, 1010 }, .{ 130, 1680, 1550, 1110 }, .{ 140, 2220, 2020, 1400 }, .{ 150, 2460, 2190, 1590 }, .{ 160, 3480, 3170, 2320 }, .{ 170, 4480, 4000, 3050 }, .{ 240, 5080, 4500, 3500 }, .{ 270, 5260, 4740, 3580 }, .{ 299, 4270, 3880, 2870 } };
+            var i: usize = 0;
+            while (i + 2 < keys.len and t > keys[i + 1][0]) i += 1;
+            const at = std.math.clamp((t - keys[i][0]) / (keys[i + 1][0] - keys[i][0]), 0, 1);
+            pane.wide = 0.147;
+            pane.light = std.math.lerp(@as(V, keys[i][1..4].*), @as(V, keys[i + 1][1..4].*), splat(at));
         }
     }.move;
     try porthole(s);

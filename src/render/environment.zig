@@ -388,6 +388,9 @@ pub const Planet = struct {
     stillness: f32 = 0.5,
     /// The share of light that comes back up out of deep water.
     sea: Vec3 = .{ 0.003, 0.018, 0.05 },
+    /// The veil that a window's pane lays over it when the sun is on the glass: the way to its middle, how many radians about
+    /// that it is brightest, and its light there in cd/m2. What stands before the pane, its frame, hides it.
+    pane: struct { towards: Vec3 = .{ 0, 0, -1 }, wide: f32 = 0.06, light: Vec3 = @splat(0) } = .{},
 
     /// `turn` for a camera at `eye`: the planet's place below it follows as it goes across. Of length 1 whatever `turn` is:
     /// a ten-thousandth too long would lift the sea over the clouds.

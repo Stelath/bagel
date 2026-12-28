@@ -21,6 +21,8 @@ struct World {
     float4 map_ahead;
     float4 map_up; // w km across a cell of the finest
     float4 sea; // rgb the light deep water sends back, of what falls on it; w how far its waves lean, the mean square
+    float4 pane; // xyz the way to the middle of a window's veil, w one over the square of how wide that is
+    float4 pane_light;
 };
 
 ConstantBuffer<World> world;
@@ -193,9 +195,19 @@ float sentBack(float m, float depth) {
     return 1 - (2 + 3 * m + (2 - 3 * m) * exp(-x / m)) / (4 + 3 * x);
 }
 
-/// The drops' own way to scatter, its narrow peak left out (Jendersie and d'Eon 2023, for drops of 20 um), `c` the cosine
-/// between the ways in and out.
-float dropPhase(float c) { return hgPhase(0.594, c) * (1 + 27.1 * c * c) / (1 + 27.1 * (1 + 2 * 0.594 * 0.594) / 3); }
+/// The share a steradian of what drops of 10 um scatter by the angle, every 3 degrees from straight on to straight back, with
+/// the bow at 142 (the Mie series at 0.55 um over a cloud's own sizes, the peak within 2 degrees left out).
+static const float DROPS[62] = {
+    31.2, 4.84, 1.37, 1.06, 0.829, 0.708, 0.593, 0.504, 0.415, 0.348, 0.288, 0.237, 0.194, 0.158, 0.128, 0.104,
+    0.0841, 0.0644, 0.051, 0.0423, 0.0326, 0.0255, 0.0198, 0.0154, 0.0118, 0.00907, 0.00722, 0.00582, 0.00468, 0.00382, 0.00333, 0.0031,
+    0.00252, 0.00245, 0.00279, 0.00244, 0.00265, 0.00283, 0.0029, 0.00364, 0.00515, 0.00634, 0.00622, 0.00534, 0.00559, 0.00952, 0.0246, 0.0453,
+    0.0309, 0.0181, 0.0203, 0.0179, 0.0169, 0.0155, 0.0149, 0.0144, 0.0144, 0.0149, 0.0173, 0.0273, 0.0722, 0,
+};
+float dropPhase(float c) {
+    float at = acos(clamp(c, -1, 1)) * 60 / PI;
+    uint k = uint(at);
+    return lerp(DROPS[k], DROPS[k + 1], at - k);
+}
 
 /// What the drops at `p`, where the weather makes `c`, send along `-dir` of the sun and the sky, to the unit of what they
 /// scatter: once, bent a little on its way, and many times over as from the side of a layer that faces where the cloud thins out.
@@ -205,7 +217,9 @@ float3 cloudLight(Air a, float3 p, float3 dir, Matter c, float fine, float dithe
     float d = max(fine, 0.15);
     float3 rise = float3(Matter.at(p + right * d, d).past, Matter.at(p + ahead * d, d).past, Matter.at(p + n * d, d).past) - Matter.at(p, d).past;
     float3 side = -normalize(right * rise.x + ahead * rise.y + n * rise.z + n * 1e-5);
-    float m = max(dot(side, s), 0.02), high = dot(side, n);
+    // The higher the sun, the less a slope turned away from it is dark: light comes through the cloud from above.
+    float sunny = saturate(dot(n, s)), lid = sunny * sunny;
+    float m = lerp(max(dot(side, s), 0.02), sunny, lid), high = dot(side, n);
 
     float3 light = sunAt(a, p);
     if (any(light > 0)) {
@@ -227,7 +241,7 @@ float3 cloudLight(Air a, float3 p, float3 dir, Matter c, float fine, float dithe
         float wide = hgPhase(0.58, towards) * (exp(-0.118 * all) - exp(-0.5 * all));
         float straight = exp(-0.118 * near), x = 0.118 * c.depth;
         float through = (2 + 3 * m + (2 - 3 * m) * exp(-x / m)) / (4 + 3 * x);
-        float even = 2 * m * (1 - through) + 3 * m * m * (1 - straight) + 2.29 * m * (straight - through) * -dot(dir, side);
+        float even = 2 * m * (1 - through) + 3 * m * m * (1 - straight) + 2.29 * m * (straight - through) * lerp(-dot(dir, side), 1, lid);
         // Light that grazes a cloud leaves it again before it is scattered wide, and thin cloud has little that is (photons counted
         // through level layers and real clouds, drops by the Mie series, sun from 2 to 69 degrees up).
         light *= once + 1.1 * m / (m + 0.1) * (wide + max(even, 0) / (4 * PI) * exp(-0.118 * far) * (1 - exp(-1.5 * c.depth)));
@@ -373,6 +387,8 @@ struct WholePlanet : ISky {
         }
         float3 light = seen.light * sky.top_illuminance;
         if (!l.lands && dot(dir, sky.sun_direction.xyz) > cos(SUN_RADIUS)) light += sunDisc(sky.top_illuminance * seen.transmittance);
-        return light;
+        // Dust on glass throws light as a power of how far off it is.
+        float3 off = dir - world.pane.xyz;
+        return light + world.pane_light.rgb * pow(1 + dot(off, off) * world.pane.w, -2);
     }
 };
