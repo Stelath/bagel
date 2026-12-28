@@ -144,7 +144,7 @@ pub const Taa = struct {
     pub const Wind = struct { wind: shared.Wind, water: [4]f32, opaque_scene: gpu.Texture, resources: WindResources, far: ?Far = null };
     /// Where there are far voxels: the ids, the instances, shaders/far.slang's list and the voxels, whose positions start at `positions`.
     pub const Far = struct { resources: [4]gpu.Resource, positions: u32 };
-    const far_bindings = [_]gpu.Binding{ .uniform, .texture, .texture, .texture, .storage, .storage, .storage };
+    pub const far_bindings = [_]gpu.Binding{ .uniform, .texture, .texture, .texture, .storage, .storage, .storage };
     const bindings = [_]gpu.Binding{ .uniform, .texture, .texture, .texture, .sampler };
     /// The wind pipeline's: `sway`, then the last of `WindResources`.
     const wind_bindings = bindings ++ [_]gpu.Binding{ .texture, .texture };

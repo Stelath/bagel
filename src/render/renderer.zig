@@ -575,7 +575,7 @@ pub const Renderer = struct {
             .color_format = .r32_uint,
             .depth = depth,
             .cull_mode = .none,
-            .bindings = &.{ .uniform, .storage, .storage, .storage },
+            .bindings = &voxel_bindings,
         });
         for (&self.pyramid_pipelines, [_][:0]const u8{ "cs_first", "cs_down" }, [_][]const gpu.Binding{ &.{ .uniform, .storage, .texture }, &.{ .uniform, .storage } }) |*pipeline, entry, bindings|
             pipeline.* = try d.createComputePipeline(.{ .module = pyramid, .entry = entry, .workgroup_size = workgroup_size, .bindings = bindings });
@@ -731,6 +731,7 @@ pub const Renderer = struct {
     pub const visibility_opaque_bindings = 7;
     const mesh_visibility_alpha_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .storage, .storage, .storage, .storage, .storage, .storage, .storage, .storage } ++ @as([size_classes]gpu.Binding, @splat(.texture)) ++ [_]gpu.Binding{.sampler};
     const mesh_visibility_opaque_bindings = 10;
+    pub const voxel_bindings = [_]gpu.Binding{ .uniform, .storage, .storage, .storage };
     const mesh_voxel_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .storage, .storage, .storage };
     const material_bindings = @as([kinds.len * size_classes]gpu.Binding, @splat(.texture)) ++ [_]gpu.Binding{.sampler};
     pub const resolve_bindings = [_]gpu.Binding{ .uniform, .texture, .storage, .storage, .storage, .storage, .storage, .storage, .storage, .storage } ++ material_bindings;

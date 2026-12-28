@@ -122,6 +122,7 @@ pub const Taa = extern struct {
     last_view_proj: [4][4]f32 = @splat(@splat(0)),
     wind: Wind = .{},
     last_wind: Wind = .{},
+    /// How many transforms moved, 1 where there is motion though no history, `View.far_positions`.
     motion_count: [4]u32 = @splat(0),
     /// The live water's window: its corner, 1 / its side in metres, seconds since last frame; all 0 for none.
     water: [4]f32 = @splat(0),

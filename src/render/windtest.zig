@@ -1,8 +1,9 @@
 //! The self-test's checks of the wind (src/render/wind.zig), after the weather's: the game's first baked mesh as a
 //! forest of 7 by 7 trees moving as the sample's trees do, a tall card far from it, and bars of its own.
 //!
-//! (n1) Bindings: the wind variants of the resolve, the anti-aliasing, the visibility pass and selection, within core
-//! WebGPU's 16 sampled textures and 8 storage buffers a stage. (n2) Bounds: at `strong` m/s, over `bound_frames` frames
+//! (n1) Bindings: the wind variants of the resolve, the anti-aliasing, the visibility pass and selection, and of the two
+//! passes that draw far trees' voxels and their motion, within core WebGPU's 16 sampled textures and 8 storage buffers a
+//! stage. (n2) Bounds: at `strong` m/s, over `bound_frames` frames
 //! from each of its cameras, culling on and off draw the same scene's light, the moving spheres holding all that
 //! moved. Where they do not, no pixel of the whole picture may differ in depth, and `max_ties` in light alone: of two leaves at
 //! the very same depth the one drawn first shows.
@@ -14,8 +15,8 @@
 //! (n6), after (n3): the shadows two cards cast on a wall that stands still, one card giving way to the wind and one not:
 //! by still air's light the first's moves by `min_shade_moved` of it on average, the second's by at most a tenth of that.
 //! (n5) Still air: a frame back at no wind after all that is bit for bit the scene's light of the first, drawn with
-//! the variants without wind. (n7) Speed: of `probes` times 512 points in crowns at `strong` m/s none goes faster than
-//! shaders/shared.slang's `windSpeed`, below which the history does not follow a point, and the fastest of the bend, of the
+//! the variants without wind. (n7) Speed: of `probes` times 512 points in crowns at `strong` m/s, moved as leaves
+//! and as far voxels, none goes faster than shaders/shared.slang's `windSpeed`, below which the history does not follow a point, and the fastest of the bend, of the
 //! boughs and of the leaves goes at least half that: far too high a speed costs time in every windy frame. (n8) Reach: none
 //! of them is moved farther than `windReach`, by which culling grows what it tests. (n9) The table: what shaders/windstand.slang left
 //! of the last frame of (n4), its own wind and the one before, moves none of them more than `max_apart` metres otherwise than the
@@ -311,9 +312,11 @@ pub const WindTest = struct {
         const resolve = bound(&(render.Renderer.resolve_bindings ++ sky.bindings));
         const aa = bound(&taa.Taa.sway_bindings);
         const visibility = bound(&render.Renderer.visibility_alpha_bindings);
+        const far_aa = bound(&taa.Taa.far_bindings);
+        const far = bound(&render.Renderer.voxel_bindings);
         const select = bound(&render.Renderer.select_bindings);
-        const ok = @max(resolve[0], aa[0], visibility[0]) <= 16 and @max(resolve[1], aa[1], visibility[1], select[1]) <= 8;
-        self.report(ok, "wind (n1): the wind variants bind, in sampled textures and storage buffers: the resolve {d} and {d}, the anti-aliasing {d} and {d}, the visibility pass {d} and {d}, selection {d} and {d} (16 and 8 allowed)", .{ resolve[0], resolve[1], aa[0], aa[1], visibility[0], visibility[1], select[0], select[1] });
+        const ok = @max(resolve[0], aa[0], visibility[0], far_aa[0], far[0]) <= 16 and @max(resolve[1], aa[1], visibility[1], select[1], far_aa[1], far[1]) <= 8;
+        self.report(ok, "wind (n1): the wind variants bind, in sampled textures and storage buffers: the resolve {d} and {d}, the anti-aliasing {d} and {d}, the visibility pass {d} and {d}, selection {d} and {d}, and for far trees the anti-aliasing {d} and {d}, the visibility pass {d} and {d} (16 and 8 allowed)", .{ resolve[0], resolve[1], aa[0], aa[1], visibility[0], visibility[1], select[0], select[1], far_aa[0], far_aa[1], far[0], far[1] });
     }
 
     fn bound(list: []const gpu.Binding) [2]u32 {
