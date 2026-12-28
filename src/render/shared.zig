@@ -367,6 +367,8 @@ pub const Sky = extern struct {
     haze: [4]f32 = .{ 0, 1, 0, 0 },
     /// x `Weather.snow`, yzw `Environment.sky_tint`.
     snow: [4]f32 = .{ 0, 1, 1, 1 },
+    /// `Atmosphere.eclipse` in km, w the air's density at the eye against that at sea level.
+    eclipse: [4]f32 = @splat(0),
     lamp_count: u32 = 0,
     dust_count: u32 = 0,
     /// The weather's clock, wrapped every hour.
@@ -405,6 +407,8 @@ pub const Air = extern struct {
     cloud_base: [4]f32 = @splat(0),
     /// x the covered part's mean optical depth, y the sun's mean share through the clouds.
     cloud: [4]f32 = .{ 0, 1, 0, 0 },
+    /// `Atmosphere.eclipse` in km.
+    eclipse: [4]f32 = @splat(0),
 };
 
 /// One question for the self-test's sky probe (shaders/skyprobe.slang).

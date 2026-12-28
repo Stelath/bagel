@@ -582,8 +582,8 @@ float3 answer<A : ISurface>(Surface s, float2 uv, float3 v, float gloss, float2 
     if (dot(n, sky.sun_direction.xyz) > 0 || A.lightBehind(s)) {
         Light sun = { sky.sun_direction.xyz, 0, sunVisibilityUv(at + sky.sun_direction.xyz * A.sunReach(s), s.geo, at_uv, cascade) * contact.x };
         if (cascade == CASCADES) sun.seen *= beyond;
-        sun.open = sky.sun_illuminance.rgb;
-        sun.colour = sky.sun_illuminance.rgb * sun.seen * cascadeTint(cascade) * crown;
+        sun.open = sunOn(s.position);
+        sun.colour = sun.open * sun.seen * cascadeTint(cascade) * crown;
         sent = A.respond(s, sun, v, gloss);
     }
     Around a;

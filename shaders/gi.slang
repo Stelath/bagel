@@ -299,6 +299,17 @@ float3 lightAlong(float3 from, float past, float3 d, float spread, float3 u, out
     return open_air ? light : light * paneLight(kept, from, d, length(at - from));
 }
 
+/// Whether what glows at `p` is the body of a lamp, whose light every surface has from the lamp itself already: one ray in
+/// thousands would find so small and bright a thing, as a spark.
+bool lampStands(float3 p) {
+    for (uint i = 0; i < sky.lamp_count; i++) {
+        float3 off = p - sky.lamps[i].at.xyz;
+        float wide = 2 * sky.lamps[i].light.w;
+        if (dot(off, off) < wide * wide) return true;
+    }
+    return false;
+}
+
 /// That but for the panes of glass on the way.
 float3 lightMet(float3 from, float past, float3 d, float spread, float3 u, out float3 at, out float3 facing) {
     Traced w;
@@ -312,6 +323,7 @@ float3 lightMet(float3 from, float past, float3 d, float spread, float3 u, out f
     if (hit.t < 0) return !open_air ? openRadiance(params, d) : farLight(from + RAY_FAR * d, d, 0.1, params.cell.x);
     // Behind a surface that something all but touches the ray set off within that.
     if (hit.within) return 0;
+    if (spread >= SMOOTHED && any(hit.sent > 0) && lampStands(at)) return 0;
     if (params.history != 0 && dot(hit.n, params.last_eye.xyz - at) > 0) {
         float4 clip = projected(params.last_view_proj, 0, at - params.last_eye.xyz);
         float2 uv = clip.xy / clip.w * float2(0.5, -0.5) + 0.5;
@@ -402,6 +414,7 @@ float3 mattLight(RayHit hit, float3 from, float3 d, float3 at, float spread, uin
         if (hit.t < 0) return got + keep * (!open_air ? openRadiance(params, d) : farLight(from + RAY_FAR * d, d, 0.1, params.cell.x));
         if (hit.within) return got;
         on = from + d * hit.t;
+        if (any(hit.sent > 0) && lampStands(on)) return got;
     }
     // The uniform is asked though it is always so in the open build: with what follows left out, NVIDIA's compiler makes these
     // rays a third slower.
