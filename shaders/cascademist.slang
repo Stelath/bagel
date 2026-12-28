@@ -103,7 +103,7 @@ float spray(float3 p,float3 drift,out float3 shot) {
         // Haze hangs low down, close to where the water lands: farther out it would fill the gaps between the bulges, and higher up the
         // falling water draws clear air along with it.
         float haze=min(old,0.3*(1-smoothstep(16,32,foot))*(1-smoothstep(0.25,0.55,(p.y-b.pool.x)/(54*size))));
-        if(fresh>0) n=lerp(n,thrown(p,foot,size),saturate(5*fresh)); // in one step it would cut what is shot up there straight off
+        if(fresh>0) n=lerp(n,thrown(p,foot,size),saturate(5*fresh));
         // What is shot up is one body with the bank, and has one face with it: only its billows are its own.
         float bank=within(plain), share=shot.x/max(shot.x+bank,0.001), body=1-(1-bank)*(1-shot.x);
         n=lerp(n,shot.y,share);
