@@ -19,6 +19,9 @@ StructuredBuffer<Shot> shots;
 #ifndef TEETH
 #define TEETH 0
 #endif
+#ifndef FADE
+#define FADE 0
+#endif
 #ifndef WISP
 #define WISP 0.45
 #endif
@@ -101,7 +104,7 @@ float spray(float3 p,float3 drift,out float3 shot) {
         float old=plain*lerp(1,saturate((n-least)/(1-least)*1.6),0.7*lerp(0.75,1,whole))*lerp(0.35,2,smoothstep(0.3,0.6,n));
         // Fresh by the foot it stands in bulges: they move the face of the whole body, not only its edge, and the face is crisp where it
         // is dense. What the body holds is drawn together in them, but for its thin edge, where they would be scraps.
-        float foot=(lipAt(b,alongRim(b,off))-b.grid.y*b.pool.y-length(off))/size, fresh=1-smoothstep(12,45,foot);
+        float foot=(lipAt(b,alongRim(b,off))-b.grid.y*b.pool.y-length(off))/size, fresh=(1-smoothstep(12,45,foot))*(1-FADE*smoothstep(0.45,0.75,(p.y-b.pool.x)/(54*size)));
         // Haze hangs low down, close to where the water lands: farther out it would fill the gaps between the bulges, and higher up the
         // falling water draws clear air along with it.
         float haze=min(old,0.3*(1-smoothstep(4,8,foot))*(1-smoothstep(0.25,0.55,(p.y-b.pool.x)/(54*size))));

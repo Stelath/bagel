@@ -10,6 +10,12 @@ import cascade;
 #ifndef DENSE
 #define DENSE 6
 #endif
+#ifndef LEAVES
+#define LEAVES 0.12
+#endif
+#ifndef DRY
+#define DRY 0
+#endif
 #ifndef ROCK
 #define ROCK 0
 #endif
@@ -146,7 +152,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
                     float low=saturate(dot(x,stem)/max(dot(stem,stem),0.001)), deep=s.wide*lerp(1,0.5,low)-length(x-low*stem);
                     float has=wall*smoothstep(-0.5*b.grid.z,0.5*b.grid.z,deep), takes=has*(1-exp(-15*dt));
                     state.xz-=dir*takes*(quick*lerp(12,5,s.young)+dot(state.xz,dir));
-                    state.w=max(state.w,0.12*has*s.thick);
+                    state.w=max(state.w,LEAVES*has*s.thick);
                 }
             }
             // Heavy with drops it stays low, until they have fallen out.
@@ -157,6 +163,8 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             float3 blown=1-exp(-dt*(float3(0.15,0.05,0.15)+0.6*smoothstep(45,60,high_)));
             state.xyz=lerp(state.xyz,float3(b.arc.z,0,b.arc.w)*(0.6+0.4*smoothstep(25,75,high_)),loose*blown);
             state.w*=lerp(1,exp(-dt*(lerp(THIN,1,smoothstep(0.03,0.3,state.w))/(DENSE*quick)+(c.y==4 ? 0.8/b.grid.z : 0))),loose);
+            // The dry air it is mixed with takes up so much of it a second, however much there is: thin haze is gone soon, a dense body stays.
+            state.w=max(state.w-loose*dt*DRY/quick,0);
         }
         uint j=id.x*5;
         float mass=float(deposit[j])/32;
