@@ -2,7 +2,7 @@
 //! so the browser can drive it from its frame callback. Every line it prints ends in pass or FAIL.
 //!
 //! First, volumetest.zig's checks of 3D textures that compute writes and of indirect dispatch, and depthtest.zig's of depth
-//! arrays, depth bias and compare samplers.
+//! arrays, depth bias and compare samplers; and between them volumelighttest.zig's of the light in a thick cloud.
 //!
 //! Culling, over 1,000,000 boxes and three fixed cameras: (a) the GPU's visible count against the CPU
 //! reference, within 0.1 percent, and (b) a frame with culling on is pixel-identical to one with culling off.
@@ -72,6 +72,7 @@ const GrassTest = @import("grasstest.zig").GrassTest;
 const ShadowTest = @import("shadowtest.zig").ShadowTest;
 const DepthTest = @import("depthtest.zig").DepthTest;
 const VolumeTest = @import("volumetest.zig").VolumeTest;
+const VolumeLightTest = @import("volumelighttest.zig").VolumeLightTest;
 const GrainTest = @import("graintest.zig").GrainTest;
 const PackTest = @import("packtest.zig").PackTest;
 const TaaTest = @import("taatest.zig").TaaTest;
@@ -144,6 +145,8 @@ const energy_tolerance = 0.01;
 /// Most a furnace albedo may read: 1, and float rounding, which is about 1e-5 at the smoothest lobe, where each
 /// sample's weight is a ratio of two nearly equal tiny numbers.
 const furnace_limit = 1.001;
+/// 256 albedos of the round lobe, 64 of a brushed surface's, and 2 of how far that is from the round one where it is not brushed.
+const furnace_values = 256 + 64 + 2;
 const output_tolerance = 2;
 /// A thin leaf passes on about as much light as it reflects, so lit from behind it reads at least this share of
 /// itself lit from the front.
@@ -315,8 +318,9 @@ const sky_reference = struct {
 /// Off the horizon; level rays cross 1000 km of air at sunset in the sky view's 32 steps, so they get twice it.
 const sky_tolerance = 0.05;
 const haze_tolerance = 0.1;
-/// Check (3): transmittance from the table at these heights (m) and cosines, against `Atmosphere.transmittance`.
-const transmittance_probes = [_][2]f32{ .{ 0, 1 }, .{ 0, 0.5 }, .{ 0, 0 }, .{ 2000, 1 }, .{ 2000, 0.5 }, .{ 2000, 0 } };
+/// Check (3): transmittance from the table at these heights (m) and cosines, against `Atmosphere.transmittance`. The last
+/// two are what a ray from space meets: through the air's edge, 40 and 16 km up at its lowest.
+const transmittance_probes = [_][2]f32{ .{ 0, 1 }, .{ 0, 0.5 }, .{ 0, 0 }, .{ 2000, 1 }, .{ 2000, 0.5 }, .{ 2000, 0 }, .{ 99_000, -0.135 }, .{ 99_000, -0.16 } };
 /// Check (5): a black object straight ahead at these distances, in m.
 const haze_distances = [_]f32{ 0, 100, 300, 1000, 3000, 10_000, 30_000 };
 /// What shading's haze must leave unchanged at the eye.
@@ -405,9 +409,11 @@ pub const SelfTest = struct {
     io: std.Io,
     /// The checks of what compute writes, before all others; null once done.
     volume_test: ?VolumeTest = null,
+    /// The check of light in a thick cloud, after it; null once done.
+    volume_light_test: ?VolumeLightTest = null,
     /// The checks of depth arrays, after it; null once done.
     depth_test: ?DepthTest,
-    /// Check (4)'s furnace: a compute pipeline writing 256 albedos.
+    /// Check (4)'s furnace: a compute pipeline writing `furnace_values` numbers (shaders/furnace.slang).
     furnace: struct { pipeline: gpu.ComputePipeline, group: gpu.BindGroup, albedo: gpu.Buffer },
     /// The sky's checks: `probe_count` `shared.Probe`s answered into a row of `target`, through `probe_renderer`'s sky.
     probe: struct { pipeline: gpu.RenderPipeline, group: gpu.BindGroup, probes: gpu.Buffer, target: gpu.Texture },
@@ -519,6 +525,7 @@ pub const SelfTest = struct {
         self.quads = try initQuads(device);
         self.furnace = try initFurnace(device);
         self.volume_test = try .init(device);
+        self.volume_light_test = try .init(device);
         self.depth_test = try .init(device);
         self.probe = try initProbe(device, &self.probe_renderer.sky);
 
@@ -599,6 +606,12 @@ pub const SelfTest = struct {
             self.volume_test = null;
             return null;
         }
+        if (self.volume_light_test) |*t| {
+            const passed = try t.frame(self.device, &self.probe_renderer) orelse return null;
+            self.failed = self.failed or !passed;
+            self.volume_light_test = null;
+            return null;
+        }
         if (self.depth_test) |*t| {
             const passed = try t.frame() orelse return null;
             self.failed = self.failed or !passed;
@@ -608,6 +621,8 @@ pub const SelfTest = struct {
         if (self.step == .done and self.occlusion_shots.len > 0) {
             if (self.occlusion == null) {
                 self.lod_renderer.?.far = .{};
+                // The step before left it shading forward, where nothing draws in pass one and the pyramid stays empty.
+                self.lod_renderer.?.reference = false;
                 self.occlusion = try .init(self.allocator, self.device, &self.lod_renderer.?, "forest", self.occlusion_shots);
             }
             const passed = try self.occlusion.?.frame() orelse return null;
@@ -634,7 +649,7 @@ pub const SelfTest = struct {
                 var pass = f.beginComputePass();
                 pass.setPipeline(self.furnace.pipeline);
                 pass.setBindGroup(self.furnace.group);
-                pass.dispatch(4);
+                pass.dispatch((furnace_values + 63) / 64);
                 pass.end();
             },
             .done => {},
@@ -658,7 +673,7 @@ pub const SelfTest = struct {
                 .buffer => switch (s) {
                     .count => f.readBuffer(self.renderer.sets.items[0].args, @offsetOf(shared.DrawArgs, "instance_count"), 4),
                     .id_pairs => f.readBuffer(r.stream.?.draws, 0, render.list_count * render.pair_capacity * @sizeOf(shared.Pair)),
-                    .furnace => f.readBuffer(self.furnace.albedo, 0, 256 * 4),
+                    .furnace => f.readBuffer(self.furnace.albedo, 0, furnace_values * 4),
                     else => f.readBuffer(r.stream.?.args, 0, @sizeOf(shared.Counts)),
                 },
                 .pixels => f.readPixels(),
@@ -993,7 +1008,8 @@ pub const SelfTest = struct {
                 self.step = .furnace;
             },
             .furnace => {
-                const albedo = std.mem.bytesAsSlice(f32, bytes);
+                const values = std.mem.bytesAsSlice(f32, bytes);
+                const albedo = values[0..256];
                 var most: f32 = 0;
                 var least: f32 = 1;
                 var at: usize = 0;
@@ -1004,6 +1020,16 @@ pub const SelfTest = struct {
                 }
                 // Albedo i is roughness (i / 16 + 1) / 16 at n.v (i % 16 + 0.5) / 16.
                 self.report(most <= furnace_limit and least > 0, "white furnace of the specular lobe over 16 roughnesses and 16 view angles: albedo from {d:.3} to {d:.6} (at roughness {d:.3}, n.v {d:.3}), at most {d} allowed", .{ least, most, @as(f32, @floatFromInt(at / 16 + 1)) / 16, (@as(f32, @floatFromInt(at % 16)) + 0.5) / 16, furnace_limit });
+                most = 0;
+                least = 1;
+                // Each by itself: `@max` passes over what is not a number.
+                var sound = values[320] < 0.001 and values[321] < 0.001;
+                for (values[256..320]) |a| {
+                    sound = sound and a > 0 and a <= furnace_limit;
+                    most = @max(most, a);
+                    least = @min(least, a);
+                }
+                self.report(sound, "white furnace of a brushed surface's lobe, 0.8 at roughness 0.2 and 0.6, seen across its lines and along them: albedo from {d:.3} to {d:.6}, at most {d} allowed; not brushed, it is the round lobe within {d:.6} and {d:.6}", .{ least, most, furnace_limit, values[320], values[321] });
                 self.step = .leaf_back;
             },
             .leaf_back, .card_back => {
@@ -1134,7 +1160,7 @@ pub const SelfTest = struct {
             var worst: f32 = 0;
             for (transmittance_probes, got[Probes.transmittance..][0..transmittance_probes.len]) |p, g|
                 worst = @max(worst, relative(g, e.atmosphere.transmittance(p[0], p[1])));
-            self.report(worst <= 0.01, "atmosphere transmittance table at 0 m and 2 km, up, 60 degrees off and level, against the CPU's: at most {d:.2}% apart, 1% allowed", .{worst * 100});
+            self.report(worst <= 0.01, "atmosphere transmittance table at 0 m and 2 km, up, 60 degrees off and level, and through the air's edge from outside, against the CPU's: at most {d:.2}% apart, 1% allowed", .{worst * 100});
         }
         const sun = got[Probes.sun];
         const sun_cpu = e.sunLight(sky_eye[1]) / top;
@@ -1320,7 +1346,7 @@ pub const SelfTest = struct {
             .workgroup_size = 64,
             .bindings = &.{.storage},
         });
-        const albedo = try device.createBuffer(.{ .size = 256 * 4, .usage = .{ .storage = true, .copy_src = true } });
+        const albedo = try device.createBuffer(.{ .size = furnace_values * 4, .usage = .{ .storage = true, .copy_src = true } });
         return .{ .pipeline = pipeline, .group = try device.createBindGroup(pipeline, &.{.{ .buffer = albedo }}), .albedo = albedo };
     }
 

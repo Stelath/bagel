@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const vec = @import("material").space;
+const Face = @import("face.zig").Face;
 const V = vec.V;
 const smooth = vec.smooth;
 
@@ -84,6 +85,8 @@ pub const Npz = struct {
 pub const body_vertices = 37105;
 pub const head_vertices = 17821;
 pub const head_numbers = 253;
+/// With how it holds its face, in all the ways the model has it move.
+pub const face_numbers = head_numbers + 383;
 
 /// What a head is drawn from: how much of each sex and of each ancestry the model's sampler knows, and its own luck.
 pub const Blend = struct { female: f32, middle_eastern: f32 = 0, asian: f32 = 0, white: f32 = 0, black: f32 = 0 };
@@ -287,8 +290,10 @@ test "a corrected face stays alike on both sides, its eyes move whole, and what 
 /// About its middle, looking along z: how far its outside is from there at angles of 0 to 90 degrees from that way.
 pub const Eye = struct { middle: V, outside: [91]f32, iris: f32 };
 
-/// `open` is how far the lids are, 0 as half asleep and 1 as in surprise.
-pub fn shape(gpa: std.mem.Allocator, body: Npz, head: Npz, numbers: [head_numbers]f32, sides: f32, frame: Frame, open: f32) !Body {
+/// `numbers` are `head_numbers`, or those of `face` for a head that is known, which stays as its file has it. `open` is how far the
+/// lids are, 0 as half asleep, or as they are known, and 1 as in surprise.
+pub fn shape(gpa: std.mem.Allocator, body: Npz, head: Npz, numbers: []const f32, face: ?Face, frame: Frame, open: f32) !Body {
+    const known = face != null;
     const points = try grown(gpa, body, "template_vertex_positions", "vertex_identity_basis", frame.flesh);
     const joints_of_body = try grown(gpa, body, "template_joint_positions", "joint_identity_basis", frame.flesh);
     {
@@ -303,12 +308,19 @@ pub fn shape(gpa: std.mem.Allocator, body: Npz, head: Npz, numbers: [head_number
         const rest = try head.array(f32, "template_vertex_positions");
         const basis = try head.array(f32, "vertex_identity_basis");
         for (faces, 0..) |*p, i| p.* = rest[i * 3 ..][0..3].*;
-        for (numbers, 0..) |n, k| {
-            if (k == head_only) try uneven(gpa, faces, try head.array(i32, "mirror_indices"), sides, 0.0011);
+        for (numbers[0..head_numbers], 0..) |n, k| {
+            // Real faces' sides differ by 0.7 mm, and the model's by 0.3.
+            if (k == head_only and !known) try uneven(gpa, faces, try head.array(i32, "mirror_indices"), 2.2, 0.0011);
             for (faces, 0..) |*p, i| p.* += splatted(n, basis[(k * head_vertices + i) * 3 ..][0..3].*);
         }
-        // Of the ways the model has a face move, those that open and close each eye.
         const moves = try head.array(f32, "expression_basis");
+        for (numbers[head_numbers..], 0..) |n, k| for (faces, 0..) |*p, i| {
+            p.* += splatted(n, moves[(k * head_vertices + i) * 3 ..][0..3].*);
+        };
+        if (face) |f| for (faces, 0..) |*p, i| {
+            p.* += f.shift(i);
+        };
+        // Of the ways the model has a face move, those that open and close each eye.
         for ([_][]const u8{ "left_eye_region_001", "right_eye_region_001" }, &opened) |name, *by| {
             by.* = try gpa.alloc(V, head_vertices);
             const k = try head.row("expression_names", moves.len / (head_vertices * 3), name);
@@ -361,10 +373,12 @@ pub fn shape(gpa: std.mem.Allocator, body: Npz, head: Npz, numbers: [head_number
         };
         break :move sum / vec.splat(n);
     };
+    // A known neck goes as far down as the head does.
+    const neck: [2]f32 = if (known) .{ 0.067, 0.100 } else .{ 0.085, 0.165 };
     const from_head = try gpa.alloc(Body.From, body_vertices);
     @memset(from_head, .{});
     for (twin, points[0], from_head) |j, *p, *from| if (j != std.math.maxInt(u32)) {
-        from.* = .{ .vertex = j, .share = vec.smooth(0.085, 0.165, faces[j][1]) };
+        from.* = .{ .vertex = j, .share = vec.smooth(neck[0], neck[1], faces[j][1]) };
         p.* = vec.mix(p.*, faces[j] + lift, from.share);
     };
 
@@ -416,7 +430,7 @@ pub fn shape(gpa: std.mem.Allocator, body: Npz, head: Npz, numbers: [head_number
         const joint = try head.row("joint_names", 4, name);
         const of = head_groups[try head.row("vertex_group_names", n, name) * head_vertices ..][0..head_vertices];
         var middle: V = joints[joint * 3 ..][0..3].*;
-        for (numbers, 0..) |x, k| middle += splatted(x, joint_basis[(k * 4 + joint) * 3 ..][0..3].*);
+        for (numbers[0..head_numbers], 0..) |x, k| middle += splatted(x, joint_basis[(k * 4 + joint) * 3 ..][0..3].*);
         e.middle = middle + lift;
         var sum: [91]f32 = @splat(0);
         var weight: [91]f32 = @splat(0);

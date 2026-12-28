@@ -28,28 +28,37 @@ pub fn main(init: std.process.Init) !void {
     var draw: [64]f32 = undefined;
     for (&draw) |*x| x.* = look.character * std.math.clamp(luck.floatNorm(f32), -2.5, 2.5);
     const a = look.ancestry;
-    // Asked for more strongly than it is meant, since what `vary` adds drowns some of how men and women differ.
-    var numbers = look.face orelse try person.model.sample(try .read(gpa, io, from, "gnm-sampler/identity_decoder_model.npz"), draw, .{ .female = 0.5 + 1.35 * (0.5 - look.sex), .middle_eastern = a.middle_eastern, .asian = a.asian, .white = a.white, .black = a.black });
-    var apart: std.Random.DefaultPrng = .init(look.seed +% 0xface);
+    const known: ?person.face.Face = if (look.face) |bytes| try .read(bytes) else null;
     // Nothing is added to a face that is known.
-    const character = if (look.face == null) look.character else 0;
-    person.model.vary(&numbers, apart.random(), character);
+    const character = if (known != null) 0 else look.character;
+    const numbers: []const f32 = if (known) |*k| &k.numbers else drawn: {
+        // Asked for more strongly than it is meant, since what `vary` adds drowns some of how men and women differ.
+        const n = try gpa.create([person.model.head_numbers]f32);
+        n.* = try person.model.sample(try .read(gpa, io, from, "gnm-sampler/identity_decoder_model.npz"), draw, .{ .female = 0.5 + 1.35 * (0.5 - look.sex), .middle_eastern = a.middle_eastern, .asian = a.asian, .white = a.white, .black = a.black });
+        var apart: std.Random.DefaultPrng = .init(look.seed +% 0xface);
+        person.model.vary(n, apart.random(), character);
+        break :drawn n;
+    };
     // Luck of its own, so that a face stays when bodies change.
     var bodily: std.Random.DefaultPrng = .init(look.seed +% 0xb0d1);
     const frame: person.model.Frame = .draw(bodily.random(), look.sex, look.age, look.character, look.tall, look.heavy);
     const whole: person.model.Npz = try .read(gpa, io, from, "gnm-v4/gnm_body.npz");
-    // Real faces' sides differ by 0.7 mm, and the model's by 0.3.
-    var body = try person.model.shape(gpa, whole, try .read(gpa, io, from, "gnm-v4/gnm_head.npz"), numbers, if (look.face == null) 2.2 else 1, frame, look.eyes.open);
+    var body = try person.model.shape(gpa, whole, try .read(gpa, io, from, "gnm-v4/gnm_head.npz"), numbers, known, frame, look.eyes.open);
 
-    if (look.face == null) person.model.correct(&body, 0.001 + look.eyes.apart, std.math.clamp(0.04 - 0.07 * frame.flesh[0], -0.12, 0.12));
-    person.model.slender(&body, std.math.lerp(0.28, 0.05, look.sex));
+    if (known == null) {
+        person.model.correct(&body, 0.001 + look.eyes.apart, std.math.clamp(0.04 - 0.07 * frame.flesh[0], -0.12, 0.12));
+        person.model.slender(&body, std.math.lerp(0.28, 0.05, look.sex));
+    }
 
     // They stand on 0.
     var floor: f32 = 9;
     for (body.quads) |q| floor = @min(floor, body.points[q[0]][1]);
     if (look.wears.shoes != null) floor -= person.shoe.sole;
     for (body.points) |*p| p.*[1] -= floor;
-    for (&body.eyes) |*e| e.middle[1] -= floor;
+    for (&body.eyes) |*e| {
+        e.middle[1] -= floor;
+        e.iris *= look.eyes.iris;
+    }
     const skeleton: person.pose.Skeleton = try .read(whole, body.joints, floor);
     const posed: ?person.pose.Moves = if (look.pose) |p| try person.pose.moves(gpa, whole, skeleton, p, if (look.wears.gloves != null) person.wear.glove_thickness else 0) else null;
 
@@ -65,6 +74,8 @@ pub fn main(init: std.process.Init) !void {
         o.* = person.hair.opening(e, try all.placed(gpa, r.*));
     }
     try all.soften(gpa, 4);
+    // The folds are finer than the net: cut twice more it has a point to about every 0.2 mm there.
+    for ([_]f32{ 0.0045, 0.0028 }) |far| all = try all.finerWhere(gpa, try person.folds.beside(gpa, all, 2, far, known));
     try all.findNormals(gpa);
     const eyes = (body.eyes[0].middle + body.eyes[1].middle) * vec.splat(0.5);
 
@@ -87,7 +98,7 @@ pub fn main(init: std.process.Init) !void {
     face.uvs = larger;
     var rest = try all.only(gpa, limbs, onBody);
     // They share their points with `all`.
-    try person.folds.fold(gpa, face, look.age, look.sex, character, look.seed +% 0xf01d);
+    try person.folds.fold(gpa, face, look.age, look.sex, character, look.seed +% 0xf01d, known);
     var rims: [2][]V = undefined;
     for (&rims, along_lids, opened, body.eyes) |*r, i, before, e| {
         r.* = try all.placed(gpa, i);
@@ -116,25 +127,25 @@ pub fn main(init: std.process.Init) !void {
     if (look.shows != .body) {
         try add(&mesh, "face", face);
         const from_here = mesh.positions.items.len;
-        const grower: person.hair.Grower = try .init(&mesh, look, face, eyes, luck);
+        const grower: person.hair.Grower = try .init(&mesh, look, face, eyes, luck, known);
         for (body.eyes, rims, [_]f32{ 1, -1 }, 0..) |e, rim, side, which| {
             mesh.follow = .whole(person.model.body_vertices + which);
             try person.eye.build(&mesh, "eyes", e, 0, side);
             const from_lids = mesh.positions.items.len;
             try person.eye.tears(gpa, &mesh, "eyes", rim, side);
-            var inmost = rim[0];
-            for (rim) |p| {
-                if (@abs(p[0]) < @abs(inmost[0])) inmost = p;
-            }
             // Pale, and as wet as the eye.
-            try person.eye.corner(&mesh, "eyes", inmost + V{ -0.0010 * side, -0.0006, 0.0002 }, .{ 0.5 - side * 0.42, 0.5 });
+            const pocket = person.folds.on(face, .{ 0.5 + side * person.skin.pocket[0], person.skin.pocket[1] }) orelse return error.OffTheFace;
+            try person.eye.corner(&mesh, "eyes", pocket.p + V{ 0, 0, 0.0003 }, .{ 0.5 - side * 0.42, 0.5 });
             for (mesh.positions.items[from_lids..], mesh.follows.items[from_lids..]) |p, *f| {
                 grower.onLid(p, along_lids[which]);
                 f.* = mesh.follow.?;
             }
         }
         try grower.head();
-        if (look.hair.length >= person.tresses.least) {
+        if (look.hair.groom) |bytes| {
+            const groom: person.groom.Groom = try .read(bytes);
+            try groom.grow(grower);
+        } else if (look.hair.length >= person.tresses.least) {
             var net = bare;
             try net.findNormals(gpa);
             try person.tresses.grow(grower, net);
@@ -168,7 +179,7 @@ pub fn main(init: std.process.Init) !void {
     if (look.shows != .head) {
         try add(&mesh, "body", rest);
         if (look.hair.arms > 0) {
-            const grower: person.hair.Grower = try .init(&mesh, look, rest, eyes, luck);
+            const grower: person.hair.Grower = try .init(&mesh, look, rest, eyes, luck, known);
             try grower.arms(limbs, hands);
         }
         // From the feet up, each over the one before.
@@ -199,7 +210,7 @@ pub fn main(init: std.process.Init) !void {
     try to.writeFile(io, .{ .sub_path = "person.rig", .data = try rig.write(gpa) });
 
     const Painter = person.skin.Painter;
-    try write(gpa, io, to, "face", try person.surface.paint(gpa, face, if (look.shows == .body) 8 else texels, Painter{ .look = look, .limbs = limbs, .head = true }), skin);
+    try write(gpa, io, to, "face", try person.surface.paint(gpa, face, if (look.shows == .body) 8 else texels, Painter{ .look = look, .limbs = limbs, .head = true, .brows = try person.skin.brows(gpa, known), .lids = &.{ rims[0], rims[1] } }), skin);
     try write(gpa, io, to, "body", try person.surface.paint(gpa, rest, if (look.shows == .head) 8 else if (limbs.sleeves != null) texels else texels / 2, Painter{ .look = look, .limbs = limbs, .hands = &detailed, .feet = &feet, .head = false }), skin);
     try write(gpa, io, to, "eyes", try person.eye.paint(gpa, body.eyes[0], rims[0], look, 1024), .{ .coat = 1, .coat_roughness = 0.04 });
     if (look.shows != .body) try write(gpa, io, to, "teeth", try person.surface.paint(gpa, teeth, 1024, person.mouth.Painter.of(teeth, look)), .{ .skin = .{ 0.3, 0.22, 0.15 }, .specular = 1 });
@@ -246,7 +257,7 @@ fn add(m: *material.Mesh, name: []const u8, s: Surface) !void {
             to.* = got.value_ptr.*;
         }
         try m.triangle(name, .{ v[0], v[1], v[2] });
-        try m.triangle(name, .{ v[0], v[2], v[3] });
+        if (v[2] != v[3]) try m.triangle(name, .{ v[0], v[2], v[3] });
     }
 }
 

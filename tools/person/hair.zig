@@ -7,6 +7,7 @@ const vec = @import("material").space;
 const model = @import("model.zig");
 const surface = @import("surface.zig");
 const skin = @import("skin.zig");
+const known_face = @import("face.zig");
 const cap = @import("cap.zig");
 const pose = @import("pose.zig");
 const wear = @import("wear.zig");
@@ -76,8 +77,9 @@ pub const Grower = struct {
     luck: std.Random,
     /// The area of the hairs that are painted on the skin as well as grown, by the skin's vertex nearest to them.
     painted: []f32,
+    brows: skin.Brows,
 
-    pub fn init(mesh: *@import("material").Mesh, look: Look, s: surface.Surface, eyes: V, luck: std.Random) !Grower {
+    pub fn init(mesh: *@import("material").Mesh, look: Look, s: surface.Surface, eyes: V, luck: std.Random, known: ?known_face.Face) !Grower {
         const used = try mesh.gpa.alloc(bool, s.points.len);
         @memset(used, false);
         for (s.quads) |q| for (q) |i| {
@@ -85,7 +87,7 @@ pub const Grower = struct {
         };
         const painted = try mesh.gpa.alloc(f32, s.points.len);
         @memset(painted, 0);
-        return .{ .mesh = mesh, .look = look, .s = s, .near = try .init(mesh.gpa, s, used, 0.006), .eyes = eyes, .luck = luck, .painted = painted };
+        return .{ .mesh = mesh, .look = look, .s = s, .near = try .init(mesh.gpa, s, used, 0.006), .eyes = eyes, .luck = luck, .painted = painted, .brows = try skin.brows(mesh.gpa, known) };
     }
 
     /// Has the vertices made next go with the skin nearest to `p`.
@@ -198,7 +200,7 @@ pub const Grower = struct {
             const middle = g.place(i, 0.5, 0.5);
             // The mouth's lining has its image among the scalp's.
             if (skin.mouth(middle.region) > 0.1) continue;
-            const here = much(skin.growth(middle.uv, skin.ragged(middle.p - g.eyes, g.look), g.look.sex));
+            const here = much(skin.growth(middle.uv, skin.ragged(middle.p - g.eyes, g.look), g.look.sex, g.brows));
             const want = area * density * here;
             var n: usize = @intFromFloat(want);
             if (g.luck.float(f32) < want - @floor(want)) n += 1;
@@ -328,13 +330,14 @@ pub const Grower = struct {
 
     fn onBrow(g: Grower, x: surface.Place, _: f32) !void {
         const side: f32 = if (x.uv[0] > 0.5) 1 else -1;
-        // Up at the nose, then out along the brow.
-        const t = smooth(0.030, 0.075, @abs(x.uv[0] - 0.5));
-        const under = smooth(0.318, 0.338, x.uv[1]);
-        var way = V{ side * std.math.lerp(0.25, 1.0, t), std.math.lerp(1.0, -0.30 + 0.55 * under, t), -0.25 * t };
+        const at = skin.inBrow(g.brows[if (side > 0) 0 else 1], .{ @abs(x.uv[0] - 0.5), x.uv[1] }) orelse return;
+        // Up at the nose, then out along the brow, where those from its lower edge meet those from the upper.
+        const t = smooth(0.02, 0.32, at.t);
+        const off = std.math.clamp(at.off, -1, 1);
+        var way = V{ side * std.math.lerp(0.35, 1.0, t), std.math.lerp(1.0, at.rise + 0.42 * off, t), -0.25 * t };
         way += V{ g.luck.floatNorm(f32), g.luck.floatNorm(f32), g.luck.floatNorm(f32) } * splat(0.16);
         way = vec.unit(way - x.n * splat(vec.dot(way, x.n)));
-        const long = 0.0086 * (0.6 + 0.5 * g.luck.float(f32)) * (1 - 0.45 * smooth(0.10, 0.145, @abs(x.uv[0] - 0.5)));
+        const long = std.math.lerp(0.0056, 0.0080, t) * (0.6 + 0.5 * g.luck.float(f32)) * (1 - 0.40 * smooth(0.65, 1, at.t));
         var points: [4]V = undefined;
         points[0] = x.p - x.n * splat(0.0002);
         for (points[1..], 1..) |*p, i| {
@@ -405,7 +408,7 @@ pub const Grower = struct {
             if (p[0] > right[0]) right = p;
         }
         const outer: f32 = if (e.middle[0] > 0) 1 else -1;
-        for ([_]struct { n: usize, long: f32, up: f32, clumps: f32 }{ .{ .n = 1300, .long = std.math.lerp(0.0104, 0.0086, g.look.sex), .up = 1, .clumps = 38 }, .{ .n = 340, .long = std.math.lerp(0.0064, 0.0056, g.look.sex), .up = -1, .clumps = 26 } }) |row| {
+        for ([_]struct { n: usize, long: f32, up: f32, clumps: f32 }{ .{ .n = 1300, .long = std.math.lerp(0.0096, 0.0084, g.look.sex), .up = 1, .clumps = 46 }, .{ .n = 340, .long = std.math.lerp(0.0064, 0.0056, g.look.sex), .up = -1, .clumps = 26 } }) |row| {
             for (0..row.n) |_| {
                 const f = g.luck.float(f32) * @as(f32, @floatFromInt(rim.len));
                 const i: usize = @min(@as(usize, @intFromFloat(f)), rim.len - 1);
@@ -420,18 +423,20 @@ pub const Grower = struct {
                 const pulled = ((clump + 0.3 + 0.4 * own) / row.clumps - along) * (right[0] - left[0]);
                 // Most are young or behind the first row, which makes the dark line lids end in: each stands for two.
                 const young: f32 = if (g.luck.float(f32) < 0.68) 0.12 + 0.24 * g.luck.float(f32) else 1;
-                const long = young * row.long * (0.7 + 0.3 * g.luck.float(f32)) * (0.75 + 0.35 * own) * (0.55 + 0.55 * outward) * smooth(1.02, 0.93, outward);
+                const long = young * row.long * (0.7 + 0.3 * g.luck.float(f32)) * (0.75 + 0.35 * own) * (0.70 + 0.18 * outward) * smooth(1.02, 0.93, outward);
                 // Fanned about the eye; the upper ones bend up, the lower down.
-                const fan = (along - 0.5) * 2.1 + 0.05 * g.luck.floatNorm(f32) + 0.14 * (own - 0.5);
+                // At the outer corner they sweep out and lie lower.
+                const swept = smooth(0.70, 1, outward);
+                const fan = (along - 0.5) * 2.1 + 0.4 * outer * swept + 0.05 * g.luck.floatNorm(f32) + 0.14 * (own - 0.5);
                 var points: [9]V = undefined;
                 const from = root + V{ 0, row.up * 0.0001, 0.0005 + 0.0006 * g.luck.float(f32) };
                 const lift = 0.25 * g.luck.floatNorm(f32) * 0.5;
                 for (&points, 0..) |*p, k| {
                     const t = @as(f32, @floatFromInt(k)) / (points.len - 1);
-                    p.* = from + V{ 0.8 * pulled * t, 0, 0 } + V{ fan * t * 0.75, row.up * (-0.30 * t + (0.88 + lift) * t * t), 1.05 * t - 0.45 * t * t } * splat(long);
+                    p.* = from + V{ 0.8 * pulled * t, 0, 0 } + V{ fan * t * 0.75, row.up * (-0.30 * t + (0.88 + lift) * (1 - 0.55 * swept) * t * t), 1.05 * t - 0.45 * t * t } * splat(long);
                 }
                 g.onLid(root, rim);
-                try g.ribbon(.lash, &points, if (young < 1) 0.00036 else 0.00026, .{ 0, row.up, 0.4 }, 0.25, null);
+                try g.ribbon(.lash, &points, @as(f32, if (young < 1) 0.00028 else 0.00019) * (1 + 0.5 * g.look.eyes.lined), .{ 0, row.up, 0.4 }, 0.25, null);
             }
         }
     }
@@ -492,17 +497,18 @@ pub fn paint(gpa: std.mem.Allocator, look: Look, side: u32) !surface.Images {
             // No two are alike, and the sun has bleached some.
             const head = columns.get(.head);
             // A pale blond's brows and lashes are brown.
-            h.melanin = if (at < columns.get(.face)[1]) @max(3.2 * h.melanin, 1.6) * @exp(0.4 * luck.floatNorm(f32)) else if (at < columns.get(.down)[0]) @max(3 * h.melanin, 5) else if (at < columns.get(.down)[1]) (h.melanin * 0.25 + 0.2) * @exp(0.5 * luck.floatNorm(f32)) else h.melanin * @exp(2.0 * (0.5 - (at - head[0]) / (head[1] - head[0])) + 0.12 * luck.floatNorm(f32));
+            h.melanin = if (at < columns.get(.face)[1]) @max(3.2 * h.melanin, 0.45) * @exp(0.4 * luck.floatNorm(f32)) else if (at < columns.get(.down)[0]) @max(3 * h.melanin, 5) else if (at < columns.get(.down)[1]) (h.melanin * 0.25 + 0.2) * @exp(0.5 * luck.floatNorm(f32)) else h.melanin * @exp(2.0 * (0.5 - (at - head[0]) / (head[1] - head[0])) + 0.12 * luck.floatNorm(f32));
+            if (at < columns.get(.face)[1]) h.red = @max(h.red, 0.6);
             shade = h;
-            // Down is too fine to glint.
-            sleek = if (at >= columns.get(.down)[0] and at < columns.get(.down)[1]) 0.8 else 0.24 + 0.14 * luck.float(f32);
+            // What is short and fine lies too many ways to glint.
+            sleek = if (at < columns.get(.down)[1]) 0.8 else 0.24 + 0.14 * luck.float(f32);
             grey = if (luck.float(f32) < h.grey) 0.42 + 0.2 * luck.float(f32) else null;
         }
         for (0..side) |y| {
             const t = @as(f32, @floatFromInt(y)) / @as(f32, @floatFromInt(side));
             var h = shade;
             // It is the dark pigment that the sun has left there.
-            const more = 1 + look.hair.roots * @exp(-t / 0.10);
+            const more = 1 + look.hair.roots * @exp(-t * look.hair.length / look.hair.regrown);
             h.melanin *= more;
             h.red /= more;
             const color = (if (grey) |pale| splat(pale) else h.tint()) * splat(0.72 + 0.65 * t * t);
@@ -532,7 +538,7 @@ test "skin is painted with as much hair as grows over it" {
     }
     var mesh: @import("material").Mesh = .{ .gpa = arena.allocator() };
     var random: std.Random.DefaultPrng = .init(1);
-    const g: Grower = try .init(&mesh, .{ .seed = 1 }, .{ .points = &points, .normals = &normals, .regions = &regions, .quads = &quads, .uvs = &.{} }, @splat(0), random.random());
+    const g: Grower = try .init(&mesh, .{ .seed = 1 }, .{ .points = &points, .normals = &normals, .regions = &regions, .quads = &quads, .uvs = &.{} }, @splat(0), random.random(), null);
     for (0..across) |z| {
         var hair: [across]V = undefined;
         for (&hair, 0..) |*p, x| p.* = .{ 0.001 * @as(f32, @floatFromInt(x)), 0.0002, 0.001 * @as(f32, @floatFromInt(z)) };

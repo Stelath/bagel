@@ -87,6 +87,8 @@ pub fn update(app: *bagel.App, dt: f32) !void {
     // Under the canopy the indirect light leaves the frame about 2 EV below open ground: the exposure follows most
     // of that, in the benchmark too.
     app.environment.follow_scene = if (reference) 0.92 else 0.95;
+    // Photographs of floors under closed crowns have their shade about two stops under mid-grey; at 3 EV ours lay five under it.
+    if (!reference) app.environment.follow_most = 6;
     // The benchmark keeps the engine's fixed environment.
     if (app.bench_view) |v| {
         if (reference) {

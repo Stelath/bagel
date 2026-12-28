@@ -7,6 +7,8 @@ Snow, sand or mud that is ploughed, packs down, piles up and keeps its tracks; t
 - **[src/render/pack.zig](../src/render/pack.zig)**: the ground, a surface of its own over whatever the game draws beneath. Cells of a centimetre go with the eye, and four times as wide ones round those remember what went on further off.
 - **[src/render/grains.zig](../src/render/grains.zig)**: up to a million grains, each with its own size, weight and drag, moved and drawn on the GPU alone.
 - **[src/render/flow.zig](../src/render/flow.zig)**: the air about the eye, 16 by 8 by 16 m in cells of 12.5 cm. Flying matter drags it along and is carried by it, and it holds what hangs: powder, dust, mist.
+- **[src/render/plume.zig](../src/render/plume.zig)**: a thick cloud thrown up fast, a wall of powder or dust, in a box of air of its own that a game asks for.
+- **[src/render/volume.zig](../src/render/volume.zig)**: the light inside any thick cloud near by, whatever carries it.
 
 ## Using it
 
@@ -35,6 +37,26 @@ app.throwGrains(.{ .kind = 1, .at = at, .velocity = velocity, .count = 500, .siz
 A velocity must be the way really gone since the last frame, or tracks break up. The ground is simulated, so it starts whole: let a scene run a second or two before a picture that should show a plume. Laid again, as for the next scene, it starts whole and what was in the air is gone; with as many heights it takes no more memory. `layPack(null)` takes the ground away.
 
 Without `layPack` and `drawGrains` none of it runs. With them, and nothing about, tiles that nothing touches and grains that have gone take no time.
+
+## Thick clouds
+
+Grains are for what can be told apart. A wall of powder behind a machine, dust behind a car or ash is too much for them, and `drawPlume` makes room for it: a box that goes with the camera, long the way the cloud lies. A game asks for it in its build, with `.extras = .{ .plumes = true }`; other games have none of it in their shaders.
+
+```zig
+// 14 by 6 by 44 m in cells of 12.5 cm; what the air carries has cells half as wide.
+try app.drawPlume(.{ .cells = .{ 112, 48, 352 }, .cell = 0.125, .from = .{ -12, -0.25, -33 }, .ground = 0 });
+
+// Where it is thrown up, every frame.
+app.throwPlume(.{ .at = at, .along = .{ 1, 0, 0 }, .round = 0.5, .moved = moved, .velocity = .{ -1, 4, -3 }, .turmoil = 3, .thick = 6 });
+```
+
+It rolls up, sinks, stops at the ground and thins out, hides what is behind it, throws a soft shadow and lights the ground about it. `colour`, the share of light its grains send on, makes it snow, dust or smoke (snow and water keep next to nothing back, 0.9999 and more: with 0.995 a wall of it loses most of what should come through); `torn` says how ragged it is. `drawPlume(null)` takes it away.
+
+- The solve is the grains' own air's, with a longer box. Eddies too small for the cells are carried as so much energy, after Schechter and Bridson (2008), and stir the matter by noise that goes along with it, as in Kim et al., "Wavelet Turbulence" (2008).
+- Its light has three parts (`shaders/volume.slang`): thrown once, bent a little and still on the sun's way, and thrown many times. The first two follow from how much lies between a place and the sun; the third is handed from cell to cell in a coarse grid, in colour, so that the ground's light and the sky's come into it. Half of what a grain takes from a ray it sends on nearly straight, and only the other half is counted: `thick` is the whole. The self-test holds a flat layer against photons followed through one.
+- Another cloud uses the same light by being an `IVolume` (`thick`, `coarse`, `place`), filling `volume.Grid.cells` in a shader of its own and calling `spread`; `shaders/plumecells.slang` and `plumeview.slang` show how. What it sends down on the ground is gathered along `volumeWay`, most of them low, for a wall as high as a man is all under 15 degrees from five metres off; grains take that light too.
+- What it lets through is one map seen from the sun, which all that asks for the sun's light reads. What it sends down on level ground is a second.
+- The ground under it is level, at the one height `ground`. The box holds 16 jets. It is drawn at the picture's own size, after the anti-aliasing. Its cost has not been measured yet, and it has not been tried in a browser.
 
 ## What it costs
 

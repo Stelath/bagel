@@ -60,7 +60,7 @@ pub fn init(app: *bagel.App) !void {
     someone = try app.addPerson("someone", 0.06);
     for (&people, places) |*p, at| p.* = try app.addInstance(someone.mesh, standing(at, 0));
     _ = try app.addInstance(try app.addBakedMesh("set"), standing(.{ 0, 0, 0 }, 0));
-    app.setEffects(.{ .rooms = true, .near_shadows = 1.5 });
+    app.setEffects(.{ .rooms = true, .near_shadows = 1.5, .contact_shadows = true, .soft_shadows = true });
     app.environment.latitude = 45;
     app.environment.tone_curve = .agx_contrast;
     app.environment.exposure_compensation = 1.2;
@@ -128,11 +128,11 @@ pub fn update(app: *bagel.App, dt: f32) !void {
     app.stand(someone, if (view.alive) life.advance(&someone.rig, mood(bagel.math.rotate(back, app.camera.position - at)), dt) else .{});
     app.environment.time_of_day = view.hour;
     app.environment.weather = if (view.where == .front) .overcast else .clear;
-    // A portrait's grade: white is the light on the face, and the curve is a little steeper than the engine's own.
-    const portrait = view.fov != 0.5;
+    // A portrait's grade: white is the light on the face, and the curve is a little steeper than the engine's own. In the front room
+    // colours are left as they are, to be measured.
+    const portrait = view.fov != 0.5 and view.where != .front;
     app.environment.grade = if (portrait) .{ .white = switch (view.where) {
         .studio => .{ 1.17, 1, 0.74 },
-        .front => .{ 0.96, 1, 1.06 },
         else => .{ 1.04, 1, 0.92 },
     }, .slope = @splat(1.12), .power = @splat(1.16), .saturation = 1.12 } else .{};
     // The meter reads the daylight outside; indoors it is several stops darker.
@@ -140,7 +140,7 @@ pub fn update(app: *bagel.App, dt: f32) !void {
         .street => 0,
         .room => 4,
         .studio => 6.7,
-        .front => 5.2,
+        .front => 5.54,
     });
     // As a portrait lens at f/16 has it, sharp from the lashes back.
     app.environment.lens = if (view.fov < 0.5) .{ .aperture = if (view.away < 1) 0.002 else 0.006, .focus = view.away - 0.075, .grain = 0.006 } else .{};

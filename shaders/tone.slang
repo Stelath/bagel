@@ -52,6 +52,16 @@ float3 between(float2 uv, float2 size) {
     return max(sum.rgb / max(sum.w, 1e-4), 0);
 }
 
+/// How much brighter or darker `c` is to be drawn, in stops, as a camera sharpens its own picture: what stands out from the
+/// four pixels around it by brightness stands out more. Within a stop, so that no edge gets a wide halo.
+float sharpened(float3 c, float2 uv, float2 size, float exposure) {
+    const float3 luma = float3(0.2126, 0.7152, 0.0722);
+    const int2 offsets[4] = { int2(-1,0), int2(1,0), int2(0,-1), int2(0,1) };
+    float around = 0;
+    [unroll] for (uint i = 0; i < 4; i++) around += 0.25 * log2(0.004 + exposure * dot(scene.SampleLevel(lens_sampler, uv + offsets[i] / size, 0).rgb, luma));
+    return clamp(lens.white.w * (log2(0.004 + dot(c, luma)) - around), -1, 1);
+}
+
 /// A drop stuck to the glass bends the scene behind it and throws it out of focus.
 float3 bead(float2 p, float seconds, float wet) {
     int2 cell = int2(floor(p));
@@ -83,9 +93,12 @@ float4 discs(float2 p, float2 size, float seconds, float wet, float radius) {
         float2 d = p - (float2(cell) + float2(hashCell(cell, 4096, 37), hashCell(cell, 4096, 39) + 0.12 * life * life * large)) * side;
         float turn = 2 * PI * hashCell(cell, 4096, 41);
         float along = dot(d, float2(cos(turn), sin(turn)));
-        float out = length(d) / (radius * (0.85 + 0.5 * large)) * (1 + 0.25 * large * (along * along / max(dot(d, d), 1e-9) - 0.5));
+        float odd = lens.mix_b.w;
+        float out = length(d) / (radius * lerp(0.85 + 0.5 * large, 0.4 + 1.6 * large, odd)) * (1 + lerp(0.25, 0.4, odd) * large * (along * along / max(dot(d, d), 1e-9) - 0.5));
         if (out >= 1.1) continue;
-        float share = lerp(0.08, 0.45, large) * smoothstep(1.1, 0.55, out) * smoothstep(0, 0.12, min(life, 1 - life));
+        // The film of water about a large one's edge draws more light together than its middle.
+        float rim = odd * large * smoothstep(0.7, 1, out);
+        float share = (lerp(0.08, 0.45, large) + 0.1 * rim) * smoothstep(1.1, lerp(0.55, 0.88, odd * large), out) * smoothstep(0, 0.12, min(life, 1 - life));
         float3 light = 0, weights = 0;
         [unroll] for (uint i = 0; i < 4; i++) {
             float2 from = (p - 1.5 * d + 0.28 * float2(cos(1.57 * i + turn), sin(1.57 * i + turn))) * float2(size.y / size.x, 1);
@@ -95,7 +108,7 @@ float4 discs(float2 p, float2 size, float seconds, float wet, float radius) {
             light += w * c;
             weights += w;
         }
-        sum = sum * (1 - share) + share * float4(light / weights, 1);
+        sum = sum * (1 - share) + share * float4(light / weights * (1 + 0.35 * rim), 1);
     }
     return sum;
 }
@@ -179,6 +192,29 @@ float3 srgbEncode(float3 c) {
     return select(c <= 0.0031308, c * 12.92, 1.055 * pow(c, 1 / 2.4) - 0.055);
 }
 
+/// How much brighter `c`, the picture at `at` in pixels, is to be drawn, in stops, for the detail that shaders/taa.slang lost by reading
+/// its history between the pixels. Never past the pixels beside it, and half of what would bring all of it back, which would sharpen the
+/// grain with it.
+float regained(float3 c, float2 at, float exposure) {
+    float2 size;
+    scene.GetDimensions(size.x, size.y);
+    const float3 luma = float3(0.2126, 0.7152, 0.0722);
+    const int2 beside[4] = { int2(-1,0), int2(1,0), int2(0,-1), int2(0,1) };
+    float l = log2(0.004 + dot(c, luma)), low = l, high = l, around = 0;
+    [unroll] for (uint i = 0; i < 4; i++) {
+#ifdef LENS
+        float3 there = scene.SampleLevel(lens_sampler, (at + beside[i]) / size, 0).rgb;
+#else
+        float3 there = scene.Load(int3(clamp(int2(at) + beside[i], int2(0, 0), int2(size) - 1), 0)).rgb;
+#endif
+        float n = log2(0.004 + exposure * dot(there, luma));
+        low = min(low, n);
+        high = max(high, n);
+        around += 0.25 * n;
+    }
+    return clamp(l + 0.5 * tone.regain * (l - around), low, high) - l;
+}
+
 [shader("vertex")]
 float4 vs_main(uint vid : SV_VertexID) : SV_Position {
     return fullScreen(vid);
@@ -187,7 +223,9 @@ float4 vs_main(uint vid : SV_VertexID) : SV_Position {
 [shader("fragment")]
 float4 fs_main(float4 position : SV_Position) : SV_Target {
     float3 c = scene.Load(int3(int2(position.xy), 0)).rgb * (tone.exposure * exp2(-adapted[0]));
-#ifdef LENS
+#ifndef LENS
+    if (tone.regain > 0) c *= exp2(regained(c, position.xy, tone.exposure * exp2(-adapted[0])));
+#else
     float2 lens_size;
     scene.GetDimensions(lens_size.x, lens_size.y);
     float2 uv = position.xy / lens_size;
@@ -207,6 +245,8 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     }
     if ((lens.bend.x != 0 || (lens.ray_x.w > 0 && lens.mix_g.w == 0)) && radius < 0.7) c = between(uv, lens_size) * (tone.exposure * exp2(-adapted[0]));
     if (radius > 0) c = lerp(c, softened(uv, lens_size, float2(ndc.x, -ndc.y), radius) * (tone.exposure * exp2(-adapted[0])), saturate(radius / 0.7));
+    if (tone.regain > 0) c *= exp2(saturate(1 - radius) * regained(c, uv * lens_size, tone.exposure * exp2(-adapted[0])));
+    if (lens.white.w > 0) c *= exp2(sharpened(c, uv, lens_size, tone.exposure * exp2(-adapted[0])));
     if (lens.mix_g.w > 0) {
         float4 drops = discs(position.xy / lens_size.y, lens_size, lens.ray_y.w, lens.ray_x.w, lens.mix_g.w);
         c = c * (1 - drops.a) + drops.rgb * (tone.exposure * exp2(-adapted[0]));

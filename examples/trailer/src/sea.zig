@@ -19,7 +19,7 @@ pub const spray = [_]bagel.GrainKind{
 };
 
 fn splash(s: *Stage, at: V, along: V, speed: f32, rate: f32) void {
-    const first = @import("snow.zig").grains.len;
+    const first = stage.firstOf(&spray);
     const count: u32 = @intFromFloat(rate * @min(0.05, s.app.frame_seconds));
     s.app.throwGrains(.{ .kind = first, .count = count, .at = at, .along = along, .round = 0.06, .velocity = .{ 0, speed, 0 }, .scatter = speed * 0.65, .size = .{ 0.001, 0.012 }, .uneven = 0.85 });
     s.app.throwGrains(.{ .kind = first + 1, .count = count / 4, .at = at, .along = along, .round = 0.1, .velocity = .{ 0, speed * 0.9, 0 }, .scatter = speed * 0.6, .size = .{ 0.00008, 0.0004 } });
@@ -452,7 +452,7 @@ pub fn whaleBreach(s: *Stage) !void {
                     const launch = 11 - 3 * side * side + 2 * stage.hash(@intCast(j), 42);
                     const h = @max(0, launch * age - 4.905 * age * age);
                     const centre = impact + V{ side * (4 + age * 5), 0.6 + 0.55 * h, age * 3 };
-                    st.app.throwGrains(.{ .kind = @import("snow.zig").grains.len + 2, .count = @intFromFloat(3400 * force * @min(st.app.frame_seconds, 0.05)), .at = centre, .along = .{ side * 0.7, h * 0.55, 0.7 }, .round = 1.2, .velocity = .{ side * 4, launch - 9.81 * age, 3 }, .scatter = 3, .size = .{ 0.00016, 0.00065 } });
+                    st.app.throwGrains(.{ .kind = stage.firstOf(&spray) + 2, .count = @intFromFloat(3400 * force * @min(st.app.frame_seconds, 0.05)), .at = centre, .along = .{ side * 0.7, h * 0.55, 0.7 }, .round = 1.2, .velocity = .{ side * 4, launch - 9.81 * age, 3 }, .scatter = 3, .size = .{ 0.00016, 0.00065 } });
                 }
                 st.app.renderer.water.?.live.setPours(&.{.{ .at = .{ impact[0], impact[2] }, .radius = 2.3, .weight = 0.65 * force }});
             } else st.app.renderer.water.?.live.setPours(&.{});
@@ -617,6 +617,7 @@ pub fn greatFalls(s: *Stage) !void {
             .foam = .{ 0.46, 0.665, 0.77 },
             .clear = .{ 0.13, 0.36, 0.38 },
             .parcels = 32 << 20,
+            .heads = true,
             .bends = .{ 45, 45, 45, 45, 45, 45, 45, 45, 45, 45, 44.7, 38.2, 31.5, 24.4, 17, 9.2, 0.9, -7.9, -12.9, -14.8, -16.8, -18.5, -19, -17.9, -18.1, -18, -18.9, -18.8, -18.5, -19.2, -19.7, -18.7, -15.4, -11.3, -6.5, -1, 3.8, 8.1, 11.6, 14.4, 18, 22.1, 26.4, 30.9, 35.5, 40.2, 44.7, 48.9, 52.3, 54.7, 55.8, 55.6, 54.2, 52.1, 49.6, 47.2, 44.8, 42.5, 40.2, 37.9, 35.6, 33.4, 31.2, 28.9 },
         };
         fn round(degrees: f32, back: f32, y: f32) V {

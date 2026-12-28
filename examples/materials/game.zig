@@ -1,5 +1,5 @@
 //! Shows one material in the engine's own light: on a trunk, a ball and an upright panel. Keys 1 to 6, or `--view 0`
-//! to `5`, pick what the camera looks at, the fifth glass and the last the panel lying as ground; the arrows go round it and nearer; Q and E move the sun.
+//! to `5`, pick what the camera looks at, the fifth glass and the last a patch of ground, another's 20 m behind it; the arrows go round it and nearer; Q and E move the sun.
 const std = @import("std");
 const bagel = @import("bagel");
 const options = @import("options");
@@ -13,7 +13,7 @@ const views = [_]View{
     .{ .at = .{ -1.7, 0.5, 0 }, .away = 1.7 },
     .{ .at = .{ 2.2, 1.2, 0 }, .away = 1.3, .turn = 0.3 },
     .{ .at = .{ 0, 0.5, 2.2 }, .away = 2.6, .up = 0.16 },
-    .{ .at = .{ -7, 0, 0 }, .away = 2.1, .up = 0.85 },
+    .{ .at = .{ -7, 0.15, 0 }, .away = 2.1, .up = 0.85 },
 };
 
 var view = views[0];
@@ -31,22 +31,31 @@ pub fn init(app: *bagel.App) !void {
     try put(app, try app.addMesh(floor), .{ 0, 0, 0 });
     // With another material to compare with, its trunk stands right of ours, where the panel was.
     for ([_][]const u8{ "trunk", "ball", "panel" }, [_]f32{ 0, -1.7, if (beside) 4 else 2.2 }) |name, x| {
-        const mesh = try app.addBakedMesh(name);
-        try put(app, mesh, .{ x, 0, 0 });
+        try put(app, try raised(app, name), .{ x, 0, 0 });
     }
-    // Four side by side, above the floor by more than the deepest of them sinks.
-    const lying = try app.addBakedMesh("panel");
-    for ([_]f32{ -8, -6 }) |x| for ([_]f32{ 0, 2 }) |z| {
-        _ = try app.addInstance(lying, .{ .position = .{ x, 0.1, z }, .scale = 1, .rotation = .{ -@sqrt(0.5), 0, 0, @sqrt(0.5) } });
-    };
+    // Above the floor by more than the deepest of it sinks.
+    try put(app, try raised(app, "ground"), .{ -7, 0.15, 0 });
+    if (beside) try put(app, try raised(app, "beside_ground"), .{ -7, 0.15, 20 });
     // Before the trunk, out of the way of the other views: a ball, three panes in a row and a frosted one.
     _ = try app.addBakedGlass("smooth_ball", .{ .thickness = 1, .round = true, .colour = @splat(0.97) }, &.{at(.{ -0.75, 0, 2.2 }, 0.55)});
     _ = try app.addGlass(pane, .{ .colour = .{ 0.55, 0.85, 0.7 } }, &.{ at(.{ 0.25, 0.4, 1.9 }, 1), at(.{ 0.4, 0.4, 2.1 }, 1), at(.{ 0.55, 0.4, 2.3 }, 1) });
     _ = try app.addGlass(pane, .{ .roughness = 0.45 }, &.{at(.{ 1.15, 0.4, 2.3 }, 1)});
     if (beside) try put(app, try app.addBakedMesh("beside"), .{ 1.5, 0, 0 });
+    app.setEffects(.{ .soft_shadows = true, .contact_shadows = true, .ray_detail = 0.0004 });
     app.environment.latitude = 50;
     app.environment.exposure_compensation = 1.5;
     app.camera.fov_y = 0.75;
+}
+
+/// A mesh whose shape has its material's relief: its textures must lie where that was read, so nothing may shift them.
+fn raised(app: *bagel.App, name: []const u8) !bagel.MeshId {
+    const mesh = try app.addBakedMesh(name);
+    for (app.renderer.baked.items[app.renderer.meshes.items[mesh].baked].materials, 0..) |m, i| {
+        var still = m.finish;
+        still.vary = 0;
+        try app.setFinish(mesh, @intCast(i), still);
+    }
+    return mesh;
 }
 
 fn put(app: *bagel.App, mesh: bagel.MeshId, place: bagel.math.Vec3) !void {

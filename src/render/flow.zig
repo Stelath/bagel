@@ -136,7 +136,7 @@ pub const Flow = struct {
     }
 };
 
-fn volume(d: *gpu.Device, extent: [3]u32) !gpu.Texture {
+pub fn volume(d: *gpu.Device, extent: [3]u32) !gpu.Texture {
     return d.createTexture(.{ .width = extent[0], .height = extent[1], .layers = extent[2], .dimension = .@"3d", .format = .rgba16_float, .usage = .{ .storage = true, .sampled = true } });
 }
 
@@ -152,6 +152,8 @@ pub const Projection = struct {
     buffer: gpu.Buffer,
     pipelines: [4]gpu.ComputePipeline,
     groups: [4]gpu.BindGroup,
+    /// Turns it is gone over, red and black.
+    turns: u32 = turns,
 
     pub fn init(d: *gpu.Device, uniform: gpu.Buffer, next: gpu.Texture, air: gpu.Texture, count: u32, comptime variant: []const u8) !Projection {
         const buffer = try d.createBuffer(.{ .size = count * 8, .usage = .{ .storage = true } });
@@ -169,7 +171,7 @@ pub const Projection = struct {
 
     pub fn draw(self: *const Projection, frame: *gpu.Frame, r: *render.Renderer, count: u32, name: []const u8) void {
         run(frame, r, name, self.pipelines[0], self.groups[0], count / 64);
-        for (0..turns) |k| {
+        for (0..self.turns) |k| {
             const i = 1 + (k & 1);
             run(frame, r, name, self.pipelines[i], self.groups[i], count / 128);
         }

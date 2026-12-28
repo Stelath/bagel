@@ -6,7 +6,7 @@ struct Basin {
     float4 grid; // lots across, time to impact, cell width, liquid domain start angle
     float4 arc; // where the rim starts and how far it goes round from there, clockwise from above, in radians; zw the wind, metres a second
     float4 foam; // what light keeps of itself each time it is thrown on, in water full of air; w cubic metres over a metre of the rim a second
-    float4 clear; // and in water that the fall has beaten none into yet
+    float4 clear; // and in water that the fall has beaten none into yet; w 1 where the air is left to itself, or 0
     float4 weft; // the falling water's own cells: x where along the rim they are finest, in the jet's metres, y how many lie before it, z how many parcels there are, w how many pixels wide those are that it is marched through
     float4 weft_was; // xy the last frame's
     float4 bends[16]; // how far the rim stands out beyond its radius, metres, at 64 even steps along it
@@ -46,6 +46,10 @@ float3 corner(Basin b) {
 }
 float3 airUv(Basin b, float3 p) {
     return (p-corner(b))/(b.grid.z*float3(BOX));
+}
+/// How much the wind heaps the spray up at `offset` from the rim's middle: 0 where it blows away from the rim, up to 10 on the far side.
+float heaped(Basin b, float2 offset) {
+    return clamp(min(dot(offset,b.arc.zw)/max(length(offset),0.01),dot(offset,b.arc.zw)/50+1.5),0,10);
 }
 /// What a place in the spray is moved by each second to stay with its billows: they sink, and the wind takes them along.
 float3 drifting(Basin b) { return float3(-0.2*b.arc.z,2.6,-0.2*b.arc.w); }

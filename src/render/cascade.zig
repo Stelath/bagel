@@ -30,6 +30,9 @@ pub const Settings = struct {
     /// How many parcels the falling water is made of, each falling by itself: 32 million for a great fall seen close to.
     /// 0 for lumps of noise on a sheet, which cost far less.
     parcels: u32 = 0,
+    /// Whether the air carries the spray by itself, so that it stands before the foot in heads and drifts off as haze. Without it
+    /// the spray hangs there as an even bank.
+    heads: bool = false,
 
     pub fn flight(c: Settings, level: f32) !f32 {
         for (c.centre ++ [_]f32{ c.radius, c.crest, c.from, c.speed, level }) |x| if (!std.math.isFinite(x)) return error.InvalidCascade;
@@ -190,7 +193,7 @@ pub const Cascade = struct {
         const rows = try compute(d, @embedFile("shaders/cascadefft"), &.{ .uniform, .image }, &.{});
         const columns = try compute(d, @embedFile("shaders/cascadefft_column"), &.{ .uniform, .texture, .image }, &.{});
         return .{
-            .mist = try compute(d, @embedFile("shaders/cascademist"), &.{ .uniform, .uniform, .texture, .sampler, .texture, .texture, .texture, .texture, .image, .image }, &.{ .uniform, .texture, .sampler }),
+            .mist = try compute(d, @embedFile("shaders/cascademist"), &.{ .uniform, .uniform, .texture, .sampler, .texture, .texture, .texture, .texture, .texture, .image, .image }, &.{ .uniform, .texture, .sampler }),
             .body = try compute(d, @embedFile("shaders/cascadevolume"), &.{ .uniform, .uniform, .texture, .sampler, .texture, .sampler, .texture, .texture, .texture, .texture, .image, .image }, &.{ .uniform, .texture, .sampler }),
             .settle = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/cascadesettle")), .entry = "cs_main", .workgroup_size = 256, .bindings = &.{ .uniform, .uniform, .texture, .texture, .texture, .sampler, .image } }),
             .light = light,
@@ -237,7 +240,7 @@ pub const Cascade = struct {
         const sea = &r.water.?.sea.?;
         const anew = self.fog == null;
         if (anew) {
-            const half: gpu.TextureDesc = .{ .width = (size[0] + 1) / 2, .height = (size[1] + 1) / 2, .format = .rgba16_float, .usage = .{ .sampled = true, .storage = true } };
+            const half: gpu.TextureDesc = .{ .width = (size[0] + 1) / 2, .height = (size[1] + 1) / 2, .format = .rgba16_float, .usage = .{ .sampled = true, .storage = true, .copy_src = true } };
             var fog: [2]gpu.Texture = undefined;
             fog[0] = try d.createTexture(half);
             errdefer d.destroyTexture(fog[0]);
@@ -285,7 +288,7 @@ pub const Cascade = struct {
                     .grid = try d.createBindGroup(self.grid, &(field ++ .{waves})),
                     .body = if (self.weave) |w| try d.createBindGroup(self.body, &(marched ++ .{ R{ .texture = w.cloth }, R{ .texture = w.veer }, R{ .texture = w.veil } } ++ lights)) else try d.createBindGroup(self.body, &(marched ++ lights)),
                     .settle = try d.createBindGroup(self.settle, &([_]R{ v, u } ++ fallen ++ .{ R{ .texture = kept[1 - i] }, linear, R{ .texture = kept[i] } })),
-                    .mist = try d.createBindGroup(self.mist, &([_]R{ v, u, lit, linear, R{ .texture = depth } } ++ fallen ++ .{ R{ .texture = self.glow[i] }, R{ .texture = fog[0] }, R{ .texture = fog[1] } } ++ lights)),
+                    .mist = try d.createBindGroup(self.mist, &([_]R{ v, u, lit, linear, R{ .texture = depth } } ++ fallen ++ .{ R{ .texture = self.glow[i] }, air, R{ .texture = fog[0] }, R{ .texture = fog[1] } } ++ lights)),
                     .view = try d.createBindGroup(self.view, &(field ++ seen ++ .{ R{ .texture = t.moved }, R{ .texture = scene }, R{ .texture = fog[0] }, R{ .texture = kept[i] }, R{ .texture = far }, R{ .texture = fog[1] }, waves, air, lit } ++ lights)),
                     .spray = try d.createBindGroup(self.spray, &.{ v, u, drops, .{ .texture = t.depth }, lit, linear, .{ .texture = fog[0] } }),
                 };
@@ -314,7 +317,7 @@ pub const Cascade = struct {
             .grid = .{ @floatFromInt(across), flight, @max(1, (c.radius + std.mem.max(f32, &c.bends)) / 58, (c.crest - level + 6) / 36), self.origin },
             .arc = .{ std.math.degreesToRadians(c.from), std.math.degreesToRadians(c.sweep) } ++ wind,
             .foam = c.foam ++ .{c.flow},
-            .clear = c.clear ++ .{0},
+            .clear = c.clear ++ .{@as(f32, if (c.heads) 1 else 0)},
             .weft = .{ weft[0], weft[1], @floatFromInt(c.parcels), @floatFromInt(each) },
             .weft_was = self.weft ++ .{ 0, 0 },
             .bends = c.bends,

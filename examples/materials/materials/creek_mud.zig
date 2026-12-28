@@ -25,9 +25,9 @@ pub fn make(m: material.Maker) !material.Surface {
     }
     // What sank in it.
     try gravel.stones(m, out, &.{
-        .{ .density = 260, .size = .{ 0.022, 0.016 }, .smallest = 0.35, .fine = 1.6, .room = 0.3, .sunk = 0.30, .seed = 10 },
-        .{ .density = 26, .size = .{ 0.060, 0.044 }, .smallest = 0.4, .fine = 1.4, .room = 0.7, .sunk = 0.42, .seed = 20 },
-    });
+        .{ .count = 90, .long = .{ 0.025, 0.060 }, .sunk = 0.9 },
+        .{ .count = 900, .long = .{ 0.008, 0.022 }, .sunk = 0.6, .perch = 0.1 },
+    }, 10);
     const rot = try m.noise(.{ .size = .{ 0.02, 0.02 }, .seed = 6, .octaves = 3 });
     const bed = try m.blur(out.height, 0.02);
     m.scatter(.{ .density = 34, .size = .{ 0.15, 0.010 }, .smallest = 0.25, .fine = 1.6, .seed = 40 }, Twig{ .s = out, .bed = bed });

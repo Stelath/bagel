@@ -63,6 +63,8 @@ pub const Needle = struct {
     s: material.Surface,
     bed: material.Field,
     bright: f32 = 1,
+    /// From the oldest to this year's: dry ones.
+    tones: [4]material.Color = .{ .{ 0.060, 0.032, 0.017 }, .{ 0.150, 0.080, 0.038 }, .{ 0.260, 0.150, 0.070 }, .{ 0.34, 0.23, 0.12 } },
 
     pub fn draw(n: Needle, at: material.Spot) void {
         const q = at.random;
@@ -71,7 +73,7 @@ pub const Needle = struct {
         const h = n.bed[at.texel] + at.half[1] * (0.5 + 1.6 * q[3] + 0.4 * @sqrt(1 - off * off)) + 0.002 * (q[2] - 0.3) * at.x;
         if (h <= n.s.height[at.texel]) return;
         n.s.height[at.texel] = h;
-        const color = material.ramp(q[1], &.{ .{ 0, .{ 0.060, 0.032, 0.017 } }, .{ 0.5, .{ 0.150, 0.080, 0.038 } }, .{ 0.85, .{ 0.260, 0.150, 0.070 } }, .{ 1, .{ 0.34, 0.23, 0.12 } } });
+        const color = material.ramp(q[1], &.{ .{ 0, n.tones[0] }, .{ 0.5, n.tones[1] }, .{ 0.85, n.tones[2] }, .{ 1, n.tones[3] } });
         n.s.color[at.texel] = shade(color, n.bright * (1 - 0.3 * @abs(off)));
         n.s.roughness[at.texel] = 0.7;
     }

@@ -63,5 +63,6 @@ pub const Maker = struct {
     pub const sample = fields.sample;
     pub const layer = surfaces.layer;
     pub const crust = growths.crust;
+    pub const crumbs = growths.crumbs;
     pub const moss = growths.moss;
 };

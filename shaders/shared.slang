@@ -1,5 +1,7 @@
 // Mirrored by src/render/shared.zig; `zig build test` checks the layouts against slangc's reflection.
 
+import extras;
+
 #ifdef USE_FP16
 typedef half hfloat;
 typedef half2 hfloat2;
@@ -19,6 +21,13 @@ struct Instance {
     float4 rotation; // unit quaternion, xyz then w
 };
 
+/// An instance changed since the last frame, in a list in the order of `key.x`, its slot.
+struct Motion {
+    uint4 key; // y is 1 for a mesh that is bent (bend.slang)
+    Instance current;
+    Instance previous;
+};
+
 /// Per instance set of a plain mesh, rewritten each frame.
 struct Camera {
     float4x4 view_proj;
@@ -33,9 +42,13 @@ struct Camera {
 /// The wind as `windAt` and `windOffset` take it, mirrored by `shared.Wind`: all zero for none, as the sun's cascades
 /// and every pass but the wind variants see it. Phases and the gust field's scroll are wrapped on the CPU in 64 bits.
 struct Wind {
-    float4 field; // xz unit direction it blows towards, y strength (1 at 10 m/s), w 1 / the fade's band in metres
-    float4 drift; // xy the gust field's scroll in metres, wrapped by its tile; z how far into its clock's round, 0 to 1
-    float4 eye; // xyz where the fade is measured from, w the distance past which nothing moves
+    // xz unit direction it blows towards, y strength (1 at 10 m/s), w where in `instances` shaders/windstand.slang puts what it does
+    // to each and, as far past that, its beats (`beatOf`), 0 for nowhere
+    float4 field;
+    // xy the gust field's scroll in metres, wrapped by its tile; z how far into its clock's round, 0 to 1; w 1 for last frame's
+    // wind, whose part of what lies there is `rotation`
+    float4 drift;
+    float4 eye; // xyz the eye, w how many pixels a metre spans a metre from it
 };
 
 /// The frame's view, for the baked geometry stream, its passes and the resolve.
@@ -72,7 +85,7 @@ struct View {
 /// below 0 it is sin(-c t) / -c. A camera's projection carries 1 - c where depth has no use for it, so last frame's matrix
 /// brings last frame's lens with it.
 float wideOf(float4x4 view_proj) {
-    return any(view_proj[3].xyz != 0) ? view_proj[2].x : 0;
+    return WIDE_LENS && any(view_proj[3].xyz != 0) ? view_proj[2].x : 0;
 }
 
 /// `clip`, where the flat picture of `view_proj` has the point `p` from the eye, as its lens draws it. Only w changes, and
@@ -104,7 +117,7 @@ float4 projected(float4x4 view_proj, float3 eye, float3 world) {
 /// What `way`, the flat picture's through a pixel, is through the lens `wide` that looks along `ahead`: as long as makes near
 /// over depth times it the place.
 float3 lensRay(float wide, float3 ahead, float3 way) {
-    if (wide == 0) return way;
+    if (!WIDE_LENS || wide == 0) return way;
     float3 across = way - ahead;
     float c = 1 - wide;
     float r = length(across);
@@ -141,6 +154,7 @@ struct FarLevel {
     uint count;
     float size; // the mesh's `BakedMesh.size` and `switch_px`
     float switch_px;
+    float4 wind; // the mesh's `BakedMesh.wind`
 };
 
 /// Voxel draws per pass: two per far level, outside the band and in it, at most this many far levels.
@@ -150,15 +164,15 @@ static const uint FAR_SLOTS = 512;
 static const uint FAR_HEADER = 4 * FAR_SLOTS;
 /// The voxel buffer: a `FarLevel` per far level, then from here the voxel records of every level, then their
 /// positions, four to a word, from `View.far_positions`.
-static const uint FAR_RECORDS = 3 * (FAR_SLOTS / 2);
+static const uint FAR_RECORDS = 4 * (FAR_SLOTS / 2);
 
 FarLevel farLevel(StructuredBuffer<uint4> voxels, uint i) {
-    uint4 c = voxels[3 * i + 2];
-    FarLevel l = { asfloat(voxels[3 * i]), asfloat(voxels[3 * i + 1]), c.x, c.y, asfloat(c.z), asfloat(c.w) };
+    uint4 c = voxels[4 * i + 2];
+    FarLevel l = { asfloat(voxels[4 * i]), asfloat(voxels[4 * i + 1]), c.x, c.y, asfloat(c.z), asfloat(c.w), asfloat(voxels[4 * i + 3]) };
     return l;
 }
 
-/// World space, the centre of the voxel at `position` (x | y << 10 | z << 20) of level `l` of `inst`.
+/// World space, the centre of the voxel at `position` (x | y << 10 | z << 20) of level `l` of `inst`, without wind.
 float3 voxelCentre(FarLevel l, Instance inst, uint position) {
     float3 local = l.origin.xyz + (float3(position & 1023, (position >> 10) & 1023, position >> 20) + 0.5) * l.origin.w;
     return inst.position + rotate(inst.rotation, local) * inst.scale;
@@ -380,14 +394,13 @@ uint walkParts(uint clusters) {
     return min((clusters + PART_CLUSTERS - 1) / PART_CLUSTERS, 32);
 }
 
-/// The layouts of src/render/baked.zig.
 struct Cluster {
-    float4 self_sphere;
-    float4 parent_sphere;
-    float self_error;
-    float parent_error; // FLT_MAX when nothing replaces the cluster's group
+    float3 position; // where the part it is of stands in the mesh (see `standing`), as an `Instance`
+    float scale; // 0 for a cluster of the mesh's own
+    float4 rotation;
     uint index_offset;
     uint triangle_count_material; // triangles in the low 8 bits, the material index in the high 24
+    uint2 _pad;
 };
 
 static const float PI = 3.14159265358979;
@@ -414,15 +427,37 @@ struct Material {
     float alpha_cutoff; // below it a pixel is discarded; 0 for opaque
     uint two_sided; // 1 when both faces are drawn, 2 for cloth
     float3 through; // of each colour a leaf lets through, against USUALLY_THROUGH of what it reflects
-    uint _pad;
+    uint under; // `underOf`
     float4 wind; // how much it moves in the wind (src/render/wind.zig): x the bend, y the branches, z the flutter, w negative for stone weathering
     // What the package `layered` makes of it (`Finish` in src/render/shared.zig); the other surfaces read none of it.
     float4 coat; // rgb the light its clear coat passes each way, w how much of it there is
     float4 cloth; // rgb the colour of its fuzz, w that fuzz's roughness
     float4 skin; // rgb how far light spreads under it, or what comes through where `vary.z` is 1; w the coat's roughness
-    float4 glow; // rgb its own light, w above 0 where the red of its roughness texture says how much of all this there is
+    float4 glow; // rgb its own light, w above 0 where the red of its roughness texture says how much of all this there is, or of a leaf how much light it lets through (lighting.slang)
     float4 vary; // x metres over which the package `varied` moves its textures, 0 for not; y metres of itself the sun shines into where there is `skin`; z 1 for a thin sheet, 2 for hair; w how much less than usual it mirrors
+    float brushed; // how much narrower its highlight is along the texture's v than along u
+    uint _pad0, _pad1, _pad2;
 };
+
+/// `Finish.under` of src/render/baked.zig: a leaf's lower side beside its upper, its colour and in w how deep its relief is.
+float4 underOf(Material m) {
+    return float4(m.under >> uint4(0, 8, 16, 24) & 255) / 64;
+}
+
+/// GGX's share of facets that face `n_dot_h` off the surface.
+float distributionGGX(float n_dot_h, float alpha) {
+    float a2 = alpha * alpha;
+    float d = n_dot_h * n_dot_h * (a2 - 1) + 1;
+    return a2 / (PI * d * d);
+}
+
+/// Smith's height-correlated masking and shadowing for GGX, with the BRDF's 1 / (4 n.l n.v) folded in.
+float visibilitySmithGGX(float n_dot_v, float n_dot_l, float alpha) {
+    float a2 = alpha * alpha;
+    float v = n_dot_l * sqrt(n_dot_v * n_dot_v * (1 - a2) + a2);
+    float l = n_dot_v * sqrt(n_dot_l * n_dot_l * (1 - a2) + a2);
+    return 0.5 / (v + l);
+}
 
 /// What a leaf lets through for each part it reflects.
 static const float USUALLY_THROUGH = 0.62;
@@ -462,21 +497,21 @@ struct Vertex {
     float u; // texture coordinates, (0, 0) at the top left of the image
     float3 normal;
     float v;
-    float4 pivot;
+    uint4 joints; // what it turns about in the wind, as `baked.Joints` has them: see `feetOf`; of a mesh with hairs `hairsOf`, of a bent one `wayBack`
 };
 
 /// Hairs in the way of light at `v` of a mesh with hairs (src/render/hairs.zig): `ISurface.among`'s.
 float4 hairsOf(Vertex v) {
-    uint2 h = asuint(v.pivot.xy);
+    uint2 h = v.joints.xy;
     return float4(f16tof32(h.x), f16tof32(h.x >> 16), f16tof32(h.y), f16tof32(h.y >> 16));
 }
 
 /// Of a vertex of a bent mesh (bend.slang): by how many powers of two its surface is larger than at rest, below 0 where it is pressed together.
-float drawnOut(Vertex v) { return f16tof32(asuint(v.pivot.w) >> 16); }
+float drawnOut(Vertex v) { return f16tof32(v.joints.w >> 16); }
 
 /// Of a vertex of a bent mesh (bend.slang): from where it is to where it was a frame before, in the mesh's space.
 float3 wayBack(Vertex v) {
-    uint2 h = asuint(v.pivot.zw);
+    uint2 h = v.joints.zw;
     return float3(f16tof32(h.x), f16tof32(h.x >> 16), f16tof32(h.y));
 }
 
@@ -524,12 +559,31 @@ float3 rotate(float4 q, float3 v) {
     return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
 }
 
+/// Where in the first `count` of `objects` the one of slot `key` is; `count` if it has not moved.
+uint findMotion(StructuredBuffer<Motion> objects, uint count, uint key) {
+    uint lo = 0, hi = count;
+    while (lo < hi) {
+        uint mid = (lo + hi) / 2;
+        uint id = objects[mid].key.x;
+        if (id == key) return mid;
+        if (id < key) lo = mid + 1;
+        else hi = mid;
+    }
+    return count;
+}
+
+/// Cell `c` of a tile that repeats every `period` cells, up to 1024 tiles below 0: what the remainder of less than 0 is Vulkan leaves
+/// to the card.
+uint2 cellOf(int2 c, uint period) {
+    return uint2(c + int(1024 * period)) % period;
+}
+
 /// Value noise on a lattice tiling every `period` cells, 0 to 1.
 float valueNoise(float2 p, uint period) {
     float2 i = floor(p);
     float2 f = p - i;
     f = f * f * (3 - 2 * f);
-    uint2 c = uint2(int2(i) % int(period) + int(period)) % period;
+    uint2 c = cellOf(int2(i), period);
     uint2 n = (c + 1) % period;
     float a = hash01(c, 3);
     float b = hash01(uint2(n.x, c.y), 3);
@@ -540,39 +594,59 @@ float valueNoise(float2 p, uint period) {
 
 // The wind's displacement, with no baked weights (Sousa 2007, GPU Gems 3 ch. 16): a bend along the wind growing as
 // the height squared, its gust from a field of GUST_CELL metre cells scrolling with the wind. A tree sways in two crossed
-// modes of nearly one frequency, about 0.45 Hz in leaf (Burcham et al. 2025 measured 0.50 and 0.52), its crown in three
-// more; twigs and leaves each keep their own beat, and leaves stir with the square of the gust (Goldshmid et al. 2025).
-// Every beat is a whole number of cycles in the clock's round (src/render/wind.zig), so none jumps when it starts again.
-// Mirrored by src/render/wind.zig and shaders/visibility_mesh.metal.
+// modes of nearly one frequency, about 0.45 Hz in leaf (Burcham et al. 2025 measured 0.50 and 0.52); its boughs, twigs and
+// leaves each keep a beat of their own that wanders (`wander`), for in films of trees in a gale no crown keeps time and no
+// wave runs through one. Leaves stir with the square of the gust (Goldshmid et al. 2025). Every beat is a whole number of
+// cycles in the clock's round (src/render/wind.zig), so none jumps when it starts again. Mirrored by src/render/wind.zig and
+// shaders/wind.metal.
 static const float GUST_CELL = 40;
 static const uint GUST_PERIOD = 64;
 /// Metres the top of a thing GUST_HEIGHT tall bends at strength 1; above twice that the bend grows no more.
 static const float BEND = 0.4;
 static const float GUST_HEIGHT = 10;
 /// Metres branch tips bob and leaves flutter at strength 1; branches reach full bob BRANCH_REACH from the axis. A twig
-/// swings by TWIG of what its bough does.
+/// swings by no more than TWIG of what a bough does.
 static const float BRANCH = 0.3;
 static const float BRANCH_REACH = 4;
 static const float FLUTTER = 0.03;
-static const float TWIG = 0.12;
+static const float TWIG = 0.3;
+/// How far a beat wanders at the most (`wander`), and how rough it is: the share of its quick second part, 0 for a soft sway.
+static const float WANDERS = 1.3;
+static const float UNREST = 0.3;
+/// The same of a bough. What is quick is its twigs' own: a quick beat that a whole bough keeps shows it as one stiff piece, and
+/// in films of trees in a gale places a metre apart have next to nothing in common past two beats a second.
+static const float BOUGH_UNREST = 0.1;
+/// Of what a bough's tip bobs, how much the thick limbs that carry it sway, and slowly.
+static const float LIMB_SWAY = 0.8;
+/// How far limbs stream with the wind, whichever way they grow, beside a swing of 0.5: a gust pushes all of a crown one way.
+static const float LIMB_STREAM = 0.6;
+/// A bend past which a thing is grass or a herb and no tree: it lies over and rises with the gusts as they come.
+static const float LIMP = 30;
+/// By the class of a limb's length: its longest in metres, the share of BRANCH its tip bobs by, for long ones are slender, and
+/// how often a second it swings: two thirds of 2.55 L^-0.59 for the L metres most of them have (Habel et al. 2009), and less for
+/// twigs, whose own four a second would only flicker.
+static const float4 LIMB_LONG = float4(0.6, 1.5, 3, 6);
+/// The share of that which most of them have, by which they bend.
+static const float LIMB_USUAL = 0.667;
+static const float4 LIMB_GIVES = float4(0.07, 0.3, 0.8, 1);
+static const float4 LIMB_BEAT = float4(2, 1.7, 1.15, 0.75);
 /// Bounds on what `windOffset` adds, at strength 1 and a response of 1: `WindAt.lean`'s length (a push of 1.41, a sway of
-/// 0.42 by 1.22), the branches' (a gust of 1.5; spins of 0.8, 0.5 and 0.45), the leaves'.
-static const float LEAN_MOST = 1.93;
-static const float BRANCH_MOST = 1.5 * (1.05 + TWIG) * BRANCH;
-static const float FLUTTER_MOST = 1.5 * FLUTTER;
-/// Radians the wind may turn a surface's normal at strength 1, its bend's and its branches' share: for the cones.
+/// 0.42 by 1.22 by WANDERS), its `bob`, and at a bob of 1 the branches' (spins of 1.25, 0.65 and 0.59, square to each other).
+static const float LEAN_MOST = 2.08;
+static const float BOB_MOST = 1.5;
+static const float BRANCH_MOST = (1.53 * (1 + LIMB_SWAY) + WANDERS * TWIG) * BRANCH;
+/// Radians the wind may turn a surface's normal at strength 1, its bend's and, at a bob of 1, its branches' share: for the cones.
 static const float TILT_BEND = 4 * BEND / GUST_HEIGHT * LEAN_MOST;
-static const float TILT_BRANCH = BRANCH * 1.5 * (2 / BRANCH_REACH + 1.21);
+static const float TILT_BRANCH = WANDERS * BRANCH * (2 / BRANCH_REACH + 1.44);
 
 /// The wind at one instance, which every point of it shares.
 struct WindAt {
-    float s; // strength, faded by the instance's distance from `Wind.eye`; 0 moves nothing
+    float s; // strength; 0 moves nothing
+    float shows; // pixels that what moves by a metre at strength 1 goes on the screen
     float2 lean; // xz, the bend's direction and size over `bendAt`: gusting along the wind, swaying across it
     float bob; // the branches' and leaves' gust
-    float detail; // how much twigs and leaves move by themselves, none where that is under a pixel
-    float2 base; // xz
+    float detail; // `windDetail`: how much leaves move by themselves
     uint seed;
-    float3 modes; // the crown's three, radians
 };
 
 /// A well-mixed `x`, and one of its shares: the bits from `at` up as 0 to 1. Of values as stored, never of ones worked
@@ -588,18 +662,128 @@ float share(uint x, uint at) {
     return float((x >> at) & 4095u) / 4096.0;
 }
 
-/// The wind's strength at an instance whose base is at `base`, faded by its distance from `Wind.eye`; 0 moves nothing,
-/// so callers test it before the rest of `windAt`.
-float windStrength(Wind w, float3 base) {
-    return w.field.y * saturate((w.eye.w - length(base - w.eye.xyz)) * w.field.w);
+/// How much of a plant `away` metres off is large enough on the screen for its leaves to shiver by themselves: 1 near by, 0 where
+/// that comes to about a pixel, which would only flicker. From there on boughs and twigs alone move. Mirrored by
+/// shaders/wind.metal.
+float windDetail(Wind w, float away) {
+    return 1 - smoothstep(0.00257, 0.01026, away / max(w.eye.w, 1.0));
 }
 
-WindAt windAt(Wind w, float3 base) {
-    WindAt a;
-    a.s = windStrength(w, base);
-    a.detail = 1 - smoothstep(0.05, 0.22, length(base - w.eye.xyz) / max(w.eye.w, 1.0));
-    a.base = base.xz;
+/// The share of a swing of `metres` at strength 1 that is drawn: all of one that goes three pixels, none of one within a
+/// pixel, which would flicker. The bend of the whole goes on as far as one sees.
+float shown(WindAt a, float metres) {
+    return smoothstep(1, 3, metres * a.shows);
+}
+
+/// Three numbers from -1 to 1 out of `x`.
+float3 thrice(uint x) {
+    return 2 * float3(share(x, 0), share(x, 10), share(x, 20)) - 1;
+}
+
+/// Three swings `cycles` times in the clock's round, about, whose size and beat wander: each beat is a pull one way and a turn
+/// about it, on the way from one draw to the next.
+float3 wandering(Wind w, float cycles, uint seed) {
+    float u = cycles * w.drift.z;
+    float beat = min(floor(u), cycles - 1);
+    float f = u - beat;
+    uint from = windHash(seed ^ uint(beat) * 0x85ebca6bu);
+    uint to = windHash(seed ^ (beat + 1 == cycles ? 0 : uint(beat) + 1) * 0x85ebca6bu);
+    float q = f * f * (3 - 2 * f);
+    float turn = 2 * PI * f;
+    return 1.3 * lerp(thrice(from), thrice(to), q) + lerp(thrice(windHash(from + 1)), thrice(windHash(to + 1)), q) * cos(turn)
+        + lerp(thrice(windHash(from + 2)), thrice(windHash(to + 2)), q) * sin(turn);
+}
+
+/// The same with a quicker, smaller one on top.
+float3 roughly(Wind w, float cycles, uint seed, float unrest = UNREST) {
+    if (unrest == 0) return wandering(w, cycles, seed);
+    return wandering(w, cycles, seed) + unrest * wandering(w, floor(2.6 * cycles), windHash(seed + 1));
+}
+
+/// Of any size, no further than WANDERS, about; 0.64 on the average of the squares.
+float3 tamed(float3 x) {
+    return x / sqrt(1 + x * x / (1.4 * 1.4));
+}
+
+float3 wander(Wind w, float cycles, uint seed, float unrest = UNREST) {
+    return tamed(roughly(w, cycles, seed, unrest));
+}
+
+/// Cycles in the clock's round of a beat `often` a second, more or less by `seed`.
+float cyclesOf(float often, uint seed) {
+    return floor(64 * often * (0.85 + 0.3 * share(seed, 0)));
+}
+
+/// The beats that boughs, twigs and crowns keep: BEATS of each of BEAT_KINDS, of which each takes one by its seed, so that
+/// shaders/windstand.slang can work them out once a frame. First a kind for each class of a limb's length, a bough's three and a
+/// twig's one; then the crown's `sway` and `turned` where the boughs are known, and both where they are guessed.
+static const uint BEATS = 512;
+static const uint BEAT_KINDS = 8;
+
+float4 beatOf(Wind w, uint kind, uint i) {
+    uint seed = windHash((kind < 4 ? kind : kind & 6) * BEATS + i + 1);
+    if (kind < 4) {
+        float cycles = cyclesOf(LIMB_BEAT[kind], seed);
+        return float4(wander(w, cycles, seed, BOUGH_UNREST), wander(w, cycles, windHash(seed)).x);
+    }
+    bool guessed = kind >= 6, turned = (kind & 1) != 0;
+    float often = (guessed ? 0.8 : 0.55) * (turned ? 1.1 : 1);
+    return float4(roughly(w, cyclesOf(often, seed), turned ? windHash(seed) : seed, guessed ? UNREST : 0), 0);
+}
+
+/// `beatOf` for `seed`, as shaders/windstand.slang left it if it did.
+float4 beatIn(Wind w, StructuredBuffer<Instance> instances, uint kind, uint seed) {
+    uint i = seed % BEATS;
+    if (w.field.w == 0) return beatOf(w, kind, i);
+    Instance beat = instances[2 * uint(w.field.w) + kind * BEATS + i];
+    return w.drift.w == 0 ? float4(beat.position, beat.scale) : beat.rotation;
+}
+
+/// How hard the wind presses on grass at `at`, 0 to 1. It lies down under a gust as that comes over the field; within it patches
+/// a few metres wide swell and die where they are, as in films of a field, each a mix of its own of the same two swings. `own`,
+/// -1 to 1, is what one tuft or blade does by itself; `wide` how many metres a pixel spans, for what is smaller fades out.
+float grassPress(Wind w, float2 at, float own, float wide = 0) {
+    float gust = lerp(valueNoise((at - w.drift.xy) / GUST_CELL, GUST_PERIOD), 0.5, smoothstep(0.3 * GUST_CELL, GUST_CELL, wide));
+    float2 spot = 2 * float2(valueNoise(at / 5, 512), valueNoise(at / 5 + 77, 512)) - 1;
+    float swell = saturate(0.5 + 0.7 * dot(spot, wander(w, 27, 1).xy) * (1 - smoothstep(1.5, 5, wide)));
+    return (0.12 + 0.88 * gust) * (0.15 + 0.65 * swell + 0.15 * own);
+}
+
+/// `grassPress` on the average.
+static const float GRASS_PRESS = 0.27;
+
+/// How much lighter grass is that lies over, its long sides to the sky, than as it usually stands in a wind of strength `s`.
+float grassSheen(float press, float s) {
+    return 1 + 0.8 * min(s, 1) * (press - GRASS_PRESS);
+}
+
+/// What is quickly told of the wind at an instance that stands at `base`: all but `lean` and `bob`.
+WindAt windSeen(Wind w, float3 base) {
+    WindAt a = (WindAt)0;
+    float away = length(base - w.eye.xyz);
+    a.s = w.field.y;
+    a.shows = w.field.y * w.eye.w / max(away, 1);
+    a.detail = windDetail(w, away);
     a.seed = windHash(asuint(base.x) ^ asuint(base.z) * 0x85ebca6bu);
+    return a;
+}
+
+/// `windAt` of instance `i`, as shaders/windstand.slang left it if it did. A material limp on a mesh that is not, or the other way
+/// round, works out its own. Of last frame's wind only for an instance that has not moved since.
+WindAt windStood(Wind w, StructuredBuffer<Instance> instances, uint i, float bends) {
+    float3 base = instances[i].position;
+    Instance stood = instances[uint(w.field.w) + i];
+    if (w.field.w == 0 || (stood.scale > 0) != (bends > LIMP)) return windAt(w, base, bends);
+    WindAt a = windSeen(w, base);
+    float3 gust = w.drift.w == 0 ? stood.position : stood.rotation.xyz;
+    a.lean = gust.xy;
+    a.bob = gust.z;
+    return a;
+}
+
+/// The wind at an instance that stands at `base`, for what bends by `bends` (a response's).
+WindAt windAt(Wind w, float3 base, float bends) {
+    WindAt a = windSeen(w, base);
     float2 at = base.xz - w.drift.xy;
     float gust = valueNoise(at / GUST_CELL, GUST_PERIOD);
     float eddy = valueNoise((base.xz - w.drift.xy * 0.5) / 8.0, 160);
@@ -610,13 +794,15 @@ WindAt windAt(Wind w, float3 base) {
     float push = 1.1 * blow * blow;
     float turn = share(a.seed, 0) * 2 * PI;
     float cycles = 22 + floor(14 * share(a.seed, 8));
-    float2 sway = float2(sin(2 * PI * frac(cycles * w.drift.z + share(a.seed, 16))),
-        0.7 * sin(2 * PI * frac((cycles + 1 + floor(3 * share(a.seed, 4))) * w.drift.z + share(a.seed, 20))));
-    sway *= 0.08 + 0.24 * push;
+    float2 sway = wander(w, cycles, a.seed).xy * float2(1, 0.7) * (0.08 + 0.24 * push);
     a.lean = w.field.xz * push + float2(cos(turn) * sway.x - sin(turn) * sway.y, sin(turn) * sway.x + cos(turn) * sway.y);
-    a.bob = 0.15 + 1.1 * blow * blow;
-    uint more = windHash(a.seed + 1);
-    a.modes = 2 * PI * frac(float3(40 + floor(16 * share(more, 0)), 58 + floor(22 * share(more, 8)), 30 + floor(12 * share(more, 16))) * w.drift.z + float3(share(more, 4), share(more, 12), share(more, 20)));
+    a.bob = min(0.15 + 1.1 * blow * blow, BOB_MOST);
+    if (bends > LIMP) {
+        // Every tuft stirs by itself too.
+        float2 own = wander(w, cyclesOf(1.4, a.seed), a.seed).xy;
+        float press = grassPress(w, base.xz, own.x);
+        a.lean = 1.5 * press * (w.field.xz + 0.25 * own.y * float2(w.field.z, -w.field.x));
+    }
     return a;
 }
 
@@ -643,79 +829,166 @@ float shadowDepth(float z, bool gives) {
     return asfloat(gives ? asuint(z) | 1u : asuint(z) & ~1u);
 }
 
-// Rotate two linked levers, first a leaf about its petiole and then
-// the branch about the trunk. Limit arc lengths to the culling envelope.
-float3 hinge(float3 v, float3 axis, float angle) {
-    float3 tangent = cross(axis, v);
-    return tangent * angle + cross(axis, tangent) * (0.5 * angle * angle); // never past 0.3 radians
+/// How far `arm` goes as it turns about its foot by `spin`, an axis as long as the angle: never further than the arc, by which
+/// the culling's bounds go.
+float3 hinge(float3 arm, float3 spin) {
+    float angle = max(length(spin), 1e-4);
+    float3 moved = cross(spin, arm);
+    return moved * (sin(angle) / angle) + cross(spin, moved) * ((1 - cos(angle)) / (angle * angle));
 }
 
-float3 branchRoot(float code) {
-    uint bits = asuint(code) - 0x10000000u;
-    return (float3(bits >> 20, (bits >> 10) & 1023u, bits & 1023u) - float3(512,128,512)) * 0.04;
+/// `v` of `cl` in its mesh's space, where a part's own is scaled, turned and moved to its place. Its `joints` stay the part's.
+Vertex standing(Cluster cl, Vertex v) {
+    if (cl.scale == 0) return v;
+    v.position = cl.position + rotate(cl.rotation, v.position) * cl.scale;
+    v.normal = rotate(cl.rotation, v.normal);
+    return v;
 }
 
-/// Where a leaf and its twig hinge (src/render/wind.zig, `attachments`) and how they turn there, at strength 1: what all of
-/// a leaf shares.
-struct WindJoint {
-    float3 leaf, leaf_axis, twig, twig_axis;
-    float shiver, swing;
+/// What a vertex turns about in the wind, in its mesh's space: the foot of its leaf, of its twig and of its bough, the last
+/// two with the length of the longest limbs of their class in w, 0 for none.
+struct Feet {
+    float3 leaf;
+    float4 twig, bough;
+    uint3 seeds; // of the leaf, 0 for none, the twig and the bough
+    uint2 classes; // of the twig's length and the bough's
+    bool guessed; // nobody says which bough it is on
 };
 
-WindJoint windJoint(Wind w, WindAt a, float4 r, float4 rotation, float scale, float4 pivot) {
+float4 footOf(Cluster cl, uint code) {
+    if (code < 2) return 0;
+    float3 at = (float3(code >> 22, (code >> 12) & 1023u, (code >> 2) & 1023u) - float3(512, 128, 512)) * 0.04;
+    float long = LIMB_LONG[code & 3];
+    return cl.scale == 0 ? float4(at, long) : float4(cl.position + rotate(cl.rotation, at) * cl.scale, long * cl.scale);
+}
+
+/// Of a vertex of `cl` whose `joints` these are.
+Feet feetOf(Cluster cl, uint4 joints) {
+    Feet f;
+    f.leaf = (float3(joints.x & 0x1fffffu, (joints.x >> 21) | (joints.y & 0x7ffu) << 11, joints.y >> 11) - 1048576.0) * 0.001;
+    if (cl.scale != 0) f.leaf = cl.position + rotate(cl.rotation, f.leaf) * cl.scale;
+    f.twig = footOf(cl, joints.z);
+    f.bough = footOf(cl, joints.w);
+    // By what is stored, never by where it comes to stand, for every pass must find the same.
+    uint place = cl.scale == 0 ? 0 : windHash(asuint(cl.position.x) ^ asuint(cl.position.y) * 0x85ebca6bu ^ asuint(cl.position.z) * 0xc2b2ae35u);
+    f.seeds = uint3(all(joints.xy == 0) ? 0 : windHash(joints.x ^ joints.y * 0x85ebca6bu ^ place) | 1u, windHash(joints.z ^ place), windHash(joints.w ^ place));
+    f.classes = joints.zw & 3;
+    f.guessed = joints.w == 0;
+    return f;
+}
+
+/// How a leaf, its twig and its bough turn, each about its foot, at strength 1: what all of a leaf shares.
+struct WindJoint {
+    float3 leaf, leaf_axis;
+    float4 twig, bough; // w 1 / the limb's length squared
+    float3 twig_axis;
+    float3 waves; // the bough's own three: along the wind, across it and about the upright
+    float3 sway, turned; // the crown's three, and its other three
+    float shiver, swing;
+    float heave; // metres the bough's tip bobs, 0 for none
+    float limb; // metres the crown's shapes move what is far out, 0 for none
+};
+
+WindJoint windJoint(Wind w, StructuredBuffer<Instance> instances, WindAt a, float4 r, float4 rotation, float scale, Feet f) {
     WindJoint j = (WindJoint)0;
-    if (a.detail <= 0 || !any(r.yz > 0)) return j;
-    float3 across = float3(w.field.z, 0, -w.field.x);
-    if (r.z > 0) {
-        // A leaf shivers by itself, and only now and then.
-        uint leaf = windHash(asuint(pivot.x) ^ asuint(pivot.y) * 0x85ebca6bu ^ asuint(pivot.z) * 0xc2b2ae35u ^ a.seed);
-        float awake = smoothstep(-0.2, 0.9, sin(2 * PI * frac((5 + floor(12 * share(leaf, 0))) * w.drift.z + share(leaf, 4))));
-        j.leaf = rotate(rotation, pivot.xyz) * scale;
-        j.leaf_axis = normalize(across + 1.6 * (float3(share(leaf, 16), share(leaf, 20), share(leaf, 2)) - 0.5));
-        j.shiver = a.detail * r.z * FLUTTER * awake * sin(2 * PI * frac((140 + floor(168 * share(leaf, 8))) * w.drift.z + share(leaf, 12)));
+    if (!any(r.yz > 0)) return j;
+    // Where nobody says which bough a leaf is on, the crown's shapes are all that moves it. Else they are the thick limbs' sway.
+    j.limb = r.y * BRANCH * (f.guessed ? 1 : LIMB_SWAY);
+    j.limb *= shown(a, j.limb);
+    if (j.limb > 0) {
+        uint seed = windHash(a.seed + 1);
+        uint kind = f.guessed ? 6 : 4;
+        j.sway = beatIn(w, instances, kind, seed).xyz;
+        j.turned = beatIn(w, instances, kind + 1, seed).xyz;
     }
-    // A twig swings about its joint, each at a beat of its own.
-    uint seed = windHash(asuint(pivot.w) ^ a.seed);
-    j.twig = rotate(rotation, branchRoot(pivot.w)) * scale;
-    j.twig_axis = normalize(across + float3(share(seed, 12), share(seed, 16), share(seed, 20)) - 0.5);
-    j.swing = TWIG * a.detail * r.y * BRANCH * sin(2 * PI * frac((56 + floor(80 * share(seed, 0))) * w.drift.z + share(seed, 8)));
+    float3 across = float3(w.field.z, 0, -w.field.x);
+    if (f.bough.w > 0) {
+        uint seed = windHash(f.seeds.z ^ a.seed);
+        float long = LIMB_USUAL * f.bough.w * scale;
+        j.bough = float4(rotate(rotation, f.bough.xyz) * scale, 1 / (long * long));
+        j.waves = beatIn(w, instances, f.classes.y, seed).xyz;
+        j.heave = r.y * BRANCH * LIMB_GIVES[f.classes.y];
+        j.heave *= shown(a, j.heave);
+    }
+    // A twig swings about its joint, each at a beat of its own. One that is only guessed may be all the wood of a bush: it swings
+    // less, and near by alone.
+    float gives = r.y * BRANCH * min(f.guessed ? 0.4 * TWIG : TWIG, 1.5 * LIMB_GIVES[f.classes.x]);
+    gives *= f.guessed ? a.detail : shown(a, gives);
+    if (f.twig.w > 0 && gives > 0) {
+        uint twig = windHash(f.seeds.y ^ a.seed);
+        float long = (f.guessed ? 1 : LIMB_USUAL) * f.twig.w * scale;
+        j.twig = float4(rotate(rotation, f.twig.xyz) * scale, 1 / (long * long));
+        j.twig_axis = normalize(across + float3(share(twig, 12), share(twig, 16), share(twig, 20)) - 0.5);
+        j.swing = gives * beatIn(w, instances, f.classes.x, twig).w;
+    }
+    if (r.z > 0 && f.seeds.x != 0 && a.detail > 0) {
+        // The leaves of a twig wake together, only now and then, and shiver one a little after the other, as a puff passes along
+        // it: each at a beat of its own, they would glitter.
+        uint leaf = windHash(f.seeds.x ^ a.seed);
+        uint puff = f.twig.w > 0 || f.bough.w > 0 ? windHash(f.seeds.y ^ f.seeds.z ^ a.seed) : leaf;
+        float awake = smoothstep(-0.2, 0.9, sin(2 * PI * frac((5 + floor(12 * share(puff, 0))) * w.drift.z + share(puff, 4))));
+        j.leaf = rotate(rotation, f.leaf) * scale;
+        j.leaf_axis = normalize(across + 1.6 * (float3(share(leaf, 16), share(leaf, 20), share(leaf, 2)) - 0.5));
+        j.shiver = a.detail * r.z * FLUTTER * awake * sin(2 * PI * frac((140 + floor(120 * share(puff, 8))) * w.drift.z + share(puff, 12) + 0.35 * share(leaf, 12) + dot(f.leaf, float3(0.9, 1.3, 0.7))));
+    }
     return j;
 }
 
 /// What the wind adds to a vertex at `position` of an instance turned by `rotation` and scaled.
-float3 windOffset(Wind w, WindAt a, float4 r, float4 rotation, float scale, float3 position, float4 pivot) {
-    return windOffsetAt(w, a, r, windJoint(w, a, r, rotation, scale, pivot), rotate(rotation, position) * scale);
+float3 windOffset(Wind w, StructuredBuffer<Instance> instances, WindAt a, float4 r, float4 rotation, float scale, float3 position, Feet f) {
+    return windOffsetAt(w, a, r, windJoint(w, instances, a, r, rotation, scale, f), rotate(rotation, position) * scale);
+}
+
+/// The bend's part of `windOffset`, `h` metres above the base of what answers it by `bends`: all of it for far voxels.
+float3 windBend(WindAt a, float bends, float h) {
+    float bend = given(bends * a.s * bendAt(h), h);
+    return float3(a.lean.x * bend, -dropAt(bend * length(a.lean), h), a.lean.y * bend);
 }
 
 /// `windOffset` at `m`, metres from the instance's base along the world's axes.
 float3 windOffsetAt(Wind w, WindAt a, float4 r, WindJoint j, float3 m) {
     float h = max(m.y, 0.0);
-    float bend = given(r.x * a.s * bendAt(h), h);
-    float3 o = float3(a.lean.x * bend, -dropAt(bend * length(a.lean), h), a.lean.y * bend);
-    // Puffs a few metres long pass through the crown with the wind: two waves, whole on the gusts' tile as `drift` is.
-    float2 puff = (a.base + m.xz - w.drift.xy) / (GUST_CELL * GUST_PERIOD);
-    float eddy = 0.5 + 0.25 * (sin(2 * PI * frac(dot(puff, float2(331, 190)))) + sin(2 * PI * frac(dot(puff, float2(-157, 283)))));
-    float blow = min(a.bob * (0.3 + 1.2 * eddy), 1.5);
-    float strength = a.s * blow * smoothstep(0.0, 0.65, h);
+    float3 o = windBend(a, r.x, h);
+    float strength = a.s * a.bob * smoothstep(0.0, 0.65, h);
     float3 across = float3(w.field.z, 0, -w.field.x);
+    float3 along = float3(w.field.x, 0, w.field.z);
     float3 tip = m;
     if (j.shiver != 0) {
         float3 arm = m - j.leaf;
-        tip += hinge(arm, j.leaf_axis, j.shiver * strength * min(blow, 0.8) / max(length(arm), 0.13));
+        tip += hinge(arm, j.leaf_axis * (j.shiver * strength * min(a.bob, 0.8) / max(length(arm), 0.13)));
     }
+    // Limbs bend, the more the further out: by the square of the distance from their foot, up to their length.
     if (j.swing != 0) {
-        float3 arm = tip - j.twig;
-        tip += hinge(arm, j.twig_axis, j.swing * strength / max(length(arm), 1.2));
+        float3 arm = tip - j.twig.xyz;
+        float far = length(arm);
+        tip += hinge(arm, j.twig_axis * (j.swing * strength * min(far * j.twig.w, 1 / max(far, 1e-3))));
     }
-    // The boughs, by the crown's own modes: along the wind, up and down, and about the trunk. Each is a smooth field over
-    // the crown, so whatever hangs from a bough goes with it, and its far sides move apart.
-    float reach = length(m.xz);
-    float3 arm = tip - float3(0, max(0.0, m.y - 0.35 * reach), 0);
-    float3 wave = sin(a.modes + float3(dot(m, float3(0.55, 0.40, -0.35)), dot(m, float3(-0.50, 0.30, 0.65)), dot(m, float3(0.25, 0.60, 0.30))));
-    float3 spin = across * (0.30 + 0.50 * wave.x) + float3(m.z, 0, -m.x) * (0.50 * wave.y / max(reach, 1.0)) + float3(0, 0.45 * wave.z, 0);
-    spin *= r.y * BRANCH * strength * saturate(reach / BRANCH_REACH) / max(length(arm), 3.5);
+    if (j.heave != 0) {
+        float3 arm = tip - j.bough.xyz;
+        float far = length(arm);
+        float3 spin = cross(arm, along) * (LIMB_STREAM / max(far, 1e-3)) + across * (0.50 * j.waves.x) + along * (0.50 * j.waves.y) + float3(0, 0.45 * j.waves.z, 0);
+        tip += hinge(arm, spin * (j.heave * strength * min(far * j.bough.w, 1 / max(far, 1e-3))));
+    }
+    if (j.limb <= 0) return o + (tip - m);
+    // The crown's own shapes: along the wind, up and down, and about the trunk. Each is a smooth field over the crown, of which a
+    // bough takes what its foot has, so that it stays on its limb, and the crown's far sides move apart. They stand, a sine and a
+    // cosine that wander each by itself: a phase that grows over the crown would run through it as a wave.
+    float3 foot = j.bough.w > 0 ? j.bough.xyz : m;
+    float reach = length(foot.xz);
+    float3 arm = foot - float3(0, max(0.0, foot.y - 0.35 * reach), 0);
+    float3 at = float3(dot(foot, float3(0.55, 0.40, -0.35)), dot(foot, float3(-0.50, 0.30, 0.65)), dot(foot, float3(0.25, 0.60, 0.30)));
+    float3 wave = tamed(sin(at) * j.sway + cos(at) * j.turned);
+    float3 spin = cross(arm, along) * (LIMB_STREAM / max(length(arm), 1e-3)) + across * (0.50 * wave.x) + float3(foot.z, 0, -foot.x) * (0.50 * wave.y / max(reach, 1.0)) + float3(0, 0.45 * wave.z, 0);
+    // Two of the three may add up: 0.73 keeps them within BRANCH_MOST.
+    spin *= 0.73 * j.limb * strength * saturate(reach / BRANCH_REACH) / max(length(arm), 3.5);
     float3 moved = cross(spin, arm);
     return o + (tip - m) + moved + 0.5 * cross(spin, moved);
+}
+
+/// `voxelCentre` in the wind `w`.
+float3 voxelIn(Wind w, FarLevel l, Instance inst, uint position) {
+    float3 p = voxelCentre(l, inst, position);
+    return w.field.y > 0 ? p + windBend(windAt(w, inst.position, l.wind.x), l.wind.x, max(p.y - inst.position.y, 0)) : p;
 }
 
 /// The most `windOffset` moves any point of an instance at most `top` metres up its mesh's axes, for its sphere, of a
@@ -723,7 +996,19 @@ float3 windOffsetAt(Wind w, WindAt a, float4 r, WindJoint j, float3 m) {
 float windReach(float s, float4 mw, float top) {
     float most = s * (mw.x + mw.y) * LEAN_MOST;
     float peak = clamp(top, 0, 2 * GUST_HEIGHT);
-    return most * bendAt(max(top, 0)) + dropAt(most * bendAt(peak), peak) + s * (mw.z * BRANCH_MOST + mw.w * FLUTTER_MOST);
+    // What is limp goes no further than `given` lets it.
+    float ends = LEAN_MOST * given(s * (mw.x + mw.y) * bendAt(max(top, 0)), max(top, 0));
+    return min(most * bendAt(max(top, 0)), ends) + min(dropAt(most * bendAt(peak), peak), 0.5 * ends * ends) + s * BOB_MOST * (mw.z * BRANCH_MOST + mw.w * FLUTTER);
+}
+
+/// How often a second the fastest point goes the way it can be moved, at a response of 1: its bend's `bendAt`, its boughs'
+/// and its leaves' BRANCH. Half of them go a fifth as fast or less. Not worked out from the beats, whose peaks seldom meet,
+/// but measured up to 20 m/s; the wind's self-test fails where a point goes faster (shaders/windprobe.slang).
+static const float3 FASTEST = float3(2.8, 11, 2.2);
+
+/// Metres a second that `windOffset` moves nothing faster than at height `h`, at strength `s`.
+float windSpeed(float s, float4 r, float h) {
+    return s * (FASTEST.x * r.x * bendAt(h) + (FASTEST.y * r.y + FASTEST.z * r.z) * BRANCH);
 }
 
 /// A cluster's sphere under the wind: centre `c` in its mesh's axes times the instance's scale, radius `r`, its centre
@@ -733,14 +1018,17 @@ float windReach(float s, float4 mw, float top) {
 float4 windSphere(WindAt a, float4 mw, float3 c, float r, float3 world) {
     float l = length(a.lean);
     float h = max(c.y, 0);
-    float bend = given(mw.x * a.s * bendAt(h), h);
-    float3 moved = float3(a.lean.x * bend, -dropAt(bend * l, h), a.lean.y * bend);
+    float3 moved = windBend(a, mw.x, h);
     float b_lo = a.s * bendAt(max(c.y - r, 0)) * l;
     float b_hi = a.s * bendAt(max(c.y + r, 0)) * l;
     float peak = clamp(2 * GUST_HEIGHT, max(c.y - r, 0), max(c.y + r, 0));
     float most = mw.x + mw.y;
-    float spread = most * (b_hi - b_lo) + mw.y * b_hi + most * most * dropAt(a.s * bendAt(peak) * l, peak);
-    return float4(world + moved, r + spread + a.s * (mw.z * BRANCH_MOST + mw.w * FLUTTER_MOST));
+    // Where the highest point goes, and no other further.
+    float ends = l * given(most * a.s * bendAt(max(c.y + r, 0)), max(c.y + r, 0));
+    float spread = min(most * (b_hi - b_lo) + mw.y * b_hi, ends) + min(most * most * dropAt(a.s * bendAt(peak) * l, peak), 0.5 * ends * ends);
+    // A mesh of grass and wood in one: `a` is the wind of but one of them.
+    if (mw.x - mw.y <= LIMP && most > LIMP) spread += 2 * LEAN_MOST * given(most * a.s * bendAt(max(c.y + r, 0)), max(c.y + r, 0));
+    return float4(world + moved, r + spread + a.s * a.bob * (mw.z * BRANCH_MOST + mw.w * FLUTTER));
 }
 
 /// How much more error may show `d` metres away. Same as `lod.relaxed`.
@@ -876,24 +1164,21 @@ float3 bladeTip(float2 rest, float2 push) {
     return float3(tip.x, 1 - 0.5 * bend, tip.y);
 }
 
-uint grassSway(Wind w, uint4 b) {
-    float3 root = asfloat(b.xyz);
-    float strength = windStrength(w, root);
-    if (strength <= 0) return 0;
-    float2 q = root.xz - w.drift.xy;
-    // The three wavelengths tile at the same wrap distance as tree gusts.
-    float gust = valueNoise(q / GUST_CELL, GUST_PERIOD);
-    float eddy = valueNoise(q / 5.0, 512);
-    float flutter = valueNoise((root.xz - w.drift.xy * 0.5) / 0.625, 2048);
+/// How far a blade gives way, by its kind, itself and its shelter.
+float grassFlex(uint4 b) {
     uint kind = bladeVariant(b.w);
     float flex = kind == BLADE_ROSETTE ? 0.12 : (kind == BLADE_FLOWER || kind == BLADE_STALK ? 0.62 : 1.0);
     flex *= 0.7 + 0.6 * hash01(b.xz, 37);
-    flex *= 1 - 0.24 * float((b.w >> 16) & 3);
-    // Flexible stems travel farther and trail a passing gust. Sample
-    // the advected field at the earlier time for the damped response.
-    float lag = valueNoise((q+w.field.xz*(1.6*w.field.y*flex))/5.0,512);
-    float response = lerp(eddy,lag,0.48);
-    float pressure = (0.12 + 0.88 * gust) * (0.12 + 0.72 * response * response + 0.16 * flutter);
+    return flex * (1 - 0.24 * float((b.w >> 16) & 3));
+}
+
+uint grassSway(Wind w, uint4 b) {
+    float3 root = asfloat(b.xyz);
+    float strength = w.field.y;
+    if (strength <= 0) return 0;
+    float flutter = valueNoise((root.xz - w.drift.xy * 0.5) / 0.625, 2048);
+    float flex = grassFlex(b);
+    float pressure = grassPress(w, root.xz, 2 * flutter - 1);
     return uint(saturate(strength * flex * pressure / GRASS_SWAY) * 255 + 0.5);
 }
 
@@ -983,10 +1268,10 @@ float foldShare(float3 left, float y) {
     return slope / max(y + slope * (1 - left.x), 1e-6);
 }
 
-
 /// Skin shines twice (Graham et al. 2013): its own rough surface, and from this share of it, the more the smoother it is, the
 /// film of oil or water on that, whose shine is 0.3 as wide.
 float filmShare(float roughness) { return clamp(1.15 - 2.1 * roughness, 0.15, 0.6); }
+
 /// Of the light about a crown, what leaves deep in it get.
 static const float DEEP_LEAF = 0.19;
 /// Where below the reflections the lookouts' light lies (shaders/lookouts.slang), 2 by 2 texels each, a tile's second ones below its first.
@@ -999,6 +1284,9 @@ struct Tone {
     uint curve; // `ToneCurve` in src/render/environment.zig: 0 AgX, 1 ACES fitted, 2 and 3 AgX with contrast, 4 the eye's cones
     float follow; // `Environment.follow_scene`, or 0 with the renderer's meter off
     float rate; // of the meter's new reading, the share taken this frame
+    float most; // `Environment.follow_most`
+    float regain; // `Taa.worn` in src/render/taa.zig; 0 without its history, or with a shutter, which softens what moves
+    uint _pad0, _pad1;
 };
 
 /// What the lens's passes and the tone pass's variant with LENS get: mirrored by `shared.Lens`.
@@ -1012,11 +1300,11 @@ struct Lens {
     float4 sun_at; // xy: its centre in the frame, 0 to 1 with y down; zw: its disc's radius there
     float4 mix_r; // the grade's, rgb; w its saturation
     float4 mix_g; // w: the radius of the lens's drops out of focus, of the picture's height
-    float4 mix_b;
+    float4 mix_b; // w: how unlike those are
     float4 slope;
     float4 offset;
     float4 power;
-    float4 white; // rgb: the white balance
+    float4 white; // rgb: the white balance; w: how much the camera sharpens
     float sun_rate; // of the sun's visibility, the share taken this frame
     float glare;
     // The radius of a point's disc is blur * (reversed depth - sharp) pixels of half the scene's size, positive nearer
@@ -1042,7 +1330,7 @@ float2 unbent(float4 bend, float2 ndc) {
 
 struct Gi {
     float4x4 last_view_proj; // last jittered projection from eye-relative coordinates
-    float4 last_eye; // xyz
+    float4 last_eye; // xyz; w 1 where leaves too lose light to what stands close by
     int4 origin[GI_LEVELS]; // xyz each level's cell (0, 0, 0) in its world cells, as last built; w 1 once built
     int4 old_origin; // level `level`'s before this frame's build; w 0 when it is built whole
     float4 planes[6]; // the frame's view, as `View.planes`: the build lights by the sun's cascades only what it sees
@@ -1060,7 +1348,7 @@ struct Gi {
     uint screen_bounce;
     float inverse_world;
     float2 jitter; // current scene sample offset in pixels
-    int4 probe_origin; // xyz first probe in cells two of the finest wide, w enabled
+    int4 probe_origin; // xyz first probe in cells two of the finest wide, w 1 for the shading and the fog, 2 for the fog alone, 0 for none
     float4 cell; // x metres a side of the finest level's cells, y 1 / x, z how far off rays find the light out of doors, 0 indoors
     uint tile; // least pixels along each side of a lookout's tile
     uint turns; // frames in which a lookout looks each of its ways once
@@ -1068,6 +1356,8 @@ struct Gi {
     uint gloss_factor; // scene pixels per texel of the reflections along each axis
     int2 at; // the pixel of a gathered texel's square it is gathered for, and the last frame's
     int2 last_at;
+    uint leaf_folds; // 1 where leaves too lose light to what stands close by
+    uint moved; // instances that have moved since the last frame
 };
 
 /// How much of the light `dist` from the eye rays found, where they find any: out of doors none past their reach.
@@ -1134,7 +1424,7 @@ float3 sidesOn(Sides s, float3x3 axes, float3 n) {
 
 /// value noise on a lattice of `period` cells, 0 to 1, smooth.
 float hashCell(int2 c, uint period, uint salt) {
-    uint2 p = uint2(c % int(period) + int(period)) % period;
+    uint2 p = cellOf(c, period);
     uint h = p.x * 0x8da6b343u ^ p.y * 0xd8163841u ^ salt * 0xcb1ab31fu;
     h ^= h >> 16;
     h *= 0x7feb352du;
@@ -1224,3 +1514,9 @@ struct MirrorOut {
         position = projectRelative(view, world - view.eye.xyz);
     }
 };
+
+/// The share of light per steradian that air sends at cosine `c` from the way it went, `g` leaning it forward (Henyey and
+/// Greenstein 1941).
+float hgPhase(float g, float c) {
+    return (1 - g * g) / (4 * PI * pow(1 + g * g - 2 * g * c, 1.5));
+}

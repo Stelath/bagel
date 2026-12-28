@@ -22,8 +22,10 @@ const horizon_radius = 12_000;
 pub fn init(app: *bagel.App) !void {
     const world = try app.openWorld(if (app.canopy) world_radius else horizon_radius);
     const reference = world.populated("pasture_oak");
+    // Set by films of trees in a storm: at 20 m/s a crown goes some 20 cm as a whole and its boughs as far again against it.
+    const broad: @FieldType(bagel.WorldKind, "wind") = .{ .wood = .{ .bend = 1, .branch = 3.5 }, .foliage = .{ .bend = 1, .branch = 3.5, .flutter = 1 } };
     const kinds = [_]bagel.WorldKind{
-        .{ .kind = "broadleaf", .mesh = "tree", .wind = .{ .wood = .wood, .foliage = .foliage } },
+        .{ .kind = "broadleaf", .mesh = "tree", .wind = broad },
         // Needles flutter less than leaves, and the trunk is stiffer.
         .{ .kind = "conifer", .mesh = "conifer", .wind = .{ .wood = .{ .bend = 0.8, .branch = 0.7 }, .foliage = .{ .bend = 0.8, .branch = 0.7, .flutter = 0.5 } } },
         // The bend grows with height squared, so a bush a metre or two tall needs more of it to be seen to move.
@@ -33,22 +35,33 @@ pub fn init(app: *bagel.App) !void {
         // Rocks stay clusters at every distance: as voxels their outline blocks against the sky, and their
         // clusters cover very few pixels out at the horizon.
         .{ .kind = "rock", .mesh = "rock", .switch_px = 1e-6, .minimum_px = 3.5 },
-        .{ .kind = "beech", .mesh = "beech", .wind = .{ .wood = .wood, .foliage = .foliage } },
-        .{ .kind = "birch", .mesh = "birch", .wind = .{ .wood = .wood, .foliage = .foliage } },
-        .{ .kind = "pasture_oak", .mesh = "pasture_oak", .wind = .{ .wood = .wood, .foliage = .foliage } },
-        .{ .kind = "field_beech", .mesh = "field_beech", .wind = .{ .wood = .wood, .foliage = .foliage } },
-        .{ .kind = "alder", .mesh = "alder", .wind = .{ .wood = .wood, .foliage = .foliage } },
-        .{ .kind = "dome_tree", .mesh = "dome_tree", .wind = .{ .wood = .wood, .foliage = .foliage } },
-        .{ .kind = "layered_tree", .mesh = "layered_tree", .wind = .{ .wood = .wood, .foliage = .foliage } },
-        .{ .kind = "airy_tree", .mesh = "airy_tree", .wind = .{ .wood = .wood, .foliage = .foliage } },
-        .{ .kind = "bush_tree", .mesh = "bush_tree", .wind = .{ .wood = .wood, .foliage = .foliage } },
+        .{ .kind = "beech", .mesh = "beech", .wind = broad },
+        .{ .kind = "birch", .mesh = "birch", .wind = broad },
+        .{ .kind = "pasture_oak", .mesh = "pasture_oak", .wind = broad },
+        .{ .kind = "field_beech", .mesh = "field_beech", .wind = broad },
+        .{ .kind = "alder", .mesh = "alder", .wind = broad },
+        .{ .kind = "dome_tree", .mesh = "dome_tree", .wind = broad },
+        .{ .kind = "layered_tree", .mesh = "layered_tree", .wind = broad },
+        .{ .kind = "airy_tree", .mesh = "airy_tree", .wind = broad },
+        .{ .kind = "bush_tree", .mesh = "bush_tree", .wind = broad },
+        .{ .kind = "tall_tree", .mesh = "tall_tree", .wind = broad },
+        .{ .kind = "tall_tree_light", .mesh = "tall_tree_light", .wind = broad },
+        .{ .kind = "tall_tree_dark", .mesh = "tall_tree_dark", .wind = broad },
+        .{ .kind = "broadleaf_2", .mesh = "tree_2", .wind = broad },
+        .{ .kind = "broadleaf_3", .mesh = "tree_3", .wind = broad },
+        .{ .kind = "broadleaf_4", .mesh = "tree_4", .wind = broad },
     };
-    const used: usize = if (reference) kinds.len else if (world.populated("beech")) kinds.len - 8 else kinds.len - 9;
+    var used: [kinds.len]bagel.WorldKind = undefined;
+    var count: usize = 0;
+    for (kinds) |k| if (world.populated(k.kind)) {
+        used[count] = k;
+        count += 1;
+    };
     try app.drawWorld(.{
-        .kinds = kinds[0..used],
+        .kinds = used[0..count],
         // The ground sets build.zig bakes, each over the weight map the world tool writes for it (tools/world/cover.zig).
         .ground = &.{
-            .{ .set = "litter", .map = "ground_litter", .relief = if (reference) 0.026 else 0, .blades = if (reference) .{ .rosettes = true, .density = 14, .height = 0.185, .colour = .{ 0.056, 0.138, 0.026 } } else .{ .rosettes = true, .density = 32, .height = 0.32, .colour = .{ 0.074, 0.148, 0.033 } } },
+            .{ .set = "litter", .map = "ground_litter", .relief = 0.026, .varied = !reference, .blades = if (reference) .{ .rosettes = true, .density = 14, .height = 0.185, .colour = .{ 0.056, 0.138, 0.026 } } else null },
             .{ .set = "meadow", .map = "ground_meadow", .flowers = "density_flowers", .blades = if (reference) .{ .mixed = true, .density = 640, .height = 0.45, .colour = .{ 0.064, 0.138, 0.0120 } } else .{ .density = 400, .height = 0.35, .colour = .{ 0.085, 0.175, 0.026 } } },
             .{ .set = "moss", .map = "ground_moss" },
             .{ .set = "rock", .map = "ground_rock", .excludes_grass = true, .relief = 0.036 },
@@ -71,13 +84,13 @@ pub fn init(app: *bagel.App) !void {
         sky.cloud_depth *= 0.55;
     }
     app.environment.weather.mist_base += world.index.low;
+    app.environment.foliage_variation = 0.80;
     if (reference) {
         try reserve.dress(app, world);
         app.setQuality(.native);
         app.environment.tone_curve = .agx_detail;
         app.error_px = 0.74;
         app.setEffects(.{ .screen_bounce = true, .irradiance_volume = true, .fine_casters = true, .voxel_switch_px = 28, .grass_range = 2.4 });
-        app.environment.foliage_variation = 0.80;
         app.environment.tree_height = 15;
         app.environment.far_ridges = 1050;
         // A clearer noon blue than the standard air's, which AgX turns towards violet.

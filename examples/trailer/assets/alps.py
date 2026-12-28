@@ -42,10 +42,10 @@ def snowed(h, d, seed):
     return h + deep * (blur(h, m(3.5)) - h + 0.5 + drift), cover
 
 
-def woods(h, d, seed):
-    """Where conifers stand, 0 to 1: below the tree line, in patches, off the cliffs."""
+def woods(h, d, seed, line=0):
+    """Where conifers stand, 0 to 1: below the tree line, about `line`, in patches, off the cliffs."""
     n = len(h); gy, gx = np.gradient(blur(h, max(8 / d, 0.5)), d); steep = np.hypot(gx, gy)
-    thick = smooth(90, -260, h + 170 * noise(n, n * d / 900, seed, 5)) * smooth(1.15, 0.6, steep) * smooth(-0.9, 0.5, noise(n, n * d / 700, seed + 1, 6, 0.5) + 0.35)
+    thick = smooth(90, -260, h - line + 170 * noise(n, n * d / 900, seed, 5)) * smooth(1.15, 0.6, steep) * smooth(-0.9, 0.5, noise(n, n * d / 700, seed + 1, 6, 0.5) + 0.35)
     crowns = blur(np.random.default_rng(seed + 2).normal(size=(n, n)).astype(np.float32), max(2.2 / d, 0.6)); crowns /= crowns.std()
     return smooth(1.5, 2.3, crowns + 3.2 * thick) if d < 6 else thick
 
@@ -59,6 +59,12 @@ def rock(n, d, h, seed):
     return v[..., None] * ((1 - warm) * np.float32([0.95, 1.0, 1.05]) + warm * np.float32([1.28, 1.0, 0.68]))
 
 
+def snowed(colour, cover):
+    """`colour` with the snow itself where it lies thick: snow.slang lays it there anyway, but bounced light sees textures alone, and took open snow for brown earth."""
+    thick = smooth(0.75, 1.0, cover)[..., None]
+    return colour * (1 - thick) + np.float32([0.86, 0.885, 0.91]) * thick
+
+
 def maps(h, d, shape, cover, colour):
     """The textures of ground `h` drawn on the plainer `shape`."""
     fy, fx = np.gradient(h, d); cy, cx = np.gradient(shape, d)
@@ -68,7 +74,7 @@ def maps(h, d, shape, cover, colour):
     f = np.stack([-fx, np.ones_like(fx), -fy], -1); f /= np.linalg.norm(f, axis=-1, keepdims=True)
     ts = np.stack([(f * t).sum(-1), (f * b).sum(-1), np.maximum((f * n).sum(-1), 0.05)], -1); ts /= np.linalg.norm(ts, axis=-1, keepdims=True)
     rough = np.zeros((*h.shape, 3), np.uint8); rough[..., 1] = 215; rough[..., 2] = cover * 255 + 0.5
-    return {'color': glb.png(glb.srgb(colour)), 'normal': glb.png((ts * 127.5 + 128).astype(np.uint8)), 'rough': glb.png(rough)}
+    return {'color': glb.png(glb.srgb(snowed(colour, cover))), 'normal': glb.png((ts * 127.5 + 128).astype(np.uint8)), 'rough': glb.png(rough)}
 
 
 def grid(at, h, d, keep=None):

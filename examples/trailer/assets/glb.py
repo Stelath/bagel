@@ -21,7 +21,7 @@ def srgb(x):
 
 def write(path, parts):
     """`parts` is a list of (position, normal, uv, index, material); a material is a dict of color, normal and rough
-    (PNG bytes) and factor, roughness and metallic."""
+    (PNG bytes) and factor, roughness and metallic, or the name of one that build.zig puts in its place."""
     views, accessors, images, textures, materials, primitives, blob = [], [], [], [], [], [], bytearray()
 
     def view(data, target=None):
@@ -48,7 +48,7 @@ def write(path, parts):
             if 'color' in m: pbr['baseColorTexture'] = texture(m['color'])
             if 'rough' in m: pbr['metallicRoughnessTexture'] = texture(m['rough'])
             made[id(m)] = len(materials)
-            materials.append({'pbrMetallicRoughness': pbr, **({'normalTexture': texture(m['normal'])} if 'normal' in m else {})})
+            materials.append({**({'name': m['name']} if 'name' in m else {}), 'pbrMetallicRoughness': pbr, **({'normalTexture': texture(m['normal'])} if 'normal' in m else {})})
         primitives.append({'attributes': {
             'POSITION': accessor(p.astype('<f4'), 'VEC3', 5126, 34962, True),
             'NORMAL': accessor(n.astype('<f4'), 'VEC3', 5126, 34962),

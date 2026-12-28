@@ -7,10 +7,11 @@
 // Lengths in km. Positions are centred on the planet with +y up, so the camera is at (0, r, 0) and a world
 // direction is used as it is: the scene is small enough for the ground under it to be flat.
 import shared;
+import extras;
 
 /// Mirrored by `shared.Air` in src/render/shared.zig: the atmosphere and what the table passes are built for.
 struct Air {
-    float4 rayleigh_scattering; // rgb, per km
+    float4 rayleigh_scattering; // rgb, per km; a: the density falls as exp(-(height / scale height) ^ a)
     float4 ozone_absorption; // rgb, per km
     float4 ground_albedo; // rgb
     float4 sun_direction; // xyz: unit, towards the sun
@@ -28,9 +29,11 @@ struct Air {
     float ground_radius; // km
     float top_radius; // km
     float camera_radius; // km
-    uint _pad0, _pad1;
+    float high_haze; // scattering per km in the middle of the thin layer far over the weather
+    float high_haze_height; // km
     float4 cloud_base; // weather: rgb the cloud base's radiance per unit of the sun's outside, a the share covered
     float4 cloud; // weather: x the covered part's mean optical depth, y the sun's mean share through the clouds
+    float4 eclipse; // x the radius in km of the moon's shadow, 0 for none; yz km, east and south from the camera to its axis
 };
 
 /// Table sizes, as the reference implementation's; mirrored in src/render/sky.zig.
@@ -38,6 +41,7 @@ static const uint2 TRANSMITTANCE_SIZE = uint2(256, 64);
 static const uint MULTISCATTERING_SIZE = 32;
 static const uint2 SKY_VIEW_SIZE = uint2(192, 108);
 static const uint IRRADIANCE_SIZE = 32;
+static const uint DOME_SIZE = 32;
 /// The haze volume: layers of `HAZE_SIZE` texels square across the view, layer k holding the haze over
 /// HAZE_KM ((k + 1) / HAZE_LAYERS)^2 km, side by side `HAZE_ROW` layers across.
 static const uint HAZE_SIZE = 32;
@@ -49,11 +53,17 @@ static const uint2 HAZE_ATLAS = uint2(HAZE_ROW, HAZE_LAYERS / HAZE_ROW) * HAZE_S
 /// `HAZE_TOP` the haze's layers. One texture, so a shading pass samples one texture for all of the sky.
 static const uint HAZE_TOP = SKY_VIEW_SIZE.y + IRRADIANCE_SIZE;
 /// Below the haze from row CLOUD_ROW, the cloud map (src/render/clouds.zig): CLOUD_TEXELS a side and a texel of the
-/// tile's far side around it. The texture is exactly twice its height without the map, so every other coordinate in
-/// it halves exactly and the tables read as they did.
+/// tile's far side around it. The texture is exactly four times its height without what follows the haze, so every other
+/// coordinate in it goes by a power of two exactly and the tables read as they did; twice where no game wants that.
 static const uint CLOUD_ROW = HAZE_TOP + HAZE_ATLAS.y;
 static const uint CLOUD_TEXELS = 254;
-static const uint2 SKY_SIZE = uint2(max(SKY_VIEW_SIZE.x, HAZE_ATLAS.x), 2 * CLOUD_ROW);
+/// Below that, how much of the sun a thick cloud near by lets through (`throughVeil` in shaders/shadow.slang), and the light it
+/// sends down on the ground about it (`fromVeil`).
+static const uint VEIL_ROW = 2 * CLOUD_ROW;
+static const uint2 VEIL_MAP = uint2(256, 384);
+static const uint GLOW_ROW = VEIL_ROW + VEIL_MAP.y + 8;
+static const uint2 GLOW_MAP = uint2(64, 128);
+static const uint2 SKY_SIZE = uint2(max(SKY_VIEW_SIZE.x, HAZE_ATLAS.x), (PLUMES ? 4 : 2) * CLOUD_ROW);
 
 /// Where `uv` across the view falls in layer `k` of the haze, in the seam's texture, kept to the layer's texel
 /// centres so that filtering never reaches the next.
@@ -94,14 +104,20 @@ struct Medium {
     float3 extinction;
 };
 
+/// The high haze's standard deviation in height, km; `Atmosphere.high_haze_depth`.
+static const float HIGH_HAZE_DEPTH = 4;
+
 /// The air `height` km above the ground. Same as `Atmosphere.extinction` in src/render/environment.zig.
 Medium medium(Air a, float height) {
-    float rayleigh = exp(-height / a.rayleigh_scale_height);
+    float fall = height / a.rayleigh_scale_height;
+    if (a.rayleigh_scattering.a != 1) fall = pow(max(fall, 0), a.rayleigh_scattering.a);
+    float rayleigh = exp(-fall);
     float mie = exp(-height / a.mie_scale_height);
     float ozone = max(0, 1 - abs(height - a.ozone_center) / a.ozone_half_width);
     Medium m;
     m.rayleigh = a.rayleigh_scattering.rgb * rayleigh;
-    m.mie = a.mie_scattering * mie;
+    float high = (height - a.high_haze_height) / HIGH_HAZE_DEPTH;
+    m.mie = a.mie_scattering * mie + a.high_haze * exp(-0.5 * high * high);
     m.scattering = m.rayleigh + m.mie;
     m.extinction = m.scattering + a.mie_absorption * mie + a.ozone_absorption.rgb * ozone;
     return m;
@@ -122,6 +138,15 @@ float miePhase(float g, float c) {
 /// for a sphere around the point (the top of the atmosphere seen from inside it).
 float distanceOut(float r, float mu, float radius) {
     return -r * mu + sqrt(max(0, (radius - r) * (radius + r) + r * r * mu * mu));
+}
+
+/// Where a ray from radius `r` along cosine `mu` crosses the sphere of radius `radius` from outside it: how far to where it
+/// goes in and to where it comes out. Both 0 where it misses.
+float2 across(float r, float mu, float radius) {
+    float square = (radius - r) * (radius + r) + r * r * mu * mu;
+    if (mu >= 0 || square <= 0) return 0;
+    float half = sqrt(square);
+    return float2(-r * mu - half, -r * mu + half);
 }
 
 /// The sine of how far the horizon lies below level, seen from radius `r`: rays with a cosine with straight up
@@ -168,6 +193,13 @@ float2 multiscatteringUv(Air a, float r, float mu_sun) {
     return float2(toTexels(saturate(mu_sun * 0.5 + 0.5), MULTISCATTERING_SIZE), toTexels(h, MULTISCATTERING_SIZE));
 }
 
+/// The dome table's coordinates: across, the sun's cosine with straight up, packed about level, where dusk falls within a few
+/// degrees; down, the height, packed towards the ground.
+float2 domeUv(Air a, float r, float mu_sun) {
+    float h = saturate((r - a.ground_radius) / (a.top_radius - a.ground_radius));
+    return float2(toTexels(0.5 + 0.5 * sign(mu_sun) * sqrt(saturate(abs(mu_sun))), DOME_SIZE), toTexels(sqrt(h), DOME_SIZE));
+}
+
 /// The sky-view table's coordinates for a ray from radius `r` of cosine `mu` with straight up, whose azimuth
 /// from the sun's has cosine `cos_azimuth`. Its upper half holds the sky, its lower half the rays that meet the
 /// ground, each with rows packed towards the horizon (the reference's `SkyViewLutParamsToUv`, non-linear).
@@ -210,6 +242,16 @@ float2 irradianceUv(float3 n, float2 sun_azimuth) {
     return float2(toTexels(x.x, IRRADIANCE_SIZE), toTexels(x.y, IRRADIANCE_SIZE));
 }
 
+/// The share of the sun, towards `sun`, that the moon leaves free `off` km from the camera, `more` km farther from the axis of its shadow
+/// `eclipse` than that is: 0 within the shadow, all of it 3500 km beyond, as one disc draws off another as wide.
+float moonless(float4 eclipse, float3 off, float3 sun, float more) {
+    if (eclipse.x <= 0) return 1;
+    off -= float3(eclipse.y, 0, eclipse.z);
+    off -= dot(off, sun) * sun;
+    float x = saturate((sqrt(dot(off, off) + more * more) - eclipse.x) / 3500);
+    return 1 - 2 / PI * (acos(x) - x * sqrt(1 - x * x));
+}
+
 struct Scattering {
     float3 light; // in-scattered towards the origin, per unit of sun illuminance outside the atmosphere
     float3 transmittance; // from the origin to the ray's end
@@ -220,10 +262,11 @@ struct Scattering {
 /// `origin` along `dir`, in `samples` steps (spread as the square of the distance if `squared`), each integrated
 /// analytically over its step (Hillaire 2015), plus multiple scattering from `multiscattering` if `use_multiple`.
 /// `phases` picks the Rayleigh and Mie phase functions over an isotropic one. If `ground` the ray ends on the
-/// ground, which reflects the sun by its albedo.
+/// ground, which reflects the sun by its albedo. `lit` is the share of the sun that reaches the ray past whatever shades it:
+/// air in shadow keeps what the air around it sends, which is blue.
 /// Deviation from the reference: the steps cover the whole ray; its fixed-count path leaves out the last 0.7 of a step.
 Scattering integrate(Air a, Texture2D<float4> transmittance, Texture2D<float4> multiscattering, SamplerState s, float3 origin, float3 dir,
-                     float t_max, uint samples, bool squared, bool phases, bool use_multiple, bool ground) {
+                     float t_max, uint samples, bool squared, bool phases, bool use_multiple, bool ground, float lit = 1) {
     float3 sun = a.sun_direction.xyz;
     float c = dot(sun, dir);
     float mie_phase = miePhase(a.mie_anisotropy, c);
@@ -245,10 +288,16 @@ Scattering integrate(Air a, Texture2D<float4> transmittance, Texture2D<float4> m
         float3 sunlight = transmittanceToSun(transmittance, s, a.ground_radius, a.top_radius, r, mu_sun);
         float3 phase_scattering = phases ? m.rayleigh * rayleigh_phase + m.mie * mie_phase : m.scattering / (4 * PI);
         float3 multiple = use_multiple ? multiscattering.SampleLevel(s, multiscatteringUv(a, r, mu_sun), 0).rgb : 0;
+        // shortcut: what is scattered into the shadow comes from about a third of its radius beyond it; a table of its own when one flies through its edge.
+        if (use_multiple) {
+            float3 off = p - float3(0, a.camera_radius, 0);
+            sunlight *= moonless(a.eclipse, off, sun, 0);
+            multiple *= moonless(a.eclipse, off, sun, 1.3 * a.eclipse.x);
+        }
         float3 step = exp(-m.extinction * dt);
         // The step's own transmittance, integrated over it.
         float3 through = (1 - step) / max(m.extinction, 1e-9);
-        o.light += o.transmittance * (sunlight * phase_scattering + multiple * m.scattering) * through;
+        o.light += o.transmittance * (sunlight * lit * phase_scattering + multiple * m.scattering) * through;
         o.multiple += o.transmittance * m.scattering * through;
         o.transmittance *= step;
     }
@@ -256,7 +305,7 @@ Scattering integrate(Air a, Texture2D<float4> transmittance, Texture2D<float4> m
         float3 p = origin + t_max * dir;
         float r = length(p);
         float mu_sun = dot(sun, p) / r;
-        o.light += transmittanceToSun(transmittance, s, a.ground_radius, a.top_radius, r, mu_sun) * o.transmittance * saturate(mu_sun) * a.ground_albedo.rgb / PI;
+        o.light += (use_multiple ? moonless(a.eclipse, p - float3(0, a.camera_radius, 0), sun, 0) : 1) * transmittanceToSun(transmittance, s, a.ground_radius, a.top_radius, r, mu_sun) * o.transmittance * saturate(mu_sun) * a.ground_albedo.rgb / PI;
     }
     return o;
 }

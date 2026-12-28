@@ -11,7 +11,9 @@
 //! map, drifted by the wind for 10^9 s, fits a line with R^2 at least `min_fit` over a share spanning at least
 //! `min_span`. (x4) Drift: `drift_seconds` later the same, its R^2 against the earlier drift's shares at least
 //! `min_drop` lower, and no shadow cascade redrawn for the still camera. (x6) Wetness: wet, the ground's light at
-//! `ground_wet` of dry, and the card facing up darker against dry than the standing one. (x7) Clear weather: a frame
+//! `ground_wet` of dry, and the card facing up darker against dry than the standing one. (x8) Snow: grains that hide `snow`
+//! of the ground from above hide what domes of that share do at the slope one sees it from, within `snow_off`, near by where
+//! they are drawn one by one and further off where they are not; the standing card stays bare. (x7) Clear weather: a frame
 //! back in clear weather, after cloud and wetness, is bit for bit the scene's light of the first, drawn with the
 //! shaders' clear variants.
 
@@ -57,7 +59,13 @@ const wet_pitch = 35 * std.math.rad_per_deg;
 const card_ahead = 8;
 const card_aside = 1.5;
 
-const Step = enum { probe, dry, wet, shadow, drift, again, done };
+/// The ground's albedo.
+const grey = 0.2;
+/// Hidden from above; and what is measured over what is worked out, whose patches are not all alike.
+const snow = 0.07;
+const snow_off = .{ 0.65, 1.5 };
+
+const Step = enum { probe, dry, wet, snowed, shadow, drift, again, done };
 
 const Case = extern struct { layer: [4]f32, eye: [4]f32, dir: [4]f32 };
 
@@ -116,7 +124,7 @@ pub const WeatherTest = struct {
             .kinds = .of(&.{}),
             .kind_totals = &.{},
         };
-        const set = try ground_test.Set.init(allocator, .{ .colour = .{ 0.2, 0.2, 0.2 }, .pattern = 0 });
+        const set = try ground_test.Set.init(allocator, .{ .colour = @splat(grey), .pattern = 0 });
         defer set.deinit(allocator);
         const weights = try allocator.alloc(u8, @as(usize, index.texels) * index.texels);
         defer allocator.free(weights);
@@ -206,7 +214,7 @@ pub const WeatherTest = struct {
                 f.readBuffer(self.probe.results, 0, case_count * 4);
                 self.pending = true;
             },
-            .dry, .wet, .shadow, .drift, .again => if (self.index == @as(usize, if (self.step == .drift) 4 else settle)) {
+            .dry, .wet, .snowed, .shadow, .drift, .again => if (self.index == @as(usize, if (self.step == .drift) 4 else settle)) {
                 if (self.step == .drift) self.redraws = r.cascades.redraws - self.redraws;
                 f.readTexture(r.targets.?.scene);
                 self.pending = true;
@@ -224,6 +232,7 @@ pub const WeatherTest = struct {
     fn weather(self: *const WeatherTest) Weather {
         return switch (self.step) {
             .wet => .{ .wetness = 1 },
+            .snowed => .{ .snow = snow },
             .shadow, .drift => .partly,
             else => .clear,
         };
@@ -268,6 +277,7 @@ pub const WeatherTest = struct {
             .probe => self.checkFog(std.mem.bytesAsSlice(f32, bytes)),
             .dry => self.dry = try self.allocator.dupe(u8, bytes),
             .wet => self.checkWet(std.mem.bytesAsSlice([4]f16, bytes)),
+            .snowed => self.checkSnow(std.mem.bytesAsSlice([4]f16, bytes)),
             .shadow => {
                 const light = try self.lightAt(bytes);
                 defer self.allocator.free(light);
@@ -344,6 +354,30 @@ pub const WeatherTest = struct {
             c.* = s[1] / s[0];
         }
         self.report(ground >= ground_wet[0] and ground <= ground_wet[1] and cards[0] < cards[1] and cards[1] < 1, "weather (x6): wet, the ground's light at {d:.3} of dry ({d} to {d} allowed: its albedo at 0.45), the card facing up at {d:.3}, the standing card at {d:.3} (darker facing up, both under 1, wanted)", .{ ground, ground_wet[0], ground_wet[1], cards[0], cards[1] });
+    }
+
+    fn checkSnow(self: *WeatherTest, white: []align(1) const [4]f16) void {
+        const dry = std.mem.bytesAsSlice([4]f16, self.dry);
+        const size = self.device.size();
+        const v = self.view();
+        const ahead, const right = wetAxes();
+        var off: [2]f32 = undefined;
+        for (&off, [_][2]f32{ .{ 4, 7 }, .{ 14, 20 } }) |*o, reach| {
+            var hidden: f32 = 0;
+            var wanted: f32 = 0;
+            for (0..60) |i| for (0..100) |j| {
+                const along = std.math.lerp(reach[0], reach[1], @as(f32, @floatFromInt(i)) / 60);
+                const aside = (3 + 5 * @as(f32, @floatFromInt(j / 2)) / 50) * (if (j % 2 == 0) @as(f32, 1) else -1);
+                const k = pixelOf(v, size, wet_eye * math.Vec3{ 1, 0, 1 } + ahead * splat(along) + right * splat(aside)) orelse continue;
+                hidden += (luminance(white[k]) / luminance(dry[k]) - 1) / (0.82 / grey - 1);
+                const slope = wet_eye[1] / @sqrt(wet_eye[1] * wet_eye[1] + along * along + aside * aside);
+                wanted += 1 - std.math.pow(f32, 1 - snow, (1 + slope) / (2 * slope));
+            };
+            o.* = hidden / wanted;
+        }
+        const card = pixelOf(v, size, cardAt(1, 0.8)).?;
+        const bare = luminance(white[card]) / luminance(dry[card]);
+        self.report(@min(off[0], off[1]) >= snow_off[0] and @max(off[0], off[1]) <= snow_off[1] and @abs(bare - 1) < 0.02, "weather (x8): snow that hides {d} of level ground from above hides {d:.2} of what domes would 4 to 7 m off and {d:.2} 14 to 20 m off ({d} to {d} allowed), and leaves the standing card's light at {d:.3}", .{ snow, off[0], off[1], snow_off[0], snow_off[1], bare });
     }
 
     /// (x5): ground points the cloud camera sees, away from the frame's edges, and the drift at which their shares

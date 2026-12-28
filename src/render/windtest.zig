@@ -12,7 +12,12 @@
 //! (n6), after (n3): the shadows two cards cast on a wall that stands still, one card giving way to the wind and one not:
 //! by still air's light the first's moves by `min_shade_moved` of it on average, the second's by at most a tenth of that.
 //! (n5) Still air: a frame back at no wind after all that is bit for bit the scene's light of the first, drawn with
-//! the variants without wind.
+//! the variants without wind. (n7) Speed: of `probes` times 512 points in crowns at `strong` m/s none goes faster than
+//! shaders/shared.slang's `windSpeed`, below which the history does not follow a point, and the fastest of the bend, of the
+//! boughs and of the leaves goes at least half that: far too high a speed costs time in every windy frame. (n8) Reach: none
+//! of them is moved farther than `windReach`, by which culling grows what it tests. (n9) The table: what shaders/windstand.slang left
+//! of the last frame of (n4), its own wind and the one before, moves none of them more than `max_apart` metres otherwise than the
+//! wind worked out on the spot.
 
 const std = @import("std");
 const baked = @import("baked");
@@ -76,7 +81,11 @@ const edge = 2;
 const max_wind_difference = 0.8;
 const quads_per_cluster = 64;
 
-const Step = enum { first, culled, unculled, rest_still, rest_wind, shade_still, shade_wind, reference, single, windy, again, done };
+/// (n7) to (n9): what shaders/windprobe.slang answers, the fastest, the farthest moved and the farthest apart of 512 points each.
+const probes = 1536;
+const max_apart = 0.001;
+
+const Step = enum { first, culled, unculled, rest_still, rest_wind, shade_still, shade_wind, reference, single, windy, again, speed, done };
 
 pub const WindTest = struct {
     allocator: std.mem.Allocator,
@@ -105,10 +114,12 @@ pub const WindTest = struct {
     reference: []u8 = &.{},
     edges: []bool = &.{},
     single: f64 = 0,
+    /// (n7) to (n9)
+    probe: struct { pipeline: gpu.ComputePipeline, results: gpu.Buffer },
 
     /// In place, as the self-test is: the renderers are large.
     pub fn init(self: *WindTest, allocator: std.mem.Allocator, device: *gpu.Device, tree: baked.Mesh) !void {
-        self.* = .{ .allocator = allocator, .device = device, .forest = undefined, .bars = undefined };
+        self.* = .{ .allocator = allocator, .device = device, .forest = undefined, .bars = undefined, .probe = undefined };
         self.forest = try render.Renderer.init(device);
         errdefer self.forest.deinit(allocator);
         const f = &self.forest;
@@ -118,7 +129,6 @@ pub const WindTest = struct {
         f.far.switch_px = 0;
         // Frames compared one with another each draw every shadow cascade for their own camera.
         f.shadows.cache = false;
-        f.wind_fade = 1000;
         const tree_id = try f.addBakedMesh(allocator, tree);
         for (tree.materials, 0..) |m, i| f.setWind(tree_id, @intCast(i), if (m.alpha_cutoff > 0 or m.two_sided != 0) .{ .bend = loose, .branch = loose, .flutter = loose } else .{ .bend = loose, .branch = loose });
         var trees: [forest_side * forest_side]render.Instance = undefined;
@@ -143,7 +153,6 @@ pub const WindTest = struct {
         const b = &self.bars;
         b.shadows.enabled = false; // a cascade redrawn mid-sequence would count as a change between frames
         b.gi.enabled = false;
-        b.wind_fade = 1000;
         b.taa.scale = 1; // the history follows the wind, not the upscale, which src/render/taatest.zig checks
         const m = try barMesh(allocator, device.size());
         defer m.deinit(allocator);
@@ -151,6 +160,10 @@ pub const WindTest = struct {
         b.setWind(bars_id, 0, .foliage);
         try b.addInstances(allocator, bars_id, &.{.{ .position = .{ 0, eye_height - barHeight(device.size()) / 2, 0 }, .scale = 1, .rotation = .{ 0, 0, 0, 1 } }});
         self.checkBindings();
+
+        const probe = try device.createComputePipeline(.{ .module = try device.createShaderModule(@embedFile("shaders/windprobe")), .entry = "cs_main", .workgroup_size = 64, .bindings = &.{ .storage, .uniform, .uniform, .storage } });
+        const results = try device.createBuffer(.{ .size = probes * 12, .usage = .{ .storage = true, .copy_src = true } });
+        self.probe = .{ .pipeline = probe, .results = results };
     }
 
     pub fn deinit(self: *WindTest) void {
@@ -172,6 +185,18 @@ pub const WindTest = struct {
         };
         if (self.step == .done) return !self.failed;
         if (self.pending) return null;
+        if (self.step == .speed) {
+            const b = &self.bars;
+            const group = try d.createBindGroup(self.probe.pipeline, &.{ .{ .buffer = self.probe.results }, .{ .buffer = b.view_buffer }, .{ .buffer = b.wind_pipelines.?.last }, .{ .buffer = b.stream.?.instances } });
+            var pass = f.beginComputePass();
+            pass.setPipeline(self.probe.pipeline);
+            pass.setBindGroup(group);
+            pass.dispatch(probes / 64);
+            pass.end();
+            f.readBuffer(self.probe.results, 0, probes * 12);
+            self.pending = true;
+            return null;
+        }
         const r = if (self.onBars()) &self.bars else &self.forest;
         if (self.index == 0) switch (self.step) {
             .reference, .single => r.taa.on = false,
@@ -211,7 +236,7 @@ pub const WindTest = struct {
             .rest_wind, .shade_wind => .{ .seconds = start_seconds, .weather = .{ .wind_speed = strong, .wind_direction = std.math.atan2(-sun[2], -sun[0]) } },
             .reference, .single => .{ .seconds = end_seconds, .weather = .{ .wind_speed = strong } },
             .windy => .{ .seconds = end_seconds - @as(f64, @floatFromInt(frames - 1 - self.index)) * barStep(self.device.size()), .weather = .{ .wind_speed = strong } },
-            .done => .{},
+            .speed, .done => .{},
         };
     }
 
@@ -241,7 +266,7 @@ pub const WindTest = struct {
     /// (n1): what each wind variant binds, as core WebGPU counts them per stage.
     fn checkBindings(self: *WindTest) void {
         const resolve = bound(&(render.Renderer.resolve_bindings ++ sky.bindings));
-        const aa = bound(&taa.Taa.wind_bindings);
+        const aa = bound(&taa.Taa.sway_bindings);
         const visibility = bound(&render.Renderer.visibility_alpha_bindings);
         const select = bound(&render.Renderer.select_bindings);
         const ok = @max(resolve[0], aa[0], visibility[0]) <= 16 and @max(resolve[1], aa[1], visibility[1], select[1]) <= 8;
@@ -295,7 +320,7 @@ pub const WindTest = struct {
             },
             .rest_wind => {
                 const share = cardLight(bytes, self.device.size()) / self.still_light;
-                self.report(share >= min_rest_light, "wind (n3): a card {d} m tall facing the sun, bent away from it by a {d} m/s wind: its upper half's light {d:.3} of still (at least {d} allowed: lit where it stands still, as the shadow cascades drew it)", .{ card_size, strong, share, min_rest_light });
+                self.report(share >= min_rest_light, "wind (n3): a card {d} m tall facing the sun, bent away from it by a {d} m/s wind: its upper half's light {d:.3} of still (at least {d} allowed: it must not stand in the shadow it cast before)", .{ card_size, strong, share, min_rest_light });
                 self.step = .shade_still;
             },
             .shade_still => {
@@ -338,6 +363,20 @@ pub const WindTest = struct {
                 const n = differing(bytes, self.first);
                 const variants = wind.on(self.forest.wind_now);
                 self.report(n == 0 and !variants, "wind (n5): back in still air after wind, {d} pixels of the scene's light differ from the first still frame's (none allowed), drawn with the {s} variants", .{ n, if (variants) "wind" else "still" });
+                self.step = .speed;
+            },
+            .speed => {
+                var most: [3]f32 = @splat(0);
+                var reach: [3]f32 = @splat(0);
+                var apart: f32 = 0;
+                for (std.mem.bytesAsSlice([3]f32, bytes), 0..) |x, i| {
+                    apart = @max(apart, x[2]);
+                    most[i % 3] = @max(most[i % 3], x[0]);
+                    reach[i % 3] = @max(reach[i % 3], x[1]);
+                }
+                self.report(std.mem.max(f32, &most) <= 1 and std.mem.min(f32, &most) >= 0.5, "wind (n7): the fastest of {d} points at {d} m/s, as shares of the bound the anti-aliasing takes: {d:.2} by the bend, {d:.2} by the boughs, {d:.2} by the leaves (0.5 to 1 allowed)", .{ probes * 512, strong, most[0], most[1], most[2] });
+                self.report(std.mem.max(f32, &reach) <= 1 and std.mem.min(f32, &reach) > 0, "wind (n8): the farthest any of them is moved, as shares of the bound culling takes: {d:.2} by the bend, {d:.2} by the boughs, {d:.2} by the leaves (at most 1 allowed)", .{ reach[0], reach[1], reach[2] });
+                self.report(apart <= max_apart, "wind (n9): the farthest any of them stands from there by the winds that were worked out once a frame: {d:.6} m (at most {d} allowed)", .{ apart, max_apart });
                 self.step = .done;
             },
             .done => unreachable,

@@ -39,20 +39,22 @@ pub const Rays = struct {
     meshes: gpu.Buffer,
     /// Which texels share their rays: `linked` for each of `link_sides`, one after another.
     links: gpu.Buffer,
-    /// As the ray scene has them, and as they stand this frame.
+    /// The renderer's own instances as the ray scene has them, and all it has.
+    stood: std.ArrayList(shared.Instance) = .empty,
     placed: std.ArrayList(gpu.RayInstance) = .empty,
-    placing: std.ArrayList(gpu.RayInstance) = .empty,
     built: bool = false,
     /// The world's, as last gathered, and from where.
     streamed: std.ArrayList(gpu.RayInstance) = .empty,
     gathered: ?struct { at: [3]i32, version: u32 } = null,
-    /// The world's terrain and its loose ground, as many as there are.
+    /// The world's terrain and its loose ground, as many as there are, after the baked meshes.
     lands: u32,
+    /// Where the parts of each baked mesh start among the ray scene's meshes, after those.
+    parts: []const u32,
 
     /// Heights in rows along x.
     const Land = struct { corner: [2]f32, spacing: f32, size: [2]u32, heights: []const f32 };
 
-    pub const bindings = [_]gpu.Binding{ .rays, .storage, .storage, .storage, .storage, .texture, .texture, .texture, .texture, .sampler, .storage, .storage } ++ @as([8]gpu.Binding, @splat(.texture)) ++ [_]gpu.Binding{ .storage, .storage, .storage, .storage, .storage };
+    pub const bindings = [_]gpu.Binding{ .rays, .storage, .storage, .storage, .storage, .texture, .texture, .texture, .texture, .sampler, .storage, .storage } ++ @as([8]gpu.Binding, @splat(.texture)) ++ [_]gpu.Binding{ .storage, .storage, .storage, .storage, .storage, .storage };
     /// Of one gathered texel's `Held` in shaders/gi.slang.
     pub const held_size = 32;
 
@@ -74,36 +76,66 @@ pub const Rays = struct {
             lands[land_count] = .{ .corner = p.desc.corner, .spacing = p.desc.spacing, .size = p.desc.size, .heights = p.desc.heights };
             land_count += 1;
         }
-        const starts = try allocator.alloc([2]u32, r.baked.items.len + land_count + 1);
+        const parts = try allocator.alloc(u32, r.baked.items.len);
+        errdefer allocator.free(parts);
+        var count: u32 = @intCast(r.baked.items.len + land_count);
+        for (parts, r.baked.items) |*first, m| {
+            first.* = count;
+            count += @intCast(m.parts.len);
+        }
+        const starts = try allocator.alloc([2]u32, count + 1);
         defer allocator.free(starts);
-        const meshes = try allocator.alloc(gpu.RayMesh, r.baked.items.len + land_count);
+        const meshes = try allocator.alloc(gpu.RayMesh, count);
         defer allocator.free(meshes);
         var total: u32 = 0;
         for (r.baked.items) |m| total += @intCast(m.vertices.len);
         var vertex: u32 = 0;
         var material: u32 = 0;
-        for (r.baked.items, starts[0..r.baked.items.len], meshes[0..r.baked.items.len], 0..) |m, *start, *mesh, number| {
-            const most = if (r.gi.rooms) detail else @max(detail, detail_share * m.bounds[3]);
-            for (start, [2]bool{ false, true }) |*s, holes| {
-                s.* = @intCast(materials.items.len);
-                for (m.clusters) |c| {
-                    if (!drawn(c, most) or (m.materials[c.material()].alpha_cutoff > 0) != holes) continue;
-                    for (m.indices[c.index_offset..][0 .. 3 * c.triangleCount()]) |i| try indices.append(allocator, i + vertex);
-                    try materials.appendNTimes(allocator, c.material() + material, c.triangleCount());
+        for (r.baked.items, r.places.items, parts, 0..) |m, places, first_part, n| {
+            const most = r.gi.ray_detail orelse if (r.gi.rooms) detail else @max(detail, detail_share * m.bounds[3]);
+            // The mesh's own, then each of its parts; a part's clusters follow the own indices and the parts' before it.
+            var cluster: usize = 0;
+            var first: usize = m.indices.len;
+            for (m.parts) |p| first -= p.index_count;
+            for (0..m.parts.len + 1) |k| {
+                const own = k == 0;
+                const clusters = if (own) m.clusters else m.part_clusters[cluster..][0..m.parts[k - 1].cluster_count];
+                var widest: f32 = 1;
+                if (!own) {
+                    widest = 0;
+                    for (m.places) |p| if (p.part == k - 1) {
+                        widest = @max(widest, p.scale);
+                    };
+                }
+                const id = if (own) n else first_part + k - 1;
+                for (&starts[id], [2]bool{ false, true }) |*s, holes| {
+                    s.* = @intCast(materials.items.len);
+                    for (clusters, 0..) |c, i| {
+                        if (own and places.len > 0 and places[i].scale != 0) continue;
+                        const of = m.materials[c.material()];
+                        if (!drawn(c, most / (of.error_scale * widest)) or (of.alpha_cutoff > 0) != holes) continue;
+                        for (m.indices[(if (own) 0 else first) + c.index_offset ..][0 .. 3 * c.triangleCount()]) |at| try indices.append(allocator, at + vertex);
+                        try materials.appendNTimes(allocator, c.material() + material, c.triangleCount());
+                    }
+                }
+                const start = starts[id];
+                const end: u32 = @intCast(materials.items.len);
+                meshes[id] = .{
+                    .vertices = r.stream.?.vertices,
+                    .vertex_stride = @sizeOf(shared.FoliageVertex),
+                    .first_vertex = 0,
+                    .vertex_count = @max(1, total),
+                    .indices = undefined,
+                    .first_index = 3 * start[0],
+                    .opaque_indices = 3 * (start[1] - start[0]),
+                    .masked_indices = 3 * (end - start[1]),
+                    .moves = own and r.bends(@intCast(n)),
+                };
+                if (!own) {
+                    cluster += m.parts[k - 1].cluster_count;
+                    first += m.parts[k - 1].index_count;
                 }
             }
-            const end: u32 = @intCast(materials.items.len);
-            mesh.* = .{
-                .vertices = r.stream.?.vertices,
-                .vertex_stride = @sizeOf(shared.FoliageVertex),
-                .first_vertex = 0,
-                .vertex_count = @max(1, total),
-                .indices = undefined,
-                .first_index = 3 * start[0],
-                .opaque_indices = 3 * (start[1] - start[0]),
-                .masked_indices = 3 * (end - start[1]),
-                .moves = r.bends(@intCast(number)),
-            };
             vertex += @intCast(m.vertices.len);
             material += @intCast(m.materials.len);
         }
@@ -157,9 +189,19 @@ pub const Rays = struct {
         }
         const links_gpu = try d.createBuffer(.{ .size = links.items.len * 4, .usage = usage });
         d.writeBuffer(links_gpu, 0, std.mem.sliceAsBytes(links.items));
+        var most_placed: usize = r.baked_instances.items.len + land_count;
+        for (r.instance_meshes.items) |entry| if (entry & ~shared.moves < r.baked.items.len) {
+            most_placed += r.baked.items[entry & ~shared.moves].places.len;
+        };
+        if (r.streamed) |*s| {
+            var each: usize = 1;
+            for (r.baked.items) |m| each = @max(each, 1 + m.places.len);
+            most_placed += @min(s.capacity() * each, most_streamed);
+        }
         return .{
             .of = r.stream.?.instances,
-            .scene = try d.createRayScene(meshes, @intCast(r.baked_instances.items.len + 2 + if (r.streamed) |*s| @min(s.capacity(), most_streamed) else 0)),
+            .scene = try d.createRayScene(meshes, @intCast(@max(1, most_placed))),
+            .parts = parts,
             .indices = on_gpu,
             .materials = materials_gpu,
             .meshes = starts_gpu,
@@ -169,7 +211,7 @@ pub const Rays = struct {
     }
 
     /// Of shaders/gi.slang's RAYS, in order.
-    pub fn resources(self: *const Rays, st: *const render.Renderer.Stream, sampler: gpu.Sampler, held: gpu.Buffer, given: gpu.Buffer) [bindings.len]gpu.Resource {
+    pub fn resources(self: *const Rays, st: *const render.Renderer.Stream, sampler: gpu.Sampler, held: gpu.Buffer, given: gpu.Buffer, movers: gpu.Buffer) [bindings.len]gpu.Resource {
         const c = st.arrays[0];
         const b = st.arrays[1];
         const m = st.arrays[2];
@@ -179,34 +221,46 @@ pub const Rays = struct {
             .{ .buffer = st.instances }, .{ .buffer = st.indices },   .{ .texture = b[0] },          .{ .texture = b[1] },       .{ .texture = b[2] },
             .{ .texture = b[3] },        .{ .texture = m[0] },        .{ .texture = m[1] },          .{ .texture = m[2] },       .{ .texture = m[3] },
             .{ .buffer = held },         .{ .buffer = held },         .{ .buffer = self.links },     .{ .buffer = given },       .{ .buffer = given },
+            .{ .buffer = movers },
         };
     }
 
     /// Places every instance as it stands now.
     pub fn place(self: *Rays, allocator: std.mem.Allocator, r: *const render.Renderer, frame: *gpu.Frame, eye: math.Vec3) !void {
         const fresh = try self.gather(allocator, r, eye);
-        self.placing.clearRetainingCapacity();
         var bent = false;
+        if (r.bender) |*b| for (r.baked_instances.items, r.instance_meshes.items) |i, entry| if (i.scale != 0) {
+            if (b.of(entry & ~shared.moves)) |x| bent = bent or x.stirred;
+        };
+        // Built again only when something moved: it takes 1.5 ms of an RTX 5060 for a house and its garden.
+        // shortcut: then every part of what stands still is placed anew too, 47,000 of them in 0.13 ms of an RTX 5080 and 0.06 ms of the
+        // processor; keep those apart once there are many more.
+        if (self.built and !fresh and !bent and std.mem.eql(u8, std.mem.sliceAsBytes(self.stood.items), std.mem.sliceAsBytes(r.baked_instances.items))) return;
+        self.stood.clearRetainingCapacity();
+        try self.stood.appendSlice(allocator, r.baked_instances.items);
+        self.placed.clearRetainingCapacity();
         for (r.baked_instances.items, r.instance_meshes.items) |i, entry| {
             const mesh = entry & ~shared.moves;
             if (i.scale == 0 or mesh >= r.baked.items.len) continue;
-            bent = bent or if (r.bender) |*b| if (b.of(mesh)) |x| x.stirred else false else false;
-            try self.placing.append(allocator, .{ .transform = rows(i), .mesh = mesh, .id = mesh, .mask = mask(r, mesh) });
+            try self.put(allocator, &self.placed, r, i, mesh);
         }
         for (0..self.lands) |k| {
             const mesh: u32 = @intCast(r.baked.items.len + k);
-            try self.placing.append(allocator, .{ .transform = .{ 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 }, .mesh = mesh, .id = mesh, .one_sided = true, .mask = 1 });
+            try self.placed.append(allocator, .{ .transform = .{ 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 }, .mesh = mesh, .id = mesh, .one_sided = true, .mask = 1 });
         }
-        // Built again only when something moved: it takes 1.5 ms of an RTX 5060 for a house and its garden.
-        const own = self.placing.items.len;
-        const same = !fresh and !bent and self.placed.items.len == own + self.streamed.items.len and for (self.placed.items[0..own], self.placing.items) |a, b| {
-            if (!std.meta.eql(a, b)) break false;
-        } else true;
-        if (same and self.built) return;
-        try self.placing.appendSlice(allocator, self.streamed.items);
-        std.mem.swap(std.ArrayList(gpu.RayInstance), &self.placed, &self.placing);
+        try self.placed.appendSlice(allocator, self.streamed.items);
         self.built = true;
         frame.buildRayScene(self.scene, self.placed.items);
+    }
+
+    /// Adds `i` of baked mesh `mesh` to `to`, its parts at their places.
+    fn put(self: *const Rays, allocator: std.mem.Allocator, to: *std.ArrayList(gpu.RayInstance), r: *const render.Renderer, i: shared.Instance, mesh: u32) !void {
+        const seen = mask(r, mesh);
+        try to.append(allocator, .{ .transform = rows(i), .mesh = mesh, .id = mesh, .mask = seen });
+        for (r.baked.items[mesh].places) |p| {
+            const id = self.parts[mesh] + p.part;
+            try to.append(allocator, .{ .transform = rows(within(i, p)), .mesh = id, .id = id, .mask = seen });
+        }
     }
 
     /// The world's plants and stones that matter from `eye`, anew once it has gone some way or the world has changed; whether so.
@@ -225,10 +279,10 @@ pub const Rays = struct {
                 for (s.instances[starts[k]..starts[k + 1]]) |instance| {
                     const away = math.length(@as(math.Vec3, instance.position) - eye);
                     if (instance.scale == 0 or away > @min(reach + 40, near + spans * radius * instance.scale)) continue;
-                    if (self.streamed.items.len == most_streamed) return true;
+                    if (self.streamed.items.len + 1 + r.baked.items[mesh].places.len > most_streamed) return true;
                     var i = instance;
                     i.scale *= kind.scale;
-                    try self.streamed.append(allocator, .{ .transform = rows(i), .mesh = mesh, .id = mesh, .mask = mask(r, mesh) });
+                    try self.put(allocator, &self.streamed, r, i, mesh);
                 }
             }
         }
@@ -239,7 +293,8 @@ pub const Rays = struct {
     pub fn deinit(self: *Rays, allocator: std.mem.Allocator) void {
         self.streamed.deinit(allocator);
         self.placed.deinit(allocator);
-        self.placing.deinit(allocator);
+        self.stood.deinit(allocator);
+        allocator.free(self.parts);
     }
 };
 
@@ -325,6 +380,28 @@ fn packedWay(n: math.Vec3) u32 {
     var p: [2]f32 = .{ flat[0], flat[1] };
     if (flat[2] < 0) p = .{ std.math.copysign(1 - @abs(flat[1]), flat[0]), std.math.copysign(1 - @abs(flat[0]), flat[1]) };
     return @as(u32, @intFromFloat((p[0] * 0.5 + 0.5) * 65535 + 0.5)) | @as(u32, @intFromFloat((p[1] * 0.5 + 0.5) * 65535 + 0.5)) << 16;
+}
+
+/// What stands at `p` in the mesh of `i`, in the world.
+fn within(i: shared.Instance, p: baked.Place) shared.Instance {
+    const a: math.Vec3 = i.rotation[0..3].*;
+    const b: math.Vec3 = p.rotation[0..3].*;
+    const s, const t = .{ i.rotation[3], p.rotation[3] };
+    const turn = a * @as(math.Vec3, @splat(t)) + b * @as(math.Vec3, @splat(s)) + math.cross(a, b);
+    return .{
+        .position = @as(math.Vec3, i.position) + math.rotate(i.rotation, p.position) * @as(math.Vec3, @splat(i.scale)),
+        .scale = i.scale * p.scale,
+        .rotation = .{ turn[0], turn[1], turn[2], s * t - math.dot(a, b) },
+    };
+}
+
+test "a part within an instance stands where its points go one after the other" {
+    const i: shared.Instance = .{ .position = .{ 1, 2, 3 }, .scale = 2, .rotation = .{ 0, 0.6, 0, 0.8 } };
+    const p: baked.Place = .{ .position = .{ 4, -1, 0 }, .scale = 0.5, .rotation = .{ 0.8, 0, 0, 0.6 }, .part = 0 };
+    const v: [3]f32 = .{ 0.3, 0.7, -2 };
+    const want = @as(math.Vec3, i.position) + math.rotate(i.rotation, p.point(v)) * @as(math.Vec3, @splat(i.scale));
+    const m = rows(within(i, p));
+    inline for (0..3) |k| try std.testing.expectApproxEqAbs(want[k], m[4 * k] * v[0] + m[4 * k + 1] * v[1] + m[4 * k + 2] * v[2] + m[4 * k + 3], 1e-5);
 }
 
 /// The three rows of a rotation, scale and place.

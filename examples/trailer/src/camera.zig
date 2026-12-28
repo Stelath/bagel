@@ -1,4 +1,4 @@
-//! The film's camera: keys to go along, the way the reel's own turned, the lens, and where the sun stands.
+//! The film's camera: keys to go along, the way the reel's own turned, the lens, and where the sun stands; and the take-off it rides up.
 const std = @import("std");
 const math = @import("bagel").math;
 const V = math.Vec3;
@@ -28,6 +28,12 @@ pub const Eye = struct { at: V, turn: Quat };
 
 /// `t` frames in, on top of what `turns` holds, frame by frame, if anything.
 pub fn eye(k: []const Key, turns: []const [4]f32, t: f32) Eye {
+    if (t < 0) {
+        // It comes into the shot as fast as it goes on, from a frame before it, where it waits.
+        const first = eye(k, turns, 0);
+        const next = eye(k, turns, @min(-t, 1));
+        return .{ .at = first.at + first.at - next.at, .turn = times(times(first.turn, next.turn * Quat{ -1, -1, -1, 1 }), first.turn) };
+    }
     var i: usize = 0;
     while (i + 2 < k.len and t >= k[i + 1].frame) i += 1;
     const j = @min(i + 1, k.len - 1);
@@ -67,21 +73,31 @@ pub fn cubic(a: f32, b: f32, c: f32, d: f32, u: f32) f32 {
 }
 
 /// The way, in the camera's own frame, to what the picture shows `x` of its width from the left and `y` of its height
-/// from the top, through a lens of `fov` degrees that bends by `bend` as shaders/tone.slang does.
-pub fn towards(fov: f32, bend: f32, x: f32, y: f32) V {
+/// from the top, through a lens of `fov` degrees that bends by `bend` as shaders/tone.slang does, or is as `wide` as `Lens.wide` says.
+pub fn towards(fov: f32, bend: f32, wide: f32, x: f32, y: f32) V {
     const aspect = 16.0 / 9.0;
     const nx = 2 * x - 1;
     const ny = 1 - 2 * y;
     const by = 1 + bend * ((nx * nx * aspect * aspect + ny * ny) / (1 + aspect * aspect) - 1);
+    if (wide != 0) {
+        const c = 1 - wide;
+        const half = fov * rad / 2;
+        const top = if (c > 1e-3) @tan(c * half) / c else if (c < -1e-3) @sin(-c * half) / -c else half;
+        const r = top * @sqrt(nx * nx * aspect * aspect + ny * ny);
+        const angle = if (c > 1e-3) std.math.atan(c * r) / c else if (c < -1e-3) std.math.asin(@min(-c * r, 1)) / -c else r;
+        const out = @sin(angle) * top / @max(r, 1e-6);
+        return .{ nx * aspect * out, ny * out, -@cos(angle) };
+    }
     const t = @tan(fov * rad / 2);
     return math.normalize(V{ nx * by * t * aspect, ny * by * t, -1 });
 }
 
-/// The latitude and hour at which an equinox's sun stands `right` degrees from -z and `up` degrees high.
+/// The latitude and hour at which an equinox's sun stands `right` degrees from -z and `up` degrees high, or below the horizon.
 pub fn sunAt(right: f32, up: f32) struct { latitude: f32, hour: f32 } {
     const turn = -std.math.asin(@cos(up * rad) * @sin(right * rad));
     const north = @cos(up * rad) * @cos(right * rad);
-    return .{ .latitude = -std.math.asin(std.math.clamp(north / @cos(turn), -1, 1)) / rad, .hour = 12 + turn / rad / 15 };
+    const latitude = -std.math.asin(std.math.clamp(north / @cos(turn), -1, 1)) / rad;
+    return if (up < 0) .{ .latitude = -latitude, .hour = 24 - turn / rad / 15 } else .{ .latitude = latitude, .hour = 12 + turn / rad / 15 };
 }
 
 /// Seconds an action camera (f/2.8 at ISO 100) opens for at exposure value `ev`: next to nothing in the sun, and where it is dark
@@ -98,6 +114,11 @@ test "the camera passes through its keys and looks where they say" {
     const b = eye(&keys, &.{}, 99);
     try std.testing.expectEqual(V{ 4, 5, 6 }, b.at);
     try expectNear(.{ 0, 1, 0 }, math.rotate(b.turn, V{ 0, 0, -1 }));
+    // Before the shot it is on its way already, a frame's way back.
+    const d = eye(&keys, &.{}, 1);
+    try expectNear(a.at + a.at - d.at, eye(&keys, &.{}, -1).at);
+    try expectNear(eye(&keys, &.{}, -1).at, eye(&keys, &.{}, -7).at);
+    try std.testing.expect(math.rotate(eye(&keys, &.{}, -1).turn, V{ 0, 0, -1 })[1] < 0);
     // A quarter turn to the left on top of the right one.
     const left = [_][4]f32{ .{ 0, 0, 0, 1 }, turned(-90, 0, 0) };
     try expectNear(.{ 0, 0, -1 }, math.rotate(eye(keys[0..1], &left, 1).turn, V{ 0, 0, -1 }));
@@ -115,13 +136,13 @@ test "a camera with keys past its ends goes at one speed from its first to its l
 }
 
 test "the picture's middle is straight ahead and its corner where the lens has it" {
-    try expectNear(.{ 0, 0, -1 }, towards(97, 0.5, 0.5, 0.5));
-    const corner = towards(90, 0.5, 1, 0);
+    try expectNear(.{ 0, 0, -1 }, towards(97, 0.5, 0, 0.5, 0.5));
+    const corner = towards(90, 0.5, 0, 1, 0);
     try expectNear(math.normalize(V{ 16.0 / 9.0, 1, -1 }), corner);
 }
 
 test "a sun asked for is where it was asked" {
-    for ([_][2]f32{ .{ 0, 10 }, .{ 35, 40 }, .{ -120, 20 }, .{ 170, 60 } }) |to| {
+    for ([_][2]f32{ .{ 0, 10 }, .{ 35, 40 }, .{ -120, 20 }, .{ 170, 60 }, .{ 28, -2 }, .{ -100, -30 } }) |to| {
         const s = sunAt(to[0], to[1]);
         // As Environment.sunDirection has it at an equinox.
         const turn = (s.hour - 12) * 15 * rad;
@@ -137,4 +158,27 @@ test "a sunlit shot is sharp and a dark one smears" {
 
 fn expectNear(want: V, got: V) !void {
     inline for (0..3) |i| try std.testing.expectApproxEqAbs(want[i], got[i], 1e-4);
+}
+
+/// The place `up` metres along the take-off's curve from its foot at the origin, towards -z (BEND of assets/lot.py), and how steep it is
+/// there in degrees; below 0 on the level before it.
+pub fn takeoff(up: f32) struct { at: V, slope: f32 } {
+    const steps = 64;
+    const step = @max(up, 0) / steps;
+    var at: V = .{ 0, 0, -@min(up, 0) };
+    for (0..steps) |i| {
+        const s = (@as(f32, @floatFromInt(i)) + 0.5) * step;
+        const a = 0.1366 * s - 0.0039 * s * s;
+        at += V{ 0, @sin(a), -@cos(a) } * splat(step);
+    }
+    const s = @max(up, 0);
+    return .{ .at = at, .slope = (0.1366 * s - 0.0039 * s * s) / rad };
+}
+
+test takeoff {
+    // Its lip as assets/lot.py makes it: 11.33 m up and 11.23 m on.
+    const lip = takeoff(17).at;
+    try std.testing.expectApproxEqAbs(@as(f32, 11.33), lip[1], 0.03);
+    try std.testing.expectApproxEqAbs(@as(f32, -11.23), lip[2], 0.03);
+    try std.testing.expectEqual(V{ 0, 0, 2 }, takeoff(-2).at);
 }

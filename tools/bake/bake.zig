@@ -20,6 +20,8 @@ pub const Texture = struct {
 pub const default_max_texture_size = 4096;
 /// What `Input.foliage_error` is unless a game sets it.
 pub const default_foliage_error = 1.5;
+/// The most of it for needles: coarser levels have fewer and wider ones, and one three pixels wide is a leaf.
+const needle_error = 0.5;
 
 pub const Input = struct {
     /// Counter-clockwise seen from outside, unit normals.
@@ -31,7 +33,16 @@ pub const Input = struct {
     triangle_materials: []const u32 = &.{},
     /// Texture indices refer to `textures`.
     materials: []const baked.Material = &.{.{}},
+    /// Which of `materials` are single needles, of which `foliage_error` is at most `needle_error`; none if empty.
+    needles: []const bool = &.{},
     textures: []const Texture = &.{},
+    /// Shapes that stand in several places, each the next `triangles` of `indices`, in its own space; the last is at the end
+    /// of `indices`, and before the first are the triangles the mesh has once. Each gets a hierarchy of its own.
+    parts: []const Part = &.{},
+    places: []const baked.Place = &.{},
+    /// What each of `vertices` turns about in the wind; none if empty.
+    /// shortcut: a mesh of parts that is cut to `triangle_budget` loses them and is guessed at; move them with their places in `unfolded` once one needs both.
+    joints: []const baked.Joints = &.{},
     /// Textures wider or taller than this are halved with the mip chain's filter until they fit.
     max_texture_size: u32 = default_max_texture_size,
     /// A mesh with more triangles is simplified to about this many before its hierarchy is built; see `simplify`.
@@ -47,7 +58,25 @@ pub const Input = struct {
     io: ?std.Io = null,
     /// Keeps base colours' alpha though no alpha test reads it: a ground set's height (ground.zig).
     keep_alpha: bool = false,
+
+    /// The triangles the mesh has once, or for `k` above 0 those of part `k - 1`.
+    fn shape(input: Input, k: usize) Input {
+        var in_parts: usize = 0;
+        for (input.parts) |p| in_parts += p.triangles;
+        var first: usize = 0;
+        var end = input.indices.len / 3 - in_parts;
+        for (input.parts[0..k]) |p| {
+            first = end;
+            end += p.triangles;
+        }
+        var only = input;
+        only.indices = input.indices[3 * first .. 3 * end];
+        if (input.triangle_materials.len > 0) only.triangle_materials = input.triangle_materials[first..end];
+        return only;
+    }
 };
+
+pub const Part = struct { triangles: usize };
 
 pub const Result = struct {
     blob: []u8,
@@ -124,8 +153,11 @@ pub const opaque_share = 0.995;
 
 /// Bakes `input` into a blob that `baked.read` accepts. Deterministic: the same input gives the same bytes.
 /// The caller frees the result with `Result.deinit`.
-pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
-    try validate(source);
+pub fn bake(gpa: std.mem.Allocator, given: Input) !Result {
+    try validate(given);
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const source = if (given.triangle_budget != null) try unfolded(arena.allocator(), given) else given;
     var config = meshopt.clodDefaultConfig(baked.max_triangles);
     // Leaves share no vertices: 64 quads need 256 vertices, twice the default, to fill a cluster.
     config.max_vertices = meshopt.max_vertices_limit;
@@ -139,9 +171,12 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
         input.vertices = budget.?.vertices;
         input.indices = budget.?.indices;
         input.triangle_materials = budget.?.triangle_materials;
+        input.joints = budget.?.joints;
     };
+    // As it is seen: what areas, bounds and voxels are measured on.
+    var whole = try unfolded(arena.allocator(), input);
     const vertices = input.vertices;
-    const triangles = input.indices.len / 3;
+    const triangles = whole.indices.len / 3;
 
     var subset: std.ArrayList(u32) = .empty;
     defer subset.deinit(gpa);
@@ -153,19 +188,24 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
     for (materials, alpha_shares, 0..) |*m, *share, i| {
         share.* = null;
         if (m.alpha_cutoff == 0) continue;
-        try materialTriangles(gpa, input, i, &subset);
+        try materialTriangles(gpa, whole, i, &subset);
         if (subset.items.len == 0) continue;
-        const area = keptArea(vertices, subset.items, m.*, input.textures);
+        const area = keptArea(whole.vertices, subset.items, m.*, input.textures);
         share.* = @floatCast(area[1] / area[0]);
         // Negated rather than 0: nothing tests alpha below 0, and `dilates` still knows it for foliage.
         if (area[1] >= opaque_share * area[0]) m.alpha_cutoff = -m.alpha_cutoff;
     }
+    for (materials, 0..) |*m, i| {
+        const needles = i < input.needles.len and input.needles[i];
+        m.error_scale = if (m.finish.hair > 0) hair_error else if (!dilates(m.*)) (if (input.follows.len > 0) input.wood_error / bent_error else input.wood_error) else if (needles) @min(input.foliage_error, needle_error) else input.foliage_error;
+    }
     input.materials = materials;
+    whole.materials = materials;
 
     // From the triangles the hierarchy starts from, the budget's if there is one: what the clusters show
     // nearest, before dilation moves any vertex.
     const voxel_start = if (input.io) |io| std.Io.Timestamp.now(io, .awake) else null;
-    const voxels = try voxel.build(gpa, input);
+    const voxels = try voxel.build(gpa, whole);
     defer voxels.deinit(gpa);
     const voxel_seconds = if (voxel_start) |s| @as(f64, @floatFromInt(s.untilNow(input.io.?, .awake).toNanoseconds())) / 1e9 else 0;
 
@@ -178,18 +218,23 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
     var out: Output = .{ .gpa = gpa, .original = vertices, .work = work };
     defer out.deinit();
     try out.vertices.appendSlice(gpa, vertices);
-    try out.follows.appendSlice(gpa, input.follows);
-    for (input.materials, 0..) |material, m| {
-        try materialTriangles(gpa, input, m, &subset);
-        if (subset.items.len == 0) continue;
-        @memcpy(work, vertices);
-        config.simplify_dilate_borders = dilates(material);
-        const weights = attributeWeights(vertices, subset.items);
-        out.material = @intCast(m);
-        // Leaves share no vertices, so foliage always ends in the last resort, and one leaf's texture is as good as another's.
-        const build = if (weights[0] > 0 and !dilates(material)) &meshopt.clodBuildTextured else &meshopt.clodBuild;
-        build(config, clodMesh(work, subset.items, locks, &weights), &out, Output.callback);
-        if (out.failed) return error.OutOfMemory;
+    // Where the clusters of the mesh's own triangles end, then those of each part.
+    const ends = try arena.allocator().alloc(usize, input.parts.len + 1);
+    for (ends, 0..) |*end, k| {
+        const shape = input.shape(k);
+        for (input.materials, 0..) |material, m| {
+            try materialTriangles(gpa, shape, m, &subset);
+            if (subset.items.len == 0) continue;
+            @memcpy(work, vertices);
+            config.simplify_dilate_borders = dilates(material);
+            const weights = attributeWeights(vertices, subset.items);
+            out.material = @intCast(m);
+            // Strands of hair are not leaves to be thinned out.
+            const build = if (material.finish.hair == 0 and dilates(material)) &meshopt.clodBuildFoliage else if (weights[0] > 0 and !dilates(material)) &meshopt.clodBuildTextured else &meshopt.clodBuild;
+            build(config, clodMesh(work, subset.items, locks, &weights), &out, Output.callback);
+            if (out.failed) return error.OutOfMemory;
+        }
+        end.* = out.clusters.items.len;
     }
     // Moving triangles keeps these, so they are found once.
     const fractions = try passingFractions(gpa, input, &out);
@@ -203,8 +248,7 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
         const self = if (p.refined >= 0) out.groups.items[@intCast(p.refined)].simplified else p.bounds;
         // A material's clusters are all of its own hierarchy, so scaling every error of one keeps a parent's at
         // least its children's and each group's error the same where it is a parent and where it is replaced.
-        const m = input.materials[p.material];
-        const scale = if (m.finish.hair > 0) hair_error else if (dilates(m)) input.foliage_error else if (input.follows.len > 0) input.wood_error / bent_error else input.wood_error;
+        const scale = materials[p.material].error_scale;
         c.* = .{
             .self_sphere = sphere(self),
             .parent_sphere = sphere(parent),
@@ -215,7 +259,7 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
         };
     }
     // Stable, so equal errors keep clodBuild's order and the bytes stay deterministic.
-    std.mem.sort(baked.Cluster, clusters, {}, struct {
+    for (ends, 0..) |end, k| std.mem.sort(baked.Cluster, clusters[if (k == 0) 0 else ends[k - 1]..end], {}, struct {
         fn greater(_: void, a: baked.Cluster, b: baked.Cluster) bool {
             return a.parent_error > b.parent_error;
         }
@@ -228,6 +272,41 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
         @memcpy(sorted_indices[next..][0..n], out.indices.items[c.index_offset..][0..n]);
         c.index_offset = next;
         next += n;
+    }
+    // Only what is drawn: a file's primitives share vertices that each brings along whole, and dilation replaces some by
+    // copies. Each part's come after the others', and are counted by themselves.
+    const parts = try arena.allocator().alloc(baked.Part, input.parts.len);
+    const kept = try gpa.alloc(u32, out.vertices.items.len);
+    defer gpa.free(kept);
+    var drawn: std.ArrayList(baked.Vertex) = .empty;
+    defer drawn.deinit(gpa);
+    var joints: std.ArrayList(baked.Joints) = .empty;
+    defer joints.deinit(gpa);
+    var follows: std.ArrayList(baked.Follow) = .empty;
+    defer follows.deinit(gpa);
+    var own: [2]usize = undefined; // vertices and indices
+    next = 0;
+    for (ends, 0..) |end, k| {
+        const its = clusters[if (k == 0) 0 else ends[k - 1]..end];
+        const first_vertex = drawn.items.len;
+        const first_index = next;
+        for (its) |*c| {
+            next += c.triangleCount() * 3;
+            c.index_offset -= first_index;
+        }
+        const corners = sorted_indices[first_index..next];
+        @memset(kept, 0);
+        for (corners) |i| kept[i] = 1;
+        for (out.vertices.items, kept, 0..) |v, *to, i| if (to.* == 1) {
+            to.* = @intCast(drawn.items.len - first_vertex);
+            try drawn.append(gpa, v);
+            const from = if (i < vertices.len) i else out.sources.items[i - vertices.len];
+            if (input.joints.len > 0) try joints.append(gpa, input.joints[from]);
+            if (input.follows.len > 0) try follows.append(gpa, input.follows[from]);
+        };
+        for (corners) |*i| i.* = kept[i.*];
+        const vertices_of = drawn.items[first_vertex..];
+        if (k == 0) own = .{ drawn.items.len, corners.len } else parts[k - 1] = .{ .bounds = bounds(vertices_of, its), .vertex_count = @intCast(vertices_of.len), .index_count = @intCast(corners.len), .cluster_count = @intCast(its.len) };
     }
 
     var textures: std.ArrayList(baked.Texture) = .empty;
@@ -249,7 +328,7 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
         try textures.append(gpa, .{ .width = i.width, .height = i.height, .mip_count = mip_count, .format = format, .offset = texels.items.len });
         // At a sixteenth of the texels, which is fine enough to tell an atlas's parts apart and quick to rasterise.
         const usage_level = @min(2, mip_count - 1);
-        const usage = if (use.encoding.alpha_threshold != null) try alphaUsage(gpa, input, @intCast(index), @max(1, i.width >> usage_level), @max(1, i.height >> usage_level)) else try gpa.alloc(f32, 0);
+        const usage = if (use.encoding.alpha_threshold != null) try alphaUsage(gpa, whole, @intCast(index), @max(1, i.width >> usage_level), @max(1, i.height >> usage_level)) else try gpa.alloc(f32, 0);
         defer gpa.free(usage);
         // A texture no triangle tests is weighed evenly.
         if (std.mem.allEqual(f32, usage, 0)) @memset(usage, 1);
@@ -279,18 +358,30 @@ pub fn bake(gpa: std.mem.Allocator, source: Input) !Result {
     for (materials) |*m| if (m.two_sided == 0) {
         m.alpha_cutoff = @max(m.alpha_cutoff, 0);
     };
+    var sphere_of_all = bounds(if (parts.len == 0) drawn.items else whole.vertices, clusters[0..ends[0]]);
+    for (input.places) |p| {
+        const b = parts[p.part].bounds;
+        const centre = @as(@Vector(3, f32), p.point(b[0..3].*));
+        sphere_of_all[3] = @max(sphere_of_all[3], 1.0001 * (length(centre - @as(@Vector(3, f32), sphere_of_all[0..3].*)) + p.scale * b[3]));
+    }
     return .{ .blob = try baked.write(gpa, .{
-        .bounds = bounds(out.vertices.items, clusters),
-        .vertices = out.vertices.items,
-        .indices = sorted_indices,
-        .clusters = clusters,
+        .bounds = sphere_of_all,
+        .vertices = drawn.items[0..own[0]],
+        .indices = sorted_indices[0..own[1]],
+        .clusters = clusters[0..ends[0]],
+        .part_vertices = drawn.items[own[0]..],
+        .part_indices = sorted_indices[own[1]..],
+        .part_clusters = clusters[ends[0]..],
+        .parts = parts,
+        .places = input.places,
+        .joints = joints.items,
         .materials = input.materials,
         .textures = textures.items,
         .texture_data = texels.items,
         .voxel_levels = voxels.levels,
         .bricks = voxels.bricks,
         .voxels = voxels.voxels,
-        .follows = out.follows.items,
+        .follows = follows.items,
     }), .levels = levels, .triangles = triangles, .budget = if (budget) |b| b.budget else null, .voxel_seconds = voxel_seconds, .texture_psnr = psnr, .alpha_shares = alpha_shares, .coverage = coverage, .mip_coverage = mips };
 }
 
@@ -526,7 +617,10 @@ const Pieces = struct {
                 var v = out.vertices.items[i];
                 v.position = centre + (position - centre) * @as(V, @splat(s));
                 const copy: u32 = if (i < out.original.len) @intCast(out.vertices.items.len) else i;
-                if (copy == i) out.vertices.items[i] = v else try out.copied(v, i);
+                if (copy == i) out.vertices.items[i] = v else {
+                    try out.vertices.append(gpa, v);
+                    try out.sources.append(gpa, i);
+                }
                 try p.moved.put(gpa, i, copy);
                 index.* = copy;
             }
@@ -645,6 +739,14 @@ fn validate(input: Input) !void {
     for (indices) |i| if (i >= vertices.len) return error.InvalidMesh;
     for (vertices) |v| for (v.position ++ v.normal ++ [2]f32{ v.u, v.v }) |x| if (!std.math.isFinite(x)) return error.InvalidMesh;
     if (input.triangle_materials.len != 0 and input.triangle_materials.len != triangles) return error.InvalidMesh;
+    var in_parts: usize = 0;
+    for (input.parts) |p| {
+        if (p.triangles == 0) return error.InvalidMesh;
+        in_parts += p.triangles;
+    }
+    if (in_parts > triangles) return error.InvalidMesh;
+    if (input.joints.len != 0 and input.joints.len != vertices.len) return error.InvalidMesh;
+    for (input.places) |p| if (p.part >= input.parts.len) return error.InvalidMesh;
     if (input.materials.len == 0 or input.materials.len > 1 << 24) return error.InvalidMesh;
     for (input.triangle_materials) |m| if (m >= input.materials.len) return error.InvalidMesh;
     for (input.materials) |m| if (!(m.alpha_cutoff >= 0 and m.alpha_cutoff <= 1)) return error.InvalidMesh;
@@ -659,6 +761,39 @@ fn validate(input: Input) !void {
         if (i.pixels.len != @as(usize, i.width) * i.height * 4) return error.InvalidTexture;
     }
     if (input.max_texture_size == 0 or input.triangle_budget == 0 or !(input.foliage_error > 0 and std.math.isFinite(input.foliage_error)) or !(input.wood_error > 0 and std.math.isFinite(input.wood_error))) return error.InvalidMesh;
+}
+
+/// `p` where `at` puts it.
+/// `input` with its parts written out at each of their places; `input` itself if it has none.
+pub fn unfolded(arena: std.mem.Allocator, input: Input) !Input {
+    if (input.parts.len == 0) return input;
+    var vertices: std.ArrayList(baked.Vertex) = .empty;
+    var indices: std.ArrayList(u32) = .empty;
+    var triangle_materials: std.ArrayList(u32) = .empty;
+    for (0..input.places.len + 1) |n| {
+        const shape = input.shape(if (n == 0) 0 else input.places[n - 1].part + 1);
+        if (shape.indices.len == 0) continue;
+        const lo, const hi = std.mem.minMax(u32, shape.indices);
+        const first: u32 = @intCast(vertices.items.len);
+        for (input.vertices[lo .. hi + 1]) |given| {
+            var v = given;
+            if (n > 0) {
+                v.position = input.places[n - 1].point(v.position);
+                v.normal = input.places[n - 1].way(v.normal);
+            }
+            try vertices.append(arena, v);
+        }
+        for (shape.indices) |i| try indices.append(arena, i - lo + first);
+        for (0..shape.indices.len / 3) |t| try triangle_materials.append(arena, materialOf(shape, t));
+    }
+    var all = input;
+    all.vertices = vertices.items;
+    all.indices = indices.items;
+    all.triangle_materials = triangle_materials.items;
+    all.parts = &.{};
+    all.places = &.{};
+    all.joints = &.{};
+    return all;
 }
 
 fn materialOf(input: Input, triangle: usize) u32 {
@@ -701,18 +836,20 @@ const Simplified = struct {
     vertices: []baked.Vertex,
     indices: []u32,
     triangle_materials: []u32,
+    joints: []baked.Joints,
     budget: Budget,
 
     fn deinit(s: Simplified, gpa: std.mem.Allocator) void {
         gpa.free(s.vertices);
         gpa.free(s.indices);
         gpa.free(s.triangle_materials);
+        gpa.free(s.joints);
     }
 };
 
-/// `input` simplified to about `limit` triangles, each material to its share by triangle count, as one of the
-/// hierarchy's own steps would: the same settings, attribute weights, seam locks and protection, and border
-/// dilation for the materials that get it. Vertices no triangle uses any more are dropped.
+/// `input` simplified to about `limit` triangles, wood before leaves, as one of the hierarchy's own steps would: the same
+/// settings, attribute weights, seam locks and protection, and border dilation for the materials that get it. Vertices no
+/// triangle uses any more are dropped.
 fn simplify(gpa: std.mem.Allocator, input: Input, config: meshopt.Config, limit: usize) !Simplified {
     const triangles = input.indices.len / 3;
     const work = try gpa.dupe(baked.Vertex, input.vertices);
@@ -727,13 +864,19 @@ fn simplify(gpa: std.mem.Allocator, input: Input, config: meshopt.Config, limit:
     defer subset.deinit(gpa);
     var budget: Budget = .{ .@"error" = 0, .leaf_area = null };
     var leaf_area: [2]f64 = .{ 0, 0 };
+    // Wood loses most of its triangles before it shows, and leaves only grow larger for those they lose: so wood makes
+    // room for them, down to a quarter of the limit.
+    var leaves: usize = 0;
+    for (0..triangles) |t| leaves += @intFromBool(dilates(input.materials[materialOf(input, t)]));
+    const for_leaves = @min(leaves, limit - @min(triangles - leaves, limit / 4));
     for (input.materials, 0..) |material, m| {
         try materialTriangles(gpa, input, m, &subset);
         if (subset.items.len == 0) continue;
         var c = config;
         c.simplify_dilate_borders = dilates(material);
         const weights = attributeWeights(input.vertices, subset.items);
-        const target = @max(1, limit * (subset.items.len / 3) / triangles) * 3;
+        const share = if (dilates(material)) for_leaves * (subset.items.len / 3) / leaves else (limit - for_leaves) * (subset.items.len / 3) / (triangles - leaves);
+        const target = @max(1, share) * 3;
         const start = indices.items.len;
         try indices.resize(gpa, start + subset.items.len);
         var err: f32 = 0;
@@ -753,10 +896,13 @@ fn simplify(gpa: std.mem.Allocator, input: Input, config: meshopt.Config, limit:
     @memset(remap, std.math.maxInt(u32));
     var vertices: std.ArrayList(baked.Vertex) = .empty;
     defer vertices.deinit(gpa);
+    var joints: std.ArrayList(baked.Joints) = .empty;
+    defer joints.deinit(gpa);
     for (indices.items) |*i| {
         if (remap[i.*] == std.math.maxInt(u32)) {
             remap[i.*] = @intCast(vertices.items.len);
             try vertices.append(gpa, work[i.*]);
+            if (input.joints.len > 0) try joints.append(gpa, input.joints[i.*]);
         }
         i.* = remap[i.*];
     }
@@ -764,7 +910,9 @@ fn simplify(gpa: std.mem.Allocator, input: Input, config: meshopt.Config, limit:
     errdefer gpa.free(kept);
     const kept_indices = try indices.toOwnedSlice(gpa);
     errdefer gpa.free(kept_indices);
-    return .{ .vertices = kept, .indices = kept_indices, .triangle_materials = try materials.toOwnedSlice(gpa), .budget = budget };
+    const kept_materials = try materials.toOwnedSlice(gpa);
+    errdefer gpa.free(kept_materials);
+    return .{ .vertices = kept, .indices = kept_indices, .triangle_materials = kept_materials, .joints = try joints.toOwnedSlice(gpa), .budget = budget };
 }
 
 /// The area of `indices`' triangles, and how much of it `m`'s alpha test keeps: all of it without one. Each
@@ -1217,8 +1365,8 @@ const Output = struct {
     material: u32 = 0,
     /// The original vertices, then a copy of each vertex a cluster saw moved, one per cluster.
     vertices: std.ArrayList(baked.Vertex) = .empty,
-    /// One for each of `vertices`, if the mesh has them.
-    follows: std.ArrayList(baked.Follow) = .empty,
+    /// Which original vertex each of those copies is of.
+    sources: std.ArrayList(u32) = .empty,
     /// Within one cluster: original index to its copy.
     copies: std.AutoHashMapUnmanaged(u32, u32) = .empty,
     /// An allocation failed inside the callback, which cannot return an error through C++.
@@ -1231,14 +1379,8 @@ const Output = struct {
         o.clusters.deinit(o.gpa);
         o.indices.deinit(o.gpa);
         o.vertices.deinit(o.gpa);
-        o.follows.deinit(o.gpa);
+        o.sources.deinit(o.gpa);
         o.copies.deinit(o.gpa);
-    }
-
-    /// Appends `v`, a copy of vertex `i` that lies elsewhere.
-    fn copied(o: *Output, v: baked.Vertex, i: u32) !void {
-        try o.vertices.append(o.gpa, v);
-        if (o.follows.items.len > 0) try o.follows.append(o.gpa, o.follows.items[i]);
     }
 
     /// Group ids run on across materials, so `refined` always names a group of the same build.
@@ -1271,7 +1413,8 @@ const Output = struct {
                 const copy = try o.copies.getOrPut(o.gpa, i);
                 if (!copy.found_existing) {
                     copy.value_ptr.* = @intCast(o.vertices.items.len);
-                    try o.copied(o.work[i], i);
+                    try o.vertices.append(o.gpa, o.work[i]);
+                    try o.sources.append(o.gpa, i);
                 }
                 try o.indices.append(o.gpa, copy.value_ptr.*);
             }
@@ -1568,7 +1711,7 @@ fn leavesAndTorus(gpa: std.mem.Allocator, leaves: usize) !LeavesAndTorus {
     return .{ .vertices = vertices.items, .indices = indices.items, .materials = materials.items, .leaf_triangles = leaf_triangles };
 }
 
-test "a triangle budget simplifies each material to its share, and leaves keep their area" {
+test "a triangle budget is taken from wood before leaves, and leaves keep their area" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const gpa = arena.allocator();
@@ -1577,11 +1720,14 @@ test "a triangle budget simplifies each material to its share, and leaves keep t
     const indices = mesh_in.indices;
     const leaf_triangles = mesh_in.leaf_triangles;
     const triangles = indices.len / 3;
+    const joints = try gpa.alloc(baked.Joints, vertices.len);
+    for (joints, 0..) |*j, i| j.* = .{ .twig = @intCast(i) };
     var input: Input = .{
         .vertices = vertices,
         .indices = indices,
         .triangle_materials = mesh_in.materials,
         .materials = &.{ .{ .two_sided = 1, .alpha_cutoff = 0.5 }, .{} },
+        .joints = joints,
         .triangle_budget = triangles / 4,
     };
     const area_before = surfaceArea(vertices, indices[0 .. leaf_triangles * 3]);
@@ -1601,8 +1747,12 @@ test "a triangle budget simplifies each material to its share, and leaves keep t
         };
         try testing.expectEqual(result.triangles, finest[0] + finest[1]);
         try testing.expect(result.triangles <= triangles / 4);
-        try testing.expect(finest[0] * 4 > leaf_triangles * 9 / 10 and finest[0] * 4 <= leaf_triangles);
-        try testing.expect(finest[1] * 4 > (triangles - leaf_triangles) * 9 / 10);
+        const leaves = if (dilates(leaf)) @min(leaf_triangles, triangles / 4 - triangles / 16) else leaf_triangles / 4;
+        try testing.expect(finest[0] > leaves * 9 / 10 and finest[0] <= leaves);
+        try testing.expect(finest[1] > (triangles / 4 - leaves) * 9 / 10);
+        // Each still turns about what it did.
+        try testing.expectEqual(mesh.vertices.len, mesh.joints.len);
+        if (!dilates(leaf)) for (mesh.vertices, mesh.joints) |v, j| try testing.expectEqual(vertices[j.twig].position, v.position);
         k.* = finest_leaf_area / area_before;
         if (dilates(leaf)) try testing.expectApproxEqAbs(result.budget.?.leaf_area.?, @as(f32, @floatCast(k.*)), 1e-4) else try testing.expect(result.budget.?.leaf_area == null);
     }
@@ -1731,6 +1881,17 @@ test "foliage error scales exactly the foliage clusters' errors, and keeps the h
         foliage += @intFromBool(x.material == 0 and x.errors[0] > 0);
     }
     try testing.expect(foliage > 100);
+    try testing.expectEqual(@as(f32, 1.5), coarser.materials[0].error_scale);
+    try testing.expectEqual(@as(f32, 1), coarser.materials[1].error_scale);
+}
+
+test "needles keep to their own foliage error" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    var input = try foliageTestInput(gpa, default_foliage_error);
+    input.needles = &.{ true, false };
+    try testing.expectEqualSlices(u8, (try bake(gpa, try foliageTestInput(gpa, needle_error))).blob, (try bake(gpa, input)).blob);
 }
 
 test "hair keeps its area, takes no foliage error, and is mostly no wider than its own" {
@@ -1880,6 +2041,57 @@ fn cardAtlas(gpa: std.mem.Allocator, cards: usize) !Input {
         .materials = try gpa.dupe(baked.Material, &.{.{ .base_color_texture = 0, .alpha_cutoff = 0.5, .two_sided = 1 }}),
         .textures = try gpa.dupe(Texture, &.{.{ .image = .{ .width = side, .height = side, .pixels = pixels }, .srgb = true }}),
     };
+}
+
+test "leaves become fewer where they stand, small ones and long ones too, and bristle no more than a pixel" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const input = try cardAtlas(gpa, 4000);
+    for ([_]f32{ 1, 0.15 }) |slim| {
+        // A fir's: a fifth as large at the top as at the foot, all of one kind, in a cone 4 m high and 2 m in radius.
+        const vertices = try gpa.dupe(baked.Vertex, input.vertices);
+        for (0..vertices.len / 4) |card| {
+            const V = @Vector(3, f32);
+            const four = vertices[card * 4 ..][0..4];
+            const middle = (@as(V, four[0].position) + @as(V, four[3].position)) * @as(V, @splat(0.5));
+            const narrow = 1 - 0.25 * middle[1];
+            for (four, input.vertices[card * 4 ..][0..4], 0..) |*v, was, i| {
+                const across = (@as(V, was.position) - @as(V, input.vertices[card * 4 + (i ^ 1)].position)) * @as(V, @splat(0.5));
+                const from = @as(V, was.position) - middle - across * @as(V, @splat(1 - slim));
+                v.position = V{ (middle[0] - 2) * narrow, middle[1], (middle[2] - 2) * narrow } + from * @as(V, @splat(1 - 0.2 * middle[1]));
+                v.u = if (i % 2 == 1) 0.5 else 0;
+            }
+        }
+        var leaves = input;
+        leaves.vertices = vertices;
+        const mesh = try baked.read((try bake(gpa, leaves)).blob);
+        // At so many metres of error, the area drawn in the upper half, and how far out it is at each height.
+        var first: f64 = 0;
+        var reach: [23]f32 = @splat(0);
+        for ([_]f32{ 0, 0.1, 0.14, 0.2 }) |e| {
+            var upper: f64 = 0;
+            var drawn: usize = 0;
+            var past: f32 = 0;
+            for (mesh.clusters) |c| if (c.self_error <= e and c.parent_error > e) {
+                drawn += c.triangleCount();
+                for (0..c.triangleCount()) |t| {
+                    const tri = mesh.indices[c.index_offset + t * 3 ..][0..3];
+                    if (mesh.vertices[tri[0]].position[1] > 2) upper += surfaceArea(mesh.vertices, tri);
+                    for (tri) |v| {
+                        const p = mesh.vertices[v].position;
+                        const out = @max(@abs(p[0]), @abs(p[2]));
+                        const band: usize = @intFromFloat(std.math.clamp(p[1] * 5 + 1, 1, 21));
+                        if (e == 0) reach[band] = @max(reach[band], out) else past = @max(past, out - @max(reach[band - 1], reach[band], reach[band + 1]));
+                    }
+                }
+            };
+            if (e == 0) first = upper;
+            try testing.expect(e == 0 or drawn < 8000);
+            try testing.expectApproxEqRel(first, upper, 0.06);
+            try testing.expect(past <= e);
+        }
+    }
 }
 
 test "a card atlas keeps the area its alpha test passes over in every mip level, as compressed and filtered" {

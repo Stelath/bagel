@@ -555,19 +555,24 @@ fn shapeOf(gpa: std.mem.Allocator, m: baked.Mesh, most: f32) !Shape {
     var corners: std.ArrayList([3]V) = .empty;
     defer corners.deinit(gpa);
     var all: Box = .{};
-    for (m.clusters) |c| {
-        if (c.parent_error <= most or c.self_error > most) continue;
-        for (0..c.triangleCount()) |t| {
-            var at: [3]V = undefined;
-            var face: Face = .{ .skin = c.material(), .uv = undefined };
-            for (&at, &face.uv, 0..) |*p, *uv, k| {
-                const v = m.vertices[m.indices[c.index_offset + t * 3 + k]];
-                p.* = v.position;
-                uv.* = .{ v.u, v.v };
-                all.add(p.*);
+    for (0..m.places.len + 1) |n| {
+        const place: ?baked.Place = if (n == 0) null else m.places[n - 1];
+        const shape = if (place) |p| m.part(p.part) else m;
+        const off = if (place) |p| most / p.scale else most;
+        for (shape.clusters) |c| {
+            if (c.parent_error <= off or c.self_error > off) continue;
+            for (0..c.triangleCount()) |t| {
+                var at: [3]V = undefined;
+                var face: Face = .{ .skin = c.material(), .uv = undefined };
+                for (&at, &face.uv, 0..) |*p, *uv, k| {
+                    const v = shape.vertices[shape.indices[c.index_offset + t * 3 + k]];
+                    p.* = if (place) |to| to.point(v.position) else v.position;
+                    uv.* = .{ v.u, v.v };
+                    all.add(p.*);
+                }
+                try faces.append(gpa, face);
+                try corners.append(gpa, at);
             }
-            try faces.append(gpa, face);
-            try corners.append(gpa, at);
         }
     }
     if (faces.items.len == 0) return .{ .tree = undefined, .packs = &.{}, .faces = &.{}, .box = .{} };

@@ -5,6 +5,7 @@ import fromdepth;
 import sky;
 import shadow;
 import grain;
+import extras;
 import flow;
 
 ConstantBuffer<Flight> flight;
@@ -52,6 +53,8 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
         float3 local = relativeAt(seen, q, d);
         float3 n = surfaceNormal(depth, seen, q, local);
         float through = sunThrough(local, n);
+        // On a thick cloud there falls no shadow of what flies before it.
+        if (PLUMES && c.a < 0) through = lerp(1, through, c.a + 2);
         if (through < 0.995) {
             // Of what the pixel shows only the sun's share goes: as much as a pale face there would have of it.
             float3 sun = sky.sun_illuminance.rgb * saturate(dot(n, sky.sun_direction.xyz)) * sunInAir(view.eye.xyz + local + n * 0.03);
