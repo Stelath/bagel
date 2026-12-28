@@ -122,6 +122,7 @@ pub const Taa = extern struct {
     last_view_proj: [4][4]f32 = @splat(@splat(0)),
     wind: Wind = .{},
     last_wind: Wind = .{},
+    /// How many transforms moved, 1 where there is motion though no history, `View.far_positions`.
     motion_count: [4]u32 = @splat(0),
     /// The live water's window: its corner, 1 / its side in metres, seconds since last frame; all 0 for none.
     water: [4]f32 = @splat(0),
@@ -631,7 +632,7 @@ test "shaders repeat these constants" {
     try expectMirrored("sky.slang", .{ .{ "MAX_LAMPS", max_lamps }, .{ "MAX_DUST", max_dust } });
     // The mesh shaders written by hand for Metal.
     try expectMirrored("voxel_mesh.metal", .{.{ "FAR_SLOTS", far_slots }});
-    inline for (.{ .{ "voxel_mesh.metal", &.{"VOXEL_BASE"} }, .{ "visibility_mesh.metal", &.{"CLUSTER_MASK"} }, .{ "wind.metal", &.{ "PI", "GUST_CELL", "GUST_PERIOD", "BEND", "GUST_HEIGHT", "BRANCH", "BRANCH_REACH", "FLUTTER", "TWIG", "UNREST", "BOUGH_UNREST", "LIMB_SWAY", "LIMB_STREAM", "LIMB_USUAL", "BOB_MOST", "LIMP", "BEATS" } } }) |mesh| inline for (mesh[1]) |name| {
+    inline for (.{ .{ "voxel_mesh.metal", &.{ "VOXEL_BASE", "FAR_PIECE" } }, .{ "visibility_mesh.metal", &.{"CLUSTER_MASK"} }, .{ "wind.metal", &.{ "PI", "GUST_CELL", "GUST_PERIOD", "BEND", "GUST_HEIGHT", "BRANCH", "BRANCH_REACH", "FLUTTER", "TWIG", "UNREST", "BOUGH_UNREST", "LIMB_SWAY", "LIMB_STREAM", "LIMB_USUAL", "BOB_MOST", "LIMP", "BEATS" } } }) |mesh| inline for (mesh[1]) |name| {
         try std.testing.expectEqual(try number(try written(@embedFile("shared.slang"), name)), try number(try written(@embedFile(mesh[0]), name)));
     };
 }

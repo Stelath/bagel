@@ -9,7 +9,8 @@
 // of its exposed luminance throughout, so the blend weights every sample by its inverse luminance (Karis 2014) and a
 // lone glint does not flicker. Built again with WIND, which adds to the motion from depth how the wind moved the
 // nearest surface since last frame. That a pass of its own finds first (SWAY), recomputed from its id (`windMotion`), once for each
-// of the scene's pixels: of the surface's there can be twice as many, and a leaf's joints are dear.
+// of the scene's pixels: of the surface's there can be twice as many, and a leaf's joints are dear. A second draw of it (FAR)
+// finds the far voxels', whose buffers are more than one stage may have beside the leaves'.
 import shared;
 
 /// Mirrored by `shared.Taa` in src/render/shared.zig.
@@ -29,7 +30,7 @@ struct Taa {
     float4x4 last_view_proj; // last frame's, unjittered
     Wind wind; // this frame's and last frame's
     Wind last_wind;
-    uint4 motion_count; // y 1 where there is motion though no history
+    uint4 motion_count; // y 1 where there is motion though no history, z `View.far_positions`
     float4 water; // the live water's window: xy its corner, z 1 / its side in metres, w seconds since last frame, 0 where there is none, under 0 with a great waterfall
     float4 went; // xyz the eye's way since last frame
     float4 ball_turn; // a planet behind the scene: turns this frame's directions from its middle to last frame's
@@ -94,6 +95,11 @@ SamplerState history_sampler; // linear, clamped to the edges
 #endif
 #ifdef SWAY
 Texture2D<uint> ids; // the visibility pass's, at the scene's size
+#ifdef FAR
+StructuredBuffer<Instance> instances;
+StructuredBuffer<uint> far_list; // shaders/far.slang's
+StructuredBuffer<uint4> voxels; // see FAR_RECORDS
+#else
 StructuredBuffer<Pair> draws;
 StructuredBuffer<Cluster> clusters;
 StructuredBuffer<Instance> instances;
@@ -102,6 +108,7 @@ StructuredBuffer<uint4> blades;
 StructuredBuffer<Vertex> wind_vertices;
 StructuredBuffer<uint> wind_indices;
 StructuredBuffer<Motion> objects;
+#endif
 #elif defined(WIND)
 /// SWAY's: xy the surface's pixels that what moves by itself came aside, z how much further off it was, as a share, w 1 for grass.
 Texture2D<float4> sway;
@@ -128,6 +135,27 @@ float4 fellFrom(int2 p, float d) {
 #endif
 
 #ifdef SWAY
+/// Whether nothing `h` metres up a plant that answers the wind by `r` goes far enough since last frame, at depth `d`, to be followed.
+bool crawls(float4 r, float h, float d) {
+    float speed = windSpeed(max(taa.wind.field.y, taa.last_wind.field.y), r, max(h, 0));
+    float seconds = frac(taa.wind.drift.z - taa.last_wind.drift.z + 1) * 64;
+    float focal = length(taa.last_view_proj[1].xyz) * taa.size.y * 0.5;
+    return speed * seconds * focal * d < SLOW * taa.near;
+}
+
+#ifdef FAR
+/// Of a far voxel, whose place at rest its record says.
+float4 windMotion(int2 p, float2 ndc, float d, out bool is_grass) {
+    is_grass = false;
+    uint id = ids.Load(int3(p, 0));
+    if (d <= 0 || id < VOXEL_BASE || id == NO_ID || id == TERRAIN_ID || id == CANOPY_ID || isGrass(id)) discard;
+    Splat s = splatOf(far_list, voxels, id - VOXEL_BASE);
+    Instance inst = instances[s.instance];
+    uint at = voxels[taa.motion_count.z + s.record / 4][s.record % 4];
+    if (crawls(float4(s.level.wind.xzw, 0), voxelCentre(s.level, inst, at).y - inst.position.y, d)) discard;
+    return besides((voxelIn(taa.last_wind, instances, s.instance, s.level, inst, at) - voxelIn(taa.wind, instances, s.instance, s.level, inst, at)) * d);
+}
+#else
 // Compare the same point on the winning triangle in both deformed poses.
 float4 windMotion(int2 p, float2 ndc, float d, out bool is_grass) {
     uint id = ids.Load(int3(p, 0));
@@ -172,10 +200,7 @@ float4 windMotion(int2 p, float2 ndc, float d, out bool is_grass) {
     float4 r = materials[materialIndex(clusters[pair.cluster & CLUSTER_MASK])].wind;
     if (!movedInstance && !any(r > 0)) return 0;
     float3 at = q.xyz / max(d, 1e-12) - (inst.position - eye);
-    float speed = windSpeed(max(taa.wind.field.y, taa.last_wind.field.y), r, max(at.y, 0));
-    float seconds = frac(taa.wind.drift.z - taa.last_wind.drift.z + 1) * 64;
-    float focal = length(taa.last_view_proj[1].xyz) * taa.size.y * 0.5;
-    if (!movedInstance && speed * seconds * focal * d < SLOW * taa.near) return 0;
+    if (!movedInstance && crawls(r, at.y, d)) return 0;
     WindAt now = windStood(taa.wind, instances, pair.instance, r.x);
     WindAt old = windStood(taa.last_wind, instances, pair.instance, r.x);
     if (movedInstance) old = windAt(taa.last_wind, previous.position, r.x);
@@ -200,6 +225,7 @@ float4 windMotion(int2 p, float2 ndc, float d, out bool is_grass) {
                  - windOffsetAt(taa.wind, now, r, turns, rest);
     return besides(moved * d);
 }
+#endif
 #endif
 
 [shader("vertex")]
