@@ -13,7 +13,7 @@ import glb
 import lot
 from alps import maps
 from laden import nets
-from lot import Parts, box, field, lumps, relief, sheet
+from lot import Parts, box, field, lumps, relief, sheet, rock, tilted
 from sculpt import Block, surface
 
 HEIGHTS, TEXTURES, OUT = sys.argv[1:4]
@@ -113,18 +113,6 @@ def near():
         b, s = ground(m[:, 0], m[:, 2])[1:]; off = np.abs(s) - HALF; away = off + 1.6 * N3(m[:, 0], m[:, 2], 2.7) > 13; g = (off < 0.55 + 0.35 * N4(m[:, 0], m[:, 2], 0.6)); rock = (b > 0.05 + 0.5 * N4(m[:, 0], m[:, 2], 0.45)) | (n[:, 1] < 0.62)
         return ('slabs', 'heath', 'stone', 'turf', 'gravel'), np.where(g, 4, np.where(away, np.where(rock, 0, 1), np.where(rock, 2, 3)))
     p = Parts(); cover(p, x, y, z, kinds); p.write('pass_near')
-
-
-def tilted(v, yaw, lean=(0, 0)):
-    c, s = np.cos(yaw), np.sin(yaw); a, b = np.sin(lean[0]), np.sin(lean[1]); v = v @ np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]]).T; return v + np.stack([a * v[:, 1], 0 * v[:, 1], b * v[:, 1]], 1)
-
-
-def rock(size, seed, planes=16, n=40):
-    """A block broken out of a slab, `size` its three sides in metres, its foot at 0."""
-    r = np.random.default_rng(seed); u, v = np.meshgrid(np.linspace(0, 2 * np.pi, n + 1), np.linspace(0, np.pi, n // 2 + 1)); d = np.stack([np.cos(u) * np.sin(v), np.cos(v), np.sin(u) * np.sin(v)], -1); w = np.concatenate([np.eye(3), -np.eye(3)]) + r.normal(0, 0.10, (6, 3)); w = np.concatenate([w, r.normal(size=(planes, 3))]); w /= np.linalg.norm(w, axis=1, keepdims=True)
-    far = np.concatenate([r.uniform(0.42, 0.52, 6), r.uniform(0.55, 0.80, planes)]); q = (far / np.maximum(d @ w.T, 1e-3)).min(-1); q = q * (1 + 0.012 * np.sin(9 * u + r.uniform(0, 6)) * np.sin(7 * v)); a = d * q[..., None] * size; a[..., 1] += 0.45 * size[1]; a, n_, t = sheet(a)[:3]
-    if (n_ * (a - a.mean(0))).sum() < 0: n_, t = -n_, t[:, ::-1]
-    return a, n_, t
 
 
 def put(parts, name, mesh, at, yaw, lean=(0, 0)): v, n, t = mesh; parts.add(KIND(name), (tilted(v, yaw, lean) + at, tilted(n, yaw), t), TILE[name] * 0.6)

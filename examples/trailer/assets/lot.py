@@ -40,6 +40,18 @@ def box(at, size, m=np.eye(3), edge=0.0):
     return np.array(v) @ m.T + at, np.array(n) @ m.T, np.array(t)
 
 
+def tilted(v, yaw, lean=(0, 0)):
+    c, s = np.cos(yaw), np.sin(yaw); a, b = np.sin(lean[0]), np.sin(lean[1]); v = v @ np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]]).T; return v + np.stack([a * v[:, 1], 0 * v[:, 1], b * v[:, 1]], 1)
+
+
+def rock(size, seed, planes=16, n=40):
+    """A block broken out of a slab, `size` its three sides in metres, its foot at 0."""
+    r = np.random.default_rng(seed); u, v = np.meshgrid(np.linspace(0, 2 * np.pi, n + 1), np.linspace(0, np.pi, n // 2 + 1)); d = np.stack([np.cos(u) * np.sin(v), np.cos(v), np.sin(u) * np.sin(v)], -1); w = np.concatenate([np.eye(3), -np.eye(3)]) + r.normal(0, 0.10, (6, 3)); w = np.concatenate([w, r.normal(size=(planes, 3))]); w /= np.linalg.norm(w, axis=1, keepdims=True)
+    far = np.concatenate([r.uniform(0.42, 0.52, 6), r.uniform(0.55, 0.80, planes)]); q = (far / np.maximum(d @ w.T, 1e-3)).min(-1); q = q * (1 + 0.012 * np.sin(9 * u + r.uniform(0, 6)) * np.sin(7 * v)); a = d * q[..., None] * size; a[..., 1] += 0.45 * size[1]; a, n_, t = sheet(a)[:3]
+    if (n_ * (a - a.mean(0))).sum() < 0: n_, t = -n_, t[:, ::-1]
+    return a, n_, t
+
+
 def pipe(path, r, k=10):
     path = np.array(path, float); r = np.broadcast_to(r, len(path)); v, n, side = [], [], None
     for i, p in enumerate(path):
