@@ -15,13 +15,14 @@ pub fn build(b: *std.Build) void {
         var names = std.mem.splitScalar(u8, list, ',');
         while (names.next()) |name| meshes.append(b.allocator, grown(b, name, name, life)) catch @panic("OOM");
     } else {
+        // Before the ground: the self-test's forest is of the first.
+        for (clearing) |k| meshes.append(b.allocator, grown(b, k[0], k[1], k[2])) catch @panic("OOM");
         const floor = b.allocator.dupe(bagel.MeshSource.MaterialUse, &.{.{ .material = "floor", .textures = bagel.makeMaterial(b, b.path("../materials/materials/litter_floor.zig"), 2048) }}) catch @panic("OOM");
         for (0..ground.across * ground.across + 1) |i| {
             var piece = bagel.makePlant(b, b.fmt("floor_{d}", .{i}), b.path("clearing_floor.zig"), .{ .age = @floatFromInt(i) });
             piece.materials = floor;
             meshes.append(b.allocator, piece) catch @panic("OOM");
         }
-        for (clearing) |k| meshes.append(b.allocator, grown(b, k[0], k[1], k[2])) catch @panic("OOM");
     }
     bagel.addGame(b, .{ .name = "plants", .root = b.path(if (shown == null) "clearing.zig" else "game.zig"), .use = &.{ bagel.layered, bagel.varied }, .meshes = meshes.items });
 }
