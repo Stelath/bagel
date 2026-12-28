@@ -375,6 +375,16 @@ def fly_near():
     p.write('fly_near'); print(count, 'blocks')
 
 
+def fly_heath():
+    """Where real heath stands on the heath beside that road, thinner with every metre from it: place, size, turn (x, y, z, w) and whether it has gone to rust."""
+    r = np.random.default_rng(23); s, z = (a.ravel() + r.uniform(-0.22, 0.22, a.size) for a in np.meshgrid(np.r_[np.arange(-34, -3.4, 0.5), np.arange(4.6, 26, 0.5)], np.arange(-112, 72, 0.5))); x = s + fly_mid(z); y = fly(x, z)[0]; d = 0.35
+    n = np.stack([fly(x - d, z)[0] - fly(x + d, z)[0], np.full(x.size, 2 * d), fly(x, z - d)[0] - fly(x, z + d)[0]], -1); n /= np.linalg.norm(n, axis=1, keepdims=True); kind = fly_kinds(np.stack([x, y, z], -1), n)[1]
+    keep = ((kind == 1) | (kind == 2)) & (n[:, 1] > 0.6) & (N2(x, z, 3.0) + 0.5 * N3(x, z, 1.1) > -0.45) & (r.uniform(size=x.size) < smooth(36, 8, np.abs(s))); x, y, z, n, kind = (a[keep] for a in (x, y, z, n, kind))
+    # Turned at random about its own up, and that laid along the slope.
+    h = r.uniform(0, np.pi, x.size); lay = np.stack([n[:, 2], 0 * h, -n[:, 0], 1 + n[:, 1]], -1); lay /= np.linalg.norm(lay, axis=1, keepdims=True); a, b, c, w = lay.T; q = np.stack([a * np.cos(h) - c * np.sin(h), w * np.sin(h), c * np.cos(h) + a * np.sin(h), w * np.cos(h)], -1)
+    np.concatenate([np.stack([x, y - 0.03, z, r.uniform(0.8, 1.35, x.size)], -1), q, (kind == 1)[:, None]], 1).astype('<f4').tofile(f'{OUT}/heath.bin'); print(x.size, 'patches of heath')
+
+
 def fly_wing():
     """The flier's wings as the air fills them, from his wrists to his ankles and between his legs, in the stance of `suit_fly`: cells sewn side by side."""
     p = Parts(); sky = lot.plain((0.003, 0.24, 0.46), 0.55, dust=0.02); u, v = np.meshgrid(np.linspace(0, 1, 60), np.linspace(0, 1, 120)); deep = lambda y: np.interp(y, (0.15, 0.3, 0.6, 0.9, 1.2), (0.16, 0.15, 0.11, 0.0, -0.03))
@@ -424,13 +434,19 @@ def fly_horn():
     """The mountain beside the sun: a shelf over a cliff, and the horn that stands on it, all but its left end in its own shade; its foot runs out into the survey's ground."""
     n, d, far, shelf = 2048, 3000 / 2047, 1300.0, 15.0; x, z = np.meshgrid(np.arange(n) * d - 1100, np.arange(n) * d - 935); off = np.hypot(x, z + 35); a = np.degrees(np.arctan2(x, -z - 35)) % 360 + 1.2 * N1(x, z, 210) + 0.5 * N2(x, z, 60)
     rim = np.interp(a, *FLY_HORN.T); tan = lambda q: np.tan(np.radians(q)); t = (off - 420) / (far - 420); low = np.interp(t, (0, 0.3, 0.42, 0.8, 1), (-0.5, 0.05, 0.62, 0.85, 1)) * tan(np.minimum(rim, shelf)); high = np.interp(t, (0, 0.55, 0.72, 0.86, 1), (0, 0, 0.3, 0.55, 1)) * np.maximum(tan(rim) - tan(shelf), 0)
-    h = np.where(off < far, off * (low + high), far * (low + high) - 0.8 * (off - far)) + 3; h = h + smooth(0.1, 0.4, t) * (9 * N1(x, z, 130) + 6 * np.abs(N2(x, z, 48)) + 3 * np.abs(N3(x, z, 17)) + 1.2 * N4(x, z, 6)); near = smooth(620, 1000, off + 60 * N1(x, z, 150)); h = (h * near + (fly_survey(x, z) - 6) * (1 - near)).astype(np.float32)
-    colour, _ = painted_land(h + LEVEL, d, 61, 0.35, 1.8); sunny = (1.0 * smooth(128, 104, a) * smooth(0.32, 0.45, t))[..., None]; shade = np.float32((0.020, 0.020, 0.017)) + smooth(0.30, 0.55, t)[..., None] * np.float32((0.13, 0.10, 0.045)); colour = colour * FLY_FAR * (shade + sunny * (1 - shade)); p = Parts(); k = np.arange(0, n, 2); at = np.ix_(k, k)
+    h = np.where(off < far, off * (low + high), far * (low + high) - 0.8 * (off - far)) + 3; h = h + smooth(0.1, 0.4, t) * (9 * N1(x, z, 130) + 6 * np.abs(N2(x, z, 48)) + 3 * np.abs(N3(x, z, 17)) + 1.2 * N4(x, z, 6))
+    # Its cliff stands in buttresses with gullies between them, longer down the slope than across, and those in blocks; the shelf above is smoother.
+    across, down = np.radians(np.degrees(np.arctan2(x, -z - 35)) % 360) * 800 + 16 * N2(x, z, 90), off + 20 * N3(x, z, 90); rough = smooth(0.06, 0.22, t) * (1 - 0.75 * smooth(0.42, 0.52, t)); tone = 0
+    for cell, seed, tall, long in ((130, 61, 55, 0.35), (52, 62, 28, 0.5), (21, 63, 15, 0.75), (9, 64, 6, 0.9)): b, crack = facets(across, down, cell, seed, long, 0.12); h = h + rough * tall * (b - 0.6 * crack); tone = tone + 0.45 * b - 0.55 * crack
+    near = smooth(620, 1000, off + 60 * N1(x, z, 150)); h = (h * near + (fly_survey(x, z) - 6) * (1 - near)).astype(np.float32)
+    # What turns away from the sun is dark by itself, so only the rest is painted as shade.
+    east, up = np.radians(FLY_SUN); gz, gx = np.gradient(h, d); faces = (np.sin(up) - np.cos(up) * (gx * np.sin(east) - gz * np.cos(east))) / np.sqrt(1 + gx * gx + gz * gz)
+    colour, _ = painted_land(h + LEVEL, d, 61, 0.35, 1.8); sunny = np.maximum(smooth(128, 104, a) * smooth(0.32, 0.45, t), smooth(0.12, -0.02, faces))[..., None]; shade = np.float32((0.075, 0.060, 0.035)) + smooth(0.30, 0.55, t)[..., None] * np.float32((0.17, 0.14, 0.065)); colour = colour * FLY_FAR * (shade + sunny * (1 - shade)) * np.exp(0.2 + (0.35 + 0.65 * rough) * tone)[..., None]; p = Parts(); k = np.arange(0, n, 2); at = np.ix_(k, k)
     v, nn, tri, uv = sheet(np.stack([x, h, z], -1)[at], np.stack([(np.meshgrid(k, k)[0] + 0.5) / n, (np.meshgrid(k, k)[1] + 0.5) / n], -1), flip=True); m = v[tri].mean(1); ok = (np.hypot(m[:, 0], m[:, 2] + 35) > 640) & (np.interp(np.degrees(np.arctan2(m[:, 0], -m[:, 2] - 35)) % 360, *FLY_HORN.T) > -7); assert nn[:, 1].mean() > 0.3
     p.add(maps(h, d, gaussian_filter(h, 2.0), np.zeros((n, n), np.float32), np.clip(colour, 0.002, 1).astype(np.float32)), (v, nn, tri[ok], uv)); p.write('fly_horn')
 
 
-JOBS = dict(near=near, road=road, mid=lambda: mid('pass_mid', 0, 0, lambda x, z: (lambda y, b, s: (y - 1.5 * beside(x, z) - 0.25 * (np.abs(s) < HALF + 0.4), b))(*ground(x, z, False)), hole=beside), valley=valley, far=far, summit=summit, crag=crag, gorge=gorge, water=water, fly_near=fly_near, fly_road=fly_road, fly_hill=fly_hill, fly_far=fly_far, fly_horn=fly_horn, fly_wing=fly_wing)
+JOBS = dict(near=near, road=road, mid=lambda: mid('pass_mid', 0, 0, lambda x, z: (lambda y, b, s: (y - 1.5 * beside(x, z) - 0.25 * (np.abs(s) < HALF + 0.4), b))(*ground(x, z, False)), hole=beside), valley=valley, far=far, summit=summit, crag=crag, gorge=gorge, water=water, fly_near=fly_near, fly_road=fly_road, fly_hill=fly_hill, fly_far=fly_far, fly_horn=fly_horn, fly_heath=fly_heath, fly_wing=fly_wing)
 if __name__ == '__main__':
     for name in sys.argv[4:] or JOBS: JOBS[name]()
     if not sys.argv[4:] or {'near', 'road'} & set(sys.argv[4:]):

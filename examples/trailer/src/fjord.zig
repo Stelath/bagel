@@ -102,6 +102,15 @@ fn onFly(right: f32, z: f32) V {
     return .{ right + 0.05 - 0.0385 * z, 0, z };
 }
 
+/// Real plants on the heath beside that road, as assets/fjord.py's `fly_heath` has them stand: place, size, turn, and whether it is rust.
+fn heath(s: *Stage) !void {
+    const kinds = [2][2][]const u8{ .{ "heath_olive", "heath_olive_other" }, .{ "heath_rusty", "heath_rusty_other" } };
+    for (kinds) |two| for (two) |name| if (try s.model(name) == null) return;
+    const rows: []const [9]f32 = @ptrCast(&stands);
+    for (rows, 0..) |p, i| _ = try s.use(kinds[@intFromFloat(p[8])][i % 2], .ground, .{ .position = p[0..3].*, .scale = p[3], .rotation = p[4..8].* });
+}
+const stands align(4) = @embedFile("heath").*;
+
 /// Low down a road over the valley, his own shadow before him, until the eye turns round to him.
 pub fn wingsuitRoad(s: *Stage) !void {
     light(s, 194, 36);
@@ -138,6 +147,7 @@ pub fn wingsuitRoad(s: *Stage) !void {
         .{ .frame = 75, .at = .{ 0.6, 2.9, -63 }, .yaw = 177, .pitch = -12, .roll = 0 },
     };
     inline for (.{ "fly_near", "fly_road", "fly_hill", "fly_far", "fly_horn" }) |name| _ = try s.use(name, .ground, place.still);
+    try heath(s);
     if (!try bicycle.add(s, "road_bike", "road_ride", 0)) return;
     s.movers[5] = try person(s, "suit_fly", &.{11}) orelse return;
     s.movers[6] = try s.addAt(try s.model("suit_wing") orelse return, place.still);

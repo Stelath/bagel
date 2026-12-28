@@ -36,6 +36,12 @@ pub fn build(b: *std.Build) void {
             mesh.alpha_masks = masks[0 .. @as(usize, @intFromBool(scan.leaves.len > 0)) + @intFromBool(scan.twigs.len > 0)];
             meshes.append(b.allocator, mesh) catch @panic("OOM");
         }
+        // Heath, as tools/plant grows it: a folder each, with its materials in it.
+        for ([_][]const u8{ "heath_olive", "heath_olive_other", "heath_rusty", "heath_rusty_other" }) |name| {
+            const from = b.pathJoin(&.{ root, "made", name });
+            std.Io.Dir.cwd().access(io, b.pathJoin(&.{ from, "plant.gltf" }), .{}) catch continue;
+            meshes.append(b.allocator, .{ .name = name, .source = .{ .cwd_relative = b.pathJoin(&.{ from, "plant.gltf" }) }, .materials_in = .{ .cwd_relative = b.pathJoin(&.{ from, "materials" }) } }) catch @panic("OOM");
+        }
         std.mem.sort(bagel.MeshSource, meshes.items, {}, struct {
             fn less(_: void, x: bagel.MeshSource, y: bagel.MeshSource) bool {
                 return std.mem.lessThan(u8, x.name, y.name);
@@ -56,6 +62,7 @@ pub fn build(b: *std.Build) void {
     const turns: std.Build.LazyPath = if (assets) |root| .{ .cwd_relative = b.pathJoin(&.{ root, "turns.bin" }) } else written.add("none", "");
     const ground: std.Build.LazyPath = if (assets) |root| .{ .cwd_relative = b.pathJoin(&.{ root, "made", "ground.bin" }) } else written.add("bare", "");
     const earth: std.Build.LazyPath = if (assets) |root| .{ .cwd_relative = b.pathJoin(&.{ root, "made", "earth.bin" }) } else written.add("level", "");
+    const heath: std.Build.LazyPath = if (assets) |root| .{ .cwd_relative = b.pathJoin(&.{ root, "made", "heath.bin" }) } else written.add("unplanted", "");
     const fjord: std.Build.LazyPath = if (assets) |root| .{ .cwd_relative = b.pathJoin(&.{ root, "made", "fjord.bin" }) } else written.add("roadless", "");
     const snow: bagel.Package = .{ .part = .surface, .name = "Snowy", .module = "snow", .file = b.path("snow.slang") };
     const crew: bagel.Package = .{ .part = .surface, .name = "Crew", .module = "crew", .file = b.path("crew.slang"), .spreads = true };
@@ -68,7 +75,7 @@ pub fn build(b: *std.Build) void {
         .meshes = meshes.items,
         .ground = &.{bed.ground(b, "bed")},
         .world = made,
-        .data = &.{ .{ .name = "turns", .file = turns }, .{ .name = "ground", .file = ground }, .{ .name = "earth", .file = earth }, .{ .name = "fjord", .file = fjord } },
+        .data = &.{ .{ .name = "turns", .file = turns }, .{ .name = "ground", .file = ground }, .{ .name = "earth", .file = earth }, .{ .name = "fjord", .file = fjord }, .{ .name = "heath", .file = heath } },
     });
 
     // The camera needs no more of the engine than its vectors.
