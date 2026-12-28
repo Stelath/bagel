@@ -79,8 +79,8 @@ bool behind(float2 lo, float2 hi, float near_w) {
     uint2 pa = uint2(a);
     uint2 pb = uint2(b);
     uint extent = max(pb.x - pa.x, pb.y - pa.y) + 1;
-    // One level finer than 2x2: the rectangle spans at most 4x4 texels, culling tighter while staying conservative.
-    uint k = min(extent <= 4 ? 0 : firstbithigh(extent - 1) - 1, occlusion.levels - 1);
+    // Three levels finer than 2x2: the rectangle spans some 16x16 texels at most, culling tighter while staying conservative.
+    uint k = min(extent <= 16 ? 0 : firstbithigh(extent - 1) - 3, occlusion.levels - 1);
     uint4 l = occlusion.level[k];
     uint2 ta = pa >> (k + 1);
     uint2 tb = pb >> (k + 1);
