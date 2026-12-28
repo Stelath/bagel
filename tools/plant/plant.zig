@@ -396,7 +396,9 @@ pub const Plant = struct {
 
     /// Tells the mesh what turns about what in the wind, once all of it is drawn; `placed` for a piece.
     pub fn join(p: *Plant, placed: bool) !void {
-        p.mesh.joints = try joints.of(p.gpa, p.mesh, p.grown.items, placed) orelse &.{};
+        var bears: std.ArrayList(V) = .empty;
+        if (!placed) for (p.pieces.items) |piece| for (piece.places.items) |at| try bears.append(p.gpa, at[12..15].*);
+        p.mesh.joints = try joints.of(p.gpa, p.mesh, p.grown.items, placed, bears.items) orelse &.{};
     }
 
     pub fn crown(p: *Plant, c: Crown) !Tree {
