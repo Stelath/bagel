@@ -45,8 +45,8 @@ float4 seeHeap<C : ICrest>(C crest, Texture2D<float4> speckle, SamplerState repe
             at += clamp(-0.5 * d, 0.02 * whole, 0.13 * whole);
             continue;
         }
-        // Dense below, with a clear edge against the water; what is thrown up comes apart, and what is behind shows through.
-        float full = smoothstep(0, lerp(0.02, 0.4 * whole, smoothstep(0.065, 0.4, p.y / whole)), d) * exp(-max(p.y / whole - 0.08, 0) / 0.16);
+        // It thins out towards its edge, the more the higher: what is thrown up comes apart, and what is behind shows through.
+        float full = smoothstep(0, whole * lerp(0.6, 1.4, smoothstep(0.065, 0.4, p.y / whole)), d) * exp(-max(p.y / whole - 0.08, 0) / 0.16);
         // Light is lost on its way in through the froth.
         float before = max(heaped(speckle, repeating, p + float4(0.13 * whole * lightward, 0, 0), high), 0) / whole;
         float passes = exp(-DENSEST * air * full * step);

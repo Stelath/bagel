@@ -293,7 +293,7 @@ Face faceAt(float3 p, float pixel) {
     // in a second or two.
     float to_foot = w.at.w * (TOUCH - q.x);
     float gone_by = q.z - w.way.w;
-    o.beaten_air = (1 - exp(-2.5 * smoothstep(1.1, 0, to_foot + 0.7 * (noises(speckle, repeating, float2(m.y, to_foot) / 1.3 + 6.6).y - 0.5)))) * smoothstep(-2, 5, gone_by) * exp(-max(gone_by, 0) / 40) * smoothstep(0.5, 0.85, smooth_n.y);
+    o.beaten_air = (1 - exp(-2.5 * smoothstep(0.6, 0, to_foot + 0.7 * (noises(speckle, repeating, float2(m.y, to_foot) / 1.3 + 6.6).y - 0.5)))) * smoothstep(-2, 5, gone_by) * exp(-max(gone_by, 0) / 40) * smoothstep(0.5, 0.85, smooth_n.y);
     // The wind drives long ones along the crest, which the wall draws out into ribs from its foot to its lip; others lie all ways, the
     // steeper the more level the water.
     static const float2 COMB = float2(0.22, 1.1);
@@ -310,13 +310,18 @@ Face faceAt(float3 p, float pixel) {
         // Bent this way and that, as the sheet is drawn out by its fall.
         float2 lain = float2(in_from, m.y / LONG) + 0.08 * noises(speckle, repeating, float2(in_from, m.y) / 0.3 + 5.9).xy;
         // A few wide folds, and fine wrinkles that keep to clusters with smooth water between them.
-        float crowded = lerp(0.35, 1.3, smoothstep(0.42, 0.68, 0.6 * noises(speckle, repeating, lain / 0.55 + 8.3).y + 0.4 * noises(speckle, repeating, lain / 0.21 + 3.1).z));
+        float crowded = lerp(0.35, 1.6, smoothstep(0.42, 0.68, 0.6 * noises(speckle, repeating, lain / 0.55 + 8.3).y + 0.4 * noises(speckle, repeating, lain / 0.21 + 3.1).z));
         float2 of_fall = (BEATEN * (1.1 * rippled(1.6 * lain, pixel) + crowded * rippled(2 * lain, pixel, 1)) + 11 * film * rippled(3.2 * lain, pixel, 1)) / float2(1, LONG);
         // The air has crinkled that film all ways.
         of_fall += 11 * film * smoothstep(0.28, 0.1, left) * rippled(9 * float2(in_from, m.y), pixel, 1);
         by_along = lerp(by_along, dot(of_fall, float2((hemAt(p + e * along) - hemAt(p - e * along)) / (2 * e), dot(along, crest))), fresh);
         by_across = lerp(by_across, dot(of_fall, float2((hemAt(p + e * across) - hemAt(p - e * across)) / (2 * e), dot(across, crest))), fresh);
     }
+    // Wrinkles that are pushed together break before they stand steeper than half, all but those of the thin film at the edge.
+    float steepness = 2 * length(float2(by_along, by_across));
+    float worn = lerp(1 / sqrt(1 + steepness * steepness), 1, max(level, film));
+    by_along *= worn;
+    by_across *= worn;
     o.lean = by_along - by_across;
     o.lean /= 1 + abs(o.lean);
     o.n = normalize(smooth_n - by_along * along - by_across * across);
@@ -381,7 +386,7 @@ float3 within(float3 p, float3 ray, Face face, float pixel, uint steps, uint loo
         // Steep wrinkles show little more than small ones: a real curtain is a tenth lighter and darker all over, a fifth at most.
         float steep = face.lean / max(1 - abs(face.lean), 0.05);
         float wrinkled = 0.3 * steep / sqrt(1 + 0.6 * steep * steep);
-        float3 lit = lerp(0.55 * behind + 0.6 * glow, 1.4 * behind + 0.1 * glow, smoothstep(0, 2, face.in_from)) / PI * (1 + wrinkled);
+        float3 lit = lerp(0.55 * behind + 0.6 * glow, 1.05 * behind + 0.25 * glow, smoothstep(0, 2, face.in_from)) / PI * (1 + wrinkled);
         // In a sheet that is thinner than its bubbles are apart that way leads along it to them.
         float3 more = lerp(light / max(1 - exp(-lost * path), 0.1), lerp(lit, behind / PI * (1 + wrinkled), face.film), max(back.torn, back.film) * smoothstep(0.6, 0.2, path));
         light += exp(-lost * path) * lerp(lerp(blurred(on, lerp(0.7, 0.4, face.film)) + 0.1 * face.film * skyIrradiance(float3(0, 1, 0)), more, kept), lit, 1 - exp(-BUBBLES * min(path, DEEP) * back.torn));
