@@ -149,9 +149,10 @@ float2 uneven(Texture2D<float4> speckle, SamplerState repeating, float2 p, float
     return o * rsqrt(all);
 }
 
-/// Metres of froth `off` metres from the place it is told for, and how much of it there is there.
-float2 thickness(Texture2D<float4> speckle, SamplerState repeating, Froth f, float2 off) {
+/// Metres of froth `off` metres from the place it is told for, and how much of it there is there, by the largest `sizes` of its hollows.
+float2 thickness(Texture2D<float4> speckle, SamplerState repeating, Froth f, float2 off, uint sizes = 4) {
     float4 seen = shown(f.size);
+    float4 told = seen * float4(1, 1, sizes > 2 ? 1 : 0, sizes > 3 ? 1 : 0);
     float2 lumps = 0;
     float2 lobes = 0;
     float holes = 0;
@@ -159,7 +160,7 @@ float2 thickness(Texture2D<float4> speckle, SamplerState repeating, Froth f, flo
     [unroll] for (uint i = 0; i < 3; i++) {
         if (f.shows[i] <= 0.01) continue;
         float2 at = f.rest[i] + off;
-        lumps += f.shows[i] * uneven(speckle, repeating, at + f.bent[i], f.drawn[i], seen);
+        lumps += f.shows[i] * uneven(speckle, repeating, at + f.bent[i], f.drawn[i], told);
         if (!front) continue;
         if (f.left > 0) holes += f.shows[i] * (bubbles(speckle, mul(TURNED[2], at + f.bent[i]), 0.19, 23, 0.55) - 0.355);
     }
@@ -223,14 +224,14 @@ FrothSeen seeFroth(Texture2D<float4> speckle, SamplerState repeating, Froth f, f
     float2 off = 0;
     float relief = STANDS * (1 - smoothstep(0.004, 0.008, pixel));
     if (relief > 0) {
-        static const uint STEPS = 12;
+        static const uint STEPS = 8;
         float2 to = v.xz / max(v.y - dot(rise, v.xz), 0.12); // metres along for one up
         float high = most * relief;
         float over = high;
         float h = high;
         [loop] for (uint i = 1; i <= STEPS; i++) {
             float next = high * (1 - float(i) / STEPS);
-            float gap = next - relief * thickness(speckle, repeating, f, to * next).x;
+            float gap = next - relief * thickness(speckle, repeating, f, to * next, 3).x;
             if (gap <= 0) {
                 h = lerp(h, next, saturate(over / max(over - gap, 1e-6)));
                 break;
@@ -251,21 +252,20 @@ FrothSeen seeFroth(Texture2D<float4> speckle, SamplerState repeating, Froth f, f
     // Where a pixel is coarser than the relief, that is a softer light and no more.
     float near = 1 - smoothstep(0.006, 0.02, pixel);
     if (near > 0) {
-        slope = STANDS * float2(thickness(speckle, repeating, f, off + float2(e, 0)).x - thickness(speckle, repeating, f, off - float2(e, 0)).x,
-            thickness(speckle, repeating, f, off + float2(0, e)).x - thickness(speckle, repeating, f, off - float2(0, e)).x) / (2 * e);
-        // The sky that the ridges about it hide.
-        [unroll] for (uint i = 0; i < 6; i++) {
-            float reach = i < 3 ? 0.015 : 0.045;
-            float2 way = float2(cos(2.094 * float(i) + (i < 3 ? 0.6 : 1.6)), sin(2.094 * float(i) + (i < 3 ? 0.6 : 1.6)));
-            deeper += STANDS * max(thickness(speckle, repeating, f, off + reach * way).x - t, 0) / (6 * reach);
+        slope = STANDS * (float2(thickness(speckle, repeating, f, off + float2(e, 0)).x, thickness(speckle, repeating, f, off + float2(0, e)).x) - t) / e;
+        // The sky that the ridges about it hide. What is a hand away is told by its larger hollows: each look costs about half a millisecond at 2560x1440.
+        [unroll] for (uint i = 0; i < 3; i++) {
+            static const float REACH[3] = { 0.015, 0.027, 0.045 };
+            float2 way = float2(cos(2.094 * float(i) + 0.6), sin(2.094 * float(i) + 0.6));
+            deeper += STANDS * max(thickness(speckle, repeating, f, off + REACH[i] * way, 3).x - t, 0) / (3 * REACH[i]);
         }
         // The froth between it and the sun, which that shines through a little.
         float climbs = max(l.y, 0.02) / max(length(l.xz), 1e-3);
         float2 sunward = normalize(l.xz + 1e-6);
         float last = 0;
-        [unroll] for (uint i = 0; i < 5; i++) {
-            float reach = 0.008 * exp2(float(i));
-            shade += (reach - last) * saturate((STANDS * (thickness(speckle, repeating, f, off + reach * sunward).x - t) - reach * climbs) / 0.012);
+        [unroll] for (uint i = 0; i < 3; i++) {
+            float reach = i == 0 ? 0.012 : i == 1 ? 0.04 : 0.12;
+            shade += (reach - last) * saturate((STANDS * (thickness(speckle, repeating, f, off + reach * sunward, i < 2 ? 3 : 2).x - t) - reach * climbs) / 0.012);
             last = reach;
         }
     }
