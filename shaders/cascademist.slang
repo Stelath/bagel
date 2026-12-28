@@ -80,7 +80,9 @@ float spray(float3 p,float3 drift,out float3 shot) {
     shot=float3(0,0.5,99);
     float3 uv=airUv(b,p);
     if(any(uv<0) || any(uv>1)) return 0;
-    float2 held=light.SampleLevel(linearClamp,uv,0).xw;
+    // From four places about it: read once, thin haze would show the cells.
+    float2 held=0;
+    [unroll] for(int k=0;k<4;k++) held+=0.25*light.SampleLevel(linearClamp,uv+1.5*(float3(k==0||k==1,k==0||k==2,k==0||k==3)-0.5)/float3(BOX),0).xw;
     float3 q=p+drift;
     // Fine spray before the falling water, in wisps: the rolls of the bank would cut it off at their edge.
     float wisps=held.y<0.01 ? 0 : 0.45*held.y*saturate(2.8*billow(q*float3(1,0.35,1)/21)-0.75);
@@ -101,7 +103,7 @@ float spray(float3 p,float3 drift,out float3 shot) {
         // Haze hangs low down, close to where the water lands: farther out it would fill the gaps between the bulges, and higher up the
         // falling water draws clear air along with it.
         float haze=min(old,0.3*(1-smoothstep(16,32,foot))*(1-smoothstep(0.25,0.55,(p.y-b.pool.x)/(54*size))));
-        if(fresh>0) n=thrown(p,foot,size);
+        if(fresh>0) n=lerp(n,thrown(p,foot,size),saturate(5*fresh)); // in one step it would cut what is shot up there straight off
         // What is shot up is one body with the bank, and has one face with it: only its billows are its own.
         float bank=within(plain), share=shot.x/max(shot.x+bank,0.001), body=1-(1-bank)*(1-shot.x);
         n=lerp(n,shot.y,share);
@@ -133,10 +135,12 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float3 origin=view.eye.xyz;
     int3 px=int3(int2(pixel),0);
     float end=min(3*b.rim.z,view.near/max(1e-6,depth.Load(px)*dot(ray,view.ray_z.xyz)));
-    // As far as the falling water, where that hides what is behind it.
+    // As far as the falling water, where that hides what is behind it. It is broken and metres deep, so spray sinks into it little by little:
+    // what is shot up beside it would else be cut straight off where it is seen from the edge.
     int3 near=int3(int2(2*c/uint(b.weft.w)),0);
     float at=far.Load(near).x;
-    if(at>0) end=lerp(min(end,at),end,smoothstep(0.3,0.9,body.Load(near).a));
+    float deep=14*(b.rim.w-b.pool.x)/54, open_way=at>0 ? smoothstep(0.3,0.9,body.Load(near).a) : 1;
+    if(at>0) end=lerp(min(end,at+deep),end,open_way);
     float plane=ray.y<0 ? b.pool.x : b.rim.w+lerp(6,0.6*(b.rim.w-b.pool.x),b.clear.w);
     end=min(end,(plane-origin.y)/(ray.y<0 ? min(ray.y,-0.0001) : max(ray.y,0.0001)));
     if(end<=0) { fog.Store(c,float4(0,0,0,1)); away.Store(c,0); return; }
@@ -155,6 +159,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         float3 p=origin+distance*ray, shot;
         float here=spray(p,drift,shot);
         goes=clamp(shot.z,least,step); // up to the face of what is shot up, or that would show the steps as bands
+        here*=lerp(saturate(1-(distance-at)/deep),1,open_way);
         if(here<0.003) continue;
         float4 data=light.SampleLevel(linearClamp,airUv(b,p),0);
         // Its own billows dim the sun first, then the bank as the grid has it.
@@ -185,7 +190,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         float edge=lipAt(b,alongRim(b,p.xz-b.rim.xy)), off_=length(p.xz-b.rim.xy);
         // Over the crest none falls beside it.
         float beneath=lerp(1,smoothstep(0,0.06*(b.rim.w-b.pool.x),b.rim.w-p.y),loose);
-        lit*=lerp(1,0.3,loose*beneath*smoothstep(-0.5,1.5,off_-edge+b.pool.y*fallen(float3(0,b.rim.w-p.y,0))));
+        lit*=lerp(1,0.3,loose*beneath*(1-share)*smoothstep(-0.5,1.5,off_-edge+b.pool.y*fallen(float3(0,b.rim.w-p.y,0))));
         // Where it is thin, it is the sky that is seen in it.
         lit*=lerp(lerp(1,float3(0.5,0.9,1),beneath),1,smoothstep(0,0.1,here));
         lit*=lerp(0.92,1.12,open_)*lerp(float3(0.8,0.98,1.03),1,saturate(2*open_))*lerp(float3(0.88,0.92,0.92),1.12,smoothstep(0.35,1,data.z))*lerp(1,b.foam.rgg,beneath*exp(-0.15*max(0,edge-b.grid.y*b.pool.y-off_)));
