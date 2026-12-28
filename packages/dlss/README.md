@@ -47,6 +47,19 @@ Take it for rooms: it keeps shade where things meet and what a floor mirrors, an
 - **Worse: faint pale smudges** now and then on rough, dark surfaces at full size, where a ray meets something bright.
 - Water, falls, glass and panes tell it nothing of themselves, only what lies behind them. Moving water, running animals and a cut were no worse than with the engine's own.
 
+## Made pictures in a window
+
+What a screen of 120 Hz showed of the forest sample at 2560x1440 while the camera turned, on Linux with an RTX 5080, read from the window itself:
+
+| | drawn pictures alone | with a made one between every two | the same, drawn from 2/3 by `upscaler` |
+|---|---|---|---|
+| drawn a second | 120 | 60 | 60 |
+| different pictures seen a second | 109 | 118 | 117 |
+| ms from one to the next: middle, 5th and 95th of a hundred | 8.3, 6.9 to 9.7 | 8.3, 7.8 to 8.9 | 8.3, 7.9 to 8.7 |
+| GPU ms for each drawn one | 8.2 | 10.0 | 6.6 |
+
+Drawn and made ones stay equally long, and the picture moves on by the same step at each. It was one steady turn on a screen that nobody sat at; a change of the window's size and Windows have not been tried.
+
 ## If you ship a game with it
 
 NVIDIA's licence comes with the SDK; read it. This is a summary and no legal advice. Among other things it asks you to:
