@@ -15,6 +15,9 @@ pub const Atmosphere = struct {
     top_radius: f32 = 6_460_000,
     rayleigh_scattering: Vec3 = .{ 5.802e-6, 13.558e-6, 33.1e-6 },
     rayleigh_scale_height: f32 = 8_000,
+    /// The air thins out as exp(-(height / scale height) ^ this): 1 for air of one temperature. Real air, colder higher up,
+    /// thins faster than that, which narrows the edge seen from space.
+    rayleigh_falloff: f32 = 1,
     mie_scattering: f32 = 3.996e-6,
     mie_absorption: f32 = 4.4e-6,
     mie_scale_height: f32 = 1_200,
@@ -24,14 +27,36 @@ pub const Atmosphere = struct {
     /// Ozone density is a tent: 1 at this height, 0 at `ozone_half_width` above and below.
     ozone_center: f32 = 25_000,
     ozone_half_width: f32 = 15_000,
+    /// The haze of fine drops between the weather and the ozone, thin and as good as clear: what it scatters per metre in its
+    /// middle, 4.5e-7 in the quietest years, 1e-6 in most and 1.6e-5 after a great eruption. From the ground it whitens dusk;
+    /// from space it is the sharp white rim under the blue. A bell, `high_haze_depth` its standard deviation.
+    high_haze: f32 = 0,
+    high_haze_height: f32 = 20_000,
+    /// The moon before the sun: x the radius in metres of its shadow, about 90 km, and yz how far east and south of the
+    /// camera the shadow's axis goes by. 0 for none. Within it no sun shines and the sky is lit from beyond its edge.
+    eclipse: Vec3 = .{ 0, 0, 0 },
+
+    const high_haze_depth = 4_000;
+
+    /// The air as an eye or a camera sees the whole spectrum through it. The usual numbers above are those of three single
+    /// wavelengths: they let through twice the red of a low sun, and from space the air's edge is mauve where it should be blue.
+    /// Fitted to 38 wavelengths and the mean density measured up to 60 km: low suns, the edge from orbit, the haze looked down
+    /// through and the day's sky from the ground all come within 1% of the spectrum's, in clear and in hazy air.
+    pub const measured: Atmosphere = .{
+        .rayleigh_scattering = .{ 5.83e-6, 12.08e-6, 27.82e-6 },
+        .rayleigh_scale_height = 8_983,
+        .rayleigh_falloff = 1.1636,
+        .ozone_absorption = .{ 2.62e-6, 1.63e-6, 0 },
+    };
 
     /// What the air removes from a ray per metre at `height` above the ground.
     pub fn extinction(a: Atmosphere, height: f32) Vec3 {
-        const rayleigh = @exp(-height / a.rayleigh_scale_height);
+        const rayleigh = @exp(-std.math.pow(f32, @max(height, 0) / a.rayleigh_scale_height, a.rayleigh_falloff));
         const mie = @exp(-height / a.mie_scale_height);
         const ozone = @max(0, 1 - @abs(height - a.ozone_center) / a.ozone_half_width);
+        const high = (height - a.high_haze_height) / high_haze_depth;
         return a.rayleigh_scattering * splat(rayleigh) +
-            splat((a.mie_scattering + a.mie_absorption) * mie) +
+            splat((a.mie_scattering + a.mie_absorption) * mie + a.high_haze * @exp(-0.5 * high * high)) +
             a.ozone_absorption * splat(ozone);
     }
 
@@ -42,6 +67,12 @@ pub const Atmosphere = struct {
         const r = a.ground_radius + height;
         const side = r * r * (cos_zenith * cos_zenith - 1);
         if (cos_zenith < 0 and side + a.ground_radius * a.ground_radius >= 0) return splat(0);
+        if (r > a.top_radius) {
+            // From above the air a ray has none of it before it, or twice what lies beyond its lowest point.
+            if (cos_zenith >= 0) return splat(1);
+            const half = a.transmittance(r * @sqrt(1 - cos_zenith * cos_zenith) - a.ground_radius, 0);
+            return half * half;
+        }
         const distance = -r * cos_zenith + @sqrt(@max(0, side + a.top_radius * a.top_radius));
 
         // Steps that grow with the square of the way, so that the first are short enough for a thin haze on the ground.
@@ -57,6 +88,28 @@ pub const Atmosphere = struct {
         return @exp(-depth);
     }
 };
+
+test "the air takes as much light from any height up to 400 km as a fine sum of it says" {
+    const a: Atmosphere = .{};
+    // Heights, and how high the ray passes at its lowest; from 99 km up it has nearly all the air's edge before it.
+    for ([_][2]f64{ .{ 0, 0 }, .{ 12_000, 12_000 }, .{ 99_000, 20_000 }, .{ 165_000, 20_000 }, .{ 400_000, 8_000 }, .{ 400_000, 60_000 } }) |h| {
+        const ground: f64 = a.ground_radius;
+        const top: f64 = a.top_radius;
+        const low = ground + h[1];
+        const from = -@sqrt(@max(0, @min(ground + h[0], top) * @min(ground + h[0], top) - low * low));
+        const to = @sqrt(top * top - low * low);
+        const steps = 20_000;
+        var depth = splat(0);
+        for (0..steps) |i| {
+            const t = from + (to - from) * (@as(f64, @floatFromInt(i)) + 0.5) / steps;
+            depth += a.extinction(@floatCast(@sqrt(low * low + t * t) - ground)) * splat(@floatCast((to - from) / steps));
+        }
+        const cos = -@sqrt(@max(0, 1 - low * low / ((ground + h[0]) * (ground + h[0]))));
+        const got = a.transmittance(@floatCast(h[0]), @floatCast(cos));
+        inline for (0..3) |i| try std.testing.expectApproxEqAbs(@exp(-depth[i]), got[i], 0.01);
+    }
+    try std.testing.expectEqual(splat(1), a.transmittance(2_700_000, 0.7));
+}
 
 /// One second adaptation time, independent of the number of rendered frames.
 pub fn meterRate(dt: f32) f32 {
@@ -124,11 +177,13 @@ pub const Lens = struct {
     /// Seconds the shutter is open for each picture, and what moves smears over the way it goes meanwhile, at most from one
     /// frame to the next: 1/48 as a film's, 1/200 for a hint of it, 0 for none. Needs the anti-aliasing over time.
     shutter: f32 = 0,
+    /// How much the camera sharpens its own picture: 0.5 for a film camera's hint of it, 1 for an action camera or a telephone.
+    sharpen: f32 = 0,
     /// Film grain, moving each frame: its standard deviation in the mid-tones, as a share of the display's range.
     grain: f32 = 0,
 
     pub fn on(l: Lens) bool {
-        return l.glare > 0 or l.aperture > 0 or l.softness > 0 or l.corner_softness > 0 or l.distortion != 0 or l.droplets > 0 or l.vignette > 0 or l.shutter > 0 or l.grain > 0;
+        return l.glare > 0 or l.aperture > 0 or l.softness > 0 or l.corner_softness > 0 or l.distortion != 0 or l.droplets > 0 or l.vignette > 0 or l.shutter > 0 or l.sharpen > 0 or l.grain > 0;
     }
 };
 
@@ -180,7 +235,8 @@ pub const Weather = struct {
     cirrus_speed: f32 = 0,
     /// Fog: extinction per metre at `fog_base`, falling by e every `fog_falloff` metres up.
     fog_density: f32 = 0,
-    /// Distance in metres over which sunlight in mist samples the shadow cascades.
+    /// Metres of the fog on the way to the eye whose light is looked up: the sun's in the shadow maps, and the sky's, where there is
+    /// bounced light, by how much of it gets in between what stands there, which goes for the fog behind too. 0 for all of both.
     fog_shadow_range: f32 = 0,
     fog_base: f32 = 0,
     fog_falloff: f32 = 60,
@@ -195,6 +251,11 @@ pub const Weather = struct {
     mist_falloff: f32 = 8,
     /// How wet surfaces are, 0 to 1.
     wetness: f32 = 0,
+    /// The share of open, level ground that grains of fresh snow hide, seen from above, on average: 0.05 is a dusting. They
+    /// lie in patches, the more so the less there is, hide more the flatter one looks, and stay off what is steep. No drifts:
+    /// at most a fifth anywhere.
+    /// shortcut: things drawn as voxels far off stay bare, and so does what rays see; give them its mean for thicker snow.
+    snow: f32 = 0,
     /// Metres a second, and the direction it blows towards in radians from +x towards +z. The clouds drift with it.
     wind_speed: f32 = 0,
     wind_direction: f32 = 0,
@@ -217,9 +278,9 @@ pub const Weather = struct {
         return w;
     }
 
-    /// Whether anything is drawn: clouds, cirrus, fog or wetness.
+    /// Whether anything is drawn: clouds, cirrus, fog, wetness or snow.
     pub fn on(w: Weather) bool {
-        return w.cirrus > 0 or w.cloud_cover > 0 and w.cloud_depth > 0 or w.fog_density > 0 or w.mist_density > 0 or w.wetness > 0;
+        return w.cirrus > 0 or w.cloud_cover > 0 and w.cloud_depth > 0 or w.fog_density > 0 or w.mist_density > 0 or w.wetness > 0 or w.snow > 0;
     }
 
     /// The share of the cloud map's thinnest values over which a cloud's edge fades in: shaders/sky.slang's CLOUD_EDGE.
@@ -317,6 +378,8 @@ pub const Dust = struct {
     half: Vec3,
     /// What it scatters of the light through it, per metre: 0.02 in a dusty hall, 0.3 to show a shaft a hand long.
     density: f32 = 0.05,
+    /// Thinner and thinner from the middle to the sides, as a puff of breath, gas or smoke, instead of filling the box evenly.
+    puff: bool = false,
     /// Motes per cubic metre large enough to see one by one, 0 for none.
     motes: f32 = 0,
     /// Metres from the middle of the largest mote to its edge; most are a third of it. Larger than life, for real ones
@@ -327,6 +390,44 @@ pub const Dust = struct {
         return math.length(@max(@abs(eye - d.centre) - d.half, splat(0)));
     }
 };
+
+/// The planet the scene stands on or flies over, whole: its curve, its edge against space, the sea and the weather all over it.
+/// Drawn by the package `bagel.planet`. Its air is `Environment.atmosphere`, and its middle lies straight below the camera
+/// however far that goes, so the light on things needs nothing else: a hull is lit from below by what is there.
+/// `Environment.ground_albedo` is what that light takes for the sea and the clouds together.
+pub const Planet = struct {
+    /// Metres from its ground to the world's height 0: 0 for a scene that stands on it, 400,000 for one in orbit.
+    altitude: f64 = 0,
+    /// Turns the world's directions into the planet's own. To fly over it, turn it: by the metres flown over its radius.
+    turn: math.Quat = .{ 0, 0, 0, 1 },
+    /// Its weather: of `Weather`, the clouds' cover, height, thickness and depth, the cirrus and the wind's speed, which
+    /// roughens the sea. `Environment.weather` is the one over a scene on the ground.
+    weather: Weather = .{ .cloud_cover = 0.5, .cloud_height = 700, .cloud_thickness = 2600, .cloud_depth = 60, .cirrus = 0.5, .cirrus_cover = 0.4, .wind_speed = 7 },
+    cirrus_height: f32 = 10_000,
+    /// How still the low air lies, in kelvin of the lid over it: with the wind it chooses the kind of cloud. Under half a
+    /// degree scattered heaps, or gust fronts in rings when it blows over 8 m/s; over it patches with clear lanes; from 2.5 on,
+    /// as over cold seas, closed cells and open ones.
+    stillness: f32 = 0.5,
+    /// The share of light that comes back up out of deep water.
+    sea: Vec3 = .{ 0.003, 0.018, 0.05 },
+
+    /// `turn` for a camera at `eye`: the planet's place below it follows as it goes across. Of length 1 whatever `turn` is:
+    /// a ten-thousandth too long would lift the sea over the clouds.
+    pub fn under(p: Planet, eye: Vec3, radius: f32) math.Quat {
+        const turn = p.turn / @as(math.Quat, @splat(@sqrt(@reduce(.Add, p.turn * p.turn))));
+        const away = @sqrt(eye[0] * eye[0] + eye[2] * eye[2]);
+        if (away == 0) return turn;
+        // Up at `eye` leans the way it went.
+        return math.product(turn, math.axisAngle(.{ eye[2] / away, 0, -eye[0] / away }, away / radius));
+    }
+};
+
+test "what lies under the camera follows it across the planet" {
+    const p: Planet = .{ .turn = math.axisAngle(math.normalize(.{ 1, 2, 3 }), 0.7) * @as(math.Quat, @splat(1.001)) };
+    const at = math.rotate(p.under(.{ 3000, 0, -4000 }, 1_000_000), .{ 0, 1, 0 });
+    const want = math.rotate(math.axisAngle(math.normalize(.{ 1, 2, 3 }), 0.7), math.normalize(.{ 0.003, 1, -0.004 }));
+    inline for (0..3) |i| try std.testing.expectApproxEqAbs(want[i], at[i], 1e-6);
+}
 
 /// The things of `all` nearest `eye`, as many as `out` holds, nearest first.
 /// shortcut: those behind the camera count too; leave them out when a game has more in sight than fit.
@@ -389,8 +490,10 @@ pub const Environment = struct {
     /// Stops added after metering. Positive values brighten the scene.
     exposure_compensation: f32 = 0,
     /// The share the exposure follows of how far the frame's light sits below open ground's at `exposure` (up to
-    /// 3 EV), over about a second (`meterRate`): 0 keeps `exposure` as it is.
+    /// `follow_most`), over about a second (`meterRate`): 0 keeps `exposure` as it is.
     follow_scene: f32 = 0,
+    /// In EV. Under closed crowns the ground lies further down than this.
+    follow_most: f32 = 3,
     /// The curve from exposed scene values to the display.
     tone_curve: ToneCurve = .agx,
     lens: Lens = .{},
@@ -401,6 +504,8 @@ pub const Environment = struct {
     lamps: []const Lamp = &.{},
     /// Where the air is dusty, likewise; the 4 nearest are drawn.
     dust: []const Dust = &.{},
+    /// Null for a sky over flat land.
+    planet: ?Planet = null,
 
     /// Unit vector from the ground towards the sun.
     pub fn sunDirection(e: Environment) Vec3 {
@@ -417,6 +522,7 @@ pub const Environment = struct {
     /// The sun's illuminance at `height` above the ground, in lux for red, green and blue: it
     /// dims and reddens towards the horizon and is zero below it.
     pub fn sunLight(e: Environment, height: f32) Vec3 {
+        if (e.atmosphere.eclipse[0] > 0) return splat(0);
         return splat(e.sun_illuminance) * e.atmosphere.transmittance(height, e.sunDirection()[1]);
     }
 
@@ -543,14 +649,17 @@ test "the sun at noon, sunrise and midnight" {
 }
 
 test "transmittance straight up matches the closed form" {
-    const a: Atmosphere = .{};
-    // Each density integrates in closed form over height: scale height, or the tent's area.
-    const depth = a.rayleigh_scattering * splat(a.rayleigh_scale_height) +
-        splat((a.mie_scattering + a.mie_absorption) * a.mie_scale_height) +
-        a.ozone_absorption * splat(a.ozone_half_width);
-    try expectNear(@exp(-depth), a.transmittance(0, 1), 0.003);
+    for ([_]Atmosphere{ .{}, .measured }) |air| {
+        var a = air;
+        a.high_haze = 1e-6;
+        // Each density integrates in closed form over height: scale height, the tent's or the bell's area.
+        const depth = a.rayleigh_scattering * splat(a.rayleigh_scale_height * std.math.gamma(f32, 1 + 1 / a.rayleigh_falloff)) +
+            splat((a.mie_scattering + a.mie_absorption) * a.mie_scale_height + a.high_haze * Atmosphere.high_haze_depth * @sqrt(2 * std.math.pi)) +
+            a.ozone_absorption * splat(a.ozone_half_width);
+        try expectNear(@exp(-depth), a.transmittance(0, 1), 0.003);
+    }
     // Near white, slightly warm.
-    try expectNear(.{ 0.936, 0.863, 0.759 }, a.transmittance(0, 1), 0.005);
+    try expectNear(.{ 0.936, 0.863, 0.759 }, (Atmosphere{}).transmittance(0, 1), 0.005);
 }
 
 test "the sun reddens and dims towards the horizon and is gone below it" {

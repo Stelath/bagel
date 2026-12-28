@@ -35,6 +35,8 @@ pub const Kind = struct {
     /// Seconds it is in the air at most, and lies before it is gone; 0 and it goes as it comes to rest.
     flies: f32 = 6,
     lies: f32 = 10,
+    /// Where there is no air and nothing has weight, as in orbit: it goes straight on.
+    adrift: bool = false,
 };
 
 /// Grains thrown this frame.
@@ -69,7 +71,7 @@ pub const Solid = struct {
     spin: math.Vec3 = @splat(0),
 };
 
-pub const max_kinds = 8;
+pub const max_kinds = 16;
 pub const max_sources = 64;
 pub const max_solids = 64;
 const max_births = 65536;
@@ -84,7 +86,7 @@ const veil_side = 2048;
 pub const Grain = extern struct { at: [3]f32, form: u32, flight: [2]u32, seed: u32, mass: f32 };
 pub const Landing = extern struct { at: [3]f32, mass: f32, velocity: [3]f32, kind: u32 };
 const LargeGrain = extern struct { lanes: [8][4]f32 };
-const KindRow = extern struct { colour: [4]f32 = @splat(0), look: [4]f32 = @splat(0), touch: [4]f32 = @splat(0), first: u32 = 0, count: u32 = 0, many: f32 = 1, pad: u32 = 0 };
+const KindRow = extern struct { colour: [4]f32 = @splat(0), look: [4]f32 = @splat(0), touch: [4]f32 = @splat(0), first: u32 = 0, count: u32 = 0, many: f32 = 1, adrift: u32 = 0 };
 pub const SourceRow = extern struct { at: [4]f32, along: [4]f32, moved: [4]f32, velocity: [4]f32, size: [2]f32, kind: u32, first: u32, count: u32, seed: u32, pad: [2]u32 = @splat(0) };
 pub const SolidRow = extern struct {
     at: [4]f32,
@@ -203,6 +205,7 @@ pub const Grains = struct {
                 .look = .{ k.forward, k.glint, k.flies, k.lies },
                 .touch = .{ k.bounce, k.friction, k.apart[0], k.apart[1] },
                 .many = k.many,
+                .adrift = @intFromBool(k.adrift),
                 .first = flight.total,
                 .count = k.count,
             };
@@ -215,7 +218,7 @@ pub const Grains = struct {
         const source_rows = try d.createBuffer(.{ .size = max_sources * @sizeOf(SourceRow), .usage = storage });
         const grains = try d.createBuffer(.{ .size = @as(u64, @max(1, flight.total)) * @sizeOf(Grain), .usage = storage });
         const births = try d.createBuffer(.{ .size = max_births * @sizeOf(Grain), .usage = storage });
-        const tally = try d.createBuffer(.{ .size = 64, .usage = .{ .storage = true, .indirect = true, .copy_src = true, .copy_dst = true } });
+        const tally = try d.createBuffer(.{ .size = 4 * (8 + max_kinds), .usage = .{ .storage = true, .indirect = true, .copy_src = true, .copy_dst = true } });
         const born = try compute(d, @embedFile("shaders/grainborn"), 64, &.{ .uniform, .storage, .storage, .storage, .storage });
         const empty = try compute(d, @embedFile("shaders/grainempty"), 64, &.{ .uniform, .storage });
         const draw_bindings = [_]gpu.Binding{ .uniform, .uniform, .uniform, .texture, .storage, .storage, .storage, .storage, .storage, .storage, .uniform, .texture, .texture, .sampler, .storage };

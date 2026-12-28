@@ -48,7 +48,7 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     float much = lerp(log2(area), max(log2(area), 0.7), smoothstep(0.6, 0.3, thick));
     v.normal = n / area;
     float3 back = bent.fresh != 0 ? float3(0) : vertices[bent.first + id.x].position - v.position;
-    v.pivot.z = asfloat(f32tof16(back.x) | f32tof16(back.y) << 16);
-    v.pivot.w = asfloat(f32tof16(back.z) | f32tof16(much) << 16);
+    v.joints.z = f32tof16(back.x) | f32tof16(back.y) << 16;
+    v.joints.w = f32tof16(back.z) | f32tof16(much) << 16;
     vertices[bent.first + id.x] = v;
 }

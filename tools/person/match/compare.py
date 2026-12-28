@@ -130,33 +130,32 @@ def filled(size, outline):
     return np.array(im)
 
 
-def contrast(y, area, off=()):
-    """(skin - part) / (skin + part), against the skin 4 to 12 pixels round it."""
+def contrast(L, area, off=()):
+    """(skin - part) / (skin + part) in lightness, against the skin 4 to 12 pixels round it."""
     near = ndimage.binary_dilation(area, iterations=4)
     skin = ndimage.binary_dilation(area, iterations=12) & ~near
     for o in off:
         skin &= ~ndimage.binary_dilation(o, iterations=4)
-    s, p = y[skin].mean(), y[area].mean()
+    s, p = L[skin].mean(), L[area].mean()
     return (s - p) / (s + p)
 
 
+def circle(points):
+    """The middle and radius of the circle nearest to them."""
+    p = np.array(points)
+    x, y, c = np.linalg.lstsq(np.c_[2 * p, np.ones(len(p))], (p**2).sum(1), rcond=None)[0]
+    return np.array([x, y]), np.sqrt(c + x * x + y * y)
+
+
 def glint(y, at, r):
-    """From the middle of the pupil to that of the window in it."""
-    x0, y0 = int(at[0] - r), int(at[1] - r)
+    """From the middle of the iris to that of the window in it, as shares of its radius."""
+    x0, y0 = np.round(at - r).astype(int)
     a = ndimage.gaussian_filter(y[y0 : y0 + int(2 * r) + 1, x0 : x0 + int(2 * r) + 1], 0.7)
     gy, gx = np.mgrid[: a.shape[0], : a.shape[1]]
-    disc = np.hypot(gx - (at[0] - x0), gy - (at[1] - y0)) < 0.75 * r
-    white = disc & (a > 0.5 * a[disc].max())
-    dark = disc & (a < 0.35 * np.median(a[disc]))
-    if not dark.any():
-        return None
-    label, n = ndimage.label(dark)
-    dark = label == 1 + np.argmax(ndimage.sum(dark, label, range(1, n + 1)))
-    # The window hides a part of the pupil: its lower and its outer edges say where the middle is.
-    p = np.argwhere(dark)[:, ::-1]
-    lo, hi = p.min(0), p.max(0)
-    d = hi[0] - lo[0] + 1
-    return np.argwhere(white)[:, ::-1].mean(0) - [(lo[0] + hi[0]) / 2, hi[1] - (d - 1) / 2]
+    disc = np.hypot(gx + x0 - at[0], gy + y0 - at[1]) < 0.55 * r
+    label, n = ndimage.label(disc & (a > 0.5 * a[disc].max()))
+    k = 1 + np.argmax(ndimage.sum(a, label, range(1, n + 1)))
+    return ((np.argwhere(label == k)[:, ::-1] + [x0, y0]).mean(0) - at) / r
 
 
 def table(parts, eyes, views, marks, pictures):
@@ -194,17 +193,13 @@ def table(parts, eyes, views, marks, pictures):
             from PIL import Image
 
             L, y = lightness(Image.open(file).convert("RGB"))
-            row = {n: contrast(y, a, [o for k, o in areas.items() if k != n]) for n, a in areas.items()}
+            row = {n: contrast(L, a, [o for k, o in areas.items() if k != n]) for n, a in areas.items()}
             if "wall" in views["views"][name]:
                 x0, y0, x1, y1 = views["views"][name]["wall"]
                 row["wall L"] = np.median(L[y0:y1, x0:x1])
             for e in "LR":
                 if f"iris_{e}" in m:
-                    c = np.array(m[f"iris_{e}"])
-                    at, r = (c[0] + c[-1]) / 2, np.hypot(*(c[0] - c[-1])) / 2
-                    g = glint(y, at, r)
-                    if g is not None:
-                        row[f"glint {e} right"], row[f"glint {e} down"] = g
+                    row[f"glint {e} right"], row[f"glint {e} down"] = glint(y, *circle(m[f"iris_{e}"]))
             both.append(row)
         print(f"\n{name:22}   ours   theirs")
         for n in both[0]:
@@ -225,6 +220,8 @@ def check():
     assert abs(far.min() - 0.55) < 1e-3
     line = np.c_[99.5 - r + 3 + 0 * np.linspace(-9, 9, 9), 79.5 + np.linspace(-9, 9, 9)]
     d, i = cKDTree(steps).query(line)
+    at, r = circle([[3, 0], [0, 3], [-3, 0], [2.4, 1.8]])
+    assert np.allclose(at, 0) and np.isclose(r, 3)
     assert 2 < np.median(d) < 4 and np.median((steps[i] - line)[:, 0]) < -2
 
 

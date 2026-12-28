@@ -1,7 +1,9 @@
 //! Shots on the sea, in its waves and under it.
 const std = @import("std");
 const bagel = @import("bagel");
+const math = bagel.math;
 const kit = @import("kit.zig");
+const camera = @import("camera.zig");
 const stage = @import("stage.zig");
 const Stage = stage.Stage;
 const V = stage.V;
@@ -17,7 +19,7 @@ pub const spray = [_]bagel.GrainKind{
 };
 
 fn splash(s: *Stage, at: V, along: V, speed: f32, rate: f32) void {
-    const first = @import("snow.zig").grains.len;
+    const first = stage.firstOf(&spray);
     const count: u32 = @intFromFloat(rate * @min(0.05, s.app.frame_seconds));
     s.app.throwGrains(.{ .kind = first, .count = count, .at = at, .along = along, .round = 0.06, .velocity = .{ 0, speed, 0 }, .scatter = speed * 0.65, .size = .{ 0.001, 0.012 }, .uneven = 0.85 });
     s.app.throwGrains(.{ .kind = first + 1, .count = count / 4, .at = at, .along = along, .round = 0.1, .velocity = .{ 0, speed * 0.9, 0 }, .scatter = speed * 0.6, .size = .{ 0.00008, 0.0004 } });
@@ -38,7 +40,29 @@ fn pour(s: *Stage, lip: bagel.falling.Lip, level: f32, drops: u32, mist: f32, se
     return .{ .paths = paths, .velocity = .{ lip.velocity[0], lip.velocity[2] }, .width = lip.width, .spread = lip.spread, .threads = lip.threads, .drops = drops, .mist = mist };
 }
 
-fn barrel(s: *Stage, bright: bool) void {
+/// Where the lens is in a wave at a frame of the shot: metres to the right of where its lip comes down, over the still sea and
+/// behind that, and how it is turned, `yaw` from the way the wave breaks.
+const Ride = stage.Key;
+fn ride(s: *Stage, wave: bagel.WorldSea.Plunge, level: f32, path: []const Ride) !void {
+    const go = wave.velocity();
+    // Two more at each end: a curve stands still outside its keys and starts and stops slowly at them, and the wave does not.
+    const keys = try s.a.alloc(@typeInfo(@TypeOf(s.keys)).pointer.child, path.len + 4);
+    const runs = try s.a.alloc(stage.Key, path.len + 4);
+    for (keys, runs, 0..) |*k, *r, i| {
+        const p = camera.onwards(path, @as(isize, @intCast(i)) - 2);
+        const seconds = p.frame / film.rate;
+        // He goes along at one speed; where he falls back in the tube or comes nearer its wall it is the breaking that runs ahead.
+        k.* = .{ .frame = p.frame, .at = V{ path[0].at[0] + wave.at[0] + go[0] * seconds, p.at[1] + level, path[0].at[2] + wave.at[1] + go[1] * seconds }, .yaw = p.yaw, .pitch = p.pitch, .roll = p.roll };
+        r.* = .{ .frame = p.frame, .at = .{ wave.at[0] + path[0].at[0] - p.at[0], 0, wave.at[1] + path[0].at[2] - p.at[2] } };
+    }
+    breaks = runs;
+    s.keys = keys;
+    s.turns = &.{};
+}
+/// Where the wave breaks, frame by frame, as `App.setBreak` takes it.
+var breaks: []const stage.Key = &.{};
+const film = @import("shots.zig");
+fn barrel(s: *Stage, bright: bool, wave: bagel.WorldSea.Plunge) void {
     s.environment.lens.droplets = 0.38;
     if (bright) {
         s.environment.exposure_compensation = 0.8;
@@ -46,38 +70,182 @@ fn barrel(s: *Stage, bright: bool) void {
     }
     s.sea = .{
         .level = -1.2,
-        .wind_speed = 5.5,
-        .fetch = 600,
+        .wind_speed = if (bright) 2.5 else 5.5,
+        .fetch = if (bright) 3000 else 600,
         .swell = 0,
-        .barrel = .{ .centre = .{ -0.15, 0 }, .radius = 1.7, .length = if (bright) 7 else 10 },
-        .medium = if (bright) .{ .absorption = .{ 1.5, 0.22, 0.2 }, .scattering = .{ 0.08, 0.38, 0.4 } } else .{ .absorption = .{ 1.6, 0.54, 0.32 }, .scattering = .{ 0.02, 0.09, 0.14 } },
+        .plunge = wave,
+        .medium = if (bright) .{ .absorption = .{ 1.7, 0.25, 0.12 }, .scattering = .{ 0.2, 0.9, 0.09 } } else .{ .absorption = .{ 1.6, 0.54, 0.32 }, .scattering = .{ 0.02, 0.09, 0.14 } },
     };
+    held = &.{};
+    arm = null;
+    walled = null;
     s.move = struct {
-        fn move(st: *Stage, _: f32) !void {
-            splash(st, .{ 1.55, -1.1, -2 }, .{ 0, 0, 3 }, 4, 21000);
+        fn move(st: *Stage, t: f32) !void {
+            // Wave and lens go together, also in the frames that a still settles over, in which only the clock would go on.
+            st.app.environment.seconds = t / film.rate;
+            if (st.app.bench_view != null) st.app.frame_seconds = 0;
+            const breaking = camera.eye(breaks, &.{}, t).at;
+            st.app.setBreak(.{ breaking[0], breaking[2] });
+            const e = st.eye(t);
+            if (walled) |first| for (0..WALL.many) |i| {
+                const goes = st.sea.?.plunge.?.velocity()[0] * t / film.rate;
+                try st.put(first + i, .{ .position = .{ breaking[0] + goes - WALL.off, st.sea.?.level + WALL.high, e.at[2] + WALL.side * (@as(f32, @floatFromInt(i)) - 1) }, .scale = WALL.side, .rotation = stage.no_turn });
+            };
+            for (held) |h| {
+                const k = camera.eye(h.keys, &.{}, t);
+                const turn = stage.times(e.turn, k.turn);
+                try st.put(h.part, .{ .position = e.at + @as(V, @splat(small)) * (math.rotate(e.turn, k.at) + math.rotate(turn, @as(V, h.on.position))), .scale = small, .rotation = stage.times(turn, h.on.rotation) });
+            }
+            try reach(st, &bright_arm, t);
         }
     }.move;
 }
 
-/// A surfer's board seen from on it: nose at `nose` in the camera's frame.
-fn board(s: *Stage, nose: V, colour: Colour) !void {
-    var it = s.shape();
-    try it.sheet(10, 24, nose, struct {
-        fn at(n: V, u: f32, v: f32) V {
-            const half = 0.25 * @sqrt(std.math.clamp(v, 0, 1)) * (1.1 - 0.25 * v);
-            const a = std.math.tau * u;
-            return n + V{ half * @cos(a), 0.03 * @sin(a) - 0.16 * v, 1.5 * v };
+/// Boxes that stand in the water of the wave's wall, where no sight reaches them: they keep the sun from what is in the tube, and light it as
+/// the wall does. Metres to the left of where the lip comes down, over the still sea, and a side, for `brightBarrel`'s wave.
+/// shortcut: right for a sun behind the wall, let the wave itself be met by the rays of the light when a shot has another or shows its shade.
+const WALL = .{ .off = 6.38, .high = 1.41, .side = 3.15, .many = 3, .light = V{ 900, 5500, 4200 } };
+var walled: ?usize = null;
+
+/// What he sees of himself and his board: where each part is under the lens, frame by frame, x right, y up and -z ahead of it.
+const Held = struct { part: usize, keys: []const stage.Key, on: bagel.Instance = stage.place.still };
+/// As much smaller as nearer they look the same, and so lie on the water, which is but 0.7 metres under the lens.
+const small = 0.72;
+/// The shot's own.
+var held: []const Held = &.{};
+
+/// Metres of a short board's half width, and that its deck rises towards the nose, `t` metres behind that.
+fn halfWide(t: f32) f32 {
+    if (t > 0.95) return 0.235 * (1 - 0.4 * (t - 0.95) * (t - 0.95));
+    const r = 1 - @max(t, 0) / 0.95;
+    return 0.235 * std.math.pow(f32, 1 - r * r, 0.8);
+}
+fn rises(t: f32) f32 {
+    const r = @max(1 - t / 0.8, 0);
+    return 0.1 * (r * r - 1);
+}
+/// Metres that the deck stands over the board's middle, `x` from its middle line. Where he stands wax lies on it in small lumps.
+fn decked(x: f32, t: f32, waxed: bool) f32 {
+    const half = halfWide(t);
+    const out = std.math.clamp(@abs(x) / @max(half, 1e-4), 0, 1);
+    const wax = if (waxed) smooth(0.42, 0.5, t) * (1 - smooth(0.8, 0.95, out)) * (0.0005 * smooth(-0.1, 0.35, stage.noise(x / 0.009, t / 0.009)) + 0.0003 * smooth(0, 0.4, stage.noise(x / 0.0035 + 9, t / 0.0035))) else 0;
+    return rises(t) + 0.03 * @min(1, half / 0.14) * @sqrt(1 - out * out) + wax;
+}
+
+/// A surfer's board, white and without a mark: its nose at the origin, the rest behind that along z.
+fn board(s: *Stage, keys: []const stage.Key) !void {
+    const long = 1.8;
+    var body = s.shape();
+    try body.sheet(72, 200, {}, struct {
+        fn at(_: void, u: f32, v: f32) V {
+            const t = long * std.math.pow(f32, std.math.clamp(v, 0, 1), 1.3);
+            // The upper half of the way round is the deck.
+            const w = std.math.clamp(u, 0, 1);
+            const x = halfWide(t) * @cos(std.math.pi * @min(w / 0.8, 1));
+            if (w <= 0.8) return .{ x, decked(x, t, true), t };
+            const back = (w - 0.8) / 0.2;
+            const under = -halfWide(t) * @cos(std.math.pi * back);
+            return .{ under, rises(t) - 0.03 * @min(1, halfWide(t) / 0.14) * @sin(std.math.pi * back), t };
         }
     }.at);
-    try s.hold(colour, it);
+    // shortcut: matt, as shapes made here have no finish; bake it for the shine of its varnish and wax. White, but in the green light of the
+    // tube: the sky's that comes to it through the lip is not dyed by that yet.
+    const white = try s.add(.{ 0.52, 0.95, 0.76 }, body);
+    var middle = s.shape();
+    try middle.sheet(1, 200, {}, struct {
+        fn at(_: void, u: f32, v: f32) V {
+            const t = 0.02 + (long - 0.04) * v;
+            return .{ 0.0016 * (1 - 2 * u), decked(0, t, false) + 0.0013, t };
+        }
+    }.at);
+    held = try s.a.dupe(Held, &.{ .{ .part = white, .keys = keys }, .{ .part = try s.add(.{ 0.035, 0.03, 0.025 }, middle), .keys = keys } });
+}
+
+/// The way from the lens to the board's nose and the board's turn, from the film: its nose, and its edges at the picture's foot.
+const bright_board = [_]stage.Key{
+    .{ .frame = 0, .at = .{ 0.0216, -0.176, -1.28 }, .yaw = -3.6, .pitch = 24.0, .roll = -6.0 },
+    .{ .frame = 6, .at = .{ -0.122, -0.228, -1.43 }, .yaw = -5.6, .pitch = 23.2, .roll = -10.5 },
+    .{ .frame = 10, .at = .{ -0.338, -0.219, -1.26 }, .yaw = -2.9, .pitch = 22.8, .roll = -9.2 },
+    .{ .frame = 13, .at = .{ -0.345, -0.26, -0.92 }, .yaw = 5.0, .pitch = 22.2, .roll = 4.7 },
+    .{ .frame = 16, .at = .{ -0.226, -0.299, -0.76 }, .yaw = 13.4, .pitch = 20.9, .roll = 10.2 },
+    .{ .frame = 19, .at = .{ -0.156, -0.359, -0.752 }, .yaw = 19.1, .pitch = 19.7, .roll = 3.5 },
+    .{ .frame = 23, .at = .{ 0.0464, -0.405, -0.792 }, .yaw = 22.0, .pitch = 18.8, .roll = -8.9 },
+    .{ .frame = 27, .at = .{ 0.178, -0.413, -0.797 }, .yaw = 18.9, .pitch = 18.0, .roll = -16.5 },
+    .{ .frame = 31, .at = .{ 0.19, -0.382, -0.754 }, .yaw = 9.9, .pitch = 17.3, .roll = -11.0 },
+    .{ .frame = 35, .at = .{ 0.0681, -0.304, -0.805 }, .yaw = 4.4, .pitch = 15.9, .roll = -5.2 },
+    .{ .frame = 39, .at = .{ -0.247, -0.348, -0.805 }, .yaw = 12.0, .pitch = 13.9, .roll = -1.0 },
+    .{ .frame = 47, .at = .{ -0.086, -0.349, -0.68 }, .yaw = 25.3, .pitch = 14.8, .roll = 6.6 },
+    .{ .frame = 51, .at = .{ 0.0653, -0.334, -0.707 }, .yaw = 27.9, .pitch = 18.3, .roll = 10.3 },
+    .{ .frame = 55, .at = .{ 0.192, -0.278, -0.831 }, .yaw = 22.5, .pitch = 20.9, .roll = 3.9 },
+    .{ .frame = 59, .at = .{ 0.161, -0.272, -0.847 }, .yaw = 15.9, .pitch = 24.6, .roll = -10.1 },
+};
+/// Likewise his left shoulder, elbow, wrist and fingertips.
+const Reach = struct { frame: f32, at: [4]V };
+const bright_arm = [_]Reach{
+    .{ .frame = 2, .at = .{ .{ -0.200, 0.050, 0.100 }, .{ -0.380, 0.000, 0.300 }, .{ -0.550, 0.000, 0.500 }, .{ -0.650, 0.000, 0.620 } } },
+    .{ .frame = 7, .at = .{ .{ -0.196, 0.051, 0.088 }, .{ -0.400, 0.029, 0.267 }, .{ -0.562, 0.032, 0.258 }, .{ -0.635, 0.057, 0.242 } } },
+    .{ .frame = 10, .at = .{ .{ -0.131, 0.066, 0.088 }, .{ -0.405, 0.039, 0.069 }, .{ -0.389, -0.002, -0.195 }, .{ -0.433, -0.015, -0.352 } } },
+    .{ .frame = 13, .at = .{ .{ -0.138, 0.078, 0.111 }, .{ -0.308, -0.009, -0.088 }, .{ -0.255, -0.120, -0.325 }, .{ -0.231, -0.174, -0.479 } } },
+    .{ .frame = 16, .at = .{ .{ -0.174, 0.076, 0.112 }, .{ -0.219, -0.033, -0.138 }, .{ -0.208, -0.197, -0.350 }, .{ -0.132, -0.272, -0.475 } } },
+    .{ .frame = 19, .at = .{ .{ -0.192, 0.071, 0.107 }, .{ -0.201, -0.033, -0.148 }, .{ -0.206, -0.190, -0.365 }, .{ -0.151, -0.296, -0.479 } } },
+    .{ .frame = 22, .at = .{ .{ -0.188, 0.071, 0.097 }, .{ -0.234, -0.031, -0.155 }, .{ -0.252, -0.198, -0.365 }, .{ -0.205, -0.291, -0.492 } } },
+    .{ .frame = 25, .at = .{ .{ -0.178, 0.075, 0.076 }, .{ -0.268, -0.086, -0.128 }, .{ -0.312, -0.232, -0.347 }, .{ -0.253, -0.298, -0.486 } } },
+    .{ .frame = 28, .at = .{ .{ -0.181, 0.094, 0.107 }, .{ -0.265, -0.068, -0.099 }, .{ -0.378, -0.186, -0.310 }, .{ -0.359, -0.229, -0.468 } } },
+    .{ .frame = 31, .at = .{ .{ -0.168, 0.100, 0.171 }, .{ -0.251, 0.014, -0.076 }, .{ -0.402, 0.008, -0.297 }, .{ -0.452, -0.004, -0.454 } } },
+    .{ .frame = 34, .at = .{ .{ -0.191, 0.077, 0.159 }, .{ -0.186, 0.046, -0.115 }, .{ -0.278, 0.083, -0.364 }, .{ -0.326, 0.099, -0.521 } } },
+    .{ .frame = 37, .at = .{ .{ -0.205, 0.059, 0.106 }, .{ -0.100, 0.004, -0.143 }, .{ -0.115, -0.037, -0.406 }, .{ -0.095, -0.076, -0.565 } } },
+    .{ .frame = 40, .at = .{ .{ -0.202, 0.049, 0.073 }, .{ -0.065, -0.048, -0.146 }, .{ 0.052, -0.226, -0.307 }, .{ 0.146, -0.326, -0.399 } } },
+    .{ .frame = 43, .at = .{ .{ -0.193, 0.046, 0.062 }, .{ -0.043, -0.067, -0.141 }, .{ 0.044, -0.319, -0.172 }, .{ 0.140, -0.412, -0.268 } } },
+    .{ .frame = 46, .at = .{ .{ -0.204, 0.061, 0.095 }, .{ -0.118, -0.052, -0.141 }, .{ -0.095, -0.311, -0.205 }, .{ 0.034, -0.411, -0.233 } } },
+    .{ .frame = 49, .at = .{ .{ -0.198, 0.061, 0.118 }, .{ -0.205, 0.006, -0.152 }, .{ -0.214, -0.234, -0.270 }, .{ -0.087, -0.338, -0.294 } } },
+    .{ .frame = 52, .at = .{ .{ -0.177, 0.043, 0.110 }, .{ -0.265, 0.090, -0.147 }, .{ -0.301, -0.087, -0.346 }, .{ -0.224, -0.193, -0.445 } } },
+    .{ .frame = 55, .at = .{ .{ -0.143, 0.022, 0.098 }, .{ -0.302, 0.112, -0.109 }, .{ -0.392, 0.013, -0.340 }, .{ -0.354, -0.037, -0.493 } } },
+    .{ .frame = 58, .at = .{ .{ -0.119, 0.009, 0.087 }, .{ -0.369, 0.123, 0.064 }, .{ -0.567, 0.098, -0.113 }, .{ -0.588, 0.109, -0.275 } } },
+    .{ .frame = 61, .at = .{ .{ -0.197, 0.044, 0.085 }, .{ -0.414, 0.119, 0.238 }, .{ -0.666, 0.156, 0.153 }, .{ -0.759, 0.214, 0.030 } } },
+};
+/// The surfer whom tools/person makes, where the build has him: his feet on the board.
+fn stands(s: *Stage, board_keys: []const stage.Key) !void {
+    const ankle = 0.86; // behind the nose
+    // He looks along z, with x to his left.
+    const him = try s.model("surfer") orelse return;
+    held = try std.mem.concat(s.a, Held, &.{ held, &.{.{ .part = try s.addAt(him, stage.place.still), .keys = board_keys, .on = .{ .position = .{ 0, decked(0, ankle, false), ankle }, .scale = 1, .rotation = turned(180, 0, 0) } }} });
+}
+
+/// And the arm he sees before him, which moves by itself. The rest of him lies on the air to the left of its shoulder, where the
+/// lens does not look.
+var arm: ?struct { him: bagel.Person, part: usize } = null;
+fn reaches(s: *Stage) !void {
+    const him = try s.person("surfer_arm", 1) orelse return;
+    arm = .{ .him = him, .part = try s.addAt(him.mesh, stage.place.still) };
+}
+fn reach(s: *Stage, keys: []const Reach, t: f32) !void {
+    const his = arm orelse return;
+    var i: usize = 0;
+    while (i + 2 < keys.len and t >= keys[i + 1].frame) i += 1;
+    const u = std.math.clamp((t - keys[i].frame) / (keys[i + 1].frame - keys[i].frame), 0, 1);
+    var at: [4]V = undefined;
+    for (&at, 0..) |*a, k| inline for (0..3) |c| {
+        a[c] = camera.cubic(keys[i -| 1].at[k][c], keys[i].at[k][c], keys[i + 1].at[k][c], keys[@min(i + 2, keys.len - 1)].at[k][c], u);
+    };
+    // The way he lies there. Turned back, what the lens sees before it is his.
+    const lies = turned(-105, 0, 0);
+    const back = math.Quat{ -lies[0], -lies[1], -lies[2], lies[3] };
+    var stance: bagel.Stance = .{};
+    bagel.pointArm(&his.him.rig, &stance, 0, .{ .upper = math.rotate(back, at[1] - at[0]), .lower = math.rotate(back, at[2] - at[1]), .hand = math.rotate(back, at[3] - at[2]), .bends = math.rotate(back, .{ 0.7, -0.5, 0 }), .thumb = math.rotate(back, .{ 0.35, -0.9, 0.1 }) });
+    s.app.stand(his.him, stance);
+    const e = s.eye(t);
+    const turn = stage.times(e.turn, lies);
+    const shoulder: V = his.him.rig.joint[@backingInt(bagel.Bone.left_arm) + 1].place;
+    try s.put(his.part, .{ .position = e.at + math.rotate(e.turn, at[0]) - math.rotate(turn, shoulder), .scale = 1, .rotation = turn });
 }
 
 pub fn duskBarrel(s: *Stage) !void {
     s.sun(4, 9, .{ .cirrus = 0.6 });
     s.environment.exposure_compensation = -1.2;
     s.environment.grade.white = .{ 0.55, 0.85, 1.5 };
-    s.keys = &.{ .{ .at = .{ 0.1, 0, 0 }, .yaw = -2, .pitch = -2 }, .{ .frame = 55, .at = .{ 0.1, 0, -0.6 }, .yaw = -2, .pitch = -2 } };
-    barrel(s, false);
+    const wave: bagel.WorldSea.Plunge = .{ .height = 2.6, .peel = 6.5 };
+    try ride(s, wave, -1.2, &.{ .{ .frame = 0, .at = .{ -1.2, 1.1, 1.5 }, .yaw = -2, .pitch = -2, .roll = 0 }, .{ .frame = 55, .at = .{ -1.2, 1.1, 1 }, .yaw = -2, .pitch = -2, .roll = 0 } });
+    barrel(s, false, wave);
     const surfer = try kit.person(s, .{ .top = kit.black, .legs = kit.black, .bare = true }, .crouched);
     const at = s.seen(0, 0.385, 0.62, 5.5);
     try surfer.put(s, .{ .position = at, .scale = 0.95, .rotation = turned(150, 0, 0) });
@@ -87,11 +255,26 @@ pub fn duskBarrel(s: *Stage) !void {
 }
 
 pub fn brightBarrel(s: *Stage) !void {
-    s.sun(150, 50, .{ .cloud_cover = 0.4, .cloud_depth = 6, .cloud_height = 1800, .cloud_size = 0.5 });
-    s.keys = &.{ .{ .at = .{ 0, 0.2, 0 }, .yaw = -4, .pitch = -8 }, .{ .frame = 67, .at = .{ 0, 0.2, -1.5 }, .yaw = -4, .pitch = -8 } };
-    barrel(s, true);
-    try board(s, .{ -0.02, -0.70, -1.75 }, .{ 0.75, 0.85, 0.82 });
-    try kit.arms(s, .{ 0.28, 0.15, 0.09 }, .{ 0.28, 0.15, 0.09 }, .{ .{ -0.75, 0.1, -0.7 }, .{ 0.05, -0.72, -0.7 } });
+    s.sun(-80, 24, .{ .cloud_cover = 0.5, .cloud_depth = 2.5, .cloud_height = 1800, .cloud_size = 0.22, .cirrus = 0.55 });
+    const wave: bagel.WorldSea.Plunge = .{ .height = 3.4, .peel = 9.2, .roll = 3.5, .at = .{ 0, -26.9 }, .foam = -0.7 };
+    // From the film: the turns by the horizon in the mouth, the places by the mouth's outline and by the room his board needs under him, and
+    // both speeds and how the tube lies by the way the ripples on its floor go through the picture.
+    try ride(s, wave, -1.2, &.{
+        .{ .frame = 0, .at = .{ -1.49, 1.23, -1.5 }, .yaw = 19.8, .pitch = -24.4, .roll = -5.3 },
+        .{ .frame = 5, .at = .{ -1.48, 1.24, -1.13 }, .yaw = 17.7, .pitch = -23.6, .roll = -5.5 },
+        .{ .frame = 11, .at = .{ -1.47, 1.26, -0.95 }, .yaw = 15.2, .pitch = -22.7, .roll = -5.8 },
+        .{ .frame = 21, .at = .{ -1.46, 1.3, -0.65 }, .yaw = 11.7, .pitch = -20.1, .roll = -6.8 },
+        .{ .frame = 32, .at = .{ -1.87, 1.44, -0.4 }, .yaw = 5, .pitch = -17.1, .roll = -7.1 },
+        .{ .frame = 42, .at = .{ -2.25, 1.56, -0.2 }, .yaw = 1.7, .pitch = -16.7, .roll = -6.8 },
+        .{ .frame = 52, .at = .{ -2.2, 1.47, 0.9 }, .yaw = 0.7, .pitch = -20.5, .roll = -6 },
+        .{ .frame = 63, .at = .{ -2.08, 1.38, 2.1 }, .yaw = 3, .pitch = -24.7, .roll = -5 },
+    });
+    barrel(s, true, wave);
+    s.environment.grade = .{ .white = .{ 0.83, 0.96, 1.36 }, .slope = @splat(1.2), .power = @splat(1.8) };
+    walled = try s.glowing(.box, 0, WALL.light, WALL.many);
+    try board(s, &bright_board);
+    try stands(s, &bright_board);
+    try reaches(s);
 }
 
 const low_sun: bagel.Weather = .{ .cloud_cover = 0.12, .cloud_depth = 6, .cloud_height = 900, .cloud_size = 0.4, .cirrus = 0.3 };
@@ -310,7 +493,7 @@ pub fn whaleBreach(s: *Stage) !void {
                     const launch = 11 - 3 * side * side + 2 * stage.hash(@intCast(j), 42);
                     const h = @max(0, launch * age - 4.905 * age * age);
                     const centre = impact + V{ side * (4 + age * 5), 0.6 + 0.55 * h, age * 3 };
-                    st.app.throwGrains(.{ .kind = @import("snow.zig").grains.len + 2, .count = @intFromFloat(3400 * force * @min(st.app.frame_seconds, 0.05)), .at = centre, .along = .{ side * 0.7, h * 0.55, 0.7 }, .round = 1.2, .velocity = .{ side * 4, launch - 9.81 * age, 3 }, .scatter = 3, .size = .{ 0.00016, 0.00065 } });
+                    st.app.throwGrains(.{ .kind = stage.firstOf(&spray) + 2, .count = @intFromFloat(3400 * force * @min(st.app.frame_seconds, 0.05)), .at = centre, .along = .{ side * 0.7, h * 0.55, 0.7 }, .round = 1.2, .velocity = .{ side * 4, launch - 9.81 * age, 3 }, .scatter = 3, .size = .{ 0.00016, 0.00065 } });
                 }
                 st.app.renderer.water.?.live.setPours(&.{.{ .at = .{ impact[0], impact[2] }, .radius = 2.3, .weight = 0.65 * force }});
             } else st.app.renderer.water.?.live.setPours(&.{});
@@ -457,31 +640,58 @@ pub fn kayak(s: *Stage) !void {
 
 pub fn greatFalls(s: *Stage) !void {
     s.sun(-29, 25.5, .clear);
+    // The way flown and the lip, as places on it followed through the film give them: 32 m in two seconds.
     s.keys = &.{
-        .{ .at = .{ 0, 4, 0 }, .pitch = -3.1, .yaw = 13, .roll = -4.4 },
-        .{ .frame = 63, .at = .{ 4.6, 5.55, -9 }, .pitch = -2.65, .yaw = 15, .roll = -3.5 },
+        .{ .at = .{ 0, 8, 0 }, .yaw = 11.54, .pitch = -2.59, .roll = -5.85 },
+        .{ .frame = 16, .at = .{ 1.7, 8.7, -6.7 }, .yaw = 11.92, .pitch = -2.46, .roll = -5.62 },
+        .{ .frame = 32, .at = .{ 3.39, 9.44, -14.56 }, .yaw = 12.48, .pitch = -2.29, .roll = -5.29 },
+        .{ .frame = 48, .at = .{ 4.79, 10.3, -23.17 }, .yaw = 13.03, .pitch = -2.14, .roll = -4.97 },
+        .{ .frame = 63, .at = .{ 5.58, 11.26, -31.57 }, .yaw = 13.38, .pitch = -2.03, .roll = -4.74 },
     };
-    s.sea = .{ .level = -24, .swell = 0, .cascade = .{ .centre = .{ -73, -30 }, .radius = 85, .crest = 10, .speed = 4.2 } };
-    s.environment.exposure_compensation = 0.45;
-    s.environment.lens.glare = 0.045;
     const Rim = struct {
+        const falls: std.meta.Child(@FieldType(bagel.WorldSea, "cascade")) = .{
+            .centre = .{ -95, -60 },
+            .radius = 130,
+            .crest = 16,
+            .speed = 2.2,
+            .flow = 2.6,
+            .foam = .{ 0.46, 0.665, 0.77 },
+            .clear = .{ 0.13, 0.36, 0.38 },
+            .parcels = 32 << 20,
+            .heads = true,
+            .bends = .{ 45, 45, 45, 45, 45, 45, 45, 45, 45, 45, 44.7, 38.2, 31.5, 24.4, 17, 9.2, 0.9, -7.9, -12.9, -14.8, -16.8, -18.5, -19, -17.9, -18.1, -18, -18.9, -18.8, -18.5, -19.2, -19.7, -18.7, -15.4, -11.3, -6.5, -1, 3.8, 8.1, 11.6, 14.4, 18, 22.1, 26.4, 30.9, 35.5, 40.2, 44.7, 48.9, 52.3, 54.7, 55.8, 55.6, 54.2, 52.1, 49.6, 47.2, 44.8, 42.5, 40.2, 37.9, 35.6, 33.4, 31.2, 28.9 },
+        };
+        fn round(degrees: f32, back: f32, y: f32) V {
+            const r = falls.lip((105 - degrees) / 285) + back;
+            return .{ falls.centre[0] + r * @cos(degrees * std.math.rad_per_deg), y, falls.centre[1] + r * @sin(degrees * std.math.rad_per_deg) };
+        }
         fn at(_: void, u: f32, v: f32) V {
-            const a = (105 - 285 * u) * std.math.rad_per_deg;
-            const r = 86 + 1.2 * stage.hills(100 * u, v * 5) + 3 * v;
-            return .{ -73 + r * @cos(a), 8.8 - 36 * v + 0.45 * stage.noise(110 * u, v), -30 + r * @sin(a) };
+            return round(105 - 285 * u, 4 + 1.1 * stage.hills(100 * u, v * 5) + 4.8 * v, 14.1 - 57.6 * v + 0.7 * stage.noise(110 * u, v));
+        }
+        fn shore(_: void, u: f32, v: f32) V {
+            return round(-103 - 77 * u, 3 + 90 * v, bank(60 * u, 60 * v) - 2 * (1 - smooth(0, 0.05, v)));
         }
         fn bank(x: f32, z: f32) f32 {
-            return 10 + 2 * stage.hills(x / 30, z / 20) - 0.01 * (z + 156) * (z + 156);
+            return falls.crest + 0.9 + 0.6 * stage.hills(x / 20, z / 20);
         }
         fn grows(x: f32, z: f32) bool {
-            return bank(x, z) > 8;
+            const dx = x - falls.centre[0];
+            const dz = z - falls.centre[1];
+            const degrees = std.math.atan2(dz, dx) / std.math.rad_per_deg;
+            const back = @sqrt(dx * dx + dz * dz) - falls.lip((105 - degrees) / 285);
+            return degrees < -105 and back > 9 + 5 * stage.hills(degrees / 3, 0) and back < 50;
         }
     };
+    s.sea = .{ .level = -38.4, .swell = 0, .wind_speed = 8, .wind_direction = 225 * std.math.rad_per_deg, .cascade = Rim.falls };
+    s.environment.exposure_compensation = 0.45;
+    s.environment.lens.glare = 0.02;
+    s.environment.lens.shutter = 1.0 / 90.0; // behind a dark filter
     var stone = s.shape();
-    try stone.sheet(460, 32, {}, Rim.at);
-    try stone.ground(-158, -156, 160, 64, Rim.bank);
+    try stone.sheet(700, 32, {}, Rim.at);
+    try stone.sheet(120, 24, {}, Rim.shore);
     _ = try s.add(.{ 0.032, 0.036, 0.025 }, stone);
-    try kit.trees(s, .broad, kit.pine, 440, -158, -156, 80, 5, Rim.bank, Rim.grows);
+    // The wood on the far shore.
+    try kit.trees(s, .broad, .{ 0.05, 0.085, 0.045 }, 9000, -240, -220, 130, 5, Rim.bank, Rim.grows);
 }
 
 pub fn forestPool(s: *Stage) !void {

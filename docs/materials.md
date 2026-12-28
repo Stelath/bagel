@@ -64,6 +64,8 @@ const bark = bagel.makeMaterial(b, b.path("materials/oak_bark.zig"), 2048);
 
 A tile for the ground is square, and has no finish there. A tool of the game's own can make meshes for materials too, with `material.Mesh`, paint one without seams by the noise of `material.space`, and run a recipe to shape one by its height: `bagel.materialModule`, and [examples/materials/tools/shapes.zig](../examples/materials/tools/shapes.zig).
 
+For machines, `material.machine` ([tools/material/machine.zig](../tools/material/machine.zig)) has the parts: `turned` spins an outline about an axis, its corners truly rounded, and `plate`, `bolt` and `bolts` lay panels, blankets, brackets and rows of screws on a flat side or on what was turned. `lever` is a tapered blade along a curve (brake levers, pedals, cranks), and `curve` gives the points of a hose or a cable for `Mesh.tube`. A thing is a list of such calls, as the spacecraft in [examples/trailer/tools/craft.zig](../examples/trailer/tools/craft.zig).
+
 ## What it does not do
 
 Height shapes a mesh when it is made, not as it is drawn. Nothing in a material moves or changes as the game runs, but for its finish. A material is made in seconds, on one core, when it or the kit has changed.

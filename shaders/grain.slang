@@ -17,7 +17,7 @@ struct GrainKind {
     uint first; // of its range of the pool
     uint count;
     float many; // grains it stands for
-    uint pad;
+    uint adrift; // 1: no air about it and no weight
 };
 
 /// Where grains are born this frame.
@@ -43,7 +43,7 @@ struct GrainSolid {
     float4 spin;
 };
 
-static const uint GRAIN_KINDS = 8;
+static const uint GRAIN_KINDS = 16;
 
 struct Flight {
     GrainKind kinds[GRAIN_KINDS];

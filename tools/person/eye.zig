@@ -75,7 +75,7 @@ pub fn corner(m: anytype, material: []const u8, at: V, uv: [2]f32) !void {
         const down = @as(f32, @floatFromInt(r)) / rings * std.math.pi;
         const a = @as(f32, @floatFromInt(k % sides)) / sides * std.math.tau;
         const way = V{ @sin(down) * @cos(a), @cos(down), @sin(down) * @sin(a) };
-        const size = V{ 0.0018, 0.0008, 0.0010 };
+        const size = V{ 0.0010, 0.0008, 0.0007 };
         _ = try m.vertex(at + way * size, vec.unit(way / size), .{ uv[0] + 0.004 * way[0], uv[1] - 0.002 * way[1] });
     };
     for (0..rings) |y| for (0..sides) |x| {
@@ -191,9 +191,11 @@ pub fn paint(gpa: std.mem.Allocator, e: model.Eye, rim_of_lids: []const V, look:
             const from = p - e.middle;
             const d = V{ at[0] - from[0], at[1] - from[1], 0 };
             const upper = smooth(-0.003, 0.001, from[1]);
-            shade = @min(shade, vec.length(d) / std.math.lerp(0.0018, 0.0045, upper));
+            shade = @min(shade, vec.length(d) / std.math.lerp(0.0018, 0.0060, upper));
         }
-        color *= splat(0.45 + 0.55 * smooth(-0.1, 1, shade));
+        color *= splat(0.30 + 0.70 * smooth(-0.1, 1, shade));
+        // To its corners the ball turns away under the lids.
+        color *= splat(1 - 0.35 * smooth(0.50, 0.90, @abs(at[0]) / radius));
         heights[i] = if (t < 1) 0.00007 * threads - 0.00016 * pits - 0.0003 * smooth(collar, collar + 0.4, t) - 0.0002 * smooth(pupil * 1.15, pupil, t) else 0;
         inline for (0..3) |c| out.color[i * 4 + c] = surface.byte(surface.srgb(color[c]));
         inline for (0..3) |c| out.roughness[i * 4 + c] = surface.byte(if (t < 1.03) 0.7 else 0.42);

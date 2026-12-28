@@ -27,9 +27,10 @@ struct Dusty : IAir {
             float t0 = max(max(enter.x, max(enter.y, enter.z)), 0);
             float t1 = min(min(leave.x, min(leave.y, leave.z)), far);
             if (t1 <= t0) continue;
-            float lit = shaft(box, dir, t0, t1, uv);
+            float thick = box.centre.w * (t1 - t0);
+            float lit = shaft(box, dir, t0, t1, uv, thick);
             if (box.half.w > 0) lit += motes(box, dir, t0, t1);
-            air = float4(seenThrough(air, sun * lit), air.a * exp(-box.centre.w * (t1 - t0)));
+            air = float4(seenThrough(air, sun * lit), air.a * exp(-thick));
         }
         return air;
     }
@@ -40,20 +41,25 @@ struct Dusty : IAir {
     }
 };
 
-/// The light the dust scatters from `t0` to `t1` along unit `dir`, of the sun's.
-float shaft(DustBox box, float3 dir, float t0, float t1, float2 uv) {
+/// The light the dust scatters from `t0` to `t1` along unit `dir`, of the sun's. `thick`, how much dust that is, becomes less for a puff.
+float shaft(DustBox box, float3 dir, float t0, float t1, float2 uv, inout float thick) {
     float jitter = gradientNoise(floor(uv * shadow.screen) + 5.588238 * float(shadow.frame & 63));
     uint steps = shadow.frame == 0 ? 32 : 10;
     float dt = (t1 - t0) / steps;
     float sum = 0;
+    float puffed = 0;
     [loop] for (uint k = 0; k < steps; k++) {
         float3 p = sky.eye.xyz + dir * (t0 + (k + jitter) * dt);
         float3 q = (p - box.centre.xyz) / box.half.xyz;
         // Thicker here and there, and slowly stirred.
         float3 wave = sin(5 * q + 2.6 * q.zxy + sky.seconds * float3(0.11, 0.07, 0.09));
         float stir = 1 + 0.4 * (wave.x * wave.y + wave.z) / 2;
-        sum += stir * smoothstep(1, 0.9, max(abs(q.x), max(abs(q.y), abs(q.z)))) * sunInAir(p);
+        float middle = saturate(1 - dot(q, q));
+        float there = box.mote.w > 0 ? middle * middle : smoothstep(1, 0.9, max(abs(q.x), max(abs(q.y), abs(q.z))));
+        puffed += there;
+        sum += stir * there * sunInAir(p);
     }
+    if (box.mote.w > 0) thick *= puffed / steps;
     return box.centre.w * dt * sum;
 }
 

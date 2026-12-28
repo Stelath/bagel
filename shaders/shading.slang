@@ -18,7 +18,7 @@ float4 airTo(float3 p) {
 /// The sky along unit `dir`, where nothing hides it.
 float3 skyBehind(float3 dir) {
     if (shadow.show >= SHOW_COLOUR) return 0;
-    return seenThrough(AirPart.beyond(dir), skyRadiance(dir));
+    return seenThrough(AirPart.beyond(dir), SkyPart.behind(dir));
 }
 
 /// `materialSurface` with the game's textures part, made ready for its surface part.
@@ -81,9 +81,10 @@ float3 partOf(float3 base_color, float3 normal, float roughness, float3 away) {
 float3 shade(Surface s, float3 eye, float2 contact = 1, float specular = 1, float crown = 1, bool groundLight = false) {
 #ifdef WEATHER
     if (!wetted) wet(s.base_color, s.roughness, s.metallic, s.foliage, s.normal.y);
+    if (sky.snow.x > 0) snowOn(s, eye);
 #endif
-    // A leaf's ribs and curl break up its gloss. Grass comes with its own.
-    if (s.foliage && !groundLight) specular *= 0.4;
+    // A leaf's ribs and curl break up its gloss, where its maps do not. Grass comes with its own.
+    if (s.foliage && !s.veined && !groundLight) specular *= 0.4;
     if (shadow.show == SHOW_CLAY) {
         s.base_color = 0.5;
         s.metallic = 0;
@@ -119,7 +120,6 @@ float3 shadeFar(Far f, float3 eye) {
     // As leaves, which most voxels and the canopy are.
     wet(f.albedo, f.roughness, 0, true, 1);
 #endif
-    shadows_sway = false; // too far off to see its shadows move
     float3 v = normalize(eye - f.position);
     if (shadow.show == SHOW_CLAY) f.albedo = 0.5;
 #ifdef RAW

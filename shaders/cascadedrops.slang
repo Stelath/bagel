@@ -10,6 +10,9 @@ RWStructuredBuffer<Parcel> drops;
 RWStructuredBuffer<Atomic<uint>> deposit;
 Texture3D<float4> liquid;
 
+/// Metres along the lip, to each side of the viewer, within which half of the drops by the viewer fall.
+static const float NEAR=14;
+
 [shader("compute")]
 [numthreads(64,1,1)]
 void cs_main(uint3 id:SV_DispatchThreadID) {
@@ -18,8 +21,18 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     bool start=b.sun.w>0;
     Parcel p = drops[i];
     uint2 seed = uint2(i,uint(b.pool.z*127));
+    // Spread evenly along a lip some hundred metres long, few would fall where one can see them. So every other one falls near
+    // the viewer, and the water and the air know nothing of it; the rest count double for them.
+    bool shown=(i&1)==0;
     if(start || p.velocity.w<=0) {
         float u=hash01(seed,1);
+        if(shown) {
+            float2 off=view.eye.xz-b.rim.xy;
+            float along=frac((b.arc.x-atan2(off.y,off.x))/6.283185)*6.283185, way=2*u-1;
+            u=(along+NEAR*way/max(0.04,1-abs(way))/b.rim.z)/b.arc.y;
+            // Past the lip's ends: anywhere.
+            if(u<=0 || u>=1) u=hash01(seed,8);
+        }
         float f=sqrt(hash01(seed,2));
         float age=f*b.grid.y;
         float row=32+127*f;
@@ -39,7 +52,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         }
         float size=clamp(-0.75*log(max(0.0001,hash01(seed,3))),0.02,5);
         float2 h=float2(hash01(seed,4),hash01(seed,5))-0.5;
-        float2 v=-(jet.y+1.5*chance)*radial(u)+h*4;
+        float2 v=-(jet.y+1.5*chance)*radial(b,u)+h*4;
         p.at=float4(pos,size);
         p.velocity=float4(v.x,-9.81*age+h.y*3,v.y,3);
         if(hash01(seed,6)>chance*clamp(75/max(1,length(pos-view.eye.xyz)),0.24,1)) p.velocity.w=0;
@@ -76,27 +89,29 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         if(pos.y+v.y*dt<=b.pool.x) {
             if(hash01(seed,7)<0.35 && v.y< -3) {
                 v.y=-v.y*0.48;
-                v.xz-=radial(saturate((1.832596-atan2(pos.z-b.rim.y,pos.x-b.rim.x))/ARC))*3;
+                v.xz-=radial(b,saturate((b.arc.x-atan2(pos.z-b.rim.y,pos.x-b.rim.x))/b.arc.y))*3;
                 p.at.w*=0.65;
             } else {
                 p.at.w=-diameter;
-                p.velocity.w=2.6;
+                p.velocity.w=shown ? 0 : 2.6; // a bubble, which no one sees
             }
         }
     }
     pos+=dt*v;
     float3 cell=(pos-corner(b))/b.grid.z;
-    if(all(cell>=0) && all(cell<float3(BOX))) {
+    if(shown) {
+        if(diameter<0.24 && p.at.w>0) p.velocity.w=0;
+    } else if(all(cell>=0) && all(cell<float3(BOX))) {
         uint3 c=uint3(cell);
         uint j=5*(c.x+128*(c.y+40*c.z));
-        float weight=clamp(diameter*diameter*diameter,0.02,16);
+        float weight=2*clamp(diameter*diameter*diameter,0.02,16);
         deposit[j].add(uint(32*weight));
         int3 momentum=int3(v*weight*32);
         deposit[j+1].add(asuint(momentum.x));
         deposit[j+2].add(asuint(momentum.y));
         deposit[j+3].add(asuint(momentum.z));
         if(diameter<0.24 || p.at.w<0) {
-            deposit[j+4].add(uint(128*max(0.04,diameter)));
+            deposit[j+4].add(uint(256*max(0.04,diameter)));
             if(p.at.w>0) p.velocity.w=0;
         }
     }

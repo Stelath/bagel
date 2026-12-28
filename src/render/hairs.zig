@@ -53,8 +53,8 @@ const Grid = struct {
     }
 };
 
-/// Sets `pivot` of the vertices of `out`, `m`'s own: hairs in the way of light from unit `w`, on average, are
-/// `n[3] + dot(n[0..3], w)`, none where that is below 0, and `n` lies in the first half of `pivot`, packed; the other half is 0.
+/// Sets `joints` of the vertices of `out`, `m`'s own: hairs in the way of light from unit `w`, on average, are
+/// `n[3] + dot(n[0..3], w)`, none where that is below 0, and `n` lies in its first half, packed; the other half is 0.
 /// Does nothing without hairs.
 pub fn shade(gpa: std.mem.Allocator, m: baked.Mesh, out: []shared.FoliageVertex) !void {
     var low: V = @splat(std.math.floatMax(f32));
@@ -124,7 +124,7 @@ pub fn shade(gpa: std.mem.Allocator, m: baked.Mesh, out: []shared.FoliageVertex)
             p.* += s * f;
         };
         const halves: [4]f16 = @as(@Vector(4, f16), @floatCast(@as(@Vector(4, f32), n)));
-        o.pivot = @as([2]f32, @bitCast(halves)) ++ [2]f32{ 0, 0 };
+        o.joints = .{ .leaf = @bitCast(halves), .twig = 0, .bough = 0 };
     }
 }
 
@@ -177,14 +177,15 @@ test "hair is open to the side it ends on and shut to the other, deeper in the m
     var mesh = std.mem.zeroInit(baked.Mesh, .{ .bounds = .{ 0, 0, 0, 1 }, .vertices = vertices, .indices = indices, .clusters = clusters, .materials = (&material)[0..1] });
     const out = try gpa.alloc(shared.FoliageVertex, vertices.len);
     defer gpa.free(out);
-    for (out) |*o| o.pivot = @splat(7);
+    const before: baked.Joints = .{ .leaf = @splat(7), .twig = 7, .bough = 7 };
+    for (out) |*o| o.joints = before;
     try shade(gpa, mesh, out);
-    try std.testing.expectEqual(@as([4]f32, @splat(7)), out[0].pivot);
+    try std.testing.expectEqual(before, out[0].joints);
     material.finish.hair = 1;
     mesh.materials = (&material)[0..1];
     try shade(gpa, mesh, out);
-    const edge: [4]f16 = @bitCast(out[3 * n].pivot[0..2].*);
-    const middle: [4]f16 = @bitCast(out[3 * n + 1].pivot[0..2].*);
+    const edge: [4]f16 = @bitCast(out[3 * n].joints.leaf);
+    const middle: [4]f16 = @bitCast(out[3 * n + 1].joints.leaf);
     try std.testing.expect(edge[3] + edge[2] < 0.3 and edge[3] - edge[2] > 0.6);
     try std.testing.expect(middle[3] > edge[3] and @abs(middle[2]) < 0.3 * @abs(edge[2]));
 }

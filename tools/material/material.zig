@@ -45,6 +45,8 @@ pub const space = @import("space.zig");
 /// A mesh from code to wear materials.
 pub const Mesh = meshes.Mesh;
 pub const Boulder = meshes.Boulder;
+/// Parts of machines for it: turned bodies, plates, bolts.
+pub const machine = @import("machine.zig");
 pub const Pile = @import("pile.zig").Pile;
 pub const Body = @import("pile.zig").Body;
 pub const Fall = @import("pile.zig").Fall;
@@ -113,6 +115,7 @@ fn expectTiles(f: Field, side: usize) !void {
 test {
     _ = space;
     _ = @import("pile.zig");
+    _ = machine;
 }
 
 test "every pattern repeats with the tile, whatever its shape and theirs" {
@@ -216,7 +219,7 @@ test "a tube closes on itself to the bit" {
     for (0..3) |row| try std.testing.expectEqual(mesh.positions.items[row * 8], mesh.positions.items[row * 8 + 7]);
 }
 
-test "a boulder is closed and faces outwards" {
+test "a boulder is closed, faces outwards and shows no seam" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     var random: std.Random.DefaultPrng = .init(1);
@@ -242,6 +245,9 @@ test "a boulder is closed and faces outwards" {
     }
     var it = edges.valueIterator();
     while (it.next()) |n| try std.testing.expectEqual(0, n.*);
+    for (m.positions.items, m.uvs.items, 0..) |a, u, i| for (m.positions.items[0..i], m.uvs.items[0..i]) |b, v| {
+        if (space.length(@as(space.V, a) - b) < 1e-5) for (u, v) |x, y| try std.testing.expectApproxEqAbs(x, y, 1e-3);
+    };
 }
 
 test "a brick is one brick all over, across the tile's edge too" {

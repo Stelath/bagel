@@ -45,7 +45,7 @@ VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     o.dither = p.cluster >> 28;
     if (vid >= triangleCount(cl) * 3) return o;
     Instance inst = instances[p.instance];
-    Vertex v = vertices[indices[cl.index_offset + vid]];
+    Vertex v = standing(cl, vertices[indices[cl.index_offset + vid]]);
     o.origin = float4(inst.position, inst.scale);
     o.place = v.position * inst.scale;
     o.world = inst.position + rotate(inst.rotation, v.position) * inst.scale;

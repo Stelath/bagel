@@ -1,7 +1,9 @@
 //! Shots in the air, above it, and in what flies there.
 const std = @import("std");
 const bagel = @import("bagel");
+const math = bagel.math;
 const kit = @import("kit.zig");
+const shots = @import("shots.zig");
 const stage = @import("stage.zig");
 const snow = @import("snow.zig");
 const Stage = stage.Stage;
@@ -88,7 +90,7 @@ pub fn gildedClouds(s: *Stage) !void {
 const earth_radius = 6371;
 /// The Earth 400 km below, a unit a kilometre, its nearest limb where the first picture has `limb`, and it all lying
 /// towards `over` from there (right and up in the picture).
-fn earth(s: *Stage, limb: [2]f32, over: V) !void {
+pub fn earth(s: *Stage, limb: [2]f32, over: V) !void {
     const to_limb = s.seen(0, limb[0], limb[1], 1) - s.eye(0).at;
     const way = bagel.math.rotate(s.eye(0).turn, over);
     const across = bagel.math.normalize(way - to_limb * splat(bagel.math.dot(way, to_limb)));
@@ -117,75 +119,107 @@ fn earth(s: *Stage, limb: [2]f32, over: V) !void {
     _ = try s.add(.{ 0.75, 0.76, 0.78 }, white);
 }
 
+/// The turn that `spin`, in radians a second, has made after `t` frames.
+fn about(spin: V, t: f32) math.Quat {
+    return math.axisAngle(math.normalize(spin), math.length(spin) * t / shots.rate);
+}
+
+/// 165 km up, looking out head down past the hull, the sun low beyond the edge.
 pub fn orbit(s: *Stage) !void {
-    airless(s);
-    // Head down, so that the Earth is under it and the sun over both.
-    s.keys = &.{.{ .roll = 180 }};
-    s.sun(60, 30, .clear);
-    s.environment.exposure = 14.9;
-    try earth(s, .{ 0.25, 0.84 }, .{ 0.5, 0.87, 0 });
-    var hull = s.shape();
-    try hull.ball(.{ -1.75, 0.05, -0.8 }, .{ 0.42, 0.62, 0.5 });
-    try s.hold(.{ 0.01, 0.01, 0.012 }, hull);
-}
-
-/// A capsule and what it parts from: white ring and tank to the left, dark cone to the right.
-fn craft(s: *Stage, near: f32) !void {
-    const Turned = struct {
-        fn at(c: [4]f32, u: f32, v: f32) V {
-            const a = std.math.tau * u;
-            const r = std.math.lerp(c[2], c[3], v);
-            return .{ std.math.lerp(c[0], c[1], v), r * @cos(a), r * @sin(a) };
-        }
+    s.turns = &.{};
+    s.keys = &.{.{ .pitch = -24.33, .roll = 156.5 }};
+    // Behind the hull to the end of the hold.
+    s.sun(19.2, -0.5, .clear);
+    s.environment.exposure = 13.61;
+    // Sea haze, and the high haze of a quiet year.
+    const air = &s.environment.atmosphere;
+    air.* = .measured;
+    air.mie_scattering = 7e-5;
+    air.mie_absorption = 1.4e-6;
+    air.mie_scale_height = 1_000;
+    air.mie_anisotropy = 0.75;
+    air.high_haze = 6e-7;
+    // A print of film: black stays black, what is dark is lifted, and red gives way to green and blue, which turns the air's rim to sky
+    // blue and the lit cloud to salmon.
+    s.environment.tone_curve = .aces;
+    s.environment.grade = .{ .white = .{ 0.959, 1, 1.166 }, .mix = .{ .{ 1.3, -0.2, -0.1 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } }, .slope = splat(1.084), .offset = .{ 0, 0.012, 0.004 }, .power = splat(0.666), .saturation = 0.8 };
+    s.environment.lens.glare = 0;
+    s.environment.lens.vignette = 0.35;
+    // Soft all over, as through a thick pane.
+    s.environment.lens.softness = 3;
+    s.environment.lens.corner_softness = 3;
+    s.environment.ground_albedo = .{ 0.2, 0.24, 0.3 };
+    s.environment.planet = .{
+        .altitude = 165_000,
+        .turn = .{ 0.51307, -0.03559, -0.37396, -0.77178 },
+        .weather = .{ .cloud_cover = 0.72, .cloud_height = 700, .cloud_thickness = 2800, .cloud_depth = 92, .cirrus = 0, .wind_speed = 5.5 },
+        .stillness = 2.6,
     };
-    var white = s.shape();
-    try white.sheet(96, 1, [4]f32{ -9, -2.1, 2.5, 2.5 }, Turned.at);
-    try white.sheet(96, 1, [4]f32{ -2.0, -0.1, 2.58, 2.58 }, Turned.at);
-    try white.sheet(96, 1, [4]f32{ -2.1, -2.0, 2.45, 2.58 }, Turned.at);
-    try white.sheet(96, 1, [4]f32{ -0.1, -0.08, 2.58, 2.2 }, Turned.at);
-    for (0..24) |i| {
-        const a = std.math.tau * @as(f32, @floatFromInt(i)) / 24;
-        try white.box(.{ -3.5, 2.54 * @cos(a), 2.54 * @sin(a) }, .{ 2.4, 0.03, 0.06 }, stage.no_turn);
-    }
-    s.movers[0] = try s.add(.{ 0.72, 0.72, 0.7 }, white);
-    var cone = s.shape();
-    try cone.sheet(96, 1, [4]f32{ 0.5, 2.9, 2.5, 0.95 }, Turned.at);
-    try cone.sheet(96, 1, [4]f32{ 0.3, 0.5, 2.35, 2.5 }, Turned.at);
-    try cone.sheet(48, 1, [4]f32{ 2.9, 3.4, 0.95, 0.75 }, Turned.at);
-    try cone.sheet(48, 1, [4]f32{ 3.4, 3.41, 0.75, 0.0 }, Turned.at);
-    s.movers[1] = try s.add(.{ 0.03, 0.04, 0.065 }, cone);
-    var base = s.shape();
-    try base.sheet(96, 12, {}, struct {
-        fn at(_: void, u: f32, v: f32) V {
-            const a = std.math.tau * u;
-            const r = 2.36 * v;
-            return .{ 0.0 + 0.32 * v * v, r * @cos(a), r * @sin(a) };
-        }
-    }.at);
-    s.movers[2] = try s.add(.{ 0.3, 0.29, 0.28 }, base);
-    s.movers[3] = @intFromFloat(near);
-}
-
-pub fn capsuleJoint(s: *Stage) !void {
-    airless(s);
-    s.sun(60, 12, .clear);
-    s.keys = &.{.{ .at = .{ 0.9, 0.4, 7.0 }, .yaw = 4, .roll = 38, .pitch = -2 }};
-    try craft(s, 0);
-}
-
-pub fn capsuleParting(s: *Stage) !void {
-    airless(s);
-    s.sun(-120, 34, .clear);
-    s.environment.exposure = 14.6;
-    s.keys = &.{.{ .at = .{ 0.4, 0.2, 7.4 }, .yaw = -8 }};
-    try earth(s, .{ 0.8, 0.8 }, .{ -0.25, -0.95, 0 });
-    try craft(s, 0);
+    // The ship's own slow roll, as measured, and the ground going by at 7.7 km a second.
+    const seen = try s.a.alloc([4]f32, 300);
+    for (seen, 0..) |*turn, i| turn.* = about(.{ 0.000492, 0.002729, 0.000969 }, @floatFromInt(i));
+    s.turns = seen;
     s.move = struct {
+        var from: math.Quat = undefined;
         fn move(st: *Stage, t: f32) !void {
-            const out = smooth(0, 60, t) * 0.75 + 0.35;
-            for (st.movers[1..3]) |part| try st.put(part, .{ .position = .{ out, 0, 0 }, .scale = 1, .rotation = turned(-9 * smooth(0, 60, t), 0, 0) });
+            const turn = &st.environment.planet.?.turn;
+            if (t <= 0) from = turn.* else turn.* = math.product(from, about(math.rotate(st.eye(0).turn, .{ -0.000789, 0.00065, 0.000642 }), t));
         }
     }.move;
+    try porthole(s);
+}
+
+/// The ship about the window, on the left of the picture: two flat walls and a round boss between them, with a toothed slit
+/// through it, and dust on the pane. In parts of the picture's height, as measured, y down from its top.
+fn porthole(s: *Stage) !void {
+    const Edge = struct {
+        const far = 2;
+        fn at(st: *const Stage, x: f32, y: f32, deep: f32) V {
+            const t = @tan(st.shot.fov * rad / 2);
+            return V{ (2 * x - 16.0 / 9.0) * t, (1 - 2 * y) * t, -1 } * splat(far + deep);
+        }
+        fn outline(y: f32) f32 {
+            const off = (y - 0.488) / 0.319;
+            return @max(0.195 - 0.103 * off * off, @min(0.0435 + 0.28 * y, 0.0945 - 0.246 * (y - 0.805)));
+        }
+        fn open(y: f32) f32 {
+            const off = (y - 0.505) / 0.077;
+            return @max(0, 1 - off * off);
+        }
+        fn left(y: f32) f32 {
+            return 0.135 + 0.0022 * @min(1, open(y) * 8) * @abs(@sin(y * 480));
+        }
+        // Rounded off over its last 8 mm, so that its edge catches the light of the sea.
+        fn wall(st: *const Stage, u: f32, v: f32) V {
+            const y = 1.1 - 1.2 * v;
+            const round = std.math.clamp((u - 0.9) * 10, 0, 1);
+            return at(st, std.math.lerp(@min(outline(y), @max(left(y), 0.135 + 0.0195 * open(y))), outline(y), 1 - (1 - u) * (1 - u)), y, 0.02 * (1 - @sqrt(1 - round * round)));
+        }
+        fn inner(st: *const Stage, u: f32, v: f32) V {
+            const y = 1.1 - 1.2 * v;
+            return at(st, std.math.lerp(-0.1, @min(outline(y), left(y)), u), y, 0);
+        }
+    };
+    var hull = s.shape();
+    try hull.sheet(24, 1200, @as(*const Stage, s), Edge.wall);
+    try hull.sheet(1, 1200, @as(*const Stage, s), Edge.inner);
+    try s.hold(.{ 0.01, 0.012, 0.01 }, hull);
+    // What shows through the slit is not the sky but a dim panel behind it.
+    const panel = try s.glowing(.box, 1, .{ 1250, 1050, 1080 }, 2);
+    for ([_]f32{ 0.467, 0.543 }, panel..) |y, part| {
+        s.parts.items[part].with = .camera;
+        s.parts.items[part].from = .{ .position = Edge.at(s, 0.13, y, 0.1), .scale = 0.1, .rotation = turned(0, 0, 0) };
+    }
+    const specks = 40;
+    const first = try s.glowing(.box, 0, splat(4000), specks);
+    for (first..first + specks, 0..) |part, i| {
+        const n: f32 = @floatFromInt(i);
+        const x = 0.06 + 0.95 * @mod(n * 0.618, 1);
+        const edge = 0.63 + 0.44 * @max(0, x - 0.19);
+        const size = @mod(n * 0.317, 1);
+        s.parts.items[part].with = .camera;
+        s.parts.items[part].from = .{ .position = Edge.at(s, x, edge + (1.02 - edge) * @mod(n * 0.7549 + 0.31, 1), -1), .scale = 0.0002 + 0.0006 * size * size, .rotation = turned(n * 40, n * 70, 0) };
+    }
 }
 
 /// Fields and woods far below at `level`, metres, and the haze over them.

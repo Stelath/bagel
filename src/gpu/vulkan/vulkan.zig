@@ -1233,6 +1233,9 @@ pub const Device = struct {
         self.timing = on and self.timestamps != null;
     }
 
+    /// How many frames before the last one begun `passTimes` tells of.
+    pub const pass_lag = max_frames;
+
     pub fn passTimes(self: *Device) ?[]const f64 {
         const len = self.pass_times_len orelse return null;
         self.pass_times_len = null;

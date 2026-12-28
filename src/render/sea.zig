@@ -12,16 +12,19 @@ const shore = @import("../audio/shore.zig");
 const water = @import("water.zig");
 const live_water = @import("live.zig");
 const Live = live_water.Live;
+const plunge = @import("plunge.zig");
 const View = @import("renderer.zig").View;
 
 /// What a game names for its sea.
 pub const Settings = struct {
+    pub const Plunge = plunge.Settings;
+
     /// World height of the still water.
     level: f32 = 0,
     /// A horseshoe waterfall and its plunge pool in place of the open ocean.
     cascade: ?@import("cascade.zig").Settings = null,
-    /// A plunging wave over the sea, rolling with the wind. The mouth opens to the left of the wind.
-    barrel: ?struct { centre: [2]f32, radius: f32, length: f32 } = null,
+    /// A wave that turns over and breaks along its crest, to look into and out of.
+    plunge: ?plunge.Settings = null,
     /// The wind over it: metres a second, and the direction it blows towards in radians from +x towards +z.
     wind_speed: f32 = 5,
     wind_direction: f32 = 0,
@@ -30,10 +33,21 @@ pub const Settings = struct {
     /// The waves that run in to the shore: metres high two metres deep, and seconds apart. 0 for none.
     swell: f32 = 0.2,
     period: f32 = 5,
+    /// How many parcels the white water of its breakers is made of, each flying by itself: 16 million for waves seen close to.
+    /// 0 for foam on their faces and clumps of drops.
+    parcels: u32 = 0,
     /// How far the tide has fallen, metres: the ground is damp up to there.
     tide: f32 = 0.2,
     /// Per metre, by colour: clear sea water by default.
     medium: water.Medium = .{ .absorption = .{ 0.35, 0.07, 0.05 }, .scattering = .{ 0.02, 0.03, 0.035 } },
+    /// What the ground adds to that where breaking waves with white water (`parcels`) have it whirled up in full: pale sand by
+    /// default, a cloud that hides the ground half a metre down.
+    silt: water.Medium = .{ .absorption = .{ 0.1, 0.25, 0.65 }, .scattering = .{ 2.6, 2.1, 1.4 } },
+
+    /// Metres a second along x and z.
+    pub fn wind(s: Settings) [2]f32 {
+        return .{ s.wind_speed * @cos(s.wind_direction), s.wind_speed * @sin(s.wind_direction) };
+    }
 
     /// The world height under which ground is too deep to tell how it is lit: half of the light that sets out comes back up.
     pub fn hides(s: Settings) f32 {
@@ -72,7 +86,9 @@ pub const Uniform = extern struct {
     grid: [4]f32,
     tile: [4]f32,
     mesh: [4]f32,
-    barrel: [4]f32,
+    plunge: plunge.Uniform,
+    silt_absorption: [4]f32,
+    silt_scattering: [4]f32,
 };
 
 /// Cells a side of the lots the grid is drawn in, few enough that a row's vertices are still at hand for the next. As
@@ -219,6 +235,8 @@ pub const Sea = struct {
     waves: [wave_count]Wave,
     variance: [3]f64,
     ground: format.Ground,
+    /// Where its plunging wave is this frame.
+    plunge: plunge.Uniform = .{},
     /// Cleared for a place without the sea: neither it nor the sand it wets is drawn.
     on: bool = true,
     visible: bool = false,
@@ -233,7 +251,8 @@ pub const Sea = struct {
     pipelines: [2]gpu.RenderPipeline,
     /// The live water's spray, likewise.
     spray_pipelines: [2]gpu.RenderPipeline,
-    grid_pipeline: gpu.RenderPipeline,
+    /// Without white water, and with it, where the lip of a wave is longer.
+    grid_pipelines: [2]gpu.RenderPipeline,
     grid_sampler: gpu.Sampler,
     /// The shorter waves' heights over a tile, drawn every frame.
     bands: gpu.Texture,
@@ -273,8 +292,9 @@ pub const Sea = struct {
         var pipelines: [2]gpu.RenderPipeline = undefined;
         var spray_pipelines: [2]gpu.RenderPipeline = undefined;
         inline for (.{ "", "_weather" }, 0..) |suffix, i| {
+            const code: []const u8 = if (settings.parcels > 0) @embedFile("shaders/sea" ++ suffix ++ "_throws") else @embedFile("shaders/sea" ++ suffix);
             pipelines[i] = try d.createRenderPipeline(.{
-                .module = try d.createShaderModule(@embedFile("shaders/sea" ++ suffix)),
+                .module = try d.createShaderModule(code),
                 .vertex_entry = "vs_main",
                 .fragment_entry = "fs_main",
                 .color_format = .rgba16_float,
@@ -312,6 +332,16 @@ pub const Sea = struct {
             .cull_mode = .none,
             .bindings = &.{.uniform},
         });
+        var grid_pipelines: [2]gpu.RenderPipeline = undefined;
+        inline for (&grid_pipelines, .{ "", "_throws" }) |*p, suffix| p.* = try d.createRenderPipeline(.{
+            .module = try d.createShaderModule(@embedFile("shaders/seagrid" ++ suffix)),
+            .vertex_entry = "vs_main",
+            .fragment_entry = "fs_main",
+            .color_format = .rg16_float,
+            .depth = .{ .compare = .greater, .write = true },
+            .cull_mode = .none,
+            .bindings = &.{ .uniform, .uniform, .texture, .sampler, .uniform, .texture, .texture, .texture },
+        });
         const bands: gpu.TextureDesc = .{ .width = tile_texels, .height = tile_texels, .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true } };
         return .{
             .bands = try d.createTexture(bands),
@@ -332,15 +362,7 @@ pub const Sea = struct {
             .args = args,
             .pipelines = pipelines,
             .spray_pipelines = spray_pipelines,
-            .grid_pipeline = try d.createRenderPipeline(.{
-                .module = try d.createShaderModule(@embedFile("shaders/seagrid")),
-                .vertex_entry = "vs_main",
-                .fragment_entry = "fs_main",
-                .color_format = .rg16_float,
-                .depth = .{ .compare = .greater, .write = true },
-                .cull_mode = .none,
-                .bindings = &.{ .uniform, .uniform, .texture, .sampler, .uniform, .texture, .texture, .texture },
-            }),
+            .grid_pipelines = grid_pipelines,
             .grid_sampler = try d.createSampler(.{ .mip_filter = .nearest, .address_mode = .clamp_to_edge }),
         };
     }
@@ -369,7 +391,7 @@ pub const Sea = struct {
             .moved = moved,
             .depth = with_sea,
             .spray_group = try d.createBindGroup(self.spray_pipelines[0], &([_]gpu.Resource{ .{ .buffer = view }, .{ .buffer = live.spray }, .{ .texture = with_sea } } ++ sky)),
-            .grid_group = try d.createBindGroup(self.grid_pipeline, &.{ .{ .buffer = view }, .{ .buffer = self.uniform }, .{ .texture = self.shore_map }, .{ .sampler = self.grid_sampler }, .{ .buffer = live.uniform }, .{ .texture = live.shape }, .{ .texture = live.flow }, .{ .texture = live.way } }),
+            .grid_group = try d.createBindGroup(self.grid_pipelines[0], &.{ .{ .buffer = view }, .{ .buffer = self.uniform }, .{ .texture = self.shore_map }, .{ .sampler = self.grid_sampler }, .{ .buffer = live.uniform }, .{ .texture = live.shape }, .{ .texture = live.flow }, .{ .texture = live.way } }),
             .group = try d.createBindGroup(self.pipelines[0], &([_]gpu.Resource{
                 .{ .buffer = view },         .{ .buffer = self.medium },     .{ .buffer = self.uniform }, .{ .texture = scene },           .{ .texture = depth },
                 .{ .texture = grid },        .{ .texture = self.shore_map }, .{ .texture = self.bands },  .{ .texture = self.fine_bands }, .{ .sampler = self.bands_sampler },
@@ -396,7 +418,9 @@ pub const Sea = struct {
             .grid = .{ (@floor(from / step) - lot) * step, step, 1.5 * @sqrt(2 * earth_radius * @max(eye[1] - s.level, 0.5)) + 2000, if (moving) 1 else 0 },
             .tile = .{ @mod(eye[0], tile), @mod(eye[2], tile), s.tide, 0 },
             .mesh = .{ mesh.finer, @floatFromInt(mesh.lots[0]), if (mesh.closed) 0 else 1, 0 },
-            .barrel = if (s.barrel) |b| b.centre ++ .{ b.radius, b.length } else @splat(0),
+            .plunge = if (s.plunge != null) self.plunge else .{},
+            .silt_absorption = s.silt.absorption ++ [1]f32{0},
+            .silt_scattering = s.silt.scattering ++ [1]f32{0},
         };
         const near = self.state(time);
         u.map = near.map;
@@ -420,7 +444,8 @@ pub const Sea = struct {
             .map = .{ self.ground.origin, 1 / (self.ground.spacing * @as(f32, @floatFromInt(self.ground.n - 1))), if (self.on) s.level else -1e6, earth_radius },
             .shore = .{ @floatCast(@mod(time, 4096 * @as(f64, s.period))), s.period, s.swell, 0.6 * s.swell },
             .tide = s.tide,
-            .wind = .{ s.wind_speed * @cos(s.wind_direction), s.wind_speed * @sin(s.wind_direction) },
+            .wind = s.wind(),
+            .throws = s.parcels > 0,
         };
     }
 
@@ -452,7 +477,7 @@ pub const Sea = struct {
         };
         var pass = frame.beginRenderPass(.{ .color = .{ .texture = t.moved, .clear = .{ 0, 0, 0, 0 } }, .depth = .{ .texture = t.grid } });
         if (self.visible) {
-            pass.setPipeline(self.grid_pipeline);
+            pass.setPipeline(self.grid_pipelines[@intFromBool(self.settings.parcels > 0)]);
             pass.setBindGroup(t.grid_group);
             pass.setIndexBuffer(self.indices);
             pass.drawIndexedIndirect(self.args, 0);

@@ -73,19 +73,22 @@ const Tracing = struct {
     panes: gpu.RenderPipeline,
     /// The sun close by, into the shadow maps' last layer, which it therefore does not bind.
     sun: gpu.RenderPipeline,
+    /// The light in the fog.
+    air: gpu.ComputePipeline,
 
     fn init(d: *gpu.Device, open: bool, raw: bool) !Tracing {
         const grainy = if (steps.raw and raw) (if (open) @embedFile("shaders/gi_open_raw") else @embedFile("shaders/gi_rays_raw")) else null;
         const module = try d.createShaderModule(grainy orelse if (open) @embedFile("shaders/gi_open") else @embedFile("shaders/gi_rays"));
-        const all = Clipmap.gather_bindings[0..Clipmap.gather_own].* ++ Rooms.bindings ++ Lookouts.bindings ++ Rays.bindings ++ [_]gpu.Binding{.storage} ++ Clipmap.gather_bindings[Clipmap.gather_own..].* ++ @import("shadow.zig").bindings;
+        const all = Clipmap.gather_bindings[0..Clipmap.gather_own].* ++ Rooms.bindings ++ Lookouts.bindings ++ Rays.bindings ++ [_]gpu.Binding{ .storage, .storage } ++ Clipmap.gather_bindings[Clipmap.gather_own..].* ++ @import("shadow.zig").bindings;
         return .{
             .open = open,
             .raw = raw,
             .rays = try d.createComputePipeline(.{ .module = module, .entry = "cs_rays", .workgroup_size = 64, .bindings = &all }),
+            .air = try d.createComputePipeline(.{ .module = module, .entry = "cs_air", .workgroup_size = 64, .bindings = &all }),
             .share = try d.createComputePipeline(.{ .module = module, .entry = "cs_share", .workgroup_size = 64, .bindings = &all }),
             .gather = try d.createRenderPipeline(.{ .module = module, .vertex_entry = "vs_main", .fragment_entry = "fs_gather", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &all }),
             .gloss = try d.createRenderPipeline(.{ .module = module, .vertex_entry = "vs_gloss", .fragment_entry = "fs_gloss", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &all }),
-            .gloss_filter = try d.createRenderPipeline(.{ .module = module, .vertex_entry = "vs_gloss_filter", .fragment_entry = "fs_gloss_filter", .color_format = .rgba16_float, .cull_mode = .none, .bindings = Clipmap.gather_bindings[0..2] }),
+            .gloss_filter = try d.createRenderPipeline(.{ .module = module, .vertex_entry = "vs_gloss_filter", .fragment_entry = "fs_gloss_filter", .color_format = .rgba16_float, .cull_mode = .none, .bindings = Clipmap.gather_bindings[0..5] }),
             .stats = try d.createRenderPipeline(.{ .module = module, .vertex_entry = "vs_gather", .fragment_entry = "fs_stats", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &all }),
             .smooth = try d.createRenderPipeline(.{ .module = module, .vertex_entry = "vs_main", .fragment_entry = "fs_smooth", .color_format = .rgba16_float, .cull_mode = .none, .bindings = Clipmap.gather_bindings[0..4] }),
             .finish = try d.createRenderPipeline(.{ .module = module, .vertex_entry = "vs_finish", .fragment_entry = "fs_finish", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &all }),
@@ -111,6 +114,8 @@ pub const Settings = struct {
     /// Rays each gathered texel sends out in hardware, where the device can trace them, indoors and out; elsewhere, and at 0,
     /// the cells and the clipmap do it alone. Set it before the first frame.
     rays: u32 = 2,
+    /// Leaves too lose light to what stands within a hand's breadth or two, as solid things do where rays find the light.
+    leaf_folds: bool = false,
     /// Spacing in render pixels for the near-field gather.
     bounce_stride: u32 = 2,
     indoors: Indoors = .{},
@@ -222,6 +227,7 @@ pub const Clipmap = struct {
         terrain: gpu.Buffer,
         depth: gpu.Texture,
         panes: gpu.Buffer,
+        movers: gpu.Buffer,
         list: [level_count]gpu.BindGroup,
         splat: [level_count]gpu.BindGroup,
         /// cs_inject's, cs_bounce's and cs_commit's.
@@ -262,7 +268,7 @@ pub const Clipmap = struct {
             .weather_pipelines = .{ .inject = undefined, .gather = try d.createRenderPipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/gi_weather")), .vertex_entry = "vs_gather", .fragment_entry = "fs_gather", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &gather_bindings }) },
             .stats_pipeline = try d.createRenderPipeline(.{ .module = gather, .vertex_entry = "vs_gather", .fragment_entry = "fs_stats", .color_format = .rgba16_float, .cull_mode = .none, .bindings = gather_bindings[0..6] }),
             .filter_pipeline = try d.createRenderPipeline(.{ .module = gather, .vertex_entry = "vs_filter", .fragment_entry = "fs_filter", .color_format = .rgba16_float, .cull_mode = .none, .bindings = gather_bindings[0..3] }),
-            .mist_pipeline = try d.createRenderPipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/mist_weather")), .vertex_entry = "vs_main", .fragment_entry = "fs_main", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &([_]gpu.Binding{ .uniform, .texture } ++ @import("sky.zig").own_bindings ++ @import("shadow.zig").bindings) }),
+            .mist_pipeline = try d.createRenderPipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/mist_weather")), .vertex_entry = "vs_main", .fragment_entry = "fs_main", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &([_]gpu.Binding{ .uniform, .texture, .uniform, .storage } ++ @import("sky.zig").own_bindings ++ @import("shadow.zig").bindings) }),
             .no_terrain = .{
                 .uniform = try d.createBuffer(.{ .size = @sizeOf(terrain.Uniform), .usage = .{ .uniform = true, .copy_dst = true } }),
                 .heights = try d.createTexture(.{ .width = 1, .height = 1, .format = .r16_uint, .usage = .{ .sampled = true, .copy_dst = true } }),
@@ -445,15 +451,18 @@ pub const Clipmap = struct {
             const t = r.terrain.?.selection.uniform;
             g.inverse_world = 1.0 / (t.map_spacing * @as(f32, @floatFromInt(t.map_texels)));
         }
-        if (r.gi.irradiance_volume and r.gi.bounce_stride < 4) {
+        const rays = if ((r.gi.rooms or open) and r.gi.rays > 0) if (c.rooms.?.rays) |*x| x else null else null;
+        // Where rays find the light the shading needs no volume, and by cones it would let too much of the sky into the fog.
+        const volume: i32 = if (rays == null and r.gi.irradiance_volume and r.gi.bounce_stride < 4) 1 else if (weather and e.weather.fog_shadow_range > 0) 2 else 0;
+        if (volume != 0) {
             // Never rotate the lattice with the camera. Overlapping probes keep identical world positions.
             inline for (0..3) |axis| g.probe_origin[axis] = @divFloor(g.origin[0][axis], 2);
-            g.probe_origin[3] = 1;
+            g.probe_origin[3] = volume;
         }
         g.frame = c.frame;
         g.turns = r.gi.indoors.turns;
         g.lines = r.gi.indoors.lines;
-        const rays = if ((r.gi.rooms or open) and r.gi.rays > 0) if (c.rooms.?.rays) |*x| x else null else null;
+        g.leaf_folds = @intFromBool(r.gi.leaf_folds);
         g.cell[2] = if (open) @import("rays.zig").reach else 0;
         if (rays != null) g.cones = r.gi.rays;
         g.on = if (rays != null) 3 else if (r.gi.rooms) 2 else 1;
@@ -469,6 +478,7 @@ pub const Clipmap = struct {
             g.last_view_proj = @bitCast(l.view_proj);
             g.last_view_proj[3] = .{ 0, 0, l.view_proj[3][2], 0 };
             g.last_eye = .{ l.eye[0], l.eye[1], l.eye[2], 0 };
+            g.moved = @intCast(r.taa.transform_count);
             g.last_at = l.at;
         };
         const at = g.at;
@@ -480,7 +490,8 @@ pub const Clipmap = struct {
             for (&g.size, size) |*to, n| to.* = @floatFromInt(std.math.divCeil(u32, n, g.factor) catch unreachable);
         }
         d.writeBuffer(r.sky.gi.uniform, 0, std.mem.asBytes(&g));
-        if (g.probe_origin[3] != 0) {
+        const air_by_rays = rays != null and volume == 2;
+        if (volume != 0 and !air_by_rays) {
             if (!c.probes_valid or count > 0) c.dispatch(r, frame, "irradiance volume", c.probe_pipeline, groups.probes, probe_count * 6 / 64);
             c.probes_valid = true;
         } else c.probes_valid = false;
@@ -493,6 +504,7 @@ pub const Clipmap = struct {
         }
         if (rays) |x| {
             try x.place(allocator, r, frame, eye);
+            if (air_by_rays) c.dispatch(r, frame, "air by rays", rooms.?.traced.?.passes.air, groups.rays[slot], probe_count / 64);
             c.dispatch(r, frame, "gi rays", rooms.?.traced.?.passes.rays, groups.rays[slot], (texels[0] + 7) / 8 * ((texels[1] + 7) / 8));
             c.dispatch(r, frame, "gi share", rooms.?.traced.?.passes.share, groups.share[slot], (texels[0] + 7) / 8 * ((texels[1] + 7) / 8));
             if (r.cascades.by_rays) {
@@ -639,9 +651,10 @@ pub const Clipmap = struct {
         const t = r.targets.?;
         const ground = if (r.terrain) |*x| .{ x.uniform_buffer, x.heights } else .{ c.no_terrain.uniform, c.no_terrain.heights };
         const panes = if (r.panes) |x| x.rows else c.probes;
-        if (c.groups) |g| if (std.meta.eql(g.instances, st.instances) and std.meta.eql(g.terrain, ground[0]) and std.meta.eql(g.depth, t.depth) and std.meta.eql(g.panes, panes)) return;
+        const movers = r.taa.transforms orelse c.probes;
+        if (c.groups) |g| if (std.meta.eql(g.instances, st.instances) and std.meta.eql(g.terrain, ground[0]) and std.meta.eql(g.depth, t.depth) and std.meta.eql(g.panes, panes) and std.meta.eql(g.movers, movers)) return;
         const sky = r.sky.resources();
-        var g: Groups = .{ .instances = st.instances, .terrain = ground[0], .depth = t.depth, .panes = panes, .list = undefined, .splat = undefined, .inject = undefined, .gather = undefined, .rooms = undefined, .rays = undefined, .sun = undefined, .share = undefined, .held = undefined, .clean = undefined, .gloss = undefined, .mirror = undefined, .stats = undefined, .filter = undefined, .probes = try d.createBindGroup(c.probe_pipeline, &([_]gpu.Resource{ .{ .buffer = r.sky.gi.uniform }, .{ .buffer = c.grid }, .{ .buffer = c.probes } } ++ sky[0..@import("sky.zig").own_bindings.len].*)), .mist = try d.createBindGroup(c.mist_pipeline, &([_]gpu.Resource{ .{ .buffer = r.view_buffer }, .{ .texture = t.depth } } ++ sky[0..6].*)) };
+        var g: Groups = .{ .instances = st.instances, .terrain = ground[0], .depth = t.depth, .panes = panes, .movers = movers, .list = undefined, .splat = undefined, .inject = undefined, .gather = undefined, .rooms = undefined, .rays = undefined, .sun = undefined, .share = undefined, .held = undefined, .clean = undefined, .gloss = undefined, .mirror = undefined, .stats = undefined, .filter = undefined, .probes = try d.createBindGroup(c.probe_pipeline, &([_]gpu.Resource{ .{ .buffer = r.sky.gi.uniform }, .{ .buffer = c.grid }, .{ .buffer = c.probes } } ++ sky[0..@import("sky.zig").own_bindings.len].*)), .mist = try d.createBindGroup(c.mist_pipeline, &([_]gpu.Resource{ .{ .buffer = r.view_buffer }, .{ .texture = t.depth }, .{ .buffer = r.sky.gi.uniform }, .{ .buffer = c.probes } } ++ sky[0..6].*)) };
         for (0..level_count) |level| {
             const u = c.uniforms[level];
             const build = [_]gpu.Resource{
@@ -671,7 +684,7 @@ pub const Clipmap = struct {
                 var own = gather;
                 own[0] = .{ .texture = y.light[1 - slot] };
                 own[1] = .{ .buffer = y.uniform };
-                const all = own ++ x.near.resources() ++ x.lookouts.resources() ++ rays.resources(st, r.sampler, y.held, y.given) ++ [_]gpu.Resource{.{ .buffer = panes }} ++ sky[0 .. air.len + @import("shadow.zig").bindings.len].*;
+                const all = own ++ x.near.resources() ++ x.lookouts.resources() ++ rays.resources(st, r.sampler, y.held, y.given, movers) ++ [_]gpu.Resource{ .{ .buffer = panes }, .{ .buffer = c.probes } } ++ sky[0 .. air.len + @import("shadow.zig").bindings.len].*;
                 g.rays[slot] = try d.createBindGroup(y.passes.rays, &all);
                 g.sun[slot] = try d.createBindGroup(y.passes.sun, all[0 .. all.len - @import("shadow.zig").bindings.len]);
                 g.share[slot] = try d.createBindGroup(y.passes.share, &all);
@@ -700,7 +713,8 @@ pub const Clipmap = struct {
         }
         if (c.rooms) |*x| {
             try x.lookouts.bind(r, &x.near, c.grid);
-            g.gloss = try d.createBindGroup(x.gloss_filter, &.{ .{ .texture = x.reflected }, .{ .buffer = r.sky.gi.uniform } });
+            const of = [_]gpu.Resource{ .{ .texture = x.reflected }, .{ .buffer = r.sky.gi.uniform }, .{ .texture = c.moments.?[0] }, .{ .buffer = r.view_buffer }, .{ .texture = t.depth } };
+            g.gloss = if (x.traced) |y| try d.createBindGroup(y.passes.gloss_filter, &of) else try d.createBindGroup(x.gloss_filter, of[0..2]);
         }
         c.groups = g;
     }

@@ -14,6 +14,10 @@ const bakedlight = @import("render/bakedlight.zig");
 const scatter = @import("world/scatter.zig");
 pub const Scatter = struct { mesh: MeshId, rule: scatter.Rule };
 pub const placeOnGround = scatter.placed;
+/// Fills a piece of ground with kinds of things, each where it finds what it wants.
+pub const settle = scatter.settle;
+pub const Settler = scatter.Settler;
+pub const Site = scatter.Site;
 const world_files = @import("world/files.zig");
 const environment = @import("render/environment.zig");
 
@@ -67,6 +71,11 @@ pub const GlassId = @import("render/glass.zig").GlassId;
 pub const Person = struct { mesh: MeshId, rig: baked.rigged.Header, bend: usize };
 pub const Life = @import("world/life.zig").Life;
 pub const Mood = @import("world/life.zig").Mood;
+/// Has an arm of a `Person` point somewhere, in what `App.stand` takes.
+pub const pointArm = @import("world/limb.zig").pointArm;
+pub const Arm = @import("world/limb.zig").Arm;
+/// What the joints of a `Person`'s rig are.
+pub const Bone = baked.rigged.Bone;
 pub const Stance = @import("render/bend.zig").Stance;
 /// What lies on, in and under a material: coat, cloth, skin, glow. A material made from code brings its own; see `App.setFinish`.
 pub const Finish = baked.Finish;
@@ -83,6 +92,8 @@ pub const ToneCurve = environment.ToneCurve;
 pub const Lamp = environment.Lamp;
 /// A box of dusty air, for `Environment.dust`.
 pub const Dust = environment.Dust;
+/// A whole planet under the scene, for `Environment.planet`.
+pub const Planet = environment.Planet;
 /// Glare, depth of field, softness, vignette and grain, as `Environment.lens` holds them.
 pub const Lens = environment.Lens;
 /// The colour grade after the tone curve, as `Environment.grade` holds it.
@@ -251,6 +262,8 @@ pub const Effects = struct {
     contact_shadows: ?bool = null,
     /// With `rooms`, on unless told otherwise: what gaps, folds and feet on a floor take of the bounced light.
     folds: ?bool = null,
+    /// The same for leaves, where rays find the light: depth in a carpet of herbs or a heap of litter. Off unless told otherwise.
+    leaf_folds: ?bool = null,
     /// Shadow edges that blur with the way to what casts them.
     soft_shadows: ?bool = null,
     indirect_light: ?bool = null,
@@ -281,7 +294,7 @@ pub const Effects = struct {
 };
 
 pub const InstanceId = struct { slot: usize, generation: u32 };
-const Slot = struct { mesh: MeshId, index: usize, previous: Instance, current: Instance, generation: u32 = 1, active: bool = true, free: bool = false };
+const Slot = @import("slots.zig").Slot;
 
 const steps = @import("steps.zig");
 const Pace = @import("render/between.zig").Pace;
@@ -326,6 +339,7 @@ pub const App = struct {
         if (options.fine_casters) |v| r.shadows.fine_casters = v;
         if (options.contact_shadows) |v| r.shadows.contact = v;
         if (options.folds) |v| r.shadows.folds = v;
+        if (options.leaf_folds) |v| r.gi.leaf_folds = v;
         if (options.soft_shadows) |v| r.shadows.soft = v;
         if (options.indirect_light) |v| r.gi.enabled = v;
         if (options.screen_bounce) |v| r.gi.screen_bounce = v;
@@ -365,6 +379,14 @@ pub const App = struct {
         try self.renderer.setSea(self.allocator, self.world.?.ground, sea);
     }
 
+    /// Where the lip of the sea's plunging wave comes down when the clock is at 0, from now on: for a wave whose breaking runs on faster or
+    /// slower as it goes.
+    pub fn setBreak(self: *App, at: [2]f32) void {
+        if (self.renderer.water) |*w| if (w.sea) |*s| if (s.settings.plunge) |*wave| {
+            wave.at = at;
+        };
+    }
+
     /// What stands in the world's water from now on, in place of any before: waves part, pile up and swirl round it. It is
     /// not drawn. Past 32 the rest are left out.
     pub fn setPosts(self: *App, posts: []const Post) !void {
@@ -383,6 +405,17 @@ pub const App = struct {
     pub fn cameraCut(self: *App) void {
         self.renderer.taa.cut();
         self.renderer.history = null;
+    }
+
+    /// `cameraCut` for a camera on the move: `was` is it a frame before the next, whose motion then blurs as that of those
+    /// after it does.
+    pub fn cameraCutFrom(self: *App, was: Camera) void {
+        self.cameraCut();
+        const now = self.camera;
+        self.camera = was;
+        const v = self.view();
+        self.camera = now;
+        self.renderer.taa.came = .{ v.unjittered, v.lod.eye };
     }
 
     /// Forgets all that earlier frames left behind, the world's loaded regions too, so the frames after it are those of a
@@ -459,6 +492,10 @@ pub const App = struct {
             .fast => .{ .stride = 4, .tile = 24 },
             else => .{},
         };
+        self.renderer.shadows.behind = switch (quality) {
+            .auto, .ultra, .native => 0.5,
+            else => 2,
+        };
         self.renderer.live_detail = switch (quality) {
             .ultra => .{ .side = 768, .foam_side = 3072, .flecks = 9 << 16, .clumps = 1 << 15 },
             else => .{},
@@ -499,6 +536,8 @@ pub const App = struct {
     }
 
     slots: std.ArrayList(Slot) = .empty,
+    /// Some of `slots` were given up since they were last looked through.
+    removed: bool = false,
     motion: std.ArrayList(shared.Motion) = .empty,
     /// Whether the log has said that a package is missing.
     warned: bool = false,
@@ -659,15 +698,20 @@ pub const App = struct {
         const blob = try files.load(self.io, a, mesh_name);
         defer files.free(a, blob);
         const from = baked.read(blob) catch unreachable;
-        const vertices = try a.alloc(Vertex, from.vertices.len);
-        defer a.free(vertices);
-        for (vertices, from.vertices) |*to, v| to.* = .{ .position = v.position, .normal = v.normal };
+        var vertices: std.ArrayList(Vertex) = .empty;
+        defer vertices.deinit(a);
         var indices: std.ArrayList(u32) = .empty;
         defer indices.deinit(a);
-        for (from.clusters) |c| if (c.self_error == 0) {
-            for (from.indices[c.index_offset..][0 .. c.triangleCount() * 3]) |i| try indices.append(a, i);
-        };
-        return self.addGlass(.{ .vertices = vertices, .indices = indices.items }, glass, instances);
+        for (0..from.places.len + 1) |n| {
+            const place: ?baked.Place = if (n == 0) null else from.places[n - 1];
+            const shape = if (place) |p| from.part(p.part) else from;
+            const first: u32 = @intCast(vertices.items.len);
+            for (shape.vertices) |v| try vertices.append(a, if (place) |p| .{ .position = p.point(v.position), .normal = p.way(v.normal) } else .{ .position = v.position, .normal = v.normal });
+            for (shape.clusters) |c| if (c.self_error == 0) {
+                for (shape.indices[c.index_offset..][0 .. c.triangleCount() * 3]) |i| try indices.append(a, first + i);
+            };
+        }
+        return self.addGlass(.{ .vertices = vertices.items, .indices = indices.items }, glass, instances);
     }
 
     /// Changes the finish of a baked mesh's material from the next frame on, every frame if need be: a lamp lit, a street
@@ -894,22 +938,38 @@ pub const App = struct {
         r.stale = true;
     }
 
+    fn trim(self: *App) void {
+        const r = &self.renderer;
+        const left = @import("slots.zig").trimmed(self.slots.items, r.baked_instances.items.len);
+        if (left != r.baked_instances.items.len) r.stale = true;
+        r.baked_instances.shrinkRetainingCapacity(left);
+        r.instance_meshes.shrinkRetainingCapacity(left);
+        self.removed = false;
+    }
+
     /// Individually editable objects. Use addInstances for static batches.
     pub fn addInstance(self: *App, m: MeshId, value: Instance) !InstanceId {
         const r = &self.renderer;
+        // Before anything lands behind them: a scene takes all of itself away and the next one adds its own within one frame.
+        if (self.removed) self.trim();
         if (m >= r.meshes.items.len) return error.InvalidMesh;
         for (self.slots.items, 0..) |*slot, i| {
             if (slot.active or slot.mesh != m and !slot.free) continue;
             // A slot whose mesh is gone takes any other of its kind.
-            if (slot.free) switch (r.meshes.items[m]) {
-                .plain => if (r.meshes.items[slot.mesh] == .plain) {
-                    r.sets.items[slot.index].mesh = m;
-                } else continue,
-                .baked => |b| if (r.meshes.items[slot.mesh] == .baked) {
-                    r.instance_meshes.items[slot.index] = b;
-                    r.stale = true;
-                } else continue,
-            };
+            if (slot.plain != (r.meshes.items[m] == .plain)) continue;
+            if (slot.index) |index| {
+                if (slot.free) switch (r.meshes.items[m]) {
+                    .plain => r.sets.items[index].mesh = m,
+                    .baked => |b| {
+                        r.instance_meshes.items[index] = b;
+                        r.stale = true;
+                    },
+                };
+            } else {
+                slot.index = r.baked_instances.items.len;
+                errdefer slot.index = null;
+                try self.addInstances(m, &.{value});
+            }
             slot.free = false;
             slot.mesh = m;
             slot.current = value;
@@ -919,9 +979,10 @@ pub const App = struct {
             return .{ .slot = i, .generation = slot.generation };
         }
         try self.slots.ensureUnusedCapacity(self.allocator, 1);
-        const index = if (r.meshes.items[m] == .plain) r.sets.items.len else r.baked_instances.items.len;
+        const plain = r.meshes.items[m] == .plain;
+        const index = if (plain) r.sets.items.len else r.baked_instances.items.len;
         try self.addInstances(m, &.{value});
-        self.slots.appendAssumeCapacity(.{ .mesh = m, .index = index, .previous = value, .current = value });
+        self.slots.appendAssumeCapacity(.{ .mesh = m, .index = index, .plain = plain, .previous = value, .current = value });
         return .{ .slot = self.slots.items.len - 1, .generation = 1 };
     }
 
@@ -935,10 +996,8 @@ pub const App = struct {
     fn writeInstance(self: *App, slot: *Slot, value: Instance) void {
         slot.current = value;
         const r = &self.renderer;
-        switch (r.meshes.items[slot.mesh]) {
-            .plain => r.device.writeBuffer(r.sets.items[slot.index].instances, 0, std.mem.asBytes(&value)),
-            .baked => r.moveInstance(slot.index, value),
-        }
+        const index = slot.index orelse return;
+        if (slot.plain) r.device.writeBuffer(r.sets.items[index].instances, 0, std.mem.asBytes(&value)) else r.moveInstance(index, value);
     }
 
     /// Whether its mesh is bent in the frame to come.
@@ -960,22 +1019,25 @@ pub const App = struct {
         self.writeInstance(slot, .{ .position = @splat(0), .scale = 0, .rotation = .{ 0, 0, 0, 1 } });
         slot.active = false;
         slot.generation +%= 1;
+        self.removed = true;
     }
 
     /// Draws one frame of the scene from `camera`, lit by `environment`, with culling.
     pub fn render(self: *App) !void {
         const r = &self.renderer;
         const device = r.device;
+        // The instances are all sent anew in this frame, so now fewer of them cost nothing.
+        if (r.stale) self.trim();
         if (r.streamed != null) r.applyWorld(try self.world.?.update(self.camera.position));
         for (self.cover.items) |*layer| layer.update(self.world.?.ground, self.world.?.index.texels, self.camera.position, r);
         self.motion.clearRetainingCapacity();
-        for (self.slots.items) |slot| if (slot.active and slot.current.scale != 0 and self.isBent(slot)) r.stirInstance(slot.index);
+        for (self.slots.items) |slot| if (slot.active and slot.current.scale != 0 and self.isBent(slot)) r.stirInstance(slot.index.?);
         if (r.taa.on and r.taa.last != null) for (self.slots.items) |slot| {
+            if (!slot.active or slot.current.scale == 0) continue;
             const bent = self.isBent(slot);
-            if (!slot.active or slot.current.scale == 0 or (std.meta.eql(slot.current, slot.previous) and !bent)) continue;
-            const plain = r.meshes.items[slot.mesh] == .plain;
-            const key: u32 = @intCast(slot.index);
-            try self.motion.append(self.allocator, .{ .key = if (plain) key | 0x80000000 else key, .bent = @intFromBool(bent), .current = slot.current, .previous = slot.previous });
+            if (std.meta.eql(slot.current, slot.previous) and !bent) continue;
+            const key: u32 = @intCast(slot.index.?);
+            try self.motion.append(self.allocator, .{ .key = if (slot.plain) key | 0x80000000 else key, .bent = @intFromBool(bent), .current = slot.current, .previous = slot.previous });
         };
         std.mem.sort(shared.Motion, self.motion.items, {}, shared.Motion.lessThan);
         try r.taa.setMotion(device, self.motion.items);
@@ -1038,6 +1100,11 @@ pub const App = struct {
     fn present(self: *App, frame: *gpu.Frame) void {
         if (steps.between.len == 0) return frame.present();
         const made = self.renderer.between.made() orelse return frame.present();
+        if (@hasDecl(gpu.Frame, "presentAfter")) {
+            // The system keeps the time.
+            const now = platform.now();
+            return frame.presentAfter(made, @as(f64, @floatFromInt(self.pace.due(now, true) - now)) / std.time.ns_per_s);
+        }
         if (!frame.hold(made)) return;
         const d = self.renderer.device;
         const waited = d.waitHeld();
@@ -1088,6 +1155,7 @@ fn unlit(e: Environment) ?[]const u8 {
     const options = @import("build_options");
     if (!options.own_lights and e.lamps.len > 0) return "lamps";
     if (!options.own_air and e.dust.len > 0) return "dust";
+    if (!options.planet and e.planet != null) return "planet";
     return null;
 }
 

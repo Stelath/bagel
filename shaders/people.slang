@@ -153,6 +153,11 @@ struct People<Base : ISurface> : ISurface {
                 float2 uv = screenUv(s.position);
                 float4 found = giOn(s.position, uv, false, 0);
                 float2 turned = giTurned(s.position, uv, ways, found);
+                // What passes from hair to hair came in where the fewest are, whichever side this one shows.
+                if (any(about.xyz != 0)) {
+                    float3 open = -normalize(about.xyz);
+                    around.light = found.rgb * giTurned(s.position, uv, float3x3(s.normal, open, -open), found).x;
+                }
                 shine = found.rgb * dot(turned, turned) / max(turned.x + turned.y, 1e-3);
                 // What comes from one side more than from the other is a light there, a window's width across, and draws its bands
                 // over the hair as the sun does.
@@ -166,7 +171,9 @@ struct People<Base : ISurface> : ISurface {
                 }
             }
             // Off its outside, and once more through it from its far side, in its own colour.
-            return glossy + (0.7 * manyTimes(s.base_color, exp(-past) * saturate(about.w)) * around.light * getsPast(past, s.base_color) + (0.07 + 0.10 * pow(s.base_color, 0.6)) * free * shine * exp(-past)) / PI;
+            // Of light from all sides a mass of hair sends back as much as its colour says, which is what that means (Chiang et al.
+            // 2016), and half of what is in the way of one side is not in the way of another.
+            return glossy + (s.base_color * around.light * getsPast(0.5 * past, s.base_color) + (0.07 + 0.10 * pow(s.base_color, 0.6)) * free * shine * exp(-past)) / PI;
         }
         if (!is_skin && damp > 0) {
             // The sky out of doors, of which brows leave an eye half, else the room about it: as a coat it would mirror the sky
@@ -184,7 +191,8 @@ struct People<Base : ISurface> : ISurface {
             return Base.respondAround(s, around, v, 0) + damp * fresnelSchlick(saturate(dot(film, v)), 0.04) * mirrored;
         }
         if (!is_skin) return Base.respondAround(s, around, v, gloss);
-        around.light *= exp(-0.5 * max(0, about.w + 0.6 * dot(about.xyz, s.round)));
+        // What gets in under them goes to and fro between them and the skin, and reddens.
+        around.light *= inFold(exp(-0.5 * max(0, about.w + 0.6 * dot(about.xyz, s.round))), s.base_color);
         // Pores that lean away hide behind each other, and mirror no more than the skin they are in; at its very edge skin is rough
         // enough to mirror little more than before it. As wide as the sun's broad lobe.
         float n_dot_v = max(max(dot(s.normal, v), 0.7 * dot(s.round, v)), 0.3);

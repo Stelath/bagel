@@ -564,8 +564,9 @@ pub const Terrain = struct {
         return arrays;
     }
 
-    /// Selects for this frame and writes what the draw reads. `ray` is the view's (`render.View.ray`).
-    pub fn prepare(t: *Terrain, d: *gpu.Device, view_proj: math.Mat4, v: lod.View, ray: [3]math.Vec3, size: [2]u32) void {
+    /// Selects for this frame and writes what the draw reads. `ray` is the view's (`render.View.ray`), `blows` the wind that far
+    /// meadows lie down in.
+    pub fn prepare(t: *Terrain, d: *gpu.Device, view_proj: math.Mat4, v: lod.View, ray: [3]math.Vec3, size: [2]u32, blows: shared.Wind) void {
         const sel = &t.selection;
         sel.select(v);
         d.writeBuffer(t.view_buffer, 0, std.mem.asBytes(&shared.View{
@@ -582,6 +583,7 @@ pub const Terrain = struct {
             .instance_total = 0,
             .capacity = 0,
             .stride = 0,
+            .wind = blows,
         }));
         d.writeBuffer(t.uniform_buffer, 0, std.mem.asBytes(&sel.uniform));
         if (sel.patches.items.len > 0) d.writeBuffer(t.patch_buffer, 0, std.mem.sliceAsBytes(sel.patches.items));

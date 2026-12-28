@@ -192,7 +192,7 @@ pub const Lens = struct {
             .slope = g.slope ++ .{0},
             .offset = g.offset ++ .{0},
             .power = g.power ++ .{0},
-            .white = g.white ++ .{0},
+            .white = g.white ++ .{@max(l.sharpen, 0)},
             .sun_rate = if (cut) 1 else 1 - @exp(-8 * @max(seconds, 0)),
             .glare = l.glare,
             // A point at `z` metres is seen through every part of the opening, over aperture * |1 / z - 1 / focus|
@@ -366,6 +366,8 @@ test "the sun's glare adds up to the light taken for it, and a lens or grade is 
     e = .{ .lens = .{ .distortion = 0.02 } };
     try std.testing.expect(Lens.wanted(e));
     e = .{ .lens = .{ .droplets = 0.5 } };
+    try std.testing.expect(Lens.wanted(e));
+    e = .{ .lens = .{ .sharpen = 1 } };
     try std.testing.expect(Lens.wanted(e));
     e = .{ .lens = .{ .shutter = 1.0 / 48.0 } };
     try std.testing.expect(Lens.wanted(e));

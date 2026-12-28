@@ -834,18 +834,18 @@ pub fn rockGully(s: *Stage) !void {
             .{ .frame = 16, .at = .{ -0.047, 1.795, -0.769 }, .yaw = 30.0, .pitch = -16.7, .roll = -2.9 },
             .{ .frame = 18, .at = .{ -0.070, 1.839, -0.682 }, .yaw = 34.5, .pitch = -15.3, .roll = -2.4 },
             .{ .frame = 20, .at = .{ -0.018, 1.883, -0.568 }, .yaw = 38.6, .pitch = -14.4, .roll = -1.9 },
-            .{ .frame = 22, .at = .{ 0.139, 1.935, -0.403 }, .yaw = 41.4, .pitch = -14.4, .roll = -1.2 },
-            .{ .frame = 24, .at = .{ 0.415, 1.995, -0.182 }, .yaw = 43.2, .pitch = -15.4, .roll = -0.2 },
-            .{ .frame = 26, .at = .{ 0.621, 2.025, -0.020 }, .yaw = 45.1, .pitch = -15.6, .roll = 0.2 },
-            .{ .frame = 28, .at = .{ 0.641, 2.004, 0.014 }, .yaw = 48.9, .pitch = -13.9, .roll = -0.1 },
-            .{ .frame = 30, .at = .{ 0.609, 1.972, 0.010 }, .yaw = 52.5, .pitch = -11.8, .roll = -0.4 },
-            .{ .frame = 32, .at = .{ 0.583, 1.955, 0.016 }, .yaw = 54.4, .pitch = -10.5, .roll = -0.4 },
-            .{ .frame = 36, .at = .{ 0.531, 1.936, 0.024 }, .yaw = 56.5, .pitch = -8.6, .roll = -0.5 },
-            .{ .frame = 40, .at = .{ 0.496, 1.920, 0.022 }, .yaw = 57.4, .pitch = -7.4, .roll = -0.7 },
-            .{ .frame = 44, .at = .{ 0.480, 1.904, 0.014 }, .yaw = 58.2, .pitch = -6.3, .roll = -0.9 },
-            .{ .frame = 48, .at = .{ 0.471, 1.890, 0.001 }, .yaw = 59.0, .pitch = -5.1, .roll = -1.0 },
-            .{ .frame = 56, .at = .{ 0.404, 1.875, -0.038 }, .yaw = 60.2, .pitch = -2.0, .roll = -1.0 },
-            .{ .frame = 64, .at = .{ 0.313, 1.877, -0.052 }, .yaw = 60.5, .pitch = 1.1, .roll = -0.4 },
+            .{ .frame = 22, .at = .{ 0.155, 1.925, -0.370 }, .yaw = 41.2, .pitch = -13.8, .roll = -1.2 },
+            .{ .frame = 24, .at = .{ 0.310, 1.935, -0.190 }, .yaw = 45.0, .pitch = -12.2, .roll = -0.2 },
+            .{ .frame = 26, .at = .{ 0.406, 1.905, -0.135 }, .yaw = 51.0, .pitch = -10.6, .roll = 0.1 },
+            .{ .frame = 28, .at = .{ 0.450, 1.885, -0.110 }, .yaw = 55.0, .pitch = -8.9, .roll = -0.1 },
+            .{ .frame = 30, .at = .{ 0.500, 1.862, -0.108 }, .yaw = 57.2, .pitch = -7.6, .roll = -0.4 },
+            .{ .frame = 32, .at = .{ 0.512, 1.855, -0.105 }, .yaw = 58.5, .pitch = -6.6, .roll = -0.4 },
+            .{ .frame = 36, .at = .{ 0.495, 1.860, -0.080 }, .yaw = 59.2, .pitch = -5.8, .roll = -0.5 },
+            .{ .frame = 40, .at = .{ 0.465, 1.858, -0.062 }, .yaw = 59.7, .pitch = -5.0, .roll = -0.7 },
+            .{ .frame = 44, .at = .{ 0.457, 1.850, -0.060 }, .yaw = 60.3, .pitch = -4.0, .roll = -0.9 },
+            .{ .frame = 48, .at = .{ 0.445, 1.850, -0.058 }, .yaw = 60.7, .pitch = -3.2, .roll = -1.0 },
+            .{ .frame = 56, .at = .{ 0.403, 1.860, -0.062 }, .yaw = 61.0, .pitch = -1.3, .roll = -1.0 },
+            .{ .frame = 64, .at = .{ 0.308, 1.877, -0.055 }, .yaw = 60.7, .pitch = 1.5, .roll = -0.4 },
             .{ .frame = 72, .at = .{ 0.204, 1.899, -0.004 }, .yaw = 60.0, .pitch = 4.1, .roll = 0.2 },
             .{ .frame = 80, .at = .{ 0.061, 1.920, 0.079 }, .yaw = 59.1, .pitch = 7.4, .roll = 0.9 },
             .{ .frame = 88, .at = .{ -0.006, 1.916, 0.152 }, .yaw = 58.0, .pitch = 10.4, .roll = 1.4 },
@@ -859,35 +859,44 @@ pub fn rockGully(s: *Stage) !void {
         };
         s.bounce = true;
         s.app.renderer.gi.ray_detail = 0.003; // it is one mesh with the hill behind it, and rays must not meet the rock and snow before one's eyes as coarse as that
-        s.environment.atmosphere.mie_scattering = 5e-6;
-        s.environment.ground_albedo = @splat(0.05); // the snow that sends light up here is there for the rays to meet, and more would fill the hollows
-        // The reel's camera takes snow in the shade for white, and the sky for a deep blue.
-        s.environment.atmosphere.rayleigh_scattering = .{ 0.5e-6, 4.2e-6, 19e-6 };
-        s.environment.grade = .{ .white = .{ 1.46, 1.20, 0.58 }, .power = @splat(1.6), .saturation = 0.75 };
-        s.environment.exposure = 8.4; // most of it lies in the shade, and the camera opens as the bright slope leaves its picture
+        s.environment.ground_albedo = @splat(0.4); // the basin, half of it woods
+        // Clean winter air: a quarter of the haze; and more ozone than there is, or the camera's white balance leaves the sky green at the horizon.
+        s.environment.atmosphere.mie_scattering *= 0.25;
+        s.environment.atmosphere.mie_absorption *= 0.25;
+        s.environment.atmosphere.ozone_absorption *= @splat(1.7);
+        // Bright cloud stands overhead, out of the picture: its shade is whiter than the sky one sees.
+        s.environment.sky_light = 1;
+        s.environment.sky_tint = .{ 2.2, 1, 0.45 };
+        // And white slopes in the sun behind the eye, never in the picture, low: they light a bank and leave the ground at its foot dark, where the sky overhead would light both.
+        var slopes: [3]Stage.Glow = undefined;
+        for (&slopes, [_]f32{ 175, 205, 235 }) |*part, round| part.* = .{ .at = bagel.math.rotate(turned(round, 5, 0), .{ 0, 0, -80 }), .size = 45, .turn = turned(round, 5, 0) };
+        try s.glow(.box, 0, .{ 32500, 32500, 32500 }, &slopes);
+        // The reel's camera takes snow in the shade for white.
+        s.environment.grade = .{ .white = .{ 1.0, 1.15, 1.04 }, .power = @splat(1.6), .saturation = 1.2 };
+        s.environment.exposure = 10.1; // most of it lies in the shade, and the camera opens as the bright slope leaves its picture
         s.move = struct {
-            /// The reel's camera sets itself anew all the while: frames, and stops darker than 72 frames in.
-            const stops = [_][2]f32{ .{ 0, 2.4 }, .{ 8, 1.7 }, .{ 16, 1.2 }, .{ 28, 1.0 }, .{ 32, 0.8 }, .{ 40, 0.3 }, .{ 48, 0.07 }, .{ 60, -0.07 }, .{ 72, 0 }, .{ 80, 0.05 }, .{ 88, 0.15 }, .{ 104, 0.3 }, .{ 142, 0.4 } };
+            /// The reel's camera sets itself anew all the while: frames, stops darker than `exposure`, and how much of `start`'s white balance there still is.
+            const settings = [_][3]f32{ .{ 0, 3.19, 1 }, .{ 8, 2.63, 1 }, .{ 16, 2.05, 0.6 }, .{ 28, 1.85, 0.4 }, .{ 32, 1.4, 0.3 }, .{ 36, 0.95, 0.25 }, .{ 40, 0.68, 0.2 }, .{ 48, 0.52, 0.1 }, .{ 60, 0.35, 0 }, .{ 72, 0.48, 0 }, .{ 80, 0.62, 0 }, .{ 88, 0.9, 0 }, .{ 104, 1.3, 0 }, .{ 142, 1.42, 0 } };
+            const start: V = .{ 1.09, 1.15, 0.97 };
             fn move(st: *Stage, t: f32) !void {
                 var i: usize = 0;
-                while (i + 2 < stops.len and t > stops[i + 1][0]) i += 1;
-                const a, const b = .{ stops[i], stops[i + 1] };
-                st.app.environment.exposure = st.environment.exposure + std.math.lerp(a[1], b[1], std.math.clamp((t - a[0]) / (b[0] - a[0]), 0, 1));
+                while (i + 2 < settings.len and t > settings[i + 1][0]) i += 1;
+                const a, const b = .{ settings[i], settings[i + 1] };
+                const along = std.math.clamp((t - a[0]) / (b[0] - a[0]), 0, 1);
+                st.app.environment.exposure = st.environment.exposure + std.math.lerp(a[1], b[1], along);
+                st.app.environment.grade.white = std.math.lerp(@as(V, st.environment.grade.white), start, @as(V, @splat(std.math.lerp(a[2], b[2], along))));
             }
         }.move;
-        // The fir whose lower boughs `crack` has under snow, and two by themselves on the slope below, whose needles are near black against the bright valley.
-        const Tree = struct { []const u8, f32, f32 };
-        const near = [_]Tree{.{ "sapling_a", 1, 20 }};
-        const lone = [_]Tree{ .{ "far_fir_a", 7.8, 20 }, .{ "far_fir_b", 7.4, 77 }, .{ "far_fir_c", 7.0, 140 } };
-        for ([_]struct { V, f32, []const Tree }{ .{ .{ -0.93, 0.3, -5.06 }, 0.56, &near }, .{ .{ -13.3, -7.0, -17.38 }, 1, &lone }, .{ .{ -18.86, -8.5, -35.41 }, 0.55, &lone } }) |fir| for (fir[2]) |tree| {
-            const mesh = try s.model(tree[0]) orelse continue;
-            if (tree[0][0] == 's') for (0..3) |m| try s.app.setFinish(mesh, @intCast(m), settled(0.25));
-            _ = try s.use(tree[0], .ground, .{ .position = fir[0], .scale = fir[1] * tree[1], .rotation = turned(tree[2], 0, 0) });
+        // The bent spruce beside the way, another's crown that leans over it, and two by themselves on the slope below.
+        const white: bagel.Finish = .{ .specular = 0.3, .skin = .{ 0.05, 0.08, 0.13 }, .skin_depth = 0.03 };
+        if (try s.model("spruce_snow")) |snow| try s.app.setFinish(snow, 0, white);
+        for ([_]struct { V, f32, f32 }{ .{ .{ -0.63, 0.3, -4.97 }, 1.2, 20 }, .{ .{ -13.3, -7.0, -17.38 }, 2.15, 77 }, .{ .{ -18.86, -8.5, -35.41 }, 1.2, 140 } }) |tree| for ([_][]const u8{ "spruce_laden", "spruce_snow" }) |part| {
+            _ = try s.use(part, .ground, .{ .position = tree[0], .scale = tree[1], .rotation = turned(tree[2], 0, 0) });
         };
+        for ([_][]const u8{ "spruce_laden", "spruce_snow" }, [_]f32{ 0.72, 1 }) |part, scale| _ = try s.use(part, .ground, .{ .position = .{ -0.99, 4.24, -4.26 }, .scale = scale, .rotation = turned(43.1, 0, 88.2) }); // smaller, so that its load closes over it
         // Its shape has its materials' own relief: nothing may shift them on it, as their recipes ask for elsewhere, nor roughen the snow once more as snow.slang does.
         const rock = (try s.model("crack")).?;
-        const white: bagel.Finish = .{ .specular = 0.3, .skin = .{ 0.10, 0.11, 0.12 }, .skin_depth = 0.03 };
-        for ([_]bagel.Finish{ .{ .specular = 0.15 }, .{ .specular = 0.15 }, white, white }, 0..) |f, i| try s.app.setFinish(rock, @intCast(i), f);
+        for ([_]bagel.Finish{ .{ .specular = 0.15 }, .{ .specular = 0.15 }, white, white, .{ .specular = 0.15 } }, 0..) |f, i| try s.app.setFinish(rock, @intCast(i), f);
         return;
     }
     if (spot) |there| {

@@ -1,6 +1,6 @@
 //! `plant materials <output folder>`: makes the materials of the plant it is built with, the module `recipe`, each in a
-//! folder of its name (`material.write`). `plant mesh <seed> <output folder>`: grows one and
-//! writes plant.gltf, whose materials have those names. `bagel.makePlant` runs both.
+//! folder of its name (`material.write`). `plant mesh <seed> <age> <wilt> <output folder>`: grows
+//! one and writes plant.gltf, whose materials have those names. `bagel.makePlant` runs both.
 
 const std = @import("std");
 const material = @import("material");
@@ -23,11 +23,15 @@ pub fn main(init: std.process.Init) !void {
         }
         return;
     }
-    if (args.len != 4 or !std.mem.eql(u8, args[1], "mesh")) return error.Usage;
+    if (args.len != 6 or !std.mem.eql(u8, args[1], "mesh")) return error.Usage;
     var random: std.Random.DefaultPrng = .init(try std.fmt.parseInt(u64, args[2], 10));
     var p: plant.Plant = try .init(arena, random.random(), recipe.materials);
+    p.age = try std.fmt.parseFloat(f32, args[3]);
+    p.wilt = try std.fmt.parseFloat(f32, args[4]);
     try recipe.make(&p);
+    try p.join(false);
     var sheets: std.ArrayList([]const u8) = .empty;
     inline for (names) |name| if (@hasDecl(@field(recipe.materials, name), "shape")) try sheets.append(arena, name);
+    p.mesh.pieces = p.pieces;
     try p.mesh.write(init.io, dir, "plant", sheets.items);
 }

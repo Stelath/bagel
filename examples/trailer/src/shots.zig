@@ -7,6 +7,7 @@ const dirt = @import("dirt.zig");
 const fjord = @import("fjord.zig");
 const land = @import("land.zig");
 const air = @import("air.zig");
+const craft = @import("craft.zig");
 const dark = @import("dark.zig");
 
 pub const rate = 30000.0 / 1001.0;
@@ -28,7 +29,7 @@ pub const all = [_]Shot{
     .{ .name = "title", .from = 0, .fov = 40, .bend = 0, .build = dark.title },
     .{ .name = "dusk_barrel", .from = 75, .fov = 97, .bend = 0.4, .build = sea.duskBarrel },
     .{ .name = "gilded_clouds", .from = 131, .fov = 75, .bend = 0.2, .build = air.gildedClouds },
-    .{ .name = "orbit", .from = 194, .fov = 97, .bend = 0.4, .build = air.orbit },
+    .{ .name = "orbit", .from = 194, .fov = 32, .bend = 0, .build = air.orbit },
     .{ .name = "house_fire", .from = 250, .fov = 110, .bend = 0.55, .build = dark.houseFire },
     .{ .name = "summit_ridge", .from = 317, .fov = 100, .bend = 0.45, .build = snow.summitRidge },
     .{ .name = "start_hut", .from = 440, .fov = 135, .bend = 0.68, .build = dark.startHut },
@@ -45,7 +46,7 @@ pub const all = [_]Shot{
     .{ .name = "great_falls", .from = 1103, .fov = 95, .bend = 0.4, .build = sea.greatFalls },
     .{ .name = "flower_trail", .from = 1167, .fov = 110, .bend = 0.5, .build = land.flowerTrail },
     .{ .name = "dolphin_surf", .from = 1284, .fov = 97, .bend = 0.45, .build = sea.dolphinSurf },
-    .{ .name = "dog_trail", .from = 1412, .fov = 115, .bend = 0.5, .build = land.dogTrail },
+    .{ .name = "dog_trail", .from = 1412, .fov = 114, .bend = 0, .build = land.dogTrail },
     .{ .name = "steep_face", .from = 1479, .fov = 138, .bend = 0.7, .build = snow.steepFace },
     .{ .name = "tower", .from = 1714, .fov = 115, .bend = 0.5, .build = land.tower },
     .{ .name = "ochre_ridge", .from = 1818, .fov = 115, .bend = 0.5, .build = dirt.ochreRidge },
@@ -66,8 +67,8 @@ pub const all = [_]Shot{
     .{ .name = "pillow_fall", .from = 2990, .fov = 97, .bend = 0.45, .build = snow.pillowFall },
     .{ .name = "rock_gully", .from = 3217, .fov = 74.6, .bend = 0.04, .build = snow.rockGully },
     .{ .name = "ramp_rider", .from = 3361, .fov = 54, .bend = 0.2, .build = dirt.rampRider },
-    .{ .name = "ramp_foot", .from = 3400, .fov = 105, .bend = 0.45, .build = dirt.rampFoot },
-    .{ .name = "ramp_wide", .from = 3434, .fov = 97, .bend = 0.45, .build = dirt.rampWide },
+    .{ .name = "ramp_foot", .from = 3400, .fov = 118.9, .bend = 0.494, .build = dirt.rampFoot },
+    .{ .name = "ramp_wide", .from = 3434, .fov = 92.8, .bend = 0.226, .build = dirt.rampWide },
     .{ .name = "road_rider", .from = 3487, .fov = 97, .bend = 0.45, .build = fjord.roadRider },
     .{ .name = "smoke_summit", .from = 3514, .fov = 115, .bend = 0.5, .build = fjord.smokeSummit },
     .{ .name = "town_alley", .from = 3614, .fov = 125, .bend = 0.6, .build = land.townAlley },
@@ -84,14 +85,14 @@ pub const all = [_]Shot{
     .{ .name = "dry_trail", .from = 4519, .fov = 115, .bend = 0.5, .build = dirt.dryTrail },
     .{ .name = "powder_forest", .from = 4576, .fov = 140, .bend = 0.72, .build = snow.powderForest },
     .{ .name = "dolphin_pod", .from = 4701, .fov = 135, .bend = 0.68, .build = sea.dolphinPod },
-    .{ .name = "ramp_leap", .from = 4825, .fov = 115, .bend = 0.5, .build = dirt.rampLeap },
-    .{ .name = "ramp_side", .from = 4906, .fov = 75, .bend = 0.25, .build = dirt.rampSide },
+    .{ .name = "ramp_leap", .from = 4825, .fov = 110.2, .bend = 0.226, .build = dirt.rampLeap },
+    .{ .name = "ramp_side", .from = 4906, .fov = 113.7, .bend = 0.665, .build = dirt.rampSide },
     .{ .name = "ramp_flip", .from = 4945, .fov = 145, .bend = 0.77, .build = dirt.rampFlip },
-    .{ .name = "bright_barrel", .from = 5003, .fov = 105, .bend = 0.5, .build = sea.brightBarrel },
+    .{ .name = "bright_barrel", .from = 5003, .fov = 104, .bend = 0, .wide = 1, .build = sea.brightBarrel },
     .{ .name = "high_cockpit", .from = 5071, .fov = 125, .bend = 0.6, .build = air.highCockpit },
     .{ .name = "over_shoulder", .from = 5130, .fov = 115, .bend = 0.5, .build = air.overShoulder },
-    .{ .name = "capsule_joint", .from = 5191, .fov = 75, .bend = 0.2, .build = air.capsuleJoint },
-    .{ .name = "capsule_parting", .from = 5250, .fov = 85, .bend = 0.3, .build = air.capsuleParting },
+    .{ .name = "capsule_joint", .from = 5191, .fov = 41.75, .bend = 0.084, .build = craft.capsuleJoint },
+    .{ .name = "capsule_parting", .from = 5250, .fov = 41.75, .bend = 0.084, .build = craft.capsuleParting },
     .{ .name = "wide_road", .from = 5311, .fov = 110, .bend = 0.5, .build = land.wideRoad },
     .{ .name = "seabed", .from = 5373, .fov = 95, .bend = 0.4, .build = sea.seabed },
     .{ .name = "sky_disc", .from = 5430, .fov = 145, .bend = 0.77, .build = air.skyDisc },
@@ -99,7 +100,7 @@ pub const all = [_]Shot{
     .{ .name = "biplane", .from = 5489, .fov = 110, .bend = 0.5, .build = air.biplane },
     .{ .name = "neon_alley", .from = 5515, .fov = 115, .bend = 0.5, .build = dark.neonAlley },
     .{ .name = "end_title", .from = 5556, .fov = 40, .bend = 0, .build = dark.title },
-    .{ .name = "orbit_hold", .from = 5679, .fov = 97, .bend = 0.4, .build = air.orbit },
+    .{ .name = "orbit_hold", .from = 5679, .fov = 32, .bend = 0, .build = air.orbit },
 };
 
 /// The shot frame `frame` belongs to.

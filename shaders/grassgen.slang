@@ -8,8 +8,8 @@
 // (Ghost of Tsushima's grass, GDC 2021): a jittered grid's nearest point sets their height and leans them away from
 // it, both blended out near the clump's border. Each blade goes to one of three levels by its distance, which
 // grass.slang draws with 7, 3 and 1 segments; each level's list holds at most its share of the buffer, and blades
-// past that are counted and dropped. Built again with WIND, which leans each blade along the wind by the trees' gust
-// field and a finer one scrolling with it (`grassSway`).
+// past that are counted and dropped. Built again with WIND, which leans each blade along the wind by the pressure
+// that tufts and the far meadow take (`grassSway`).
 import shared;
 import heightfield;
 

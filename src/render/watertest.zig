@@ -22,7 +22,9 @@
 //! leaves its highest ring at most `short_share` of sqrt(g depth)'s way out. Turned off, the window holds none of it.
 //! (w8) Spray: where a swell breaks on the ridge, clumps of it fly, none further than `spray_highest` over the sea, and are drawn.
 //! (w9) A waterfall (src/render/cascade.zig): after one flight from its lip to the pool its liquid is still in the air,
-//! none of it astray, and falls as fast as gravity has made it by then, within `fall_tolerance`; and it is drawn.
+//! none of it astray, and falls as fast as gravity has made it by then, within `fall_tolerance`; and it is drawn. (w10) With its
+//! spray left to the air (`heads`), `heads_seconds` later that hides the foot from above, not the ground behind the lip, and is a
+//! number everywhere.
 
 const std = @import("std");
 const baked = @import("baked");
@@ -105,8 +107,15 @@ const fall_eye: math.Vec3 = .{ -62, 8, 60 };
 const fall_target: math.Vec3 = .{ -40, 8, 62 };
 const fall_seconds = 1.6;
 const fall_tolerance = 0.12;
+const heads_seconds = 4;
+/// Down on the foot from over the pool, with the ground behind the lip across the frame's top.
+const heads_eye: math.Vec3 = .{ -60, 40, 60 };
+const heads_target: math.Vec3 = .{ -32, fall_level, 60 };
+/// What the spray hides where it stands thickest, of a twentieth of the frame's rows, and of that ground.
+const heads_foot = 0.25;
+const heads_behind = 0.1;
 
-const Step = enum { probe, away, chunks, bare, mirror, frozen, running, dry, still, ring, sea_still, sea_ring, sea_spray, sea_off, falling, fallen, done };
+const Step = enum { probe, away, chunks, bare, mirror, frozen, running, dry, still, ring, sea_still, sea_ring, sea_spray, sea_off, falling, heads, fallen, done };
 
 pub const WaterTest = struct {
     allocator: std.mem.Allocator,
@@ -272,13 +281,18 @@ pub const WaterTest = struct {
             },
             .sea_off, .fallen => try r.setSea(self.allocator, self.ground, null),
             .falling => try r.setSea(self.allocator, self.ground, .{ .level = fall_level, .swell = 0, .cascade = fall }),
+            .heads => {
+                var c = fall;
+                c.heads = true;
+                try r.setSea(self.allocator, self.ground, .{ .level = fall_level, .swell = 0, .cascade = c });
+            },
             else => {},
         };
         // Stopped, the clock is set back by the step `prepare` takes.
         if (self.step == .frozen or self.step == .dry) w.time = 0;
         w.on = self.step != .dry;
         const v = self.view();
-        try r.render(self.allocator, &f, v, .{ .seconds = if (self.step == .ring or self.step == .sea_ring or self.step == .sea_spray or self.step == .falling) @as(f64, @floatFromInt(self.index)) / 60 else 0 });
+        try r.render(self.allocator, &f, v, .{ .seconds = if (self.step == .ring or self.step == .sea_ring or self.step == .sea_spray or self.step == .falling or self.step == .heads) @as(f64, @floatFromInt(self.index)) / 60 else 0 });
         self.index += 1;
         switch (self.step) {
             .probe => {
@@ -330,6 +344,10 @@ pub const WaterTest = struct {
                 f.readBuffer(r.cascade.?.liquid.?.particles, 0, liquid.parcels * @sizeOf(liquid.Parcel));
                 self.pending = true;
             },
+            .heads => if (self.index >= heads_seconds * 60) {
+                f.readTexture(r.cascade.?.fog.?[0]);
+                self.pending = true;
+            },
             .fallen => {
                 self.report(!passed(r, "falls optics"), "water (w9): with the sea turned off, the waterfall is {s}", .{if (passed(r, "falls optics")) "drawn" else "not drawn"});
                 self.next();
@@ -353,6 +371,7 @@ pub const WaterTest = struct {
             .sea_spray => .init(size, spray_eye, spray_target, std.math.pi / 3.0, 0.1),
             .sea_still, .sea_ring => .init(size, sea_eye, sea_target, std.math.pi / 3.0, 0.1),
             .falling, .fallen => .init(size, fall_eye, fall_target, std.math.pi / 3.0, 0.1),
+            .heads => .init(size, heads_eye, heads_target, std.math.pi / 3.0, 0.1),
             .frozen, .running, .dry, .still, .ring, .sea_off, .done => .init(size, still_eye, still_target, std.math.pi / 3.0, 0.1),
         };
     }
@@ -437,6 +456,10 @@ pub const WaterTest = struct {
                 self.checkFall(std.mem.bytesAsSlice(liquid.Parcel, bytes));
                 self.next();
             },
+            .heads => {
+                self.checkHeads(std.mem.bytesAsSlice([4]f16, bytes));
+                self.next();
+            },
             .away, .chunks, .sea_off, .fallen, .done => unreachable,
         }
     }
@@ -508,6 +531,26 @@ pub const WaterTest = struct {
         const speed = sum / @as(f64, @floatFromInt(@max(at_depth, 1)));
         const free = @sqrt(2 * 9.81 * @as(f64, depth));
         self.report(passed(&self.renderer, "falls optics") and flying > parcels.len / 3 and astray <= parcels.len / 1000 and @abs(speed / free - 1) <= fall_tolerance, "water (w9): after {d} s of a waterfall {d} of its {d} parcels are in the air (a third wanted), {d} astray (a thousandth allowed), and {d} m down it falls at {d:.1} m/s, {d:.2} of free fall's (within {d})", .{ fall_seconds, flying, parcels.len, astray, depth, speed, speed / free, fall_tolerance });
+    }
+
+    /// (w10): `texels` are shaders/cascademist.slang's, the light of the spray and how much comes through it.
+    fn checkHeads(self: *WaterTest, texels: []align(1) const [4]f16) void {
+        const wide = (self.device.size()[0] + 1) / 2;
+        const rows = texels.len / wide;
+        var bad: usize = 0;
+        for (texels) |t| for (t) |x| if (!std.math.isFinite(x)) {
+            bad += 1;
+        };
+        var foot: f64 = 0;
+        for (0..20) |i| foot = @max(foot, thrownBack(texels[rows * i / 20 * wide .. rows * (i + 1) / 20 * wide]));
+        const behind = thrownBack(texels[0 .. rows / 5 * wide]);
+        self.report(foot >= heads_foot and behind <= heads_behind and bad == 0, "water (w10): {d} s after a waterfall's spray is left to the air it hides {d:.3} of where it stands thickest (at least {d}) and {d:.3} of the ground behind the lip (at most {d}), and {d} values are no number (none allowed)", .{ heads_seconds, foot, heads_foot, behind, heads_behind, bad });
+    }
+
+    fn thrownBack(texels: []align(1) const [4]f16) f64 {
+        var sum: f64 = 0;
+        for (texels) |t| sum += 1 - t[3];
+        return sum / @as(f64, @floatFromInt(texels.len));
     }
 
     fn passed(r: *const render.Renderer, name: []const u8) bool {
