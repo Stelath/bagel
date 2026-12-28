@@ -105,10 +105,17 @@ fn onFly(right: f32, z: f32) V {
 /// Low down a road over the valley, his own shadow before him, until the eye turns round to him.
 pub fn wingsuitRoad(s: *Stage) !void {
     light(s, 194, 36);
-    s.environment.exposure -= 0.65;
+    s.environment.exposure += 0.21;
     s.environment.sky_tint = .{ 2.3, 2.5, 2.1 };
-    s.environment.grade.power = @splat(1.45);
-    s.environment.grade.saturation = 1.3;
+    // The film's print, solved by its colours in 18 places.
+    s.environment.grade = .{
+        .white = .{ 1.054, 1, 0.946 },
+        .mix = .{ .{ 0.991, -0.024, 0.008 }, .{ -0.062, 0.99, 0.094 }, .{ 0.007, 0.038, 1.02 } },
+        .slope = .{ 1.07, 1.089, 1.123 },
+        .offset = .{ 0.0131, 0.0038, 0.0016 },
+        .power = @splat(1.157),
+        .saturation = 1.177,
+    };
     // One sees every ledge a mile off.
     s.environment.atmosphere.mie_scattering = 4e-6;
     // A few small clouds and high streaks.
