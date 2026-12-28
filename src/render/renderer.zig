@@ -245,9 +245,11 @@ pub const Renderer = struct {
     wind_fade: f32 = 120,
     /// The wind of the last `render`, all zero for none.
     wind_now: shared.Wind = .{},
-    /// What each pass of the last frame did, after the sky's, for `Device.passTimes`.
+    /// What each pass of the last frame did, but for the sky's, for `Device.passTimes`.
     pass_labels: [128][]const u8 = undefined,
     pass_count: usize = 0,
+    /// How many of them came before the sky's passes, which have none.
+    before_sky: usize = 0,
     sky: Sky,
     /// Null until the first frame, then rebuilt whenever the surface changes size.
     targets: ?Targets = null,
@@ -1185,6 +1187,7 @@ pub const Renderer = struct {
         }
 
         // Unjittered: the haze volume is rebuilt whenever the view changes.
+        self.before_sky = self.pass_count;
         self.sky.update(frame, environment, unjittered, salt);
         var compute = frame.beginComputePass();
         self.label("select 1");
@@ -1419,7 +1422,7 @@ pub const Renderer = struct {
         }
     }
 
-    /// Pass labels of the last `render`, one per pass it began after the sky's, for `Device.passTimes`.
+    /// Pass labels of the last `render`, one per pass it began but the sky's, which come after the first `before_sky`, for `Device.passTimes`.
     pub fn passLabels(self: *const Renderer) []const []const u8 {
         return self.pass_labels[0..self.pass_count];
     }

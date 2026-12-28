@@ -353,14 +353,14 @@ pub fn main(init: std.process.Init) !u8 {
             gpu_seconds += t;
             gpu_frames += 1;
         }
-        if (passes) breakdown.add(device.passTimes(), app.renderer.passLabels());
+        if (passes) breakdown.add(device.passTimes(), app.renderer.passLabels(), app.renderer.before_sky);
         _ = finished.fetchAdd(1, .monotonic);
     }
     return 0;
 }
 
 /// `--passes`: GPU time per kind of pass, summed over the benchmark's frames. A frame's times arrive with a later
-/// frame, whose labels are the same while the camera holds still; the sky's passes come first and are unlabelled.
+/// frame, whose labels are the same while the camera holds still; the sky's passes are unlabelled and come after the first `before` labels.
 const Breakdown = struct {
     // Every label `Renderer.pass_labels` can hold, and the sky.
     names: [129][]const u8 = undefined,
@@ -368,11 +368,11 @@ const Breakdown = struct {
     count: usize = 0,
     frames: u32 = 0,
 
-    fn add(b: *Breakdown, times: ?[]const f64, labels: []const []const u8) void {
+    fn add(b: *Breakdown, times: ?[]const f64, labels: []const []const u8, before: usize) void {
         const t = times orelse return;
         if (t.len < labels.len) return;
         const sky = t.len - labels.len;
-        for (t, 0..) |seconds, i| b.at(if (i < sky) "sky" else labels[i - sky]).* += seconds;
+        for (t, 0..) |seconds, i| b.at(if (i < before) labels[i] else if (i < before + sky) "sky" else labels[i - sky]).* += seconds;
         b.frames += 1;
     }
 
