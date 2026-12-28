@@ -76,7 +76,9 @@ float4 fs_main(float4 position:SV_Position):SV_Target {
         }
         float step=max(0.6*cell,0.001*t);
         float3 at=q+jitter*step*ray/cell;
-        float share=wet(at);
+        // A parcel further off stands for more drops, which lie over more than its own cell.
+        float share=0;
+        [unroll] for(int n=0;n<4;n++) share+=0.25*wet(at+0.9*float3(n&1 ? 1 : -1,n&2 ? 1 : -1,(n==0||n==3) ? 1 : -1));
         if(share>1e-4) {
             if(!lit) {
                 lit=true;

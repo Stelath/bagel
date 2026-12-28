@@ -762,13 +762,22 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
     if (THROWN) here = carrying(stirred(from, m.g));
     float3 body = lit(here, p, ray, path, sun, around, s.height, share, aeration);
 #ifdef THROWS
+    Froth over = {};
+    if (share > 0) over = frothLaid(from, to, pixel, along);
+    // Where the water is just being churned it tears the sheet that lay on it.
+    over.amount -= 1.5 * smoothstep(0.1, 0.6, fresh);
     // Froth beats bubbles into the first hands of water, which take no light and send much of it back: two streams through a
     // layer 20 deep, where one ray in seven is turned. Milk, tinted by the water it goes through.
     // A sixth of the first hands under a breaking crest is air, in bubbles about a millimetre large (Deane and Stokes 2002): so many metres of
     // it on the way down send back as much as the same over 6 mm more.
-    float milk = share * (1.5 * air + 7 * smoothstep(0, 1, fresh)) * saturate(under / 0.25);
+    // It lies in clouds as the eddies have it, which go with the water.
+    float clouds = 0;
+    [loop] for (uint c = 0; c < 3; c++) if (over.shows[c] > 0.01) clouds += over.shows[c] * (0.55 * noises(over.rest[c] / 0.6 + 3.7).x + 0.45 * noises(over.rest[c] / 0.21 + 1.3).y);
+    float milk = share * (1.5 * air + 7 * smoothstep(0, 1, fresh) * smoothstep(0.3, 0.75, clouds)) * saturate(under / 0.25);
+    // Light goes the less far in it the more bubbles turn it round, and takes on the less colour: what so deep a layer of both sends back (Kubelka and Munk).
+    float3 dyes = here.absorption.rgb / max(4 * milk, 1e-3);
     milk /= 1 + milk;
-    body = lerp(body, 0.9 / PI * (sun * saturate(l.y) + around) * exp(-0.4 * here.absorption.rgb), milk);
+    body = lerp(body, 0.9 / PI * (sun * saturate(l.y) + around) * (1 + dyes - sqrt(dyes * (dyes + 2))), milk);
 #endif
     // What lies on the bottom is lit through the water, in the net of light that the waves above it make.
     float sunk = path * saturate(-ray.y);
@@ -787,7 +796,7 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
 #ifdef THROWS
     FrothSeen froth_ = { 0, float3(0), 1, 1, 0, 0 };
     // It lies over the ripples.
-    if (share > 0) froth_ = seeFroth(speckle, band_sampler, frothLaid(from, to, pixel, along), rise, normalize(float3(-rise.x, 1, -rise.y)), v, pixel, l, sun, around);
+    if (share > 0) froth_ = seeFroth(speckle, band_sampler, over, rise, normalize(float3(-rise.x, 1, -rise.y)), v, pixel, l, sun, around);
     foam.cover *= 1 - share;
     reflected = lerp(reflected, froth_.light, share * froth_.rims);
     glint *= 1 - share * froth_.rims;
