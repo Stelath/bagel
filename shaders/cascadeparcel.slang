@@ -23,7 +23,8 @@ float4 whirl(float along,float then,float wide,float row) { return rough(noise,w
 
 void born(inout Parcel p,uint i,float age,float now) {
     uint2 key=uint2(i,asuint(now));
-    float cell=hash01(key,2)*WEAVE.x-b.weft.y;
+    // In order along the rim, so that those worked on together write to the same part of the card's memory.
+    float cell=(float(i)+hash01(key,2))/b.weft.z*WEAVE.x-b.weft.y;
     float along=b.weft.x+FINEST*WIDENS*sinh(cell/WIDENS);
     float then=now-age, deep=hash01(key,3);
     // Shelves of rock stay; what the river brings goes by, the smaller the sooner, and the sheet breaks across into waves
