@@ -147,8 +147,9 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             state.w*=lerp(1,exp(-dt*(lerp(0.05,1,smoothstep(0.03,0.3,state.w))/(1.8*quick)+(c.y==4 ? 0.8/b.grid.z : 0))),loose);
             // The dry air it is mixed with takes up so much of it a second, however much there is: thin haze is gone soon, a dense body stays.
             // The wind brings that air in dry on one side and takes it away moist on the other, where the haze lasts.
+            // Over the crest it is the open wind, dry all along.
             float down=dot(offset,b.arc.zw)/(max(length(b.arc.zw),0.1)*b.rim.z);
-            state.w=max(state.w-loose*dt*0.025*(1-smoothstep(-0.5,0.5,down))/quick,0);
+            state.w=max(state.w-loose*dt*0.025*lerp(lerp(1,0.1,smoothstep(-0.5,0.5,down)),3,smoothstep(0.85,1.15,h/high))/quick,0);
         }
         uint j=id.x*5;
         float mass=float(deposit[j])/32;
@@ -171,8 +172,8 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float over=length(crossing)-lipAt(b,alongRim(b,crossing));
     float shade=smoothstep(-3,1,over);
     next.Store(c,rock ? float4(0,0,0,-1-state.w) : state);
-    // In the rock stands what is before it, or the spray would end there in the steps of the cells; but not right under the ground, over
-    // which it would show.
-    float seen=rock ? step(h,high-b.grid.z)*max(was(p-(radius-lip+1.5*b.grid.z)*float3(dir.x,0,dir.y)).w,0) : state.w;
+    // In the rock's face stands what is before it, or the spray would end there in the steps of the cells; no deeper, and not right under
+    // the ground: it would show there.
+    float seen=rock ? step(h,high-b.grid.z)*step(radius,lip+1+2*b.grid.z)*max(was(p-(radius-lip+1.5*b.grid.z)*float3(dir.x,0,dir.y)).w,0) : state.w;
     light.Store(c,float4(c.y<4 ? 0 : seen,shadow+3.5*shade,saturate(h/high),torn));
 }

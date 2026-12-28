@@ -93,6 +93,8 @@ float spray(float3 p,float3 drift,out float3 shot) {
         // Old spray tears where it is thin and keeps its form where it is thick.
         float whole=1-exp(-3*plain), least=0.6*(1-whole);
         float old=plain*lerp(1,saturate((n-least)/(1-least)*1.6),0.7*lerp(0.75,1,whole))*lerp(0.35,2,smoothstep(0.3,0.6,n));
+        // Haze that is thin has no billows left: torn like that, it would hang there in single puffs.
+        old=lerp(old,plain,0.7*(1-smoothstep(0.2,1,plain)));
         // Fresh by the foot it stands in bulges: they move the face of the whole body, not only its edge, and the face is crisp where it
         // is dense. What the body holds is drawn together in them, but for its thin edge, where they would be scraps.
         float foot=(lipAt(b,alongRim(b,off))-b.grid.y*b.pool.y-length(off))/size, fresh=(1-smoothstep(8,35,foot))*(1-smoothstep(0.45,0.75,(p.y-b.pool.x)/(54*size)));
@@ -181,10 +183,12 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         lit*=lerp(1,pow(max(1-inside,0.05),float3(0.6,0.5,0.46)),loose);
         // Behind the falling water it has only the light that comes through that.
         float edge=lipAt(b,alongRim(b,p.xz-b.rim.xy)), off_=length(p.xz-b.rim.xy);
-        lit*=lerp(1,0.3,loose*smoothstep(-0.5,1.5,off_-edge+b.pool.y*fallen(float3(0,b.rim.w-p.y,0))));
+        // Over the crest none falls beside it.
+        float beneath=lerp(1,smoothstep(0,0.06*(b.rim.w-b.pool.x),b.rim.w-p.y),loose);
+        lit*=lerp(1,0.3,loose*beneath*smoothstep(-0.5,1.5,off_-edge+b.pool.y*fallen(float3(0,b.rim.w-p.y,0))));
         // Where it is thin, it is the sky that is seen in it.
-        lit*=lerp(float3(0.5,0.9,1),1,smoothstep(0,0.1,here));
-        lit*=lerp(0.92,1.12,open_)*lerp(float3(0.8,0.98,1.03),1,saturate(2*open_))*lerp(float3(0.88,0.92,0.92),1.12,smoothstep(0.35,1,data.z))*lerp(1,b.foam.rgg,exp(-0.15*max(0,edge-b.grid.y*b.pool.y-off_)));
+        lit*=lerp(lerp(1,float3(0.5,0.9,1),beneath),1,smoothstep(0,0.1,here));
+        lit*=lerp(0.92,1.12,open_)*lerp(float3(0.8,0.98,1.03),1,saturate(2*open_))*lerp(float3(0.88,0.92,0.92),1.12,smoothstep(0.35,1,data.z))*lerp(1,b.foam.rgg,beneath*exp(-0.15*max(0,edge-b.grid.y*b.pool.y-off_)));
         // The darker, the more often its light has been through the fall's water.
         lit*=lerp(float3(0.88,1,1.05),float3(1.05,0.98,1.02),smoothstep(0.1,0.45,lit.g/sunlight.g));
         float alpha=1-exp(-THICK*here*goes);
