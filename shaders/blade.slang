@@ -50,7 +50,9 @@ GrassBlade grassBlade(Grass g, uint4 b, float3 eye) {
     // Up close each species keeps its own width; far off thin ones widen to close the sward.
     bool mixed = g.layers[k.layer].flowers.w > 0;
     float far = smoothstep(5, mixed ? 22 : 20, d);
-    if (k.variant == BLADE_LEAF) k.width *= lerp(mixed ? 2.6 : 3.2, 1, far);
+    if (k.variant == BLADE_LEAF) k.width *= lerp(mixed ? 2.6 : 1.6, 1, far);
+    // Beside broad leaves, which only a sward with flowers has.
+    if (!mixed && k.variant == 0 && g.layers[k.layer].flowers.x > 0) k.width *= lerp(0.62, 1, far);
     if (k.variant == BLADE_LONG) k.width *= lerp(1.75, 1.2, far);
     if (k.variant == BLADE_STALK) k.width *= lerp(0.26, 0.55, far);
     if (k.variant == BLADE_TURF) k.width *= lerp(0.36, 0.75, far);
