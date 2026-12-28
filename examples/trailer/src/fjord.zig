@@ -115,15 +115,15 @@ const stands align(4) = @embedFile("heath").*;
 /// Low down a road over the valley, his own shadow before him, until the eye turns round to him.
 pub fn wingsuitRoad(s: *Stage) !void {
     light(s, 191.5, 30.7);
-    s.environment.exposure += 0.21;
-    // The film's print, solved by its colours in 18 places.
+    s.environment.exposure -= 0.81;
+    // The film's print, solved by its colours in 28 places of four moments; as drawn, they and two moments more lie about 9 of 255 from it.
     s.environment.grade = .{
-        .white = .{ 1.054, 1, 0.946 },
-        .mix = .{ .{ 0.991, -0.024, 0.008 }, .{ -0.062, 0.99, 0.094 }, .{ 0.007, 0.038, 1.02 } },
-        .slope = .{ 1.07, 1.089, 1.123 },
-        .offset = .{ 0.0131, 0.0038, 0.0016 },
-        .power = @splat(1.157),
-        .saturation = 1.177,
+        .white = .{ 0.826, 1, 1.272 },
+        .mix = .{ .{ 0.866, -0.107, 0.066 }, .{ -0.338, 0.881, 0.245 }, .{ -0.255, -0.024, 1.048 } },
+        .slope = .{ 1.235, 1.284, 1.308 },
+        .offset = .{ -0.0045, -0.0026, 0.0015 },
+        .power = .{ 1.571, 1.881, 2.15 },
+        .saturation = 0.983,
     };
     // One sees every ledge a mile off, even below the sun, and yet the sky is white for 40 degrees round it: what little dust there is hangs high, as thin ice does.
     s.environment.atmosphere.mie_scattering = 3e-6;
@@ -174,7 +174,7 @@ pub fn wingsuitRoad(s: *Stage) !void {
             try st.put(st.movers[6], him);
             // His front is in his own shade, and in the film half as bright as the road in the sun, thrice what sky and road give it: a crew's fill light, from before him and on him alone.
             const eyes = e.at + hangs.at;
-            fill = .{.{ .position = eyes + V{ 0, 0.25, -1.5 }, .light = .{ 50_000, 47_000, 43_000 }, .radius = 0.3, .reach = 2.6, .facing = .{ 0, -0.25, 1.5 }, .spread = 0.45, .highlight = 0 }};
+            fill = .{.{ .position = eyes + V{ 0, 0.25, -1.5 }, .light = .{ 46_000, 42_000, 37_000 }, .radius = 0.3, .reach = 2.6, .facing = .{ 0, -0.25, 1.5 }, .spread = 0.45, .highlight = 0 }};
             // Smoke at his feet, that hangs where he has gone: one sees its shade on the road.
             const app = st.app;
             const low = @max(onFly(0, e.at[2] + 4)[1], e.at[1] - 3.2);
