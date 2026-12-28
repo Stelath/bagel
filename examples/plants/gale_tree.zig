@@ -7,8 +7,8 @@ pub const materials = .{
     .bark = plant.Bark(.{ .size = .{ 0.5, 1 }, .texels = 512 }),
     // shortcut: a third as light as an oak's, for far trees throw no shade on each other, until they do.
     .leaf = plant.Leaf(.{ .long = 0.12, .texels = 512, .wide = 0.6, .tones = &.{
-        .{ .young = .{ 0.013, 0.025, 0.024 }, .old = .{ 0.016, 0.029, 0.026 } },
-        .{ .young = .{ 0.022, 0.036, 0.030 }, .old = .{ 0.026, 0.040, 0.032 } },
+        .{ .young = .{ 0.006, 0.014, 0.017 }, .old = .{ 0.008, 0.017, 0.019 } },
+        .{ .young = .{ 0.018, 0.031, 0.031 }, .old = .{ 0.022, 0.035, 0.034 } },
     } }),
 };
 

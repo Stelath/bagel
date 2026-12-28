@@ -16,7 +16,7 @@ const shade = material.shade;
 pub const materials = .{
     .lawn = Lawn,
     .meadow = Plain(.{ 0.15, 0.19, 0.085 }, 0.08, 12),
-    .wood = Plain(.{ 0.034, 0.055, 0.024 }, 0.5, 5),
+    .wood = Plain(.{ 0.018, 0.032, 0.026 }, 0.5, 5),
     .white = Plain(.{ 0.74, 0.74, 0.74 }, 0.03, 0.4),
     .front = Plain(.{ 0.33, 0.355, 0.45 }, 0.03, 0.4),
     .ochre = Plain(.{ 0.6, 0.36, 0.17 }, 0.05, 0.4),
@@ -149,7 +149,7 @@ const Lawn = struct {
         const out = try turf.make(m);
         for (out.color) |*c| {
             const l = 0.3 * c[0] + 0.6 * c[1] + 0.1 * c[2];
-            c.* = shade(mix(shade(.{ 0.68, 1.13, 0.72 }, l), c.*, 0.2), 1.6);
+            c.* = shade(mix(shade(.{ 0.70, 1.12, 0.86 }, l), c.*, 0.12), 1.7);
         }
         return out;
     }
