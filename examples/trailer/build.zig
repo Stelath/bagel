@@ -42,6 +42,8 @@ pub fn build(b: *std.Build) void {
             std.Io.Dir.cwd().access(io, b.pathJoin(&.{ from, "plant.gltf" }), .{}) catch continue;
             meshes.append(b.allocator, .{ .name = name, .source = .{ .cwd_relative = b.pathJoin(&.{ from, "plant.gltf" }) }, .materials_in = .{ .cwd_relative = b.pathJoin(&.{ from, "materials" }) } }) catch @panic("OOM");
         }
+        for ([_][]const u8{ "birch_shoot", "birch_shoot_other" }, 1..) |name, seed|
+            meshes.append(b.allocator, bagel.makePlant(b, name, b.path("plants/birch_shoot.zig"), seed)) catch @panic("OOM");
         std.mem.sort(bagel.MeshSource, meshes.items, {}, struct {
             fn less(_: void, x: bagel.MeshSource, y: bagel.MeshSource) bool {
                 return std.mem.lessThan(u8, x.name, y.name);

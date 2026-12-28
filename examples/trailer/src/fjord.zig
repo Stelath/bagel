@@ -97,14 +97,15 @@ pub fn roadRider(s: *Stage) !void {
     }.move;
 }
 
-/// The road one flies down in `wingsuitRoad`, in metres of its own: straight and level, its middle `right` metres beside it at `z`.
+/// The road one flies down in `wingsuitRoad`, in metres of the survey it is made from (assets/surveyed.py), `right` of its middle at
+/// `z`: from its bend to where the shot ends, and its middle only within 30 m of `z` 0.
 fn onFly(right: f32, z: f32) V {
-    return .{ right + 0.05 - 0.0385 * z, 0, z };
+    return .{ right + 0.191 + z * (-0.0262 + z * (-1.34e-4 - z * 1.59e-5)), -0.057 + z * (-8.4e-4 + z * (6.97e-5 + z * (5.08e-7 - z * 7.75e-9))), z };
 }
 
-/// Real plants on the heath beside that road, as assets/fjord.py's `fly_heath` has them stand: place, size, turn, and whether it is rust.
+/// Real plants beside that road, as assets/surveyed.py's `planted` has them stand: place, size, turn, and which kind.
 fn heath(s: *Stage) !void {
-    const kinds = [2][2][]const u8{ .{ "heath_olive", "heath_olive_other" }, .{ "heath_rusty", "heath_rusty_other" } };
+    const kinds = [_][2][]const u8{ .{ "heath_olive", "heath_olive_other" }, .{ "heath_rusty", "heath_rusty_other" }, .{ "birch_shoot", "birch_shoot_other" } };
     for (kinds) |two| for (two) |name| if (try s.model(name) == null) return;
     const rows: []const [9]f32 = @ptrCast(&stands);
     for (rows, 0..) |p, i| _ = try s.use(kinds[@intFromFloat(p[8])][i % 2], .ground, .{ .position = p[0..3].*, .scale = p[3], .rotation = p[4..8].* });
@@ -113,7 +114,7 @@ const stands align(4) = @embedFile("heath").*;
 
 /// Low down a road over the valley, his own shadow before him, until the eye turns round to him.
 pub fn wingsuitRoad(s: *Stage) !void {
-    light(s, 194, 36);
+    light(s, 191.5, 30.7);
     s.environment.exposure += 0.21;
     s.environment.sky_tint = .{ 2.3, 2.5, 2.1 };
     // The film's print, solved by its colours in 18 places.
@@ -131,22 +132,26 @@ pub fn wingsuitRoad(s: *Stage) !void {
     s.environment.weather.cloud_cover = 0.08;
     s.environment.weather.cirrus = 0.4;
     s.turns = &.{};
-    // As measured off the film to frame 48: metres, then degrees.
+    // As measured off the film, by the road's lines and the mountains: metres, then degrees.
     s.keys = &.{
-        .{ .frame = 0, .at = .{ -0.95, 25.8, 121.5 }, .yaw = -7.8, .pitch = -24.9, .roll = 10.6 },
-        .{ .frame = 5, .at = .{ -0.63, 22.1, 107 }, .yaw = -7.2, .pitch = -25.1, .roll = 10.7 },
-        .{ .frame = 11, .at = .{ -0.4, 17.8, 90 }, .yaw = -6.1, .pitch = -25.4, .roll = 10.8 },
-        .{ .frame = 17, .at = .{ -0.3, 14.1, 73.7 }, .yaw = -4.6, .pitch = -25.7, .roll = 10.9 },
-        .{ .frame = 23, .at = .{ -0.4, 10.9, 57.9 }, .yaw = -2.6, .pitch = -26.0, .roll = 10.9 },
-        .{ .frame = 29, .at = .{ -0.6, 8.2, 42.7 }, .yaw = 0.5, .pitch = -26.3, .roll = 10.9 },
-        .{ .frame = 35, .at = .{ -0.9, 6.1, 28.1 }, .yaw = 7.6, .pitch = -27.1, .roll = 10.6 },
-        .{ .frame = 41, .at = .{ -1.0, 4.7, 13.9 }, .yaw = 24.2, .pitch = -29.0, .roll = 9.6 },
-        .{ .frame = 47, .at = .{ -0.9, 3.9, 0 }, .yaw = 56.7, .pitch = -31.5, .roll = 6.6 },
-        .{ .frame = 53, .at = .{ -0.7, 3.4, -14 }, .yaw = 118, .pitch = -24, .roll = 0 },
-        .{ .frame = 61, .at = .{ -0.3, 3.1, -32 }, .yaw = 172, .pitch = -14, .roll = 0 },
-        .{ .frame = 75, .at = .{ 0.6, 2.9, -63 }, .yaw = 177, .pitch = -12, .roll = 0 },
+        .{ .frame = 0, .at = .{ 0.16, 16.06, 87.47 }, .yaw = -8.4, .pitch = -23.3, .roll = 11.0 },
+        .{ .frame = 5, .at = .{ 0.13, 14.19, 77.83 }, .yaw = -7.5, .pitch = -23.9, .roll = 11.0 },
+        .{ .frame = 10, .at = .{ 0.10, 12.31, 68.19 }, .yaw = -6.6, .pitch = -24.6, .roll = 11.0 },
+        .{ .frame = 15, .at = .{ 0.14, 10.41, 58.58 }, .yaw = -5.7, .pitch = -24.8, .roll = 10.8 },
+        .{ .frame = 20, .at = .{ -0.04, 8.47, 49.21 }, .yaw = -3.9, .pitch = -24.5, .roll = 10.5 },
+        .{ .frame = 25, .at = .{ -0.26, 6.82, 39.87 }, .yaw = -1.7, .pitch = -25.0, .roll = 10.6 },
+        .{ .frame = 30, .at = .{ -0.45, 5.33, 30.63 }, .yaw = 1.4, .pitch = -25.6, .roll = 10.3 },
+        .{ .frame = 35, .at = .{ -0.52, 4.13, 21.48 }, .yaw = 7.8, .pitch = -26.4, .roll = 9.7 },
+        .{ .frame = 40, .at = .{ -0.45, 3.18, 12.44 }, .yaw = 19.5, .pitch = -27.5, .roll = 9.2 },
+        .{ .frame = 45, .at = .{ -0.44, 2.57, 3.49 }, .yaw = 41.1, .pitch = -29.2, .roll = 7.8 },
+        .{ .frame = 50, .at = .{ -0.42, 2.28, -5.35 }, .yaw = 76.7, .pitch = -30.7, .roll = 4.9 },
+        .{ .frame = 55, .at = .{ -0.27, 2.17, -14.09 }, .yaw = 122.2, .pitch = -29.0, .roll = -0.1 },
+        .{ .frame = 60, .at = .{ 0.19, 2.32, -22.73 }, .yaw = 153.9, .pitch = -26.3, .roll = -1.7 },
+        .{ .frame = 65, .at = .{ 0.89, 2.35, -31.25 }, .yaw = 170.0, .pitch = -24.9, .roll = -1.3 },
+        .{ .frame = 70, .at = .{ 1.22, 2.10, -39.67 }, .yaw = 174.5, .pitch = -24.2, .roll = -1.4 },
+        .{ .frame = 75, .at = .{ 1.37, 2.05, -47.97 }, .yaw = 174.5, .pitch = -23.2, .roll = -1.5 },
     };
-    inline for (.{ "fly_near", "fly_road", "fly_hill", "fly_far", "fly_horn" }) |name| _ = try s.use(name, .ground, place.still);
+    inline for (.{ "fly_near", "fly_road", "fly_hill", "fly_far", "fly_beyond" }) |name| _ = try s.use(name, .ground, place.still);
     try heath(s);
     if (!try bicycle.add(s, "road_bike", "road_ride", 0)) return;
     s.movers[5] = try person(s, "suit_fly", &.{11}) orelse return;
@@ -162,7 +167,7 @@ pub fn wingsuitRoad(s: *Stage) !void {
             try st.put(st.movers[6], him);
             // Smoke at his feet, that hangs where he has gone: one sees its shade on the road.
             const app = st.app;
-            const low = @max(onFly(0, e.at[2] + 8)[1], e.at[1] - 3.2);
+            const low = @max(onFly(0, e.at[2] + 4)[1], e.at[1] - 3.2);
             if (app.renderer.plume == null) try app.drawPlume(.{ .cells = .{ 48, 56, 288 }, .cell = 0.08, .from = .{ -1.9, -0.05, 1.6 }, .ground = low, .colour = .{ 0.90, 0.89, 0.875 }, .sinks = 0.05, .thins = 0.5, .torn = 0.9 });
             app.renderer.plume.?.box.ground = low;
             const went = e.at - st.eye(t - 1).at;
@@ -171,7 +176,8 @@ pub fn wingsuitRoad(s: *Stage) !void {
             smoked = t;
             if (frames > 0) for ([_]f32{ -0.16, 0.16 }) |x|
                 app.throwPlume(.{ .at = feet + V{ x, 0, 0 }, .round = 0.18, .moved = went * @as(V, @splat(frames)), .velocity = went * @as(V, @splat(4)), .turmoil = 2.2, .thick = 7, .uneven = 0.8 });
-            try bicycle.put(st, 0, .{ .position = onFly(1.7, 7.7 - 0.34 * t) + V{ 0, 0.02, 0 }, .scale = 1, .rotation = turned(2.2, 0, 0) }, 0.34 * t, 0);
+            const ridden = t * (0.26 + 0.0017 * t);
+            try bicycle.put(st, 0, .{ .position = onFly(1.13, 10.44 - ridden) + V{ 0, 0.03, 0 }, .scale = 1, .rotation = turned(1.5, 0, 0) }, ridden, 0);
         }
     }.move;
 }
