@@ -298,7 +298,10 @@ Face faceAt(float3 p, float pixel) {
     // steeper the more level the water.
     static const float2 COMB = float2(0.22, 1.1);
     float level = smoothstep(0.4, 0.85, smooth_n.y) * (1 - beaten);
-    float2 slope = 1.5 * lerp(1, 0.4, level) * COMB * rippled(COMB * m, pixel) + 0.5 * rippled(m, pixel, 1) + lerp(0.45, 1.3, level) * freshly(m, drawn, pixel) + 1.6 * level * rippled(3 * m, 3 * pixel, 2);
+    // The wind comes down in gusts: rough patches lie beside calm ones.
+    float gusts = 0.65 * noises(speckle, repeating, m / float2(1.3, 2.1) + 6.1).x + 0.35 * noises(speckle, repeating, m / float2(0.4, 0.7) + 2.7).y;
+    float gusty = lerp(1, lerp(0.55, 2.25, smoothstep(0.38, 0.62, gusts)), level);
+    float2 slope = 1.5 * lerp(1, 0.4, level) * COMB * rippled(COMB * m, pixel) + 0.5 * rippled(m, pixel, 1) + gusty * (lerp(0.45, 1.3, level) * freshly(m, drawn, pixel) + 1.6 * level * rippled(3 * m, 3 * pixel, 2));
     float by_along = dot(slope, of_along);
     float by_across = dot(slope, of_across);
     // The water that went over has been pushed together: those have broken there, and it has others, of its fall, longer along the crest
@@ -548,7 +551,7 @@ Out fs_main(float4 position : SV_Position) {
     // Facets too small to follow mirror each its own way, by its Fresnel and by how much of it the eye sees: three of them over their slopes along
     // the view. They lean little: the ripples of the wind are drawn, down to a pixel, and would else count twice.
     float level = smoothstep(0.4, 0.85, face.still.y) * (1 - face.torn);
-    float3 mean = normalize(n + lerp(2.4, 0.3, level) * face.still);
+    float3 mean = normalize(n + 2.4 * (1 - level) * face.still);
     float3 off = normalize(ray - dot(ray, mean) * mean);
     float3 reflected = 0;
     float f = 0;
