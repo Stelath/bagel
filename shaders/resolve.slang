@@ -28,28 +28,16 @@ Texture2DArray<float4> n0, n1, n2, n3;
 Texture2DArray<float4> r0, r1, r2, r3;
 SamplerState material_sampler;
 
-/// The splat numbered `splat` in the order of the far list's splat starts: the last voxel draw starting at or before
-/// it, then its instance and record there.
 float3 voxel(uint splat) {
-    uint base = far_list[2 * FAR_SLOTS + FAR_SLOTS] <= splat ? FAR_SLOTS : 0;
-    // Most scenes have <= 8 voxel levels (16 slots per pass); narrow the search window before bisecting.
-    uint lo = base;
-    uint hi = far_list[2 * FAR_SLOTS + base + 16] > splat ? base + 15 : base + FAR_SLOTS - 1;
-    while (lo < hi) {
-        uint mid = (lo + hi + 1) >> 1;
-        if (far_list[2 * FAR_SLOTS + mid] <= splat) lo = mid;
-        else hi = mid - 1;
-    }
-    FarLevel l = farLevel(voxels, (lo % FAR_SLOTS) / 2);
-    uint local = splat - far_list[2 * FAR_SLOTS + lo];
-    uint index = far_list[FAR_HEADER + far_list[lo] + local / l.count];
+    Splat s = splatOf(far_list, voxels, splat);
+    FarLevel l = s.level;
+    uint index = s.instance, record = s.record;
     Instance inst = instances[index];
-    uint record = l.first + local % l.count;
     uint at = voxels[view.far_positions + record / 4][record % 4];
     float3 world = voxelCentre(l, inst, at);
 #ifdef WIND
     // Where it stood when its shadow map was drawn: less than a texel of that from where it is seen.
-    world = voxelIn(windThen(world), l, inst, at);
+    world = voxelIn(windThen(world), instances, index, l, inst, at);
 #endif
     // By instance and record, not by splat: culling renumbers the splats.
     return shadeVoxel(voxels[FAR_RECORDS + record], record + index * 7919u, inst.rotation, world, view.eye.xyz, float4(inst.position, inst.scale));
