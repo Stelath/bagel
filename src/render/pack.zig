@@ -420,7 +420,7 @@ pub const Pack = struct {
     }
 
     /// Of the undisturbed surface, near enough.
-    fn height(self: *const Pack, x: f32, z: f32) f32 {
+    pub fn height(self: *const Pack, x: f32, z: f32) f32 {
         var at: [2]usize = undefined;
         for (&at, [_]f32{ x, z }, self.desc.corner, self.desc.size) |*i, p, first, n| i.* = @intFromFloat(std.math.clamp(@round((p - first) / self.desc.spacing), 0, @as(f32, @floatFromInt(n - 1))));
         return self.desc.heights[at[1] * self.desc.size[0] + at[0]];

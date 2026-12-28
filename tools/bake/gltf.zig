@@ -158,12 +158,13 @@ pub fn load(arena: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, path: []const
     } else for (scene.nodes) |n| try r.node(n, identity);
     try r.build(options.parts);
     if (r.indices.items.len == 0) return error.MalformedGltf;
+    try r.keepUsed();
     for (options.alpha_masks) |mask| try r.alphaMask(mask);
     for (r.materials.items, r.names.items) |m, name| if (m.alpha_cutoff > 0 and m.base_color_factor[3] == 1 and allOpaque(r.textureImage(m.base_color_texture))) {
         try r.note("warning: {s} is alpha-tested, but its base colour is opaque everywhere (give it an alpha mask)", .{name});
     };
     return .{
-        .input = .{ .vertices = r.vertices.items, .indices = r.indices.items, .triangle_materials = r.triangle_materials.items, .materials = r.materials.items, .needles = r.needles.items, .textures = r.textures.items, .parts = r.parts.items, .places = r.places.items, .joints = r.joints.items },
+        .input = .{ .vertices = r.vertices.items, .follows = r.follows.items, .indices = r.indices.items, .triangle_materials = r.triangle_materials.items, .materials = r.materials.items, .needles = r.needles.items, .textures = r.textures.items, .parts = r.parts.items, .places = r.places.items, .joints = r.joints.items },
         .files = r.files.items,
         .notes = r.notes.keys(),
         .material_names = r.names.items,
@@ -239,6 +240,8 @@ const Reader = struct {
     parts: std.ArrayList(bake.Part) = .empty,
     places: std.ArrayList(baked.Place) = .empty,
     vertices: std.ArrayList(baked.Vertex) = .empty,
+    /// As far as the last vertex that has one.
+    follows: std.ArrayList(baked.Follow) = .empty,
     indices: std.ArrayList(u32) = .empty,
     triangle_materials: std.ArrayList(u32) = .empty,
 
@@ -552,7 +555,7 @@ const Reader = struct {
         const x = r.uv_maps.items[m];
         const texcoord = try std.fmt.allocPrint(r.arena, "TEXCOORD_{d}", .{x.set});
         for (a.keys()) |name| {
-            if (std.mem.eql(u8, name, "POSITION") or std.mem.eql(u8, name, "NORMAL") or std.mem.eql(u8, name, texcoord)) continue;
+            if (std.mem.eql(u8, name, "POSITION") or std.mem.eql(u8, name, "NORMAL") or std.mem.eql(u8, name, texcoord) or std.mem.eql(u8, name, "JOINTS_0") or std.mem.eql(u8, name, "WEIGHTS_0")) continue;
             if (std.mem.startsWith(u8, name, "JOINTS_") or std.mem.startsWith(u8, name, "WEIGHTS_")) return error.SkinsUnsupported;
             if (std.mem.startsWith(u8, name, "COLOR_")) {
                 try r.note("ignored: {s} (vertex colours are not drawn)", .{name});
@@ -585,6 +588,13 @@ const Reader = struct {
         if (feet[2] != null and r.joints.items.len == 0) try r.joints.appendNTimes(r.arena, .{}, r.vertices.items.len);
 
         const first: u32 = @intCast(r.vertices.items.len);
+        if (a.get("JOINTS_0")) |j| {
+            const joints = try r.accessor(j, 4, &.{ .unsigned_byte, .unsigned_short });
+            const weights = try r.accessor(a.get("WEIGHTS_0") orelse return error.MalformedGltf, 4, &.{ .float, .unsigned_byte, .unsigned_short });
+            if (joints.count != positions.count or weights.count != positions.count) return error.MalformedGltf;
+            try r.follows.appendNTimes(r.arena, .{}, first - r.follows.items.len);
+            for (0..positions.count) |i| try r.follows.append(r.arena, followOf(joints.whole(i), weights.get(i)));
+        }
         const normal_matrix = cofactor(world);
         const mirrored = determinant(world) < 0;
         for (0..positions.count) |i| {
@@ -625,6 +635,30 @@ const Reader = struct {
         }
     }
 
+    /// Primitives that share their vertices have read all of them each: only those that triangles use stay. Then there is one of
+    /// `follows` and of `joints` for each vertex, or none if no primitive had any.
+    fn keepUsed(r: *Reader) !void {
+        const vertices = r.vertices.items;
+        if (r.follows.items.len > 0) try r.follows.appendNTimes(r.arena, .{}, vertices.len - r.follows.items.len);
+        const follows = r.follows.items;
+        const joints = r.joints.items;
+        const to = try r.arena.alloc(?u32, vertices.len);
+        @memset(to, null);
+        for (r.indices.items) |i| to[i] = 0;
+        var kept: u32 = 0;
+        for (to, 0..) |*t, i| if (t.* != null) {
+            vertices[kept] = vertices[i];
+            if (follows.len > 0) follows[kept] = follows[i];
+            if (joints.len > 0) joints[kept] = joints[i];
+            t.* = kept;
+            kept += 1;
+        };
+        for (r.indices.items) |*i| i.* = to[i.*].?;
+        r.vertices.shrinkRetainingCapacity(kept);
+        if (follows.len > 0) r.follows.shrinkRetainingCapacity(kept);
+        if (joints.len > 0) r.joints.shrinkRetainingCapacity(kept);
+    }
+
     /// A checked view of accessor `index`, which must have `n` components of one of `types`.
     fn accessor(r: *Reader, index: u32, comptime n: usize, types: []const Component) Error!View {
         if (index >= r.doc.accessors.len) return error.MalformedGltf;
@@ -639,8 +673,8 @@ const Reader = struct {
         };
         const component = std.enums.fromInt(Component, a.componentType) orelse return error.MalformedGltf;
         if (!std.mem.eql(u8, a.type, want) or std.mem.indexOfScalar(Component, types, component) == null) return error.MalformedGltf;
-        // Integer texture coordinates must be normalised; indices must not be.
-        if (component != .float and a.normalized != (n != 1)) return error.MalformedGltf;
+        // Integers that stand for fractions must be normalised; indices must not be.
+        if (component != .float and a.normalized != (std.mem.indexOfScalar(Component, types, .float) != null)) return error.MalformedGltf;
         const data = try r.view(a.bufferView orelse return error.MalformedGltf);
         const size = n * component.size();
         const stride = r.doc.bufferViews[a.bufferView.?].byteStride orelse size;
@@ -649,6 +683,31 @@ const Reader = struct {
         return .{ .data = data[a.byteOffset..], .stride = stride, .count = a.count, .component = component, .n = n };
     }
 };
+
+/// Shares of 255 that add up to it, whatever the weights did.
+fn followOf(at: [4]u16, weights: [4]f32) baked.Follow {
+    var out: baked.Follow = .{ .at = at, .share = @splat(0) };
+    const sum = @max(@reduce(.Add, @as(@Vector(4, f32), weights)), 1e-6);
+    var left: u8 = 255;
+    var most: usize = 0;
+    for (weights, &out.share, 0..) |w, *s, i| {
+        s.* = @min(left, @as(u8, @intFromFloat(@round(255 * std.math.clamp(w / sum, 0, 1)))));
+        left -= s.*;
+        if (w > weights[most]) most = i;
+    }
+    out.share[most] += left;
+    return out;
+}
+
+test "what a vertex goes with adds up to all of it" {
+    try testing.expectEqual([4]u8{ 85, 85, 85, 0 }, followOf(.{ 1, 2, 3, 0 }, .{ 0.2, 0.2, 0.2, 0 }).share);
+    try testing.expectEqual([4]u8{ 0, 204, 51, 0 }, followOf(.{ 1, 2, 3, 0 }, .{ 0, 0.8, 0.2, 0 }).share);
+    for ([_][4]f32{ .{ 0.3, 0.3, 0.2, 0.2 }, .{ 0.125, 0.125, 0.125, 0.625 } }) |w| {
+        var sum: u32 = 0;
+        for (followOf(@splat(0), w).share) |s| sum += s;
+        try testing.expectEqual(@as(u32, 255), sum);
+    }
+}
 
 const View = struct {
     data: []const u8,
@@ -668,6 +727,16 @@ const View = struct {
                 .unsigned_short => @as(f32, @floatFromInt(std.mem.readInt(u16, at[0..2], .little))) / 65535,
                 .unsigned_int => unreachable,
             };
+        }
+        return out;
+    }
+
+    /// Element `i` of four integers below 65536.
+    fn whole(v: View, i: usize) [4]u16 {
+        var out: [4]u16 = undefined;
+        for (&out, 0..) |*x, c| {
+            const at = v.data[i * v.stride + c * v.component.size() ..];
+            x.* = if (v.component == .unsigned_byte) at[0] else std.mem.readInt(u16, at[0..2], .little);
         }
         return out;
     }
@@ -958,6 +1027,29 @@ fn expectClose(want: []const f32, got: []const f32) !void {
     for (want, got) |w, g| try testing.expectApproxEqAbs(w, g, 1e-6);
 }
 
+test "vertices no triangle uses go, with what they go with" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var r: Reader = undefined;
+    r.arena = arena.allocator();
+    r.vertices = .empty;
+    r.follows = .empty;
+    r.joints = .empty;
+    r.indices = .empty;
+    for (0..6) |i| try r.vertices.append(r.arena, .{ .position = .{ @floatFromInt(i), 0, 0 }, .normal = .{ 0, 0, 1 } });
+    for (0..4) |i| try r.follows.append(r.arena, followOf(@splat(@intCast(i)), .{ 1, 0, 0, 0 }));
+    for (0..6) |i| try r.joints.append(r.arena, .{ .twig = @intCast(i) });
+    try r.indices.appendSlice(r.arena, &.{ 5, 1, 3, 3, 1, 5 });
+    try r.keepUsed();
+    try testing.expectEqualSlices(u32, &.{ 2, 0, 1, 1, 0, 2 }, r.indices.items);
+    try testing.expectEqual(@as(usize, 3), r.follows.items.len);
+    for ([_]f32{ 1, 3, 5 }, [_]u16{ 1, 3, 0 }, r.vertices.items, r.follows.items, r.joints.items) |x, at, v, f, j| {
+        try testing.expectEqual(@as(u32, @intFromFloat(x)), j.twig);
+        try testing.expectEqual(x, v.position[0]);
+        try testing.expectEqual(at, f.at[0]);
+    }
+}
+
 test "a scene as .gltf with external files and as .glb, flattened into world space" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
@@ -1056,7 +1148,7 @@ test "what the reader does not support is an error naming it" {
         .{ "\"meshes\": [{\"primitives\": [{\"attributes\": {\"POSITION\": 0, \"NORMAL\": 1}, \"mode\": 5}]}]", error.PrimitiveModeUnsupported, "meshes[0].primitives[0]" },
         .{ "\"meshes\": [{\"primitives\": [{\"attributes\": {\"POSITION\": 0}}]}]", error.MissingNormals, "meshes[0].primitives[0]" },
         .{ "\"meshes\": [{\"primitives\": [{\"attributes\": {\"POSITION\": 0, \"NORMAL\": 2}}]}]", error.SparseAccessorsUnsupported, "meshes[0].primitives[0]" },
-        .{ "\"meshes\": [{\"primitives\": [{\"attributes\": {\"POSITION\": 0, \"NORMAL\": 1, \"JOINTS_0\": 0}}]}]", error.SkinsUnsupported, "meshes[0].primitives[0]" },
+        .{ "\"meshes\": [{\"primitives\": [{\"attributes\": {\"POSITION\": 0, \"NORMAL\": 1, \"JOINTS_1\": 0}}]}]", error.SkinsUnsupported, "meshes[0].primitives[0]" },
         .{ "\"meshes\": [{\"primitives\": [{\"attributes\": {\"POSITION\": 0, \"NORMAL\": 1, \"COLOUR_0\": 0}}]}]", error.GltfAttributeUnsupported, "COLOUR_0" },
         .{ used ++ "\"materials\": [{\"pbrMetallicRoughness\": {\"baseColorTexture\": {\"index\": 0}}}], " ++ textures, error.MalformedJpeg, "images[0]" },
         .{ used ++ "\"materials\": [{\"emissiveFactor\": [1, 0, 0]}]", error.EmissiveUnsupported, "materials[0]" },

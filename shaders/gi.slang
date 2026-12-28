@@ -285,6 +285,8 @@ static const float HEMMED = 1;
 /// shortcut: what mirrors sharper than this, as `spread`, shows each ray's grain, so there the coarse light has to do; let it
 /// go on too once such mirrors are filtered.
 static const float SMOOTHED = 0.1;
+/// Set for a mirror that is filtered, however sharp.
+static bool filtered = false;
 /// Rays to the sun from where one lands: more for what no history averages.
 static uint sun_rays = 1;
 
@@ -323,18 +325,52 @@ float3 lightMet(float3 from, float past, float3 d, float spread, float3 u, out f
             }
         }
     }
+    float seen;
+    float3 matt = mattLight(hit, from, d, at, spread, spread < SMOOTHED && !filtered ? 0 : GOES_ON, u, seen);
+    if (!for_gloss || hit.material == NO_MATERIAL || materials[hit.material].metallic_factor == 0) return matt;
+    Material m = materials[hit.material];
+    float4 mr = texelAt(m.metallic_roughness_texture, 1, roughs0, roughs1, roughs2, roughs3, colour_sampler, hit.uv, hit.wide);
+    float metal = saturate(mr.b * m.metallic_factor), rough = saturate(mr.g * m.roughness_factor);
+    // One surface that mirrors, shown in another: the sun on it, as wide as the first one blurs it and its own bends spread
+    // it, or it would sparkle, and what one ray on meets, which counts as matt.
+    if (metal < 0.05) return matt;
+    float alpha = max(rough * rough, 0.002), broad = min(alpha + spread + 0.5 * hit.bend, 1);
+    float3 l = sky.sun_direction.xyz, middle = normalize(l - d);
+    float n_dot_l = saturate(dot(hit.round, l)), n_dot_v = max(-dot(hit.round, d), 1e-3);
+    float3 mirrored = sunLight(params) * (seen * n_dot_l * distributionGGX(saturate(dot(hit.round, middle)), broad) * visibilitySmithGGX(n_dot_v, n_dot_l, broad));
+    float3 t, b;
+    basis(hit.round, t, b);
+    float2 v = frac(u.zx * float2(61, 67) + 0.371);
+    float s, c;
+    sincos(2 * PI * v.y, s, c);
+    float3 on = reflect(d, normalize(hit.round + broad * sqrt(v.x / (1.1 - v.x)) * (t * c + b * s)));
+    on = normalize(on + max(0.02 - dot(on, hit.n), 0) * hit.n);
+    float3 off = at + 0.002 * hit.n;
+    RayHit next = nearest(w, off, on, 0, RAY_FAR, broad);
+    if (next.t < 0) mirrored += open_air ? farLight(off + RAY_FAR * on, on, 0.1, params.cell.x) : openRadiance(params, on);
+    else if (!next.within) mirrored += mattLight(next, off, on, off + on * next.t, broad, 0, frac(u.yzx * float3(83, 89, 97) + 0.113), seen);
+    return lerp(matt, hit.sent + hit.albedo * mirrored, metal);
+}
+
+/// What the surface a ray along unit `d` from `from` met at `at` sends back as if it were matt; `seen` is the share of the sun it sees.
+/// The light goes on from there `onward` times at most.
+float3 mattLight(RayHit hit, float3 from, float3 d, float3 at, float spread, uint onward, float3 u, out float seen) {
+    Kept kept;
+    Traced w;
     float3 sun = sunLight(params);
+    seen = 0;
     float3 got = 0, keep = 1, on = at;
     uint seed = asuint(u.x) ^ asuint(u.y) >> 3 ^ asuint(u.z) << 7;
     chance(seed);
-    uint onward = spread < SMOOTHED ? 0 : GOES_ON;
     for (uint b = 0;; b++) {
         float faces = dot(hit.n, sky.sun_direction.xyz);
         float3 lit = faces > 0 ? faces : -faces * hit.through;
         if (any(lit * sun > 0)) {
-            uint seen = 0;
-            for (uint i = 0; i < sun_rays; i++) seen += sunReaches(on, faces > 0 ? hit.n : -hit.n, frac(u.yz + r2(i + b))) ? 1 : 0;
-            lit *= seen == 0 ? 0 : float(seen) / float(sun_rays) * (open_air ? 1 : paneLight(kept, on, sky.sun_direction.xyz, RAY_FAR));
+            uint reach = 0;
+            for (uint i = 0; i < sun_rays; i++) reach += sunReaches(on, faces > 0 ? hit.n : -hit.n, frac(u.yz + r2(i + b))) ? 1 : 0;
+            float share = reach == 0 ? 0 : float(reach) / float(sun_rays) * (open_air ? 1 : paneLight(kept, on, sky.sun_direction.xyz, RAY_FAR));
+            if (b == 0) seen = share;
+            lit *= share;
         }
         got += keep * (hit.sent + hit.albedo * lit * sun / PI);
         keep *= hit.albedo;
@@ -1558,14 +1594,14 @@ static const float GLOSS_ALPHA = 0.06;
 
 #ifdef RAYS
 /// How `alpha` rough the pixel that shows triangle `id` at `local` from the eye is, and which way it faces with its bumps, from
-/// `n`, its depth's; false where it is too rough to mirror (`answer` in shaders/lighting.slang). `bend` is how much it turns in
-/// a metre, bumps aside; `skin` whether it shines as skin does, twice.
-bool mirrors(uint id, float3 local, float dist, inout float3 n, out float alpha, out float bend, out bool skin) {
+/// `n`, its depth's; false where it is too rough to mirror (`answer` in shaders/lighting.slang). `metal` is how much of it is bare metal,
+/// `curve` one over the radius it bulges towards the eye by, `bend` how much it turns in a metre, either way, bumps aside; `skin`
+/// whether it shines as skin does, twice.
+bool mirrors(uint id, float3 local, float dist, inout float3 n, out float alpha, out float metal, out float curve, out float bend, out bool skin) {
     Pair pair = draws[id >> 7];
     Cluster c = clusters[pair.cluster & CLUSTER_MASK];
     Material m = materials[materialIndex(c)];
-    alpha = 0;
-    bend = 0;
+    alpha = metal = curve = bend = 0;
     skin = any(m.skin.rgb > 0) && m.vary.z == 0;
     if (isLeaf(m)) return false;
     Instance i = instances[pair.instance];
@@ -1582,13 +1618,17 @@ bool mirrors(uint id, float3 local, float dist, inout float3 n, out float alpha,
     float wide = dist / view.proj_px * sqrt(abs(turned) * rsqrt(square));
     float4 mr = texelAt(m.metallic_roughness_texture, 1, roughs0, roughs1, roughs2, roughs3, colour_sampler, uv, wide);
     float rough = saturate(mr.g * m.roughness_factor);
+    metal = saturate(mr.b * m.metallic_factor);
     // Skin's soft shine is an image of the room too, and a wet eye's lies on its coat.
     bool coated = m.coat.w > 0.5 && m.skin.w < 0.05;
     if (coated) rough = m.skin.w;
-    if (rough - (skin ? 0 : 0.1 * saturate(mr.b * m.metallic_factor)) > (skin ? 0.7 : 0.45)) return false;
+    if (rough - (skin ? 0 : 0.1 * metal) > (skin ? 0.7 : 0.45)) return false;
     alpha = max(rough * rough, 0.002);
     bend = max(length(v[1].normal - v[0].normal) / max(length(across), 1e-6), length(v[2].normal - v[0].normal) / max(length(up), 1e-6));
     float3 smooth = rotate(i.rotation, v[0].normal + x * (v[1].normal - v[0].normal) + y * (v[2].normal - v[0].normal));
+    float3 a_way = v[1].position - v[0].position, b_way = v[2].position - v[0].position;
+    curve = (dot(v[1].normal - v[0].normal, a_way) + dot(v[2].normal - v[0].normal, b_way)) / max((dot(a_way, a_way) + dot(b_way, b_way)) * i.scale, 1e-12);
+    if (dot(smooth, local) > 0) curve = -curve;
     smooth = normalize(dot(smooth, local) > 0 ? -smooth : smooth);
     // Moved by the wind or bent by bones it faces as the picture shows.
     if (dot(smooth, n) > 0.5) n = smooth;
@@ -1647,11 +1687,10 @@ float leans(float x, float alpha, bool skin) {
 }
 
 #ifdef RAYS
-/// Takes `at` and `image`, from the eye, on the surface of triangle `id` and in the mirror it is, back to where they were in
-/// the last frame if its instance has moved since, and the unit normals `plane` and `n`, by which it mirrors, with them.
-///
-/// shortcut: as in a flat mirror; on a curved one what lies far off trails a little, for which its curvature is wanted.
-void goBack(uint id, inout float3 at, inout float3 image, inout float3 plane, float3 n) {
+/// Takes `at`, from the eye, on the surface of triangle `id` back to where it was in the last frame if its instance has moved
+/// since, and its unit normal `plane` with it. So with `image`, where a flat mirror there of unit normal `n` shows what it
+/// does, which stood still: a mirror that bulges by `curve` shows it that much nearer.
+void goBack(uint id, inout float3 at, inout float3 image, inout float3 plane, float3 n, float curve) {
     if (params.moved == 0 || id >= VOXEL_BASE) return;
     uint k = findMotion(movers, params.moved, draws[id >> 7].instance);
     if (k == params.moved) return;
@@ -1661,7 +1700,8 @@ void goBack(uint id, inout float3 at, inout float3 image, inout float3 plane, fl
     at = was.position - view.eye.xyz + rotate(was.rotation, rotate(undo, at - (now.position - view.eye.xyz))) * (was.scale / now.scale);
     plane = rotate(was.rotation, rotate(undo, plane));
     n = rotate(was.rotation, rotate(undo, n));
-    image = shown - 2 * dot(shown - at, n) * n;
+    float high = dot(shown - at, n);
+    image = at + (shown - at - 2 * high * n) / max(1 + 2 * curve * high, 0.25);
 }
 #endif
 
@@ -1693,12 +1733,16 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
     float3 n = plane;
     bool skin = false;
 #ifdef RAYS
-    if (id < VOXEL_BASE && !mirrors(id, local, dist, n, alpha, bend, skin)) return float4(0, 0, 0, -dist);
+    float metal = 0, curve = 0;
+    if (id < VOXEL_BASE && !mirrors(id, local, dist, n, alpha, metal, curve, bend, skin)) return float4(0, 0, 0, -dist);
+    // Bare metal shows nothing but what it mirrors, and with it every ray's grain.
+    bool bare = open_air && metal > 0.5 && alpha > GLOSS_SPREAD;
+    filtered = bare;
     // Where it blurs what it shows, every other square of pixels looks, in turns.
     float3 stood = local, self = local, faced = plane;
-    if (params.history != 0) goBack(id, stood, self, faced, n);
+    if (params.history != 0) goBack(id, stood, self, faced, n, curve);
     float4 kept = !raw && params.history != 0 && alpha > GLOSS_SPREAD ? pastGloss(stood, view.eye.xyz + stood, faced) : 0;
-    if (alpha > BLURRY && kept.w > 0.5 && (((gp.x >> 1) + (gp.y >> 1) + int(params.frame)) & 1) != 0) return float4(withShare(kept.rgb, past_blur, hash01(uint2(gp), 64 + params.frame)), f16tof32(f32tof16(dist) & ~1u | (past_new ? 1 : 0)));
+    if (alpha > BLURRY && !bare && kept.w > 0.5 && (((gp.x >> 1) + (gp.y >> 1) + int(params.frame)) & 1) != 0) return float4(withShare(kept.rgb, past_blur, hash01(uint2(gp), 64 + params.frame)), f16tof32(f32tof16(dist) & ~1u | (past_new ? 1 : 0)));
 #endif
     float3 t, b;
     basis(n, t, b);
@@ -1712,9 +1756,9 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
     // What has just come into view has no past to steady one ray: more of them, the brightest of which count for less.
     // Out of doors little mirrors the light of a lamp or a window, and one does, as for leaves.
     bool few = open_air || stirs(id);
-    uint many = !raw && alpha > GLOSS_SPREAD && kept.w < 0.24 && !few ? 4 : 1;
+    uint many = !raw && (bare || (alpha > GLOSS_SPREAD && kept.w < 0.24 && !few)) ? 4 : 1;
     float usual = 0, age;
-    if (many > 1) usual = luminance(lookLight(px, p, n, dist, age).rgb) + rooms.shut;
+    if (many > 1 && !few) usual = luminance(lookLight(px, p, n, dist, age).rgb) + rooms.shut;
     float3 light = 0;
     float reach = 0, all = 0;
     for_gloss = true;
@@ -1729,7 +1773,7 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
         float own;
         float3 from = rayStart(p, n, dist, r, own);
         float3 one = lightAlong(from, own, r, alpha + params.gloss_factor / view.proj_px, frac(float3(u, u.x + 0.5 + 0.37 * float(i)) * float3(97, 89, 83)), met, facing);
-        float w = many > 1 ? usual / (usual + luminance(one)) : 1;
+        float w = many > 1 && !few ? usual / (usual + luminance(one)) : 1;
         light += w * one;
         reach += w * length(met - p);
         all += w;
@@ -1788,7 +1832,7 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
     // is none kept there; what the place itself showed does then.
     float3 image = local * (1 + reach / dist), at = local;
 #ifdef RAYS
-    goBack(id, at, image, plane, n);
+    goBack(id, at, image, plane, n, curve);
 #endif
     float4 past = pastGloss(image, view.eye.xyz + at, plane);
     if (past.w < 0.24) {
@@ -1806,7 +1850,7 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
     light = lerp(light, past.rgb, glossPast(glossShare(blur)) * smoothstep(0, 0.24, past.w));
 #ifdef RAYS
     // The last bit of the distance tells `fs_gloss_filter` what has had few rays: it stays set for sixteen frames or so.
-    bool fresh = alpha > GLOSS_SPREAD && !few && (past.w < 0.24 || (past_new && hash01(uint2(gp), 48 + params.frame) > 0.06));
+    bool fresh = bare || alpha > GLOSS_SPREAD && !few && (past.w < 0.24 || (past_new && hash01(uint2(gp), 48 + params.frame) > 0.06));
     return float4(withShare(light, blur, hash01(uint2(gp), 64 + params.frame)), f16tof32(f32tof16(dist) & ~1u | (fresh ? 1 : 0)));
 #else
     return float4(light, dist);
@@ -1869,11 +1913,19 @@ float4 fs_gloss_filter(float4 position : SV_Position) : SV_Target {
     float wide = (f32tof16(center.a) & 1) != 0 ? smoothstep(0.05, 0.2, rough) * blur : 0;
     if (wide > 0) {
         float3 about = total * mean;
+        int2 px = min(i * int(params.gloss_factor) + int(params.gloss_factor) / 2, int2(view.size) - 1);
+        float3 at = open_air ? relativeAt(view, px, depth.Load(int3(px, 0))) : 0, n = open_air ? NORMAL(depth, view, px, at) : 0;
         for (int k = 0; k < 24; k++) {
             float r = 9 * sqrt((float(k) + 0.5) / 24), s, c;
             sincos(2.3999632 * float(k) + 6.2831853 * hash01(uint2(i), params.frame), s, c);
-            float4 v = history.Load(int3(clamp(i + int2(round(r * float2(c, s))), int2(0), most - 1), 0));
+            int2 q = clamp(i + int2(round(r * float2(c, s))), int2(0), most - 1);
+            float4 v = history.Load(int3(q, 0));
             float w = 4 * exp(-r * r / 40) * saturate(1 - abs(v.a - center.a) / (0.02 * center.a + 0.01)) * float(f32tof16(v.a) & 1);
+            if (open_air) {
+                // Metal shows another thing round every edge.
+                int2 there = min(q * int(params.gloss_factor) + int(params.gloss_factor) / 2, int2(view.size) - 1);
+                w *= saturate(1.5 - abs(dot(relativeAt(view, there, depth.Load(int3(there, 0))) - at, n)) / (0.0005 * center.a));
+            }
             about += w * abs(v.rgb);
             total += w;
         }

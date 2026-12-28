@@ -24,7 +24,7 @@ pub fn init(app: *bagel.App) !void {
     const world = try app.openWorld(if (app.canopy) world_radius else horizon_radius);
     const reference = world.populated("pasture_oak");
     // Set by films of trees in a storm: at 20 m/s a crown goes some 20 cm as a whole and its boughs as far again against it.
-    const broad: @FieldType(bagel.WorldKind, "wind") = .{ .wood = .{ .bend = 2, .branch = 4 }, .foliage = .{ .bend = 2, .branch = 4, .flutter = 1 } };
+    const broad: @FieldType(bagel.WorldKind, "wind") = .{ .wood = .{ .bend = 1, .branch = 3.5 }, .foliage = .{ .bend = 1, .branch = 3.5, .flutter = 1 } };
     // These have 128 voxels along their longest side (build.zig): they turn where one is two and a half pixels, as wide as a leaf.
     const fine = 320;
     const kinds = [_]bagel.WorldKind{

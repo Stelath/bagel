@@ -1,5 +1,7 @@
 """wear.py GEAR_FOLDER OUT_FOLDER [NAME...]: those who ride, dressed: rider.py's parts with helmets, goggles, boots and shoes made here as
-volumes, and cloth with its weave, seams and prints laid out along each limb. All stand in the frame of the bike they are on."""
+volumes, and cloth with its weave, seams and prints laid out along each limb. All stand in the frame of the bike they are on.
+`night_arms` and `night_shade` are printed on `racer`, a person of the engine's person tool: his folder (person.gltf) lies in GEAR_FOLDER."""
+import json
 import sys
 from functools import reduce
 import cv2
@@ -165,12 +167,12 @@ def shoe(side, shin):
 
 
 # --- Cloth laid out along limbs: pictures whose rows run down a limb and whose columns go round it, so that seams and prints lie where a tailor has them.
-def around(rest, line):
-    """Where points lie along the bent `line` in metres, and how far round it, 0 to 1 as seen from outside; 0.5 faces ahead, or up on an arm."""
+def around(rest, line, up=None):
+    """Where points lie along the bent `line` in metres, and how far round it, 0 to 1 as seen from outside; 0.5 faces ahead, or up on an arm; or `up`, where given."""
     line = np.asarray(line, float); best = np.full(len(rest), 1e9); s = np.zeros(len(rest)); u = np.zeros(len(rest)); start = 0.0
     for k in range(len(line) - 1):
         d = line[k + 1] - line[k]; long = np.linalg.norm(d); d = d / long; t = (rest - line[k]) @ d; c = np.clip(t, 0 if k else -1, long if k < len(line) - 2 else long + 1); off = rest - line[k] - c[:, None] * d; far = np.linalg.norm(rest - line[k] - np.clip(t, 0, long)[:, None] * d, axis=1)
-        ref = np.array([0, 0, 1.0]) if abs(d[0]) > 0.5 else np.array([0, -1.0, 0]); ref = unit(ref - d * (ref @ d)); mine = far < best; best[mine] = far[mine]; s[mine] = start + c[mine]; u[mine] = 0.5 - np.arctan2(off[mine] @ np.cross(d, ref), off[mine] @ ref) / (2 * np.pi); start += long
+        ref = np.asarray(up, float) if up is not None else np.array([0, 0, 1.0]) if abs(d[0]) > 0.5 else np.array([0, -1.0, 0]); ref = unit(ref - d * (ref @ d)); mine = far < best; best[mine] = far[mine]; s[mine] = start + c[mine]; u[mine] = 0.5 - np.arctan2(off[mine] @ np.cross(d, ref), off[mine] @ ref) / (2 * np.pi); start += long
     return u, s
 
 
@@ -234,14 +236,16 @@ def camo(s, tones, seed=7):
 SLEEVE, LEG, TRUNK = (0.44, 0.80), (0.62, 1.05), (1.07, 0.80)  # metres round and along that the pictures cover
 
 
-def sleeve(design, base, second, third, words=None):
+def sleeve(design, base, second, third, words=None, his=False):
+    """`words` run down the arm, for others to read; with `his` up it, for him who wears it."""
     s = Sheet(*SLEEVE, 4096, 4096); s.c[:] = base; mid = SLEEVE[0] / 2; off = np.abs(s.u - mid)
     if design == 'camo': camo(s, (base, second, third))
     if design == 'race':
         # Lettering down the outside between lines, the inner side in the second colour, a cuff of it too.
         s.paint(s.within(off - 0.115 - 0.02 * np.sin(s.v * 9)), second); s.paint(s.within(0.0025 - np.abs(off - 0.104 - 0.02 * np.sin(s.v * 9))), third); s.paint(s.within(0.0012 - np.abs(np.mod(off, 0.012) - 0.006)) * (off > 0.05) * (off < 0.092), np.float32(base) * 0.45); s.paint(s.within(s.v - 0.715), second)
     if design == 'bands': s.paint(s.within(0.045 - np.abs(s.v - 0.33)), second); s.paint(s.within(0.005 - np.abs(np.abs(s.v - 0.33) - 0.055)), third)
-    if words: s.words(words, (mid + 0.017, 0.30), 0.045, third if design != 'race' else second, down=True)
+    if words: s.words(words, (mid + 0.017, 0.12 if his else 0.30), 0.045, third if design != 'race' else second, down=True)
+    if his: s.c = np.ascontiguousarray(s.c[::-1, ::-1])
     s.weave(0.0013, 0.00006); s.h += 0.0009 * s.noise([(10, 1), (4, 0.4)], 3) + 0.0022 * s.noise([(30, 1)], 4); s.seam(s.u - 0.004); s.seam(s.v - 0.722, 0.0006); s.h += 0.0006 * s.within(s.v - 0.722) * np.cos(s.u * 2 * np.pi / 0.0022); s.c *= (1 + 0.06 * s.noise([(40, 1), (9, 0.4)], 5))[..., None]; s.r[:] = 0.88; return s
 
 
@@ -334,8 +338,8 @@ def glove(d, back, palm, hard, side):
 
 
 def glove_sheets(base, second, ink, bars=False):
-    """Cloth for the back of the hand with a mark on it, or with `bars` across it, and thin hide with its grip for the palm; 0.24 m across."""
-    s = Sheet(0.24, 0.24, 1024, 1024); s.c[:] = base; s.paint(s.within(0.0046 - np.abs(np.mod(s.v + 0.10 * np.abs(s.u - 0.12), 0.0175) - 0.00875)) * (s.v < 0.165) * bars, ink); s.words('BAGEL', (0.085, 0.105), 0.013, ink if not bars else base); s.paint((not bars) * s.within(0.0015 - np.abs(np.abs(s.u - 0.12) - 0.032 + 0.2 * (s.v - 0.09))) * (s.v < 0.115), second); s.weave(0.0012, 0.00005); s.h += 0.00012 * s.noise([(8, 1), (3, 0.6)], 31); s.c *= (1 + 0.08 * s.noise([(30, 1), (6, 0.5)], 32))[..., None]; s.r[:] = 0.8; s.dust(0.08)
+    """Cloth for the back of the hand with our name on it, or with `bars` across it, and thin hide with its grip for the palm; 0.24 m across."""
+    s = Sheet(0.24, 0.24, 1024, 1024); s.c[:] = base; s.paint(s.within(0.0046 - np.abs(np.mod(s.v + 0.10 * np.abs(s.u - 0.12), 0.0175) - 0.00875)) * (s.v < 0.165) * bars, ink); [s.words('BAGEL', (0.085, 0.105), 0.013, ink) for _ in range(not bars)]; s.paint((not bars) * s.within(0.0015 - np.abs(np.abs(s.u - 0.12) - 0.032 + 0.2 * (s.v - 0.09))) * (s.v < 0.115), second); s.weave(0.0012, 0.00005); s.h += 0.00012 * s.noise([(8, 1), (3, 0.6)], 31); s.c *= (1 + 0.08 * s.noise([(30, 1), (6, 0.5)], 32))[..., None]; s.r[:] = 0.8; s.dust(0.08)
     q = Sheet(0.24, 0.24, 1024, 1024); q.c[:] = second; q.h += 0.00010 * q.noise([(3, 1), (1.5, 0.7)], 33) + 0.0002 * q.noise([(16, 1)], 34); q.c *= (1 + 0.12 * q.noise([(30, 1), (4, 0.5)], 35))[..., None]; q.r[:] = 0.6; q.dust(0.12); return s.done(), q.done()
 
 
@@ -388,6 +392,46 @@ def plain(d, material, tile=0.06, move=lambda p: p, spin=lambda n: n):
     return part(d, material, tile, move=move, spin=spin)
 
 
+def person(name):
+    """What the engine's person tool made from NAME.zig (person.gltf and person.bin in the gear folder's NAME), its parts by their materials, stood as all here."""
+    g = json.load(open(f'{GEAR}/{name}/person.gltf')); raw = open(f'{GEAR}/{name}/person.bin', 'rb').read(); found = {}
+    def read(i):
+        a = g['accessors'][i]; v = g['bufferViews'][a['bufferView']]; n = {'SCALAR': 1, 'VEC3': 3}[a['type']]
+        return np.frombuffer(raw, {5126: np.float32, 5125: np.uint32, 5123: np.uint16}[a['componentType']], a['count'] * n, v.get('byteOffset', 0) + a.get('byteOffset', 0)).reshape(-1, n)
+    for p in (p for m in g['meshes'] for p in m['primitives']):
+        used, t = np.unique(read(p['indices']), return_inverse=True); v, n = (read(p['attributes'][k])[used].astype(float)[:, [0, 2, 1]] * [1, -1, 1] for k in ('POSITION', 'NORMAL')); found[g['materials'][p['material']]['name']] = dict(points=v, rest=v, normals=n, triangles=t.reshape(-1, 3))
+    return found
+
+
+def race_glove(base, band, third, ink):
+    """The back of a glove in `base`, over knuckles and fingers `band` with stripes along them, a badge where they meet, dark piping down the back, a tab at the wrist; its palm; 0.24 m across, fingers up."""
+    s = Sheet(0.24, 0.24, 2048, 2048); s.c[:] = base; x = s.u - 0.12; edge = 0.142 - 18 * x ** 2 - 0.15 * x; over = s.within(edge - s.v); s.paint(over, band)
+    for at, wide, colour in ((-0.034, 0.0035, base), (-0.020, 0.0035, third), (-0.006, 0.0035, base), (0.010, 0.0035, third), (0.024, 0.0035, base), (0.037, 0.003, third)): s.paint(over * s.within(wide - np.abs(x - at - 0.12 * (s.v - 0.09))), colour)
+    far = np.hypot(x + 0.004, s.v - 0.142); s.paint(s.within(0.0200 - far), ink); s.paint(s.within(0.0188 - far), band); s.paint(s.within(0.0007 - np.abs(far - 0.0162)), ink); s.words('61', (0.1040, 0.1500), 0.016, ink, slant=0.0); s.h += 0.0008 * s.within(0.0200 - far, 0.001)
+    piping = s.within(0.0016 - np.abs(np.abs(x + 0.004) - 0.030 - 0.10 * (s.v - 0.17))) * (1 - over); s.paint(piping, ink); s.h += 0.0006 * piping
+    tab = s.within(slab((x + 0.030, s.v - 0.178), (0.006, 0.010), 0.002)); s.paint(tab, ink); s.h += 0.0012 * tab; s.seam(edge - s.v); s.weave(0.0012, 0.00005); s.h += 0.0004 * s.noise([(8, 1), (3, 0.6)], 31); s.c *= (1 + 0.08 * s.noise([(30, 1), (6, 0.5)], 32))[..., None]; s.r[:] = 0.8; s.dust(0.05)
+    return s.done(), glove_sheets(base, base, ink)[1]
+
+
+def arms(name, who, sleeves, back, palm):
+    """The arms alone of `who` (person), as `worn` gives them with `limbs`: that tool sews and settles the cloth and closes the hands, these pictures print it. NAME_rest is the body between them down to his shoes, for a view that looks down on himself."""
+    parts = person(who); bar = np.array([0, 1.035, -0.371]); grip, along = np.array([0.345, -0.312, 1.196]), unit(np.array([0.974, 0.228, 0])); ahead = np.array([0.228, -0.974, 0])
+    trunk_ = parts['jacket']; trunk_ = {**trunk_, 'triangles': trunk_['triangles'][np.abs(trunk_['rest'][trunk_['triangles']].mean(1)[:, 0]) <= 0.17]}; dark = made((0.010, 0.010, 0.011), 'cloth', 0.85)
+    glb.write(f'{OUT}/{name}_rest.glb', [plain(trunk_, dark), plain(parts['trousers'], dark), plain(parts['shoes'], made((0.020, 0.021, 0.024), 'hide', 0.6))])
+    for end, s in (('left', 1), ('right', -1)):
+        cloth, hand_ = parts['jacket'], parts['gloves']; r = cloth['rest'] * [s, 1, 1]; a, b = around(r, [(0.05, 0.10, 1.43), (0.19, 0.11, 1.37), (0.37, 0.05, 1.21), (0.343, -0.22, 1.206)], (-0.7, 0, 1))
+        some = [laid(cloth, sleeves, r[cloth['triangles']].mean(1)[:, 0] > 0.17, np.stack([a if s > 0 else 1 - a, b / SLEEVE[1]], 1))]
+        # Laid on from above, the fingers' ends drawn out ahead; what faces down is the palm.
+        t = hand_['triangles']; q = hand_['rest'] * [s, 1, 1] - grip; own = q[t].mean(1)[:, 0] > -0.345; low = hand_['normals'][t].mean(1)[:, 2] < -0.45; reach = q @ ahead; reach = reach - 0.7 * np.minimum(q[:, 2], 0) * (reach > 0); uv = np.stack([0.5 + s * (q @ along) / 0.24, 0.5 - reach / 0.24], 1)
+        some += [laid(hand_, m, own & k, uv) for m, k in ((back, ~low), (palm, low))]; glb.write(f'{OUT}/{name}_{end}.glb', [(q[0] - bar, *q[1:]) for q in some])
+
+
+def shade(name, who, padded=0.05, tall=1.06):
+    """The shadow of `who` (person) alone, for one whom the camera sits on: in armour, his clothes `padded` metres off him, `tall` times as high in his boots, with a helmet's round for a head."""
+    parts = person(who); some = [{**d, 'points': (d['points'] + padded * (k in ('jacket', 'trousers')) * d['normals']) * [1, 1, tall]} for k, d in parts.items() if k in ('jacket', 'trousers', 'gloves', 'shoes', 'body')]
+    glb.write(f'{OUT}/{name}.glb', [coarser(plain(d, Look.trim)) for d in some + [ball(np.array([0, 0.07, 1.62 * tall]), np.array([0.144, 0.178, 0.183]))]])
+
+
 SMALLER = {}
 
 
@@ -399,13 +443,14 @@ def coarser(part, cell=0.009):
     return p[first], n[first], uv[first], t, SMALLER[id(m)][1]
 
 
-def worn(name, gear, legs, arms, body, gloves, feet, head=None, size=1.0, only=False, far=False, more=(), apart=False, limbs=False):
+def worn(name, gear, legs, arms, body, gloves, feet, head=None, size=1.0, only=False, far=False, more=(), apart=False, limbs=False, padded=0.0):
     """One who rides: `legs`, `arms` and `body` pictures, `gloves` the back, palm and pads, `feet` what the feet are in, `head` its kind and paints; `size` of helmet
     and shoes; `only` the head; `apart` the head as a file of its own, NAME_head; `more` parts besides, for one without trousers and shirt all he wears;
     `limbs` his arms and his left foot with its shin alone, NAME_left and NAME_right about the line through a mountain bike's grips, NAME_foot about its ankle with the shin up and the toes ahead.
+    `padded` metres that his clothes stand off him, over armour.
     Its materials, in this order: trousers, sleeves, shirt, glove, palm, pads, then feet and, if there is a head, tube, skin and helmet."""
     j = gear['bone_rest']['points']
-    parts = lower(gear['trousers'], j, legs) + upper(gear['top'], j, arms, body) if 'top' in gear else []
+    parts = lower(gear['trousers'], j, legs) + upper(gear['top'], j, arms, body) if 'top' in gear else []; parts = [(q[0] + padded * q[1], *q[1:]) for q in parts]
     for s in 'LR': parts += hand(gear[f'glove_{s}'], *gloves) if len(gloves) == 2 else glove(gear[f'glove_{s}'], *gloves, 1 if s == 'L' else -1)
     if 'legs' in gear: d = gear['legs']; parts.append(plain({**d, 'triangles': d['triangles'][d['rest'][d['triangles']].mean(1)[:, 2] < 0.60]}, Look.skin, 0.12))
     if 'arms' in gear:
@@ -429,7 +474,7 @@ def worn(name, gear, legs, arms, body, gloves, feet, head=None, size=1.0, only=F
     if limbs:
         foot, shin = gear['bone_foot_L']['points'], gear['bone_shin_L']['points']; y = turned_(unit((j[4] - j[5]) @ shin[1:])[None])[0]; z = -turned_(np.array([[0, -1.0, 0]]) @ foot[1:])[0]; z = unit(z - y * (y @ z)); m = np.stack([np.cross(y, z), y, z], 1); o = turned_(foot[:1])[0]; long = np.linalg.norm(j[4] - j[5]); bar = np.array([0, 1.035, -0.371]); c = lambda q: q[0][q[3]].mean(1); high = lambda q: (c(q) - o) @ y
         def kept(want, move=lambda v: v, spin=lambda n: n): return [(move(q[0]), spin(q[1]), q[2], q[3][k], q[4]) for q in parts for k in [want(q)] if k.any()]
-        arm = lambda s: lambda q: (c(q)[:, 0] * s > 0.10) & (c(q)[:, 1] > 0.80) & (np.linalg.norm((c(q) - bar) * [0, 1, 1], axis=1) < 0.62)
+        arm = lambda s: lambda q: (c(q)[:, 0] * s > 0.10) & (c(q)[:, 1] > 0.80) & (np.linalg.norm((c(q) - bar) * [0, 1, 1], axis=1) < 0.70)
         for end, some in (('left', kept(arm(-1), lambda v: v - bar)), ('right', kept(arm(1), lambda v: v - bar)), ('foot', kept(lambda q: (c(q)[:, 0] < 0) & (high(q) < long * 1.05) & (np.linalg.norm(np.cross(c(q) - o, y), axis=1) < 0.30), lambda v: (v - o) @ m, lambda n: n @ m))): glb.write(f'{OUT}/{name}_{end}.glb', some); print(name, end, sum(len(q[3]) for q in some), 'triangles')
         return
     files = [(name + '_head', parts[was:]), (name, parts[:was] + list(more))] if apart else [(name, parts[was:] if only else parts + list(more))]
@@ -451,6 +496,11 @@ if __name__ == '__main__':
         looks = (leg('work', ink, (0.05, 0.05, 0.055), (0.2, 0.2, 0.2)).done(), sleeve('camo', (0.012, 0.012, 0.014), (0.13, 0.135, 0.145), (0.040, 0.042, 0.047)).done(), trunk('camo', (0.012, 0.012, 0.014), (0.13, 0.135, 0.145), (0.040, 0.042, 0.047), 'BAGEL', 'HIGH AIR').done(), gloves(red, (0.05, 0.05, 0.052), white, ink), boots(coal, (0.05, 0.05, 0.053), (0.10, 0.10, 0.10)))
         lid = lambda kind: (kind, shell_paint(coal, (0.055, 0.058, 0.065), teal, 'BAGEL', '61'), hard(coal), hard(ink, 0.4), strap_print(ink, teal), gold)
         worn('night_seat', G('moto_sat'), *looks, lid('open'), apart=True); worn('night_leap', G('moto_up'), *looks, lid('full')); worn('night_first', G('moto_back'), *looks); worn('night_head', G('moto_back'), *looks, lid('full'), only=True)
+    if wants('night_shade'): shade('night_shade', 'racer')
+    # His arms as he sees them himself: NAME_left and NAME_right.
+    if wants('night_arms'):
+        jersey = sleeve('plain', ink, ink, white); jersey.c = np.ascontiguousarray(jersey.c[::-1, ::-1]); mid = SLEEVE[0] / 2; [jersey.words(w, (mid + x, at), size, colour, down=True) for w, x, at, size, colour in (('BAGEL', 0.014, 0.196, 0.0185, white), ('high air', -0.012, 0.150, 0.008, teal))]; jersey.c = np.ascontiguousarray(jersey.c[::-1, ::-1])
+        arms('night_arms', 'racer', jersey.done(), *race_glove((0.125, 0.002, 0.012), white, (0.012, 0.030, 0.17), ink))
     if wants('blue_leap', 'blue_ride'):
         looks = (leg('race', (0.045, 0.05, 0.065), (0.012, 0.055, 0.30), white).done(), sleeve('race', (0.33, 0.34, 0.35), (0.012, 0.055, 0.30), white, 'BAGEL').done(), trunk('race', (0.33, 0.34, 0.35), (0.012, 0.055, 0.30), white, 'BAGEL').done(), gloves((0.45, 0.45, 0.44), coal, (0.012, 0.055, 0.30), ink))
         lid = ('full', shell_paint(white, (0.02, 0.22, 0.10), (0.012, 0.055, 0.30), 'BAGEL', '25'), hard(white), hard(ink, 0.4), strap_print(ink, white), blue); worn('blue_leap', G('moto_up'), *looks, boots((0.42, 0.42, 0.41), (0.50, 0.50, 0.48), (0.012, 0.055, 0.30)), lid); worn('blue_ride', G('cycle_up'), *looks, shoes(coal, Look.pale, white), lid)
@@ -458,6 +508,7 @@ if __name__ == '__main__':
     if wants('child_ride'): worn('child_ride', G('child'), leg('jeans', (0.04, 0.05, 0.08), ink, ink).done(), sleeve('plain', ink, ink, ink).done(), trunk('plain', (0.62, 0.33, 0.02), ink, ink, 'BAGEL').done(), gloves(coal, (0.05, 0.05, 0.05), white, ink), shoes(red, Look.pale, white), ('open', shell_paint((0.60, 0.44, 0.27), (0.40, 0.10, 0.02), ink, '', ''), hard((0.45, 0.12, 0.02)), hard(ink, 0.4), strap_print(ink, white), smoke), size=0.86, apart=True)
     if wants('ochre_first'): worn('ochre_first', G('cycle_back'), leg('race', (0.42, 0.10, 0.012), (0.10, 0.02, 0.01), (0.60, 0.42, 0.03), pad=white).done(), sleeve('race', white, navy, orange, 'BAGEL').done(), trunk('race', white, navy, orange, 'BAGEL').done(), gloves(white, navy, ink, navy), shoes(coal, Look.gum, white))
     if wants('red_first'): worn('red_first', G('cycle_back'), leg('work', ink, coal, white).done(), sleeve('bands', white, (0.55, 0.015, 0.012), (0.55, 0.015, 0.012)).done(), trunk('plain', white, red, red).done(), (*glove_sheets(ink, (0.03, 0.03, 0.03), (0.55, 0.50, 0.50), True), hard(ink, 0.5)), shoes((0.62, 0.17, 0.02), Look.gum, coal), limbs=True)
+    if wants('tow_first'): worn('tow_first', G('sled_sat'), leg('work', (0.235, 0.225, 0.215), (0.17, 0.165, 0.16), coal).done(), sleeve('plain', (0.010, 0.085, 0.014), white, white).done(), trunk('plain', (0.010, 0.085, 0.014), white, white).done(), gloves(ink, (0.10, 0.10, 0.105), (0.30, 0.30, 0.30), ink), boots(coal, ink, ink))
     # The road, the air over it and the gap in the rock: glasses and round helmets.
     helm = lambda kind, base, second, third, words: (kind, shell_paint(base, second, third, words, ''), sticker(base, words) if kind == 'round' else None, hard(ink, 0.3), None, tinted((0.05, 0.05, 0.055), metal=0.5)); bare = (Look.skin, Look.nail)
     for name in ('road_ride', 'road_stand'):

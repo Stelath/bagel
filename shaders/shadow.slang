@@ -4,6 +4,7 @@
 // faces the sun and three where it is edge-on (slope-scaled: at one texel everywhere, a wall at 68 degrees to the
 // noon sun lost 3% of its light to its own depth across the disc), and one texel nearer the sun in depth.
 import shared;
+import extras;
 import sky;
 import air;
 
@@ -50,6 +51,30 @@ float within(uint k) {
 Wind windThen(float3 p) {
     for (uint k = 0; k < shadow.count; k++) if (all(abs(mul(shadow.proj[k], float4(p, 1)).xy) <= within(k))) return shadow.winds[k];
     return (Wind)0;
+}
+
+/// Cleared by what lights the cloud itself.
+static bool veils = true;
+
+/// The share of the sun that a thick cloud near by lets through to `p`, in it or behind it (shaders/plumeveil.slang).
+float throughVeil(float3 p) {
+    if (shadow.veiled == 0 || !veils) return 1;
+    float3 at = float3(dot(shadow.veil[0], float4(p, 1)), dot(shadow.veil[1], float4(p, 1)), dot(shadow.veil[2], float4(p, 1)));
+    if (any(at.xy < 0) || any(at.xy > 1)) return 1;
+    float4 t = sky_tables.SampleLevel(sky_sampler, (float2(0, VEIL_ROW) + clamp(at.xy * float2(VEIL_MAP), 0.5, float2(VEIL_MAP) - 0.5)) / float2(SKY_SIZE), 0);
+    if (t.x < 0.002) return 1;
+    // As if it were spread evenly about its middle, as wide as it is.
+    return exp(-t.x * saturate(0.5 + (t.y / t.x - at.z) / max(3.46 * t.z / t.x, 0.002)));
+}
+
+/// The light a thick cloud near by sends on level ground at `p`, and in w how much of the sky's it leaves.
+/// shortcut: the same for a face turned any way; keep where it comes from once a wall beside one shows it.
+float4 fromVeil(float3 p) {
+    if (shadow.veiled == 0) return float4(0, 0, 0, 1);
+    float2 at = (p.xz - shadow.glow.xy) * shadow.glow.zw;
+    float2 rim = saturate(8 * min(at, 1 - at));
+    float4 t = sky_tables.SampleLevel(sky_sampler, (float2(0, GLOW_ROW) + clamp(at * float2(GLOW_MAP), 0.5, float2(GLOW_MAP) - 0.5)) / float2(SKY_SIZE), 0);
+    return lerp(float4(0, 0, 0, 1), float4(t.rgb, 1 - t.a), rim.x * rim.y);
 }
 
 /// `sunVisibility` when the caller already projected `position` through `sky.view_proj` to `screen_uv`.
@@ -106,6 +131,7 @@ float sunVisibilityUv(float3 position, float3 geo, float2 screen_uv, out uint ca
 #if defined(WEATHER) && !defined(MEAN_CLOUDS)
     visible *= cloudShadow(position);
 #endif
+    if (PLUMES) visible *= throughVeil(position);
     return visible;
 }
 
@@ -146,9 +172,10 @@ float sunInAir(float3 p) {
         float3 q = mul(shadow.proj[k], float4(p,1)).xyz;
         if (any(abs(q.xy) >= 0.995) || q.z < 0 || q.z > 1) continue;
         float2 suv = q.xy * float2(0.5,-0.5) + 0.5;
-        return shadow_maps.SampleCmpLevelZero(shadow_compare, float3(suv, float(k)), q.z);
+        float lit = shadow_maps.SampleCmpLevelZero(shadow_compare, float3(suv, float(k)), q.z);
+        return PLUMES ? lit * throughVeil(p) : lit;
     }
-    return 1;
+    return PLUMES ? throughVeil(p) : 1;
 }
 
 // Fraction of the sightline in shadow, stratified along the ray.

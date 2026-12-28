@@ -17,7 +17,7 @@ float4 airTo(float3 p) {
 
 /// The sky along unit `dir`, where nothing hides it.
 float3 skyBehind(float3 dir) {
-    return seenThrough(AirPart.beyond(dir), skyRadiance(dir));
+    return seenThrough(AirPart.beyond(dir), SkyPart.behind(dir));
 }
 
 /// `materialSurface` with the game's textures part, made ready for its surface part.

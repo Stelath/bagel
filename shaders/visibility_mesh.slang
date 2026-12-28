@@ -1,5 +1,6 @@
-// Vulkan VK_EXT_mesh_shader visibility pass for NVIDIA RTX and AMD RDNA2+: one 64-thread mesh workgroup per
-// selected (instance, cluster) pair. Mirrors shaders/visibility_mesh.metal.
+// Vulkan VK_EXT_mesh_shader visibility pass for NVIDIA RTX and AMD RDNA2+: one 32-thread mesh workgroup per
+// selected (instance, cluster) pair. Mirrors shaders/visibility_mesh.metal. Never run on an AMD card yet, which may prefer the
+// triangles that are kept packed first, not culled one by one.
 import shared;
 
 ConstantBuffer<View> view;
@@ -42,12 +43,22 @@ bool triangleVisible(float4 c0, float4 c1, float4 c2, float2 size, bool cull_bac
     return true;
 }
 
+// What the fragment stage reads: it may not see which primitives are culled.
+struct FInOpaque {
+    nointerpolation uint id : ID;
+};
+struct FInAlpha {
+    nointerpolation uint id : ID;
+    nointerpolation uint mat_dither : MATDITHER;
+};
+
 struct VOutOpaque {
     float4 position : SV_Position;
 };
 
 struct POutOpaque {
     nointerpolation uint id : ID;
+    bool gone : SV_CullPrimitive;
 };
 
 struct VOutAlpha {
@@ -58,12 +69,10 @@ struct VOutAlpha {
 struct POutAlpha {
     nointerpolation uint id : ID;
     nointerpolation uint mat_dither : MATDITHER;
+    bool gone : SV_CullPrimitive;
 };
 
 groupshared float4 s_clip[256];
-groupshared uint s_kept_tris[128];
-groupshared uint s_kept_ids[128];
-groupshared uint s_prim_count;
 #ifdef WIND
 groupshared WindAt s_wind;
 groupshared float4 s_resp;
@@ -72,7 +81,7 @@ groupshared uint s_moves;
 
 [shader("mesh")]
 [outputtopology("triangle")]
-[numthreads(64, 1, 1)]
+[numthreads(32, 1, 1)]
 void ms_opaque(
     uint3 gid : SV_GroupID,
     uint tid : SV_GroupIndex,
@@ -94,7 +103,6 @@ void ms_opaque(
     Instance inst = instances[p.instance];
 
     if (tid == 0) {
-        s_prim_count = 0;
 #ifdef WIND
         float4 r = materials[materialIndex(cl)].wind;
         bool moves = any(r > 0) && view.wind.field.y > 0;
@@ -105,7 +113,7 @@ void ms_opaque(
     }
     GroupMemoryBarrierWithGroupSync();
 
-    for (uint i = tid; i < ml.vert_count; i += 64) {
+    for (uint i = tid; i < ml.vert_count; i += 32) {
         Vertex v = standing(cl, vertices[meshlet_verts[ml.vert_offset + i]]);
         float3 world = (inst.position - view.eye.xyz) + rotate(inst.rotation, v.position) * inst.scale;
 #ifdef WIND
@@ -115,48 +123,27 @@ void ms_opaque(
     }
     GroupMemoryBarrierWithGroupSync();
 
-    bool cull_back = (list.index & 1) == 0;
-    for (uint base = 0; base < ml.tri_count; base += 64) {
-        uint t = base + tid;
-        bool keep = false;
-        uint packed = 0;
-        if (t < ml.tri_count) {
-            packed = meshlet_tris[ml.tri_offset + t];
-            keep = triangleVisible(s_clip[packed & 0xff], s_clip[(packed >> 8) & 0xff], s_clip[(packed >> 16) & 0xff], view.size, cull_back);
-        }
-        uint lane_off = WavePrefixCountBits(keep);
-        uint wave_cnt = WaveActiveCountBits(keep);
-        uint wave_base = 0;
-        if (WaveIsFirstLane() && wave_cnt > 0) InterlockedAdd(s_prim_count, wave_cnt, wave_base);
-        wave_base = WaveReadLaneFirst(wave_base);
-        if (keep) {
-            uint out_t = wave_base + lane_off;
-            s_kept_tris[out_t] = packed;
-            s_kept_ids[out_t] = (pair << 7) | t;
-        }
-    }
-    GroupMemoryBarrierWithGroupSync();
-
-    uint total = s_prim_count;
-    SetMeshOutputCounts(total > 0 ? ml.vert_count : 0, total);
-    if (total == 0) return;
-    for (uint i = tid; i < ml.vert_count; i += 64) {
+    SetMeshOutputCounts(ml.vert_count, ml.tri_count);
+    for (uint i = tid; i < ml.vert_count; i += 32) {
         VOutOpaque vo;
         vo.position = s_clip[i];
         out_verts[i] = vo;
     }
-    for (uint t = tid; t < total; t += 64) {
-        uint packed = s_kept_tris[t];
-        out_tris[t] = uint3(packed & 0xff, (packed >> 8) & 0xff, (packed >> 16) & 0xff);
+    bool cull_back = (list.index & 1) == 0;
+    for (uint t = tid; t < ml.tri_count; t += 32) {
+        uint packed = meshlet_tris[ml.tri_offset + t];
+        uint3 k = uint3(packed & 0xff, (packed >> 8) & 0xff, (packed >> 16) & 0xff);
+        out_tris[t] = k;
         POutOpaque po;
-        po.id = s_kept_ids[t];
+        po.id = (pair << 7) | t;
+        po.gone = !triangleVisible(s_clip[k.x], s_clip[k.y], s_clip[k.z], view.size, cull_back);
         out_prims[t] = po;
     }
 }
 
 [shader("mesh")]
 [outputtopology("triangle")]
-[numthreads(64, 1, 1)]
+[numthreads(32, 1, 1)]
 void ms_alpha(
     uint3 gid : SV_GroupID,
     uint tid : SV_GroupIndex,
@@ -180,7 +167,6 @@ void ms_alpha(
     Instance inst = instances[p.instance];
 
     if (tid == 0) {
-        s_prim_count = 0;
 #ifdef WIND
         float4 r = materials[mat].wind;
         bool moves = any(r > 0) && view.wind.field.y > 0;
@@ -191,7 +177,7 @@ void ms_alpha(
     }
     GroupMemoryBarrierWithGroupSync();
 
-    for (uint i = tid; i < ml.vert_count; i += 64) {
+    for (uint i = tid; i < ml.vert_count; i += 32) {
         Vertex v = standing(cl, vertices[meshlet_verts[ml.vert_offset + i]]);
         float3 world = (inst.position - view.eye.xyz) + rotate(inst.rotation, v.position) * inst.scale;
 #ifdef WIND
@@ -201,44 +187,23 @@ void ms_alpha(
     }
     GroupMemoryBarrierWithGroupSync();
 
-    bool cull_back = (list.index & 1) == 0;
-    for (uint base = 0; base < ml.tri_count; base += 64) {
-        uint t = base + tid;
-        bool keep = false;
-        uint packed = 0;
-        if (t < ml.tri_count) {
-            packed = meshlet_tris[ml.tri_offset + t];
-            keep = triangleVisible(s_clip[packed & 0xff], s_clip[(packed >> 8) & 0xff], s_clip[(packed >> 16) & 0xff], view.size, cull_back);
-        }
-        uint lane_off = WavePrefixCountBits(keep);
-        uint wave_cnt = WaveActiveCountBits(keep);
-        uint wave_base = 0;
-        if (WaveIsFirstLane() && wave_cnt > 0) InterlockedAdd(s_prim_count, wave_cnt, wave_base);
-        wave_base = WaveReadLaneFirst(wave_base);
-        if (keep) {
-            uint out_t = wave_base + lane_off;
-            s_kept_tris[out_t] = packed;
-            s_kept_ids[out_t] = (pair << 7) | t;
-        }
-    }
-    GroupMemoryBarrierWithGroupSync();
-
-    uint total = s_prim_count;
-    SetMeshOutputCounts(total > 0 ? ml.vert_count : 0, total);
-    if (total == 0) return;
-    for (uint i = tid; i < ml.vert_count; i += 64) {
+    SetMeshOutputCounts(ml.vert_count, ml.tri_count);
+    for (uint i = tid; i < ml.vert_count; i += 32) {
         Vertex v = vertices[meshlet_verts[ml.vert_offset + i]];
         VOutAlpha vo;
         vo.position = s_clip[i];
         vo.uv = float2(v.u, v.v);
         out_verts[i] = vo;
     }
-    for (uint t = tid; t < total; t += 64) {
-        uint packed = s_kept_tris[t];
-        out_tris[t] = uint3(packed & 0xff, (packed >> 8) & 0xff, (packed >> 16) & 0xff);
+    bool cull_back = (list.index & 1) == 0;
+    for (uint t = tid; t < ml.tri_count; t += 32) {
+        uint packed = meshlet_tris[ml.tri_offset + t];
+        uint3 k = uint3(packed & 0xff, (packed >> 8) & 0xff, (packed >> 16) & 0xff);
+        out_tris[t] = k;
         POutAlpha po;
-        po.id = s_kept_ids[t];
+        po.id = (pair << 7) | t;
         po.mat_dither = mat_dither;
+        po.gone = !triangleVisible(s_clip[k.x], s_clip[k.y], s_clip[k.z], view.size, cull_back);
         out_prims[t] = po;
     }
 }
@@ -255,12 +220,12 @@ float cutoffAt(float cutoff, uint2 pixel) {
 }
 
 [shader("fragment")]
-uint fs_opaque(VOutOpaque v, POutOpaque p) : SV_Target {
+uint fs_opaque(VOutOpaque v, FInOpaque p) : SV_Target {
     return p.id;
 }
 
 [shader("fragment")]
-uint fs_alpha(VOutAlpha v, POutAlpha p) : SV_Target {
+uint fs_alpha(VOutAlpha v, FInAlpha p) : SV_Target {
     uint2 px = uint2(v.position.xy);
     uint dither = p.mat_dither >> 24;
     if ((bayer(px) ^ view.dither) < dither) discard;

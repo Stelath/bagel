@@ -112,9 +112,12 @@ pub const Params = extern struct {
     folds: u32 = 0,
     /// How much of the light about is the game's baked one (bakedlight.zig).
     baked: f32 = 0,
-    _: u32 = 0,
+    /// 1 when a thick cloud near by (plume.zig) shades by its map, and the rows to that.
+    veiled: u32 = 0,
     /// What each cascade's casters stood in when it was drawn.
     winds: [cascade_count]shared.Wind = @splat(.{}),
+    veil: [3][4]f32 = @splat(@splat(0)),
+    glow: [4]f32 = @splat(0),
 };
 
 /// Mirrors `Sweep` in shaders/terrainshadow.slang.
@@ -493,6 +496,11 @@ pub const Cascades = struct {
             if (r.terrain) |*t| try c.drawTerrain(r, frame, t, l, &p);
             if (r.stream.?.instance_count > 0) try c.drawCascades(r, frame, view, l, &p);
         }
+        if (r.plume) |*cloud| if (lit and cloud.about()) {
+            p.veiled = 1;
+            p.veil = cloud.row.veil;
+            p.glow = cloud.row.glow;
+        };
         p.contact = @intFromBool(lit and r.shadows.contact);
         // Rays find what stands close by themselves.
         const traced = if (r.clipmap.rooms) |x| x.rays != null and r.gi.enabled and r.gi.rays > 0 else false;

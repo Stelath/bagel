@@ -241,7 +241,7 @@ pub fn dogTrail(s: *Stage) !void {
         .{ .tries = 0.5, .grows = Wood.fallen, .apart = 0.8, .foot = 0.1, .crown = 1, .shade = 0.1, .lies = true, .scale = .{ 0.8, 1.3 } },
         .{ .tries = 0.5, .grows = Wood.fallen, .apart = 0.9, .foot = 0.1, .crown = 1, .shade = 0.1, .lies = true, .scale = .{ 0.8, 1.3 } },
     };
-    const large = [_]Wood.Mesh{ .{ "pole_old", null, 1 }, .{ "pole", null, 1 }, .{ "pole_other", null, 1 }, .{ "pole_thin", null, 1 }, .{ "spruce", null, 1 }, .{ "spruce_laden", null, 1 }, .{ "snag", null, 0 }, .{ "stump", null, 0 }, .{ "log", null, 0 }, .{ "cut_log", null, 0 }, .{ "split_log", null, 0 }, .{ "brush", 5, 3 }, .{ "brush_other", 5, 3 }, .{ "brush_low", 5, 3 }, .{ "windfall", 4, 0 }, .{ "windfall_other", 4, 0 } };
+    const large = [_]Wood.Mesh{ .{ "pole_old", null, 1 }, .{ "pole", null, 1 }, .{ "pole_other", null, 1 }, .{ "pole_thin", null, 1 }, .{ "spruce", null, 1 }, .{ "spruce_trail", null, 1 }, .{ "snag", null, 0 }, .{ "stump", null, 0 }, .{ "log", null, 0 }, .{ "cut_log", null, 0 }, .{ "split_log", null, 0 }, .{ "brush", 5, 3 }, .{ "brush_other", 5, 3 }, .{ "brush_low", 5, 3 }, .{ "windfall", 4, 0 }, .{ "windfall_other", 4, 0 } };
     const found = try bagel.settle(s.a, .{ -36, trail.end + 2 }, .{ 34, trail.begin - 1 }, {}, Wood.height, &kinds, 20);
     try Wood.put(s, &large, found);
     for (&kinds, found) |*k, those| {
@@ -274,7 +274,7 @@ pub fn dogTrail(s: *Stage) !void {
 }
 
 /// Soft hail and small flakes, falling.
-pub const flakes: bagel.GrainKind = .{ .count = 30_000, .colour = .{ 0.8, 0.82, 0.86 }, .density = 25, .forward = 0.2, .bounce = 0, .flies = 1.4, .lies = 0 };
+pub const flakes = [_]bagel.GrainKind{.{ .count = 30_000, .colour = .{ 0.8, 0.82, 0.86 }, .density = 25, .forward = 0.2, .bounce = 0, .flies = 1.4, .lies = 0 }};
 
 /// Keeps as many in the air to either side ahead, for those right before the lens would be bars; at a cut, all at once.
 fn snowing(s: *Stage, t: f32) !void {
@@ -283,9 +283,9 @@ fn snowing(s: *Stage, t: f32) !void {
     };
     const gone = t - State.last;
     State.last = t;
-    const share = if (gone < 0 or gone > 3) 1 else @min(s.app.frame_seconds, 0.05) / flakes.flies;
+    const share = if (gone < 0 or gone > 3) 1 else @min(s.app.frame_seconds, 0.05) / flakes[0].flies;
     const e = s.eye(t);
-    for ([_]f32{ -4.5, 4.5 }) |side| s.app.throwGrains(.{ .kind = @import("snow.zig").grains.len + @import("sea.zig").spray.len, .count = @intFromFloat(@round(3500 * share)), .at = e.at + V{ side, 1, -7.5 }, .round = 4.2, .velocity = .{ 0, -1.4, 0 }, .scatter = 0.9, .size = .{ 0.002, 0.0055 }, .uneven = 0 });
+    for ([_]f32{ -4.5, 4.5 }) |side| s.app.throwGrains(.{ .kind = stage.firstOf(&flakes), .count = @intFromFloat(@round(3500 * share)), .at = e.at + V{ side, 1, -7.5 }, .round = 4.2, .velocity = .{ 0, -1.4, 0 }, .scatter = 0.9, .size = .{ 0.002, 0.0055 }, .uneven = 0 });
 }
 
 /// Something of the trail's wood put there by hand, `turn` degrees round.

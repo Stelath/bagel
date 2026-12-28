@@ -38,8 +38,8 @@ pub fn halton(index: usize, base: usize) f32 {
     return r;
 }
 
-/// The current frame's weight once the history holds ten frames; before, every frame since the cut weighs the same, so
-/// a still camera converges in as many.
+/// The current frame's weight once the history holds ten frames, where the picture hardly moves: shaders/taa.slang takes more of
+/// it where it does, and less at rest. Before, every frame since the cut weighs the same, so a still camera converges in as many.
 const blend = 0.1;
 /// With the scene smaller than the surface, a sample counts for less the further it is from the pixel's centre:
 /// exp(-sharpness d^2), d in output pixels, the fit of a Blackman-Harris window of one pixel (Karis 2014).
@@ -72,6 +72,9 @@ pub const Taa = struct {
     share: f32 = 1,
     /// Frames since the last cut: this frame's jitter is `offsets[index % 8]`. The self-test sets it after a cut.
     index: u32 = 0,
+    /// How far the moving camera has worn the history, 0 to 1 where the picture goes a quarter of a pixel a frame: by an eighth a
+    /// frame at most, so that what the tone pass gives back comes and goes unseen.
+    worn: f32 = 0,
     /// How many jitters a package is given before they come round again.
     phases: u32 = 8,
     /// Draws every frame alone, its projection moved by this many pixels instead of the next offset, for a
@@ -79,6 +82,8 @@ pub const Taa = struct {
     fixed: ?[2]f32 = null,
     /// Last frame's view without jitter; null for no history. And its wind, all zero for none.
     last: ?math.Mat4 = null,
+    /// Frames for which the view has been the last one's.
+    still: u32 = 0,
     last_eye: math.Vec3 = @splat(0),
     /// Where the camera was a frame before the first after a cut, for that one's motion blur; it leaves no history.
     came: ?struct { math.Mat4, math.Vec3 } = null,
@@ -128,7 +133,7 @@ pub const Taa = struct {
         wind: ?struct { resources: WindResources, groups: [2]gpu.BindGroup } = null,
     };
 
-    /// The visibility pass's ids, then the stream's pairs, clusters, instances and materials; last the live water's flow.
+    /// The visibility pass's ids, then the stream's pairs, clusters, instances and materials; last the live water's flow, or how far a great waterfall's water has come.
     pub const WindResources = [10]gpu.Resource;
     /// This frame's wind, and what the wind pipeline reads to recompute last frame's motion.
     pub const Wind = struct { wind: shared.Wind, water: [4]f32, opaque_scene: gpu.Texture, resources: WindResources };
@@ -200,6 +205,7 @@ pub const Taa = struct {
     pub fn cut(self: *Taa) void {
         self.last = null;
         self.index = 0;
+        self.worn = 0;
     }
 
     /// The scene's size for a surface of `out` pixels.
@@ -281,8 +287,13 @@ pub const Taa = struct {
             picture.from_last = if (self.last == null) picture.to_last else across(view.unjittered, self.last_ray, near, self.last_eye - view.lod.eye);
         }
         const o = self.jitter();
+        const turned = self.ball[1][3] != 0 or @reduce(.Or, @as(@Vector(3, f32), self.ball[0][0..3].*) != @as(@Vector(3, f32), @splat(0)));
+        self.still = if (self.last != null and std.meta.eql(self.last.?, view.unjittered) and !turned) self.still +| 1 else 0;
+        const valid = if (self.last == null or self.fixed != null) 0 else self.still +| 1;
+        const back = math.mul(previous, relative);
+        self.worn += std.math.clamp((if (valid == 1) @min(4 * travel(back, near, out), 1) else 0) - self.worn, -0.125, 0.125);
         d.writeBuffer(self.uniform, 0, std.mem.asBytes(&shared.Taa{
-            .reproject = @bitCast(math.mul(previous, relative)),
+            .reproject = @bitCast(back),
             .jitter = o,
             .scene_size = .{ @floatFromInt(size[0]), @floatFromInt(size[1]) },
             .size = .{ @floatFromInt(out[0]), @floatFromInt(out[1]) },
@@ -291,7 +302,7 @@ pub const Taa = struct {
             .blend = blend,
             .accumulate = 1 / @as(f32, @floatFromInt(self.index +| 1)),
             .sharpness = if (std.meta.eql(size, out)) 0 else upsample_sharpness,
-            .valid = if (self.last == null or self.fixed != null) 0 else if (std.meta.eql(self.last.?, view.unjittered) and @reduce(.And, @as(@Vector(3, f32), self.ball[0][0..3].*) == @as(@Vector(3, f32), @splat(0))) and self.ball[1][3] == 0) 2 else 1,
+            .valid = valid,
             .from_screen = @bitCast(from_screen),
             .last_view_proj = @bitCast(last),
             .wind = if (wind) |w| w.wind else .{},
@@ -385,13 +396,12 @@ pub const Taa = struct {
             .fragment_entry = "fs_main",
             .color_format = .rg16_float,
             .cull_mode = .none,
-            // All but the live water's flow, which it does not follow.
-            .bindings = &([_]gpu.Binding{ .uniform, .texture, .texture } ++ wind_bindings[bindings.len .. wind_bindings.len - 1].*),
+            .bindings = &([_]gpu.Binding{ .uniform, .texture, .texture } ++ wind_bindings[bindings.len..].*),
         });
         _ = try self.motionTexture(d, size);
         const m = &self.motion.?;
         if (m.group == null or !std.meta.eql(depth, m.depth) or !std.meta.eql(wind.resources, m.resources)) {
-            m.group = try d.createBindGroup(self.motion_pipeline.?, &([_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .texture = wind.opaque_scene }, .{ .texture = depth } } ++ wind.resources[0 .. wind.resources.len - 1].*));
+            m.group = try d.createBindGroup(self.motion_pipeline.?, &([_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .texture = wind.opaque_scene }, .{ .texture = depth } } ++ wind.resources));
             m.depth = depth;
             m.resources = wind.resources;
         }
@@ -476,6 +486,62 @@ fn across(view_proj: math.Mat4, ray: [3]math.Vec3, near: f32, offset: math.Vec3)
     var to = view_proj;
     to[3] = .{ 0, 0, to[3][2], 0 };
     return @bitCast(math.mul(to, .{ vec4(ray[0], 0), vec4(ray[1], 0), vec4(offset / splat(near), 1 / near), vec4(ray[2], 0) }));
+}
+
+/// Pixels of `size` the picture went since last frame, whose clip space `back` leads to: the mean of the points half way to its
+/// four corners, ten metres off.
+fn travel(back: math.Mat4, near: f32, size: [2]u32) f32 {
+    var sum: f32 = 0;
+    for ([_][2]f32{ .{ -0.5, -0.5 }, .{ 0.5, -0.5 }, .{ -0.5, 0.5 }, .{ 0.5, 0.5 } }) |at| {
+        const was = math.mulVec(back, .{ at[0], at[1], near / 10, 1 });
+        const x = (was[0] / was[3] - at[0]) * @as(f32, @floatFromInt(size[0]));
+        const y = (was[1] / was[3] - at[1]) * @as(f32, @floatFromInt(size[1]));
+        sum += 0.125 * @sqrt(x * x + y * y);
+    }
+    return sum;
+}
+
+test "how far the picture goes" {
+    const size: [2]u32 = .{ 1920, 1080 };
+    const a: View = .init(size, .{ 0, 2, 0 }, .{ 0, 2, -10 }, std.math.pi / 3.0, 0.1);
+    const aside: View = .init(size, .{ 0.01, 2, 0 }, .{ 0.01, 2, -10 }, std.math.pi / 3.0, 0.1);
+    try std.testing.expectApproxEqAbs(0, travel(@bitCast(across(a.unjittered, a.ray, 0.1, @splat(0))), 0.1, size), 1e-3);
+    // A centimetre aside, ten metres off, where a pixel spans 2 * 10 * tan(30 degrees) / 1080 metres.
+    try std.testing.expectApproxEqRel(0.935, travel(@bitCast(across(a.unjittered, aside.ray, 0.1, aside.lod.eye - a.lod.eye)), 0.1, size), 0.01);
+}
+
+// The weights of `lanczos` in shaders/taa.slang: what one reading makes stronger, the next readings build up.
+test "reading the history between its pixels strengthens no pattern" {
+    const Way = struct {
+        /// Of the texels from two before to three after: their weights for a point `f` past the third.
+        fn weights(f: f32) [6]f32 {
+            var w: [6]f32 = undefined;
+            for (&w, 0..) |*x, i| {
+                const d = std.math.pi * (@as(f32, @floatFromInt(i)) - 2 - f);
+                x.* = 3 * @sin(d) * @sin(d / 3) / (d * d);
+            }
+            return w;
+        }
+    };
+    var most: f32 = 0;
+    for (0..10) |i| for (0..10) |j| {
+        const x = Way.weights((@as(f32, @floatFromInt(i)) + 0.5) / 10);
+        const y = Way.weights((@as(f32, @floatFromInt(j)) + 0.5) / 10);
+        for (0..11) |k| for (0..21) |l| {
+            const wave: [2]f32 = .{ std.math.tau * @as(f32, @floatFromInt(k)) / 20, std.math.tau * (@as(f32, @floatFromInt(l)) / 20 - 0.5) };
+            var sum: [3]f32 = @splat(0);
+            for (x, 0..) |a, m| for (y, 0..) |b, n| {
+                const off = .{ @abs(@as(f32, @floatFromInt(m)) - 2.5), @abs(@as(f32, @floatFromInt(n)) - 2.5) };
+                if (@max(off[0], off[1]) > 2 and @min(off[0], off[1]) > 1) continue; // the outer corners
+                const phase = wave[0] * @as(f32, @floatFromInt(m)) + wave[1] * @as(f32, @floatFromInt(n));
+                sum[0] += a * b * @cos(phase);
+                sum[1] += a * b * @sin(phase);
+                sum[2] += a * b;
+            };
+            most = @max(most, @sqrt(sum[0] * sum[0] + sum[1] * sum[1]) / sum[2]);
+        };
+    };
+    try std.testing.expect(most < 1.05);
 }
 
 test "a point goes to the last frame's clip space and back" {

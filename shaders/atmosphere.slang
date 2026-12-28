@@ -1,7 +1,7 @@
 // The passes that build the atmosphere's tables of air.slang, each a full-screen triangle into one table.
 // src/render/sky.zig runs them when what they depend on changes. Each entry point uses a prefix of the bindings
 // below, as WebGPU's automatic layouts need: transmittance the first, multiple scattering the first three, the sky
-// view and the haze all four.
+// view, the dome and the haze all four.
 import shared;
 import air;
 
@@ -88,8 +88,38 @@ float4 fs_sky_view(float4 position : SV_Position) : SV_Target {
     float mu_sun = a.sun_direction.y;
     a.sun_direction = float4(sqrt(saturate(1 - mu_sun * mu_sun)), mu_sun, 0, 0);
     float t_max = ground ? distanceToGround(a.ground_radius, r, mu) : distanceOut(r, mu, a.top_radius);
-    Scattering o = integrate(a, transmittance, multiscattering, table_sampler, float3(0, r, 0), dir, t_max, 32, true, true, true, ground);
+    float3 eye = float3(0, r, 0);
+    if (r > a.top_radius) {
+        // From space, the air alone.
+        float2 air = across(r, mu, a.top_radius);
+        if (air.y <= air.x) return 0;
+        eye += air.x * dir;
+        t_max = (ground ? t_max : air.y) - air.x;
+    }
+    Scattering o = integrate(a, transmittance, multiscattering, table_sampler, eye, dir, t_max, 32, r <= a.top_radius, true, true, ground);
     return float4(o.light, ground ? dot(o.transmittance, 1.0 / 3) : 0);
+}
+
+/// The whole sky's light on level ground, by `domeUv`: the illuminance of its upper half per unit of the sun's outside the
+/// atmosphere, for what is lit far from the camera.
+[shader("fragment")]
+float4 fs_dome(float4 position : SV_Position) : SV_Target {
+    Air a = params;
+    float2 x = float2(fromTexels(position.x / DOME_SIZE, DOME_SIZE), fromTexels(position.y / DOME_SIZE, DOME_SIZE));
+    float r = a.ground_radius + x.y * x.y * (a.top_radius - a.ground_radius);
+    float side = 2 * x.x - 1, mu_sun = side * abs(side);
+    a.sun_direction = float4(sqrt(saturate(1 - mu_sun * mu_sun)), mu_sun, 0, 0);
+    const uint n = 12;
+    float3 light = 0;
+    for (uint i = 0; i < n; i++) {
+        for (uint j = 0; j < n; j++) {
+            // Half of the sky, for the other is its mirror image, each direction standing for as much of level ground's light.
+            float mu = sqrt((j + 0.5) / n), azimuth = PI * (i + 0.5) / n;
+            float3 dir = float3(cos(azimuth) * sqrt(1 - mu * mu), mu, sin(azimuth) * sqrt(1 - mu * mu));
+            light += integrate(a, transmittance, multiscattering, table_sampler, float3(0, r, 0), dir, distanceOut(r, mu, a.top_radius), 20, true, true, true, false).light;
+        }
+    }
+    return float4(light * PI / (n * n), 1);
 }
 
 /// The haze volume's layers, into the seam's texture from row HAZE_TOP: per texel of the view, the light scattered

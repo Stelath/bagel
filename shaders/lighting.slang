@@ -9,6 +9,7 @@
 // Units: radiance in `light_unit`s (src/render/renderer.zig) of lux per steradian, scene-referred; exposure and
 // the tone curve come later, in tone.slang.
 import shared;
+import extras;
 import sky;
 import shadow;
 
@@ -30,18 +31,27 @@ struct Surface {
 /// Below this, GGX's highlight is narrower than a pixel and flickers.
 static const float MIN_ROUGHNESS = 0.045;
 
-float distributionGGX(float n_dot_h, float alpha) {
-    float a2 = alpha * alpha;
-    float d = n_dot_h * n_dot_h * (a2 - 1) + 1;
-    return a2 / (PI * d * d);
+/// Which way the texture's u grows on the surface at the pixel being shaded, square to its v: set by `materialSurface`, of
+/// any length, none where there is no texture or it has no area.
+static float3 along_u = 0;
+
+/// How wide GGX's lobe is across the lines of a brushed surface and along them (OpenPBR 1.1, after Burley 2012), with
+/// `alpha` the mean of both, squared; both `alpha` where it is not `brushed`.
+float2 brushedAlpha(float alpha, float brushed) {
+    float along = 1 - brushed;
+    return max(alpha * sqrt(2 / (1 + along * along)) * float2(1, along), MIN_ROUGHNESS * MIN_ROUGHNESS);
 }
 
-/// Smith's height-correlated masking and shadowing for GGX, with the BRDF's 1 / (4 n.l n.v) folded in.
-float visibilitySmithGGX(float n_dot_v, float n_dot_l, float alpha) {
-    float a2 = alpha * alpha;
-    float v = n_dot_l * sqrt(n_dot_v * n_dot_v * (1 - a2) + a2);
-    float l = n_dot_v * sqrt(n_dot_l * n_dot_l * (1 - a2) + a2);
-    return 0.5 / (v + l);
+/// `distributionGGX` with a width along x and one along y (Heitz 2014), for unit `h` in the surface's own frame, z up.
+float distributionGGX(float3 h, float2 alpha) {
+    float3 to = float3(h.xy / alpha, h.z);
+    float d = dot(to, to);
+    return 1 / (PI * alpha.x * alpha.y * d * d);
+}
+
+/// `visibilitySmithGGX` with two widths, for unit `v` and `l` in the surface's own frame.
+float visibilitySmithGGX(float3 v, float3 l, float2 alpha) {
+    return 0.5 / (l.z * length(float3(alpha * v.xy, v.z)) + v.z * length(float3(alpha * l.xy, l.z)));
 }
 
 float3 fresnelSchlick(float v_dot_h, float3 f0) {
@@ -122,6 +132,7 @@ Surface materialSurface<T : ITextures>(Material m, float3 place, out float mask,
     mask = mr.r;
     o.position = position;
     o.normal = n;
+    along_u = cross(p_dy, o.round) * uv_dx.x + cross(o.round, p_dx) * uv_dy.x;
     o.base_color = base.rgb;
     o.metallic = saturate(mr.b * m.metallic_factor);
     o.roughness = clamp(mr.g * m.roughness_factor, MIN_ROUGHNESS, 1);
@@ -481,6 +492,13 @@ interface ISurface {
     /// `smooth` its normal without the normal map. For what a package keeps of the material or changes in `s`.
     static void prepare(inout Surface s, Material m, float mask, float3 smooth) {}
 
+    /// Then, of a mesh with hairs: light from unit `w` meets `hairs.w + dot(hairs.xyz, w)` of them on its way, none where that is
+    /// below 0 (src/render/hairs.zig). Of any other mesh it means nothing.
+    static void among(float4 hairs) {}
+
+    /// And of a mesh that bends, how much larger the surface is than at rest, in powers of two (`drawnOut`).
+    static void strained(inout Surface s, float much) {}
+
     /// Whether light from behind `s` matters to it, as to a leaf or a curtain.
     static bool lightBehind(Surface s) { return s.foliage || s.cloth; }
 
@@ -493,6 +511,10 @@ interface ISurface {
     /// What the camera's scene keeps in its alpha, asked once it is lit: 1, or less but above 0
     /// for a package's own passes. More would tell the anti-aliasing that it is water, or blurred; between 1/2 and 1, hair.
     static float apart() { return 1; }
+
+    /// The share of what it mirrors that is its own image, found along its own ways where reflections stand beside the light; the
+    /// rest is the light about it. Must be 0 where `mirrors` in shaders/gi.slang looks for none.
+    static float polish(float roughness) { return 1 - smoothstep(0.2, 0.45, roughness); }
 
     /// To one light, asked only where the surface faces it or `lightBehind` says so.
     static float3 respond(Surface s, Light light, float3 v, float gloss);
@@ -589,7 +611,7 @@ float3 answer<A : ISurface>(Surface s, float2 uv, float3 v, float gloss, float2 
         float folded = A.folds() ? contact.y : 1;
         // With reflections of its own a smooth surface mirrors those and a rough one the light about it.
         if (gi.on >= 2 && !leaf) {
-            float smooth = 1 - smoothstep(0.2, 0.45, s.roughness - 0.1 * s.metallic);
+            float smooth = A.polish(s.roughness - 0.1 * s.metallic);
             if (s.cloth) a.open = 0.5 * e;
             else if (s.foliage) a.open = e;
             else {
@@ -624,6 +646,11 @@ float3 answer<A : ISurface>(Surface s, float2 uv, float3 v, float gloss, float2 
             a.open = lerp(a.open, open * folded, shadow.baked);
         }
     }
+    if (PLUMES) {
+        float4 cloud = fromVeil(at);
+        a.light = a.light * cloud.a + cloud.rgb;
+        a.open = a.open * cloud.a + cloud.rgb;
+    }
     if (s.foliage && met < 1) {
         float3 inside = sqrt(crown);
         if (shadow.count > 0) inside = leafIndirect(inside, crownLight(at, cascade, beyond));
@@ -653,6 +680,13 @@ interface IAir {
 
     /// What lies before the sky along `dir`, where the sky does not count it itself.
     static float4 beyond(float3 dir) { return float4(0, 0, 0, 1); }
+}
+
+/// What is seen where nothing stands in front, by whoever looks straight at it. Light on things and what they mirror
+/// come from sky.slang's tables whoever does this.
+interface ISky {
+    /// The radiance from along unit `dir`, the air before it counted in but for `IAir.beyond`.
+    static float3 behind(float3 dir);
 }
 
 /// `colour` from behind `air`.

@@ -88,7 +88,7 @@ const Tracing = struct {
             .share = try d.createComputePipeline(.{ .module = module, .entry = "cs_share", .workgroup_size = 64, .bindings = &all }),
             .gather = try d.createRenderPipeline(.{ .module = module, .vertex_entry = "vs_main", .fragment_entry = "fs_gather", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &all }),
             .gloss = try d.createRenderPipeline(.{ .module = module, .vertex_entry = "vs_gloss", .fragment_entry = "fs_gloss", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &all }),
-            .gloss_filter = try d.createRenderPipeline(.{ .module = module, .vertex_entry = "vs_gloss_filter", .fragment_entry = "fs_gloss_filter", .color_format = .rgba16_float, .cull_mode = .none, .bindings = Clipmap.gather_bindings[0..2] }),
+            .gloss_filter = try d.createRenderPipeline(.{ .module = module, .vertex_entry = "vs_gloss_filter", .fragment_entry = "fs_gloss_filter", .color_format = .rgba16_float, .cull_mode = .none, .bindings = Clipmap.gather_bindings[0..5] }),
             .stats = try d.createRenderPipeline(.{ .module = module, .vertex_entry = "vs_gather", .fragment_entry = "fs_stats", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &all }),
             .smooth = try d.createRenderPipeline(.{ .module = module, .vertex_entry = "vs_main", .fragment_entry = "fs_smooth", .color_format = .rgba16_float, .cull_mode = .none, .bindings = Clipmap.gather_bindings[0..4] }),
             .finish = try d.createRenderPipeline(.{ .module = module, .vertex_entry = "vs_finish", .fragment_entry = "fs_finish", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &all }),
@@ -107,6 +107,8 @@ pub const Settings = struct {
     irradiance_volume: bool = false,
     /// Light indoors: walls that block it and bounces between them within some metres of the eye (rooms.zig).
     rooms: bool = false,
+    /// `Effects.ray_detail`.
+    ray_detail: ?f32 = null,
     /// Metres a side of the finest level's cells: how small a thing may be and still shade and light what is round it.
     scale: f32 = 1,
     /// Rays each gathered texel sends out in hardware, where the device can trace them, indoors and out; elsewhere, and at 0,
@@ -198,7 +200,7 @@ pub const Clipmap = struct {
     /// Levels to build whole: the sun, the clouds' steps or the world changed since.
     stale: [level_count]bool = @splat(false),
     /// The sun and the clouds' cover and depth (`Sky.clouds`) the levels were built for.
-    lit: ?struct { math.Vec3, [2]f32, f32 } = null,
+    lit: ?struct { math.Vec3, [2]f32, math.Vec3 } = null,
     /// The scale they were built at.
     scale: f32 = 1,
     /// Every level is built once more after the first frame's, one a frame.
@@ -369,7 +371,7 @@ pub const Clipmap = struct {
         const eye = unjittered.lod.eye;
         if (c.share == 1) return c.drawBaked(r, frame, view, size, e);
         // The light injected follows the sun, and the clouds' steps.
-        const lit: @TypeOf(c.lit.?) = .{ e.sunDirection(), r.sky.clouds, e.sky_light };
+        const lit: @TypeOf(c.lit.?) = .{ e.sunDirection(), r.sky.clouds, e.sky_tint * @as(math.Vec3, @splat(e.sky_light)) };
         const relit = c.lit == null or !std.meta.eql(c.lit.?, lit);
         if (relit) c.stale = @splat(true);
         c.lit = lit;
@@ -449,7 +451,9 @@ pub const Clipmap = struct {
             const t = r.terrain.?.selection.uniform;
             g.inverse_world = 1.0 / (t.map_spacing * @as(f32, @floatFromInt(t.map_texels)));
         }
-        const volume: i32 = if (r.gi.irradiance_volume and r.gi.bounce_stride < 4) 1 else if (weather and e.weather.fog_shadow_range > 0) 2 else 0;
+        const rays = if ((r.gi.rooms or open) and r.gi.rays > 0) if (c.rooms.?.rays) |*x| x else null else null;
+        // Where rays find the light the shading needs no volume, and by cones it would let too much of the sky into the fog.
+        const volume: i32 = if (rays == null and r.gi.irradiance_volume and r.gi.bounce_stride < 4) 1 else if (weather and e.weather.fog_shadow_range > 0) 2 else 0;
         if (volume != 0) {
             // Never rotate the lattice with the camera. Overlapping probes keep identical world positions.
             inline for (0..3) |axis| g.probe_origin[axis] = @divFloor(g.origin[0][axis], 2);
@@ -459,7 +463,6 @@ pub const Clipmap = struct {
         g.turns = r.gi.indoors.turns;
         g.lines = r.gi.indoors.lines;
         g.leaf_folds = @intFromBool(r.gi.leaf_folds);
-        const rays = if ((r.gi.rooms or open) and r.gi.rays > 0) if (c.rooms.?.rays) |*x| x else null else null;
         g.cell[2] = if (open) @import("rays.zig").reach else 0;
         if (rays != null) g.cones = r.gi.rays;
         g.on = if (rays != null) 3 else if (r.gi.rooms) 2 else 1;
@@ -710,7 +713,8 @@ pub const Clipmap = struct {
         }
         if (c.rooms) |*x| {
             try x.lookouts.bind(r, &x.near, c.grid);
-            g.gloss = try d.createBindGroup(x.gloss_filter, &.{ .{ .texture = x.reflected }, .{ .buffer = r.sky.gi.uniform } });
+            const of = [_]gpu.Resource{ .{ .texture = x.reflected }, .{ .buffer = r.sky.gi.uniform }, .{ .texture = c.moments.?[0] }, .{ .buffer = r.view_buffer }, .{ .texture = t.depth } };
+            g.gloss = if (x.traced) |y| try d.createBindGroup(y.passes.gloss_filter, &of) else try d.createBindGroup(x.gloss_filter, of[0..2]);
         }
         c.groups = g;
     }

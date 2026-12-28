@@ -32,28 +32,41 @@ pub const Spot = patterns.Spot;
 pub const PatchShape = patterns.PatchShape;
 pub const Patches = patterns.Patches;
 pub const Crust = growths.Crust;
+pub const Crumbs = growths.Crumbs;
 pub const Moss = growths.Moss;
 pub const Color = surfaces.Color;
 pub const Surface = surfaces.Surface;
 pub const Images = surfaces.Images;
 pub const images = surfaces.images;
 pub const png = surfaces.png;
+pub const png16 = surfaces.png16;
 /// Vectors, and noise in space for a mesh whose images are its own and do not tile.
 pub const space = @import("space.zig");
 /// A mesh from code to wear materials.
 pub const Mesh = meshes.Mesh;
 pub const Boulder = meshes.Boulder;
+/// Parts of machines for it: turned bodies, plates, bolts.
+pub const machine = @import("machine.zig");
+pub const Pile = @import("pile.zig").Pile;
+pub const Body = @import("pile.zig").Body;
+pub const Fall = @import("pile.zig").Fall;
+pub const Solid = @import("pile.zig").Solid;
+pub const unrolled = @import("pile.zig").unrolled;
+pub const Follow = meshes.Follow;
+pub const rigged = @import("baked").rigged;
 /// A clear coat, fuzz, light under the surface or of its own: what lies on a material besides its textures.
 pub const Finish = baked.Finish;
 
 /// Makes the material of `recipe`, `texels` a side, and writes it into `dir`: color.png, normal.png, roughness.png and
 /// height.png, metal.png and finish.png where it has some, and material.json, a `baked.Made`.
 pub fn write(arena: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, comptime recipe: type, texels: usize) !void {
-    const about: baked.Made = .{ .size = recipe.size, .finish = if (@hasDecl(recipe, "finish")) recipe.finish else .{}, .lying = @hasDecl(recipe, "lying") and recipe.lying };
+    var about: baked.Made = .{ .size = recipe.size, .finish = if (@hasDecl(recipe, "finish")) recipe.finish else .{}, .lying = @hasDecl(recipe, "lying") and recipe.lying };
     if (!about.finish.valid()) return error.InvalidFinish;
     const m: Maker = .{ .gpa = arena, .side = texels, .size = recipe.size };
     const made = try images(m, try recipe.make(m));
-    inline for (.{ "color", "normal", "roughness", "height", "metal", "finish" }) |name| {
+    about.relief = made.relief;
+    try dir.writeFile(io, .{ .sub_path = "height.png", .data = try png16(arena, made.height) });
+    inline for (.{ "color", "normal", "roughness", "metal", "finish" }) |name| {
         if (@as(?[]u8, @field(made, name))) |image| try dir.writeFile(io, .{ .sub_path = name ++ ".png", .data = try png(arena, image) });
     }
     try dir.writeFile(io, .{ .sub_path = "material.json", .data = try std.json.Stringify.valueAlloc(arena, about, .{}) });
@@ -101,6 +114,8 @@ fn expectTiles(f: Field, side: usize) !void {
 
 test {
     _ = space;
+    _ = @import("pile.zig");
+    _ = machine;
 }
 
 test "every pattern repeats with the tile, whatever its shape and theirs" {
