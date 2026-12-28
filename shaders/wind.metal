@@ -108,6 +108,19 @@ static inline float3 wander(Wind w, float cycles, uint seed, float unrest = UNRE
 static inline float cyclesOf(float often, uint seed) {
     return floor(64 * often * (0.85 + 0.3 * share(seed, 0)));
 }
+/// The beats that boughs, twigs and crowns keep, as shaders/shared.slang tells; here each vertex works out its own.
+constant uint BEATS = 512;
+
+static inline float4 beatOf(Wind w, uint kind, uint i) {
+    uint seed = windHash((kind < 4 ? kind : kind & 6) * BEATS + i + 1);
+    if (kind < 4) {
+        float cycles = cyclesOf(LIMB_BEAT[kind], seed);
+        return float4(wander(w, cycles, seed, BOUGH_UNREST), wander(w, cycles, windHash(seed)).x);
+    }
+    bool guessed = kind >= 6, turned = (kind & 1) != 0;
+    float often = (guessed ? 0.8f : 0.55f) * (turned ? 1.1f : 1);
+    return float4(roughly(w, cyclesOf(often, seed), turned ? windHash(seed) : seed, guessed ? UNREST : 0), 0);
+}
 static inline WindAt windAt(Wind w, float3 base, float bends) {
     WindAt a;
     float away = length(base - w.eye.xyz);
@@ -206,17 +219,16 @@ static inline WindJoint windJoint(Wind w, WindAt a, float4 r, float4 rotation, f
     j.limb *= shown(a, j.limb);
     if (j.limb > 0) {
         uint seed = windHash(a.seed + 1);
-        float often = f.guessed ? 0.8f : 0.55f;
-        float unrest = f.guessed ? UNREST : 0;
-        j.sway = roughly(w, cyclesOf(often, seed), seed, unrest);
-        j.turned = roughly(w, cyclesOf(1.1f * often, seed), windHash(seed), unrest);
+        uint kind = f.guessed ? 6 : 4;
+        j.sway = beatOf(w, kind, seed % BEATS).xyz;
+        j.turned = beatOf(w, kind + 1, seed % BEATS).xyz;
     }
     float3 across = float3(w.field.z, 0, -w.field.x);
     if (f.bough.w > 0) {
         uint seed = windHash(f.seeds.z ^ a.seed);
         float size = LIMB_USUAL * f.bough.w * scale;
         j.bough = float4(rotate_q(rotation, f.bough.xyz) * scale, 1 / (size * size));
-        j.waves = wander(w, cyclesOf(LIMB_BEAT[f.classes.y], seed), seed, BOUGH_UNREST);
+        j.waves = beatOf(w, f.classes.y, seed % BEATS).xyz;
         j.heave = r.y * BRANCH * LIMB_GIVES[f.classes.y];
         j.heave *= shown(a, j.heave);
     }
@@ -229,7 +241,7 @@ static inline WindJoint windJoint(Wind w, WindAt a, float4 r, float4 rotation, f
         float size = (f.guessed ? 1.0f : LIMB_USUAL) * f.twig.w * scale;
         j.twig = float4(rotate_q(rotation, f.twig.xyz) * scale, 1 / (size * size));
         j.twig_axis = normalize(across + float3(share(twig, 12), share(twig, 16), share(twig, 20)) - 0.5);
-        j.swing = gives * wander(w, cyclesOf(LIMB_BEAT[f.classes.x], twig), twig).x;
+        j.swing = gives * beatOf(w, f.classes.x, twig % BEATS).w;
     }
     if (r.z > 0 && f.seeds.x != 0 && a.detail > 0) {
         // The leaves of a twig wake together, only now and then, and shiver one a little after the other, as a puff passes along

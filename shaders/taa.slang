@@ -8,7 +8,8 @@
 // (Salvi 2016, "An Excursion in Temporal Supersampling"), and blends. Light is compressed by x / (1 + x)
 // of its exposed luminance throughout, so the blend weights every sample by its inverse luminance (Karis 2014) and a
 // lone glint does not flicker. Built again with WIND, which adds to the motion from depth how the wind moved the
-// nearest surface since last frame, recomputed from its id (`windMotion`).
+// nearest surface since last frame. That a pass of its own finds first (SWAY), recomputed from its id (`windMotion`), once for each
+// of the scene's pixels: of the surface's there can be twice as many, and a leaf's joints are dear.
 import shared;
 
 /// Mirrored by `shared.Taa` in src/render/shared.zig.
@@ -87,11 +88,11 @@ static const float SWAY_FULL = 0.2;
 static const float SLOW = 0.6;
 Texture2D<float4> scene; // this frame, linear scene-referred light
 Texture2D<float> depth; // this frame's, reversed
-#ifndef MOTION
+#if !defined(MOTION) && !defined(SWAY)
 Texture2D<float4> history; // last frame's output: rgb linear light, a packed log depth and sample age
 SamplerState history_sampler; // linear, clamped to the edges
 #endif
-#ifdef WIND
+#ifdef SWAY
 Texture2D<uint> ids; // the visibility pass's, at the scene's size
 StructuredBuffer<Pair> draws;
 StructuredBuffer<Cluster> clusters;
@@ -101,6 +102,22 @@ StructuredBuffer<uint4> blades;
 StructuredBuffer<Vertex> wind_vertices;
 StructuredBuffer<uint> wind_indices;
 StructuredBuffer<Motion> objects;
+#elif defined(WIND)
+/// SWAY's: xy the surface's pixels that what moves by itself came aside, z how much further off it was, as a share, w 1 for grass.
+Texture2D<float4> sway;
+
+float4 swayOf(int2 p) {
+    return taa.motion_count.x > 0 || taa.wind.field.y > 0 || taa.last_wind.field.y > 0 ? sway.Load(int3(p, 0)) : 0;
+}
+
+/// `last`, as `came` gave it, for what `sway` says came aside so.
+float4 swayedTo(float4 last, float4 swayed) {
+    if (last.w <= 0) return last;
+    float w = last.w * (1 + swayed.z);
+    return float4((last.xy / last.w + swayed.xy * 2 / taa.size) * w, last.z, w);
+}
+#endif
+#ifdef WIND
 Texture2D<float4> live_flow; // shaders/liveshape.slang's, or shaders/cascadevolume.slang's `far`
 
 /// What the falling water of a great waterfall at pixel `p` and depth `d` adds to where the scene there was last frame.
@@ -108,6 +125,9 @@ float4 fellFrom(int2 p, float d) {
     return besides(-live_flow.Load(int3(p / 2, 0)).yzw * d);
 }
 
+#endif
+
+#ifdef SWAY
 // Compare the same point on the winning triangle in both deformed poses.
 float4 windMotion(int2 p, float2 ndc, float d, out bool is_grass) {
     uint id = ids.Load(int3(p, 0));
@@ -157,12 +177,13 @@ float4 windMotion(int2 p, float2 ndc, float d, out bool is_grass) {
     float focal = length(taa.last_view_proj[1].xyz) * taa.size.y * 0.5;
     if (!movedInstance && speed * seconds * focal * d < SLOW * taa.near) return 0;
     WindAt now = windStood(taa.wind, instances, pair.instance, r.x);
-    WindAt old = windAt(taa.last_wind, previous.position, r.x);
+    WindAt old = windStood(taa.last_wind, instances, pair.instance, r.x);
+    if (movedInstance) old = windAt(taa.last_wind, previous.position, r.x);
     // The point itself, not its triangle's three corners, which all turn about the same: where it stands at rest, found in two
     // steps, for a bough turns too far for one, and then what each wind adds to that.
     Cluster cl = clusters[pair.cluster & CLUSTER_MASK];
     Feet feet = feetOf(cl, wind_vertices[wind_indices[cl.index_offset + (id & 127) * 3]].joints);
-    WindJoint turns = windJoint(taa.wind, now, r, inst.rotation, inst.scale, feet);
+    WindJoint turns = windJoint(taa.wind, instances, now, r, inst.rotation, inst.scale, feet);
     float3 rest = at;
     for (int k = 0; k < 2; k++) rest = at - windOffsetAt(taa.wind, now, r, turns, rest);
     float3 was = rest;
@@ -175,7 +196,7 @@ float4 windMotion(int2 p, float2 ndc, float d, out bool is_grass) {
         was += rotate(previous.rotation, back) * previous.scale;
     }
     float3 moved = (previous.position - inst.position) + (was - rest)
-                 + windOffsetAt(taa.last_wind, old, r, windJoint(taa.last_wind, old, r, previous.rotation, previous.scale, feet), was)
+                 + windOffsetAt(taa.last_wind, old, r, windJoint(taa.last_wind, instances, old, r, previous.rotation, previous.scale, feet), was)
                  - windOffsetAt(taa.wind, now, r, turns, rest);
     return besides(moved * d);
 }
@@ -186,7 +207,21 @@ float4 vs_main(uint vid : SV_VertexID) : SV_Position {
     return fullScreen(vid);
 }
 
-#ifdef MOTION
+#ifdef SWAY
+[shader("fragment")]
+float4 fs_main(float4 position : SV_Position) : SV_Target {
+    int2 p = int2(position.xy);
+    float2 ndc = (position.xy + taa.jitter) / taa.scene_size * float2(2, -2) + float2(-1, 1);
+    float d = depth.Load(int3(p, 0));
+    float4 last = came(ndc, d);
+    bool grass;
+    float4 way = windMotion(p, ndc, d, grass);
+    if (last.w <= 0) return float4(0, 0, 0, grass ? 1 : 0);
+    float w = last.w + way.w;
+    float2 shift = w > 0 ? (last.xy + way.xy) / w - last.xy / last.w : 0;
+    return float4(shift * taa.size * 0.5, max(way.w / last.w, -1), grass ? 1 : 0);
+}
+#elif defined(MOTION)
 // Current to previous, in render pixels. Remove raster jitter before reprojection.
 [shader("fragment")]
 float2 fs_main(float4 position : SV_Position) : SV_Target {
@@ -196,9 +231,7 @@ float2 fs_main(float4 position : SV_Position) : SV_Target {
     float2 ndc = uv * float2(2,-2) + float2(-1,1);
     float d = depth.Load(int3(p,0));
     float4 last = came(ndc, d);
-    bool grass = false;
-    if (d > 0 && (taa.motion_count.x > 0 || taa.wind.field.y > 0 || taa.last_wind.field.y > 0))
-        last += windMotion(p,ndc,d,grass);
+    if (d > 0) last = swayedTo(last, swayOf(p));
     if (taa.water.w < 0) last += fellFrom(p,d);
     if (last.w <= 1e-6) return 0;
     return clamp((last.xy / last.w - ndc) * float2(0.5,-0.5) * taa.scene_size, -taa.scene_size, taa.scene_size);
@@ -382,7 +415,6 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
         }
     }
     // Rough ground is nearer in one neighbour or another: only what stands before it takes its edge along.
-    const float front = nearest;
     if (nearest < own * 1.05) nearest = own;
     hfloat3 mean = m1 * hfloat(1.0 / 9.0);
     hfloat3 sigma = sqrt(max(m2 * hfloat(1.0 / 9.0) - mean * mean, hfloat3(0)));
@@ -392,17 +424,16 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     float4 last = came(float2(uv.x * 2 - 1, 1 - uv.y * 2), nearest);
     float leafMotion = 0;
 #ifdef WIND
-    bool is_grass = false;
     bool wet = responsive > 0;
-    float4 swaying = windMotion(nearest_at, ((float2(nearest_at) + 0.5 + taa.jitter) / taa.scene_size) * float2(2,-2) + float2(-1,1), front, is_grass);
-    if (is_grass && nearest > 0) {
+    float4 swayed = swayOf(nearest_at);
+    float4 stood = swayedTo(last, swayed);
+    if (swayed.w > 0 && nearest > 0) {
         // A distant blade travels a fraction of a pixel. Keep more of its history than fluttering blades near the eye.
         float distance = taa.near / nearest;
         responsive = max(responsive, lerp(0.18, 0.1, smoothstep(5, 32, distance)));
     }
-    if (last.w > 0 && last.w + swaying.w > 0 && any(swaying != 0)) {
-        float2 shift = (last.xy + swaying.xy) / (last.w + swaying.w) - last.xy / last.w;
-        leafMotion = length(shift * taa.size * 0.5);
+    if (last.w > 0 && any(swayed.xyz != 0)) {
+        leafMotion = length(swayed.xy);
         responsive = max(responsive, SWAY_BLEND * saturate(leafMotion / SWAY_FULL));
     }
     if (wet && taa.water.w > 0) {
@@ -411,15 +442,15 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
         float2 in_window = (at_water.xz - taa.water.xy) * taa.water.z;
         if (all(in_window > 0.04) && all(in_window < 0.96)) {
             float2 flow = live_flow.SampleLevel(history_sampler, in_window, 0).rg * taa.water.w;
-            swaying = besides(float3(-flow.x, 0, -flow.y) * own);
-            leafMotion = length(((last.xy + swaying.xy) / (last.w + swaying.w) - last.xy / last.w) * taa.size * 0.5);
+            stood = last + besides(float3(-flow.x, 0, -flow.y) * own);
+            leafMotion = length((stood.xy / stood.w - last.xy / last.w) * taa.size * 0.5);
         }
     }
     if (wet && taa.water.w < 0) {
-        swaying = fellFrom(i, own);
-        leafMotion = length(((last.xy + swaying.xy) / (last.w + swaying.w) - last.xy / last.w) * taa.size * 0.5);
+        stood = last + fellFrom(i, own);
+        leafMotion = length((stood.xy / stood.w - last.xy / last.w) * taa.size * 0.5);
     }
-    last += swaying;
+    last = stood;
 #endif
     float2 last_uv = float2(last.x / last.w * 0.5 + 0.5, 0.5 - last.y / last.w * 0.5);
     float motion = 0, goes = 0;

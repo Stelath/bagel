@@ -32,6 +32,9 @@ pub const Atmosphere = struct {
     /// from space it is the sharp white rim under the blue. A bell, `high_haze_depth` its standard deviation.
     high_haze: f32 = 0,
     high_haze_height: f32 = 20_000,
+    /// The moon before the sun: x the radius in metres of its shadow, about 90 km, and yz how far east and south of the
+    /// camera the shadow's axis goes by. 0 for none. Within it no sun shines and the sky is lit from beyond its edge.
+    eclipse: Vec3 = .{ 0, 0, 0 },
 
     const high_haze_depth = 4_000;
 
@@ -45,9 +48,6 @@ pub const Atmosphere = struct {
         .rayleigh_falloff = 1.1636,
         .ozone_absorption = .{ 2.62e-6, 1.63e-6, 0 },
     };
-    /// The moon before the sun: x the radius in metres of its shadow, about 90 km, and yz how far east and south of the
-    /// camera the shadow's axis goes by. 0 for none. Within it no sun shines and the sky is lit from beyond its edge.
-    eclipse: Vec3 = .{ 0, 0, 0 },
 
     /// What the air removes from a ray per metre at `height` above the ground.
     pub fn extinction(a: Atmosphere, height: f32) Vec3 {

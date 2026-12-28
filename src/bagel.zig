@@ -491,6 +491,10 @@ pub const App = struct {
             .fast => .{ .stride = 4, .tile = 24 },
             else => .{},
         };
+        self.renderer.shadows.behind = switch (quality) {
+            .auto, .ultra, .native => 0.5,
+            else => 2,
+        };
         self.renderer.live_detail = switch (quality) {
             .ultra => .{ .side = 768, .foam_side = 3072, .flecks = 9 << 16, .clumps = 1 << 15 },
             else => .{},
