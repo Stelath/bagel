@@ -240,7 +240,7 @@ pub fn bake(gpa: std.mem.Allocator, given: Input) !Result {
             const weights = attributeWeights(vertices, subset.items);
             out.material = @intCast(m);
             // Strands of hair are not leaves to be thinned out.
-            const build = if (material.finish.hair == 0 and dilates(material)) &meshopt.clodBuildFoliage else if (weights[0] > 0 and !dilates(material)) &meshopt.clodBuildTextured else &meshopt.clodBuild;
+            const build = if (material.finish.hair == 0 and dilates(material)) (if (material.alpha_cutoff < 0) &meshopt.clodBuildSolidFoliage else &meshopt.clodBuildFoliage) else if (weights[0] > 0 and !dilates(material)) &meshopt.clodBuildTextured else &meshopt.clodBuild;
             build(config, clodMesh(work, subset.items, locks, &weights), &out, Output.callback);
             if (out.failed) return error.OutOfMemory;
         }
@@ -1856,14 +1856,15 @@ fn foliageTestInput(gpa: std.mem.Allocator, foliage_error: f32) !Input {
 test "foliage error 1 bakes the same bytes as before it existed" {
     // Taken on arm64 at the commit before foliage errors, again when voxel coverage came from rays, which changes only
     // the voxel records, again when foliage clusters were scaled to keep their area and alpha mips their filtered
-    // coverage, and again when materials gained the colour a leaf lets through, a finish and that a number, which change only the
-    // materials; the simplifier rounds differently on x86-64.
+    // coverage, again when materials gained the colour a leaf lets through, a finish and that a number, which change only the
+    // materials, and again when leaves were thinned out in place of being collapsed and a finish gained what a leaf's lower side
+    // sends back; the simplifier rounds differently on x86-64.
     if (builtin.cpu.arch != .aarch64) return error.SkipZigTest;
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const gpa = arena.allocator();
     const result = try bake(gpa, try foliageTestInput(gpa, 1));
-    try testing.expectEqual(@as(u64, 0x9556dd133269dee9), std.hash.Wyhash.hash(0, result.blob));
+    try testing.expectEqual(@as(u64, 0xd67542a5f7271da7), std.hash.Wyhash.hash(0, result.blob));
 }
 
 /// A cluster by material and spheres, which name the groups it comes from and is in, with its errors.
@@ -2126,6 +2127,31 @@ test "leaves become fewer where they stand, small ones and long ones too, and br
             try testing.expectApproxEqRel(first, upper, 0.06);
             try testing.expect(past <= e);
         }
+    }
+}
+
+test "a leaf that nothing cuts out becomes one triangle of its area before any goes" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const cards = 1000;
+    var input = try cardAtlas(gpa, cards);
+    for ([_]bool{ true, false }) |whole| {
+        // The atlas cuts them out; with nothing clear in it they are baked opaque.
+        if (!whole) input = try cardAtlas(gpa, cards) else for (0..input.textures[0].image.pixels.len / 4) |i| {
+            @constCast(input.textures[0].image.pixels)[i * 4 + 3] = 255;
+        }
+        const mesh = try baked.read((try bake(gpa, input)).blob);
+        // More than a third of a card's 30 cm, less than half the width of one that stands for two.
+        const e = 0.11 / default_foliage_error;
+        var drawn: usize = 0;
+        var area: f64 = 0;
+        for (mesh.clusters) |c| if (c.self_error <= e and c.parent_error > e) {
+            drawn += c.triangleCount();
+            area += surfaceArea(mesh.vertices, mesh.indices[c.index_offset..][0 .. c.triangleCount() * 3]);
+        };
+        try testing.expectEqual(@as(usize, if (whole) cards else 2 * cards), drawn);
+        try testing.expectApproxEqRel(cards * 0.09, area, 0.01);
     }
 }
 

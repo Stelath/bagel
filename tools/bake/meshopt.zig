@@ -75,6 +75,8 @@ pub extern fn clodBuild(config: Config, mesh: Mesh, context: ?*anyopaque, output
 /// Ours, in clusterlod.cpp: clodBuild for a mesh whose texture must stay in place as it simplifies.
 pub extern fn clodBuildTextured(config: Config, mesh: Mesh, context: ?*anyopaque, output: Output) void;
 pub extern fn clodBuildFoliage(config: Config, mesh: Mesh, context: ?*anyopaque, output: Output) void;
+/// The same for leaves that no image cuts out, each of which far off is one triangle.
+pub extern fn clodBuildSolidFoliage(config: Config, mesh: Mesh, context: ?*anyopaque, output: Output) void;
 /// Ours, in clusterlod.cpp: one simplification of the whole mesh as clodBuild simplifies a group, or `clodBuildFoliage` if `thin`.
 pub extern fn clodSimplify(config: Config, mesh: Mesh, target_index_count: usize, thin: bool, destination: [*]u32, @"error": *f32) usize;
 

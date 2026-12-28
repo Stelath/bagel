@@ -14,12 +14,16 @@ struct Point
 // Vertices of leaves that grow, and where to, once clodBuild has told of the group they grow from.
 static thread_local std::vector<std::pair<unsigned int, Point> > grown;
 static thread_local bool foliage = false;
+// No image cuts its leaves out, so that far off any shape as large will do for one.
+static thread_local bool solid = false;
 
 // Leaves too small for fewer triangles each: every so many of them whole, evenly over the group, and larger, for the area
 // they had together (Cook et al. 2007, "Stochastic Simplification of Aggregate Detail"). Collapsing edges takes the smallest
 // first and joining vertices by place lets them drift, so that a fir is bare at the top from afar. A long one, a needle's
 // shoot, widens before it lengthens, and none leaves the box the group filled, or the tree's outline would bristle. The error
 // is half a leaf's new width. 0 while the target leaves each leaf two triangles, and for a group of a few large pieces.
+// Before any `solid` ones go, each becomes one triangle in its place, as large and about as long: whole, they would keep
+// three or four triangles each down to a pixel.
 static size_t thinLeaves(unsigned int* destination, const unsigned int* indices, size_t index_count, const float* positions, size_t stride, const unsigned char* locks, size_t target_index_count, float* error)
 {
 	std::vector<Point> points(index_count);
@@ -40,6 +44,7 @@ static size_t thinLeaves(unsigned int* destination, const unsigned int* indices,
 	{
 		Point middle, way, low, high; // `way` is to the vertex farthest from its middle; from `low` to `high` once grown
 		unsigned int size; // in indices
+		Point centre, face; // of its area, and the way that faces, both times twice the area
 		float area, along, across, longer, wider; // half its length and width, and by how much each grows
 		bool locked; // where it meets its part in another group
 	};
@@ -62,7 +67,10 @@ static size_t thinLeaves(unsigned int* destination, const unsigned int* indices,
 			const float *p = points[i].x, *q = points[i + 1].x, *r = points[i + 2].x;
 			float u[3] = {q[0] - p[0], q[1] - p[1], q[2] - p[2]}, v[3] = {r[0] - p[0], r[1] - p[1], r[2] - p[2]};
 			float x = u[1] * v[2] - u[2] * v[1], y = u[2] * v[0] - u[0] * v[2], z = u[0] * v[1] - u[1] * v[0];
-			leaves[n].area += 0.5f * sqrtf(x * x + y * y + z * z);
+			float twice = sqrtf(x * x + y * y + z * z), facing[3] = {x, y, z};
+			leaves[n].area += 0.5f * twice;
+			for (size_t a = 0; a < 3; ++a)
+				leaves[n].centre.x[a] += twice * (p[a] + q[a] + r[a]) / 3, leaves[n].face.x[a] += facing[a];
 		}
 	}
 	if (leaves.size() < 16 || target_index_count >= leaves.size() * 6)
@@ -97,6 +105,81 @@ static size_t thinLeaves(unsigned int* destination, const unsigned int* indices,
 			l.way.x[a] = l.along > 0 ? (l.way.x[a] - l.middle.x[a]) / l.along : 0;
 	for (unsigned int i = 0; i < index_count; ++i)
 		leaves[number[i]].across = std::max(leaves[number[i]].across, across(i, along(i)));
+
+	std::vector<unsigned int> corners(indices, indices + index_count);
+	if (solid)
+	{
+		struct Ends
+		{
+			unsigned int at[3] = {~0u, ~0u, ~0u}; // the corners at its tip and at either side
+			float far[3] = {-INFINITY, -INFINITY, -INFINITY}, foot = INFINITY;
+			Point side;
+			bool made = false;
+		};
+		std::vector<Ends> ends(leaves.size());
+		for (size_t n = 0; n < leaves.size(); ++n)
+		{
+			const float *f = leaves[n].face.x, *w = leaves[n].way.x;
+			float s[3] = {f[1] * w[2] - f[2] * w[1], f[2] * w[0] - f[0] * w[2], f[0] * w[1] - f[1] * w[0]}, size = sqrtf(s[0] * s[0] + s[1] * s[1] + s[2] * s[2]);
+			// Of a stem, which faces all ways, one sheet as large would look twice as wide.
+			bool sheet = sqrtf(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]) > leaves[n].area;
+			for (size_t a = 0; a < 3; ++a)
+				ends[n].side.x[a] = sheet && size > 0 ? s[a] / size : 0;
+		}
+		for (unsigned int i = 0; i < index_count; ++i)
+		{
+			Ends& e = ends[number[i]];
+			float t = along(i);
+			e.foot = std::min(e.foot, t);
+			if (t > e.far[0])
+				e.far[0] = t, e.at[0] = i;
+		}
+		for (unsigned int i = 0; i < index_count; ++i)
+		{
+			Ends& e = ends[number[i]];
+			if (memcmp(points[i].x, points[e.at[0]].x, sizeof(Point)) == 0)
+				continue;
+			const float *p = points[i].x, *m = leaves[number[i]].middle.x, *s = e.side.x;
+			float x = (p[0] - m[0]) * s[0] + (p[1] - m[1]) * s[1] + (p[2] - m[2]) * s[2];
+			if (x > e.far[1])
+				e.far[1] = x, e.at[1] = i;
+			if (-x > e.far[2])
+				e.far[2] = -x, e.at[2] = i;
+		}
+		const std::vector<Point> whole = points;
+		size_t count = 0;
+		for (unsigned int i = 0; i < index_count; i += 3)
+		{
+			unsigned int n = number[i];
+			Leaf& l = leaves[n];
+			Ends& e = ends[n];
+			if (l.size == 3 || l.locked || !(e.far[1] > -e.far[2]))
+			{
+				for (unsigned int k = 0; k < 3; ++k, ++count)
+					corners[count] = indices[i + k], number[count] = n, points[count] = whole[i + k];
+				continue;
+			}
+			if (e.made)
+				continue;
+			e.made = true;
+			// The triangle that has the area, the middle and the spread along of an oval as long as the leaf.
+			float high = 1.06f * (e.far[0] - e.foot), half = l.area / high;
+			for (unsigned int k = 0; k < 3; ++k, ++count)
+			{
+				corners[count] = indices[e.at[k]], number[count] = n;
+				for (size_t a = 0; a < 3; ++a)
+					points[count].x[a] = l.centre.x[a] / (2 * l.area) + l.way.x[a] * high * (k == 0 ? 2.f / 3 : -1.f / 3) + e.side.x[a] * half * (k == 0 ? 0.f : k == 1 ? 1.f : -1.f);
+			}
+		}
+		for (size_t n = 0; n < leaves.size(); ++n)
+			if (ends[n].made)
+			{
+				leaves[n].size = 3;
+				for (size_t a = 0; a < 3; ++a)
+					leaves[n].middle.x[a] = leaves[n].centre.x[a] / (2 * leaves[n].area);
+			}
+		index_count = count;
+	}
 
 	std::vector<unsigned int> place(leaves.size()), order(leaves.size());
 	meshopt_spatialSortRemap(place.data(), leaves[0].middle.x, leaves.size(), sizeof(Leaf));
@@ -150,11 +233,12 @@ static size_t thinLeaves(unsigned int* destination, const unsigned int* indices,
 			points[i].x[a] += std::max(low.x[a] - l.low.x[a], 0.f) - std::max(l.high.x[a] - high.x[a], 0.f);
 		for (size_t a = 0; a < 3; ++a)
 			points[i].x[a] = std::min(std::max(points[i].x[a], low.x[a]), high.x[a]);
-		if (!(locks[indices[i]] & meshopt_SimplifyVertex_Lock))
-			grown.push_back({indices[i], points[i]});
-		destination[count++] = indices[i];
+		if (!(locks[corners[i]] & meshopt_SimplifyVertex_Lock))
+			grown.push_back({corners[i], points[i]});
+		destination[count++] = corners[i];
 	}
-	*error = 0.5f * width;
+	// With none gone, about how far the corners of a triangle stand out over the leaf it is for.
+	*error = (left == leaves.size() ? 0.35f : 0.5f) * width;
 	return count;
 }
 
@@ -191,7 +275,7 @@ extern "C" void clodBuildTextured(clodConfig config, clodMesh mesh, void* contex
 
 // clodBuild for foliage (`thinLeaves`). Without its border dilation, which grows small leaves by as much as large ones and
 // takes those that have grown already for lost area; `keepFoliageArea` sees to the rest.
-extern "C" void clodBuildFoliage(clodConfig config, clodMesh mesh, void* context, clodOutput output)
+static void buildFoliage(clodConfig config, clodMesh mesh, void* context, clodOutput output)
 {
 	static thread_local clodOutput told;
 	static thread_local const clodMesh* moving;
@@ -207,6 +291,17 @@ extern "C" void clodBuildFoliage(clodConfig config, clodMesh mesh, void* context
 		return id;
 	});
 	foliage = false;
+}
+extern "C" void clodBuildFoliage(clodConfig config, clodMesh mesh, void* context, clodOutput output)
+{
+	buildFoliage(config, mesh, context, output);
+}
+// The same for leaves that no image cuts out.
+extern "C" void clodBuildSolidFoliage(clodConfig config, clodMesh mesh, void* context, clodOutput output)
+{
+	solid = true;
+	buildFoliage(config, mesh, context, output);
+	solid = false;
 }
 
 // The bake's triangle budget: one simplification of a whole mesh by clodBuild's own step, with its UV seam
