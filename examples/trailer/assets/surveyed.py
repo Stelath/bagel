@@ -313,6 +313,17 @@ TONES = ((1.12, 1.08, 1.04), (0.98, 0.95, 0.84), (0.52, 0.48, 0.46))
 SHINE = 0.85
 
 
+def steeps(gap, r):
+    """Middles and normals of the faces that hide the hill's own cliffs: about one in `gap` metres where the ground is steeper than 1 in 1, away from the road and seen from it."""
+    b = gaussian_filter(heights(), 3 / D); gz, gx = np.gradient(b, D); z, x = np.meshgrid(np.arange(-760, 230, 3.0), np.arange(-610, 380, 3.0), indexing='ij'); p = np.stack([x, on(b, x, z), z], -1); n = np.stack([-on(gx, x, z), np.ones_like(x), -on(gz, x, z)], -1)
+    steep = (np.hypot(n[..., 0], n[..., 2]) > 1.0) & ~beside(x, z, -6); p, n = p[steep], n[steep]; n /= np.linalg.norm(n, axis=1, keepdims=True); seen = np.zeros(len(p), bool)
+    for e in EYES: q = np.array(e) - p; seen |= ((n * q).sum(1) > 0) & ~np.any([p[:, 1] + q[:, 1] * t + 2 < on(b, p[:, 0] + q[:, 0] * t, p[:, 2] + q[:, 2] * t) for t in np.geomspace(0.03, 0.97, 40)], axis=0)
+    p, n = p[seen], n[seen]; kept = []
+    for i in r.permutation(len(p)):
+        if not kept or np.linalg.norm(p[kept] - p[i], axis=1).min() > gap: kept.append(i)
+    print('cliffs of the hill', len(p), 'places,', len(kept), 'faces', flush=True); return p[kept], n[kept]
+
+
 def crags():
     """The bare rock beside the road: scanned faces bent over the ground, each let into it until as much of it shows as the ground there is bare, so that turf fills its hollows."""
     n, size, s0, z0 = 2048, 163.84, -81.92, -235.84; d = size / n; both = [ground(s0, z, size, n) for z in (z0, z0 + size)]; off, verge, h, _, green = (np.concatenate(a) for a in list(zip(*both))[3:])
@@ -333,6 +344,14 @@ def crags():
         out = g * deep * (f.w - f.share(np.minimum(bare_, 0.62))) + 0.10 - 0.35 * smooth(0.25, 0.0, bare_) - 0.55 * smooth(1.1, 0.2, f.rim * g); shown = (out > look(top, s, z) - 0.15) & (bare_ > 0.02); t = f.t[shown[f.t].any(1) & (f.rim[f.t] * g > 0.2).all(1)]
         if len(t) < 200: continue
         p, up = stood(s, z); p = p + up * out[:, None]; nn = scanned.normals(p, t, f.same); used, t = np.unique(t, return_inverse=True); parts[k][tone].append((p[used], nn[used], f.uv[used], t.reshape(-1, 3)))
+    # The hill's own cliffs, with faces twice and three times as large, bent over them.
+    b = gaussian_filter(heights(), 2.5 / D)
+    for p, n in zip(*steeps(9.0, r)):
+        k = which(4); f = few[k][2]; g = r.uniform(2.2, 3.4); roll = r.normal(0, 0.2); c, i = np.cos(roll), np.sin(roll); a = np.cross((0, 1, 0), n); a /= np.linalg.norm(a); p = p + g * (np.outer(c * f.u - i * f.v, a) + np.outer(i * f.u + c * f.v, np.cross(n, a)))
+        for _ in range(3): p = p + np.outer(np.clip((on(b, p[:, 0], p[:, 2]) - p[:, 1]) * n[1], -4, 4), n)
+        out = g * FACES[k][7] * (f.w - f.share(0.85)) - 1.2 * smooth(2.2, 0.4, f.rim * g); t = f.t[(out > -0.4)[f.t].any(1) & (f.rim[f.t] * g > 0.4).all(1)]
+        if len(t) < 200: continue
+        p = p + np.outer(out, n); nn = scanned.normals(p, t, f.same); used, t = np.unique(t, return_inverse=True); parts[k][int(r.choice(3, p=(0.6, 0.3, 0.1)))].append((p[used], nn[used], f.uv[used], t.reshape(-1, 3)))
     made = []
     for (name, _, _, tone, *_), whole, dye, q in ((f, a[0], dye, q) for f, a, by in zip(FACES, few, parts) for dye, q in zip(TONES, by) if q):
         at = np.cumsum([0] + [len(a[0]) for a in q[:-1]]); made.append((*(np.concatenate([a[i] for a in q]) for i in range(3)), np.concatenate([a[3] + o for a, o in zip(q, at)]), scanned.picture(SCANS, name, stone(tuple(np.multiply(tone, dye)), 0.2), 2048, SHINE, [(whole.uv, whole.t)]))); print(name, len(q), 'laid', len(made[-1][3]), 'triangles', flush=True)
@@ -350,6 +369,8 @@ def hill():
     n, x0, z0 = 4096, -630.0, -780.0; size = 1024.0; d = size / n; few = 1024; c = (np.arange(few) + 0.5) * size / few; x, z = np.meshgrid(x0 + c, z0 + c); b = gaussian_filter(heights(), 1.6); gz, gx = np.gradient(b, D); up = M[1]; nx, nz = -on(gx, x, z), -on(gz, x, z)
     steep = np.degrees(np.arccos(np.clip((nx * up[0] + up[1] + nz * up[2]) / np.sqrt(nx * nx + 1 + nz * nz), -1, 1))); hollow = on(gaussian_filter(heights(), 8) - b, x, z) / 0.5; seen = measured(x, z, on(heights(), x, z)); large = lambda a: cv2.resize(a.astype(F), (n, n), interpolation=cv2.INTER_CUBIC)
     c = (np.arange(n) + 0.5) * d; xx, zz = (a.astype(F) for a in np.meshgrid(x0 + c, z0 + c)); h, colour, _ = dressed(xx, zz, d, large(steep), large(hollow), np.stack([large(seen[..., i]) for i in range(4)], -1), np.zeros_like(xx)); colour = lined(colour, x0, z0, d)
+    # From above a cliff has no room for a picture: there it keeps one tone, and `crags` hangs scanned faces on it.
+    cliff = smooth(44, 52, large(steep)); colour = colour * (1 - cliff[..., None]) + F((0.150, 0.133, 0.116)) * cliff[..., None]; h = h * (1 - cliff)
     h = h * smooth(0, 3, np.abs(xx - mid(zz)) - half(zz) - 1); shape = gaussian_filter(h, 1.5); g = np.arange(0, size + 0.1, 0.8); xm, zm = np.meshgrid(x0 + g, z0 + g); y = on(heights(), xm, zm) + map_coordinates(shape, [(zm - z0) / d - 0.5, (xm - x0) / d - 0.5], order=1, mode='nearest'); y = y - 0.4 * beside(xm, zm, 0.5) - 0.6 * (np.abs(xm - mid(zm)) < half(zm) + 0.6)
     v, nn, t, uv = sheet(np.stack([xm, y, zm], -1), np.stack([(xm - x0) / size, (zm - z0) / size], -1), flip=True); q = v[t].mean(1); t = t[~beside(q[:, 0], q[:, 2], 1.5)]
     glb.write(f'{OUT}/fly_hill.glb', [(v, nn, uv, t, maps(h, d, shape, np.zeros_like(h), colour))]); print('fly_hill', len(t), 'triangles', 'colour', np.round(colour.mean((0, 1)), 3))
