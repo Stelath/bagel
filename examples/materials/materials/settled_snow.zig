@@ -7,7 +7,7 @@ const mix = material.mix;
 const shade = material.shade;
 
 pub const size = .{ 0.8, 0.8 };
-pub const finish: material.Finish = .{ .vary = 0.8, .specular = 0.5, .skin = .{ 0.05, 0.08, 0.13 }, .skin_depth = 0.03 };
+pub const finish: material.Finish = .{ .vary = 0.8, .specular = 0.5, .skin = .{ 0.10, 0.11, 0.12 }, .skin_depth = 0.03 };
 
 pub fn make(m: material.Maker) !material.Surface {
     const swell = try m.noise(.{ .size = .{ 0.20, 0.16 }, .seed = 1, .octaves = 2 });
@@ -22,8 +22,8 @@ pub fn make(m: material.Maker) !material.Surface {
     const near = try m.openness(out.height, 0.006);
     const far = try m.openness(out.height, 0.04);
     for (out.color, out.roughness, near, far, grain) |*c, *r, n, f, g| {
-        // Light goes on through it, so a hollow is hardly darker, and bluer.
-        const dark = 0.12 * (1 - smooth(0.2, 0.9, n)) + 0.4 * (1 - smooth(0.4, 1, f));
+        // Light goes on through it, so a hollow is hardly darker, and bluer; its shade is the light's to draw.
+        const dark = 0.05 * (1 - smooth(0.2, 0.9, n)) + 0.12 * (1 - smooth(0.4, 1, f));
         c.* = shade(mix(.{ 0.87, 0.89, 0.91 }, .{ 0.64, 0.70, 0.76 }, dark), 1 + 0.012 * g);
         r.* = 0.64;
     }
