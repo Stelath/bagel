@@ -110,8 +110,10 @@ def between(a, b, across=((0, 0), (1, 0)), n=80):
 def letters(words, x, y, high, far, slant=0.0, thick=1):
     """`words` in the picture's own places, as many small squares."""
     size = 24; w = cv2.getTextSize(words, cv2.FONT_HERSHEY_SIMPLEX, size / 22, thick)[0][0] + 6; m = np.zeros((size + 14, w), np.uint8); cv2.putText(m, words, (3, size + 4), cv2.FONT_HERSHEY_SIMPLEX, size / 22, 255, thick, cv2.LINE_AA); s = high / size; out = []
-    for j, row in enumerate(m > 110):
-        e = np.flatnonzero(np.diff(np.concatenate([[0], row.astype(int), [0]]))); out += [[(x + i0 * s, y + (j - size) * s + slant * i0 * s), (x + i1 * s, y + (j - size) * s + slant * i1 * s), (x + i1 * s, y + (j + 1 - size) * s + slant * i1 * s), (x + i0 * s, y + (j + 1 - size) * s + slant * i0 * s)] for i0, i1 in e.reshape(-1, 2)]
+    rows = m > 110; first = np.flatnonzero(np.r_[True, (rows[1:] != rows[:-1]).any(1)]); tall = np.diff(np.r_[first, len(rows)])  # rows alike are one, or the tool that thins meshes afar eats the letters
+    for j, k in zip(first, tall):
+        row = rows[j]
+        e = np.flatnonzero(np.diff(np.concatenate([[0], row.astype(int), [0]]))); out += [[(x + i0 * s, y + (j - size) * s + slant * i0 * s), (x + i1 * s, y + (j - size) * s + slant * i1 * s), (x + i1 * s, y + (j + k - size) * s + slant * i1 * s), (x + i0 * s, y + (j + k - size) * s + slant * i0 * s)] for i0, i1 in e.reshape(-1, 2)]
     return patches(out, far)
 
 
@@ -189,7 +191,7 @@ SEED = {'factor': (0.80, 0.70, 0.48), 'roughness': 0.8}
 
 def lights():
     """What shines, in this order: the ring about the sun, scratches it lights up in the glass, the map's blue, its white, its darker blue, green, red, and what the glass mirrors in green."""
-    p = Parts(); kinds = [{'factor': (0, 0, 0.001 * k), 'roughness': 1} for k in range(9)]; ring, scratch, blue, white, sea, green, red, ghost, land = kinds; r = np.random.default_rng(12)
+    p = Parts(); kinds = [{'factor': (0, 0, 0.001 * k), 'roughness': 1} for k in range(9)]; ring, scratch, blue, white, sea, green, red, ghost, land = kinds; p.of = {id(k): [] for k in kinds}; r = np.random.default_rng(12)
     c, a = np.array((2703, 670.0)), np.linspace(0, 2 * np.pi, 49); moon = c + (2.5, 1.0); p.add(ring, patches([[c + 19 * np.array([np.cos(u), np.sin(u)]), c + 19 * np.array([np.cos(w), np.sin(w)]), moon + (8.6, 12.4) * np.array([np.cos(w), np.sin(w)]), moon + (8.6, 12.4) * np.array([np.cos(u), np.sin(u)])] for u, w in zip(a[:-1], a[1:])], 900.0))
     # Fine scratches shine where they lie round about it, and most along the way the canopy was wiped.
     some = []
@@ -201,12 +203,12 @@ def lights():
     p.add(scratch, patches(some, 0.52))
     # The map: a table over a coast, a way flown on it.
     lean = lambda x, y: (1165 + x + 9 * (1 - x / 250) - 0.13 * y, 1834 + y + 0.035 * x); far = 0.878; tile = lambda x0, y0, x1, y1: [lean(x0, y0), lean(x1, y0), lean(x1, y1), lean(x0, y1)]
-    p.add(blue, patches([tile(0, 0, 250, 360)], far + 0.0012)); p.add(sea, patches([tile(4 + 62 * i, 24 + 44 * j, 60 + 62 * i, 44 + 44 * j) for i in range(4) for j in range(3)], far + 0.0006)); tag = lambda words, x, y, high, kind=white: p.add(kind, letters(words, *lean(x, y), high, far, 0.035))
+    p.add(blue, patches([tile(0, 0, 250, 360)], far + 0.012)); p.add(sea, patches([tile(4 + 62 * i, 24 + 44 * j, 60 + 62 * i, 44 + 44 * j) for i in range(4) for j in range(3)], far + 0.0006)); tag = lambda words, x, y, high, kind=white: p.add(kind, letters(words, *lean(x, y), high, far, 0.035))
     for i, j, words in ((0, 0, 'DIST'), (1, 0, 'BRG'), (2, 0, 'TRK'), (3, 0, 'ETA'), (0, 1, '--.-'), (1, 1, '---'), (2, 1, '188'), (3, 1, '52190'), (0, 2, 'BATT'), (1, 2, '2310'), (2, 2, '--.-'), (3, 2, '17:51')): tag(words, 7 + 62 * i, 20 + 44 * j + 20 * (j > 0), 15 if j else 12)
     coast = [(168, 200), (182, 176), (205, 160), (214, 186), (240, 196), (226, 214), (252, 226), (236, 262), (212, 254), (224, 292), (246, 300), (238, 352), (214, 360), (196, 330), (180, 318), (190, 270), (176, 250), (188, 226)]; m = np.zeros((360, 256), np.uint8); cv2.fillPoly(m, [np.array(coast)], 1); rows = [(j, *e) for j in range(0, 360, 2) for e in np.flatnonzero(np.diff(np.concatenate([[0], m[j], [0]]))).reshape(-1, 2)]; p.add(land, patches([tile(a, j, b, j + 2) for j, a, b in rows], far + 0.0006))
     p.add(white, line([lean(*q) for q in ((98, 136), (92, 142), (92, 236), (98, 246), (106, 142), (98, 136))], 2.2, far)); p.add(white, line([lean(*q) for q in ((98, 200), (104, 262), (112, 312), (166, 340), (180, 356))], 2.2, far)); p.add(white, line([lean(86, 256), lean(106, 256)], 3, far)); p.add(white, line([lean(96, 244), lean(96, 266)], 3, far))
     # The first screen, a lamp and lit figures below the shield; two bars on the box, a red eye on the camera.
-    p.add(blue, patches([[(172, 2092), (382, 2104), (376, 2240), (160, 2240)]], 0.978)); p.add(green, letters('AP', 176, 2116, 20, 0.974, 0.05)); p.add(green, letters('YD', 176, 2140, 20, 0.974, 0.05)); p.add(green, letters('NAV  50000  ALT', 224, 2112, 13, 0.974, 0.05)); u = np.linspace(-0.9, 0.9, 13); p.add(white, patches([[(275 + 88 * np.sin(k) - 1, 2205 - 88 * np.cos(k)), (275 + 88 * np.sin(k) + 1, 2205 - 88 * np.cos(k)), (275 + 78 * np.sin(k) + 1, 2205 - 78 * np.cos(k)), (275 + 78 * np.sin(k) - 1, 2205 - 78 * np.cos(k))] for k in u], 0.974)); p.add(red, letters('+ 10', 500, 2108, 24, 0.965, 0.03))
+    p.add(blue, patches([[(172, 2092), (382, 2104), (376, 2240), (160, 2240)]], 0.990)); p.add(green, letters('AP', 176, 2116, 20, 0.974, 0.05)); p.add(green, letters('YD', 176, 2140, 20, 0.974, 0.05)); p.add(green, letters('NAV  50000  ALT', 224, 2112, 13, 0.974, 0.05)); u = np.linspace(-0.9, 0.9, 13); p.add(white, patches([[(275 + 88 * np.sin(k) - 1, 2205 - 88 * np.cos(k)), (275 + 88 * np.sin(k) + 1, 2205 - 88 * np.cos(k)), (275 + 78 * np.sin(k) + 1, 2205 - 78 * np.cos(k)), (275 + 78 * np.sin(k) - 1, 2205 - 78 * np.cos(k))] for k in u], 0.974)); p.add(red, letters('+ 10', 500, 2108, 24, 0.965, 0.03))
     q = np.linspace(0, 2 * np.pi, 25); p.add(green, patches([[(510, 1965), (510 + 14 * np.cos(a), 1965 + 14 * np.sin(a)), (510 + 14 * np.cos((a + b) / 2), 1965 + 14 * np.sin((a + b) / 2)), (510 + 14 * np.cos(b), 1965 + 14 * np.sin(b))] for a, b in zip(q[:-1], q[1:])], 0.985)); p.add(green, patches([[(892, 1873), (900, 1874), (903, 1892), (895, 1891)], [(910, 1876), (918, 1877), (921, 1895), (913, 1894)]], 1.0)); p.add(red, patches([[(493, 1714), (502, 1714), (502, 1724), (493, 1724)]], 1.0))
     # Figures of some screen behind, doubled in the glass.
     for x, y, words in ((1945, 1092, '1 8 0 5'), (2150, 880, 'N2 41'), (2150, 912, 'FF 88')): p.add(ghost, letters(words, x, y + 20, 30, 0.9, -0.06, 1))

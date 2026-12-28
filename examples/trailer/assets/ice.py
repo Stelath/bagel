@@ -31,7 +31,7 @@ def boards(n=2048, count=11, seed=5):
     r = np.random.default_rng(seed); u = (np.arange(n) + 0.5) / n * count; k = u.astype(int); at = u - k; v = np.arange(n)[:, None] / n; end = r.uniform(0, 1, count)[k]
     long = lambda seed, w, h: cv2.resize(np.random.default_rng(seed).normal(size=(h, w)).astype(np.float32), (n, n), interpolation=cv2.INTER_CUBIC); grain = long(1, 900, 5) * 0.5 + long(2, 260, 9) * 0.6 + long(3, 2048, 24) * 0.3; stain = lumps(n, seed, (3, 1), (9, 0.7), (30, 0.4))
     tone = np.exp(r.normal(0, 0.20, count)[k][None] + 0.16 * grain + 0.14 * stain); gap = np.clip(np.minimum(at, 1 - at) / 0.035, 0, 1)[None] * np.clip(np.abs((v - end + 0.5) % 1 - 0.5) / 0.0012, 0, 1); red = r.normal(0, 0.10, count)[k][None]
-    c = np.float32((0.235, 0.165, 0.110)) * tone[..., None] * np.stack([1 + red, 1 + 0 * red, 1 - red], -1) * (0.10 + 0.90 * gap[..., None]); return painted(c.astype(np.float32), 0.52 + 0.08 * grain.clip(-1, 1), relief((0.10 * grain + 1.4 * gap).astype(np.float32), 0.6))
+    c = np.float32((0.205, 0.185, 0.150)) * tone[..., None] * np.stack([1 + red, 1 + 0 * red, 1 - red], -1) * (0.10 + 0.90 * gap[..., None]); return painted(c.astype(np.float32), 0.52 + 0.08 * grain.clip(-1, 1), relief((0.10 * grain + 1.4 * gap).astype(np.float32), 0.6))
 
 
 def frozen(n=2048):
@@ -59,16 +59,22 @@ def run():
 
 
 def rider():
-    """Two legs side by side in a pale suit, and over them the blunt toes of blue shoes pressed together."""
-    b = Block((-0.34, -0.80, -1.45), (0.34, 0.05, -0.18), 0.006); ball = lambda c, r: 1 - np.sqrt(sum(((a - q) / w) ** 2 for a, q, w in zip((b.x, b.y, b.z), c, r))); limb = np.full(b.shape, -9.0, np.float32)
-    for side in (-1, 1):
-        for a in np.linspace(0, 1, 9): limb = smin(-limb, -(ball((side * (0.070 + 0.060 * a), -0.305 - 0.085 * a - 0.03 * np.sin(np.pi * a), -1.10 + 0.86 * a), (0.080 + 0.034 * a, 0.080 + 0.034 * a, 0.11)) * 0.07), 0.02) * -1
-    limb = limb - 0.0022 * np.exp(-(b.x / 0.006) ** 2) + 0.0035 * b.noise(0.09, 3, 2) + 0.002 * np.sin(b.z * 95 + 9 * b.noise(0.2, 5, 1)) * np.clip(b.noise(0.12, 4, 1), 0, 1); p = Parts(); v, n, t = nets(np.pad(limb[1:-1, 1:-1, 1:-1], 1, constant_values=-1).astype(np.float32), b.low, b.d); p.add({'factor': (0.62, 0.60, 0.58), 'roughness': 0.55}, (v, n, t), 1)
-    shoe = np.full(b.shape, -9.0, np.float32)
-    for side in (-1, 1):
-        for c, r in (((side * 0.070, -0.350, -1.165), (0.080, 0.088, 0.105)), ((side * 0.067, -0.288, -1.215), (0.070, 0.062, 0.070))): shoe = smin(-shoe, -(ball(c, r) * 0.05), 0.02) * -1
-    v, n, t = nets(np.pad((shoe + 0.0015 * b.noise(0.05, 8, 2))[1:-1, 1:-1, 1:-1], 1, constant_values=-1).astype(np.float32), b.low, b.d); p.add({'factor': (0.014, 0.016, 0.11), 'roughness': 0.5}, (v, n, t), 1)
-    for side in (-1, 1): a = np.linspace(0, np.pi, 9); p.add({'factor': (0.02, 0.02, 0.03), 'roughness': 0.6}, pipe(np.stack([side * 0.040 + 0.007 * np.cos(a), -0.232 + 0.020 * np.sin(a), 0 * a - 1.225], -1), 0.0022, 6), 1)
+    """A pale suit drawn smooth over legs held together, and past its end two blue shoes side by side, their toes up and turned out."""
+    b = Block((-0.36, -0.80, -1.45), (0.36, 0.05, -0.18), 0.006); p = Parts()
+    def solid(f, stuff, tile=1): p.add(stuff, nets(np.pad(f[1:-1, 1:-1, 1:-1], 1, constant_values=-1).astype(np.float32), b.low, b.d), tile)
+    def egg(c, r, power=2.0, lean=0.0, turn=0.0):
+        """Metres inside a rounded block at `c`, its half widths `r`: `lean` degrees over to its right and `turn` degrees to its left."""
+        l, u = np.radians((lean, turn)); x, y, z = b.x - c[0], b.y - c[1], b.z - c[2]; x, z = x * np.cos(u) - z * np.sin(u), x * np.sin(u) + z * np.cos(u); x, y = x * np.cos(l) - y * np.sin(l), x * np.sin(l) + y * np.cos(l)
+        return (1 - (abs(x / r[0]) ** power + abs(y / r[1]) ** power + abs(z / r[2]) ** power) ** (1 / power)) * min(r)
+    legs = np.full(b.shape, -9.0, np.float32)
+    for a in np.linspace(0, 1, 11): legs = -smin(-legs, -egg((0.012 * np.sin(5 * a), -0.360 - 0.085 * a, -1.12 + 0.88 * a), (0.118 + 0.125 * a, 0.085 + 0.030 * a, 0.13), 2.3), 0.03)
+    pull = np.sin(b.x * 60 + 7 * b.noise(0.30, 5, 2)) * np.clip(b.noise(0.16, 4, 1), 0, 1); solid(legs + 0.0035 * pull + 0.004 * b.noise(0.12, 3, 2) - 0.0025 * np.exp(-((b.x - 0.02) / 0.004) ** 2), {'factor': (0.62, 0.60, 0.58), 'roughness': 0.42})
+    for side, up in ((-1, 0.0), (1, 0.026)):
+        at = lambda x, y, z: (side * x, y + up, z); lean, turn = side * 13, -side * 9
+        toe = -smin(-egg(at(0.057, -0.312, -1.235), (0.052, 0.078, 0.050), 2.8, lean, turn), -egg(at(0.054, -0.350, -1.185), (0.052, 0.062, 0.080), 2.6, lean, turn), 0.03)
+        solid(toe + 0.0012 * b.noise(0.03, 8, 2) - 0.002 * np.exp(-(egg(at(0.063, -0.335, -1.205), (0.040, 0.050, 0.16), 2.6, lean, turn) / 0.003) ** 2), {'factor': (0.030, 0.032, 0.20), 'roughness': 0.38})
+        solid(egg(at(0.060, -0.312, -1.283), (0.056, 0.084, 0.011), 3.5, lean, turn), {'factor': (0.018, 0.018, 0.022), 'roughness': 0.6})
+        solid(egg(at(0.055, -0.336, -1.190), (0.058, 0.013, 0.060), 3.0, lean, turn), {'factor': (0.020, 0.020, 0.030), 'roughness': 0.7})
     p.write('ice_rider')
 
 

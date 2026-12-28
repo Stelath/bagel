@@ -349,7 +349,7 @@ pub fn overShoulder(s: *Stage) !void {
     const lights = try s.model("cockpit_lights") orelse return;
     // In the order of its materials: the ring of sun the moon leaves, the scratches in the canopy it lights, a map's blue, its white and darker blue, green and red lamps, what the
     // canopy mirrors of a screen, and the map's land.
-    const shine = [_]V{ splat(1.5e5), .{ 500, 560, 640 }, .{ 4, 14, 120 }, .{ 70, 75, 85 }, .{ 2, 6, 70 }, .{ 12, 180, 60 }, .{ 260, 12, 9 }, .{ 3, 40, 18 }, .{ 5, 12, 64 } };
+    const shine = [_]V{ splat(1.5e5), .{ 500, 560, 640 }, .{ 0, 12, 170 }, .{ 70, 75, 85 }, .{ 2, 6, 70 }, .{ 12, 180, 60 }, .{ 260, 12, 9 }, .{ 3, 40, 18 }, .{ 5, 12, 64 } };
     for (shine, 0..) |light, i| try s.app.setFinish(lights, @intCast(i), .{ .glow = light });
     const part = try s.addAt(lights, place.still);
     s.parts.items[part].with = .camera;

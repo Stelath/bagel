@@ -161,7 +161,7 @@ fn firs(s: *Stage, spot: Spot, size: enum { young, tall }, count: i32, x: f32, z
 
 const saplings = [3][]const u8{ "sapling_a", "sapling_b", "sapling_c" };
 
-/// `count` trees tried within `reach` of `middle`, as thick as assets/lake.py has them stand there and nowhere thinner than `sparse`, each about `tall` times as large as its model.
+/// `count` trees tried within `reach` of `middle`, as thick as assets/lake.py has them stand there, and elsewhere in clumps as thick as `sparse`, each about `tall` times as large as its model.
 fn forest(s: *Stage, spot: Spot, middle: V, reach: f32, count: usize, trees: [3][]const u8, tall: f32, sparse: f32) !void {
     for (trees) |name| if (try s.model(name) == null) return;
     const q = spot.turn;
@@ -171,7 +171,8 @@ fn forest(s: *Stage, spot: Spot, middle: V, reach: f32, count: usize, trees: [3]
         const i: i32 = @intCast(n);
         const p = middle + V{ reach * stage.hash(i, 3), 0, reach * stage.hash(i, 5) };
         const g = spot.at + bagel.math.rotate(.{ -q[0], -q[1], -q[2], q[3] }, p);
-        if (@max(sparse, surveyed(g[0], g[2] + east) orelse 0) < 0.5 + 0.5 * stage.hash(i, 7)) continue;
+        const clump = sparse * (0.1 + 0.9 * smooth(0, 0.6, stage.hills(p[0] / 130, p[2] / 130)));
+        if (@max(clump, surveyed(g[0], g[2] + east) orelse 0) < 0.5 + 0.5 * stage.hash(i, 7)) continue;
         _ = try s.use(trees[n % 3], .ground, .{ .position = .{ p[0], spot.height(p[0], p[2]) - 0.3, p[2] }, .scale = tall * (1 + 0.56 * stage.hash(i, 9)), .rotation = turned(180 * stage.hash(i, 11), 0, 0) });
     }
 }
@@ -689,7 +690,7 @@ pub fn rockGully(s: *Stage) !void {
     const above: Spot = .{ .at = .{ basin[0] + 200, (surveyed(basin[0] + 200, -4400) orelse 0) + 4, -4400 }, .turn = turned(-285, 0, 0) };
     const outside = try stands(s, above, basin, &.{ "basin", "basin_far" });
     const spot: ?Spot = if (outside) above else try alps(s, 1204 + 39.4, -1196 + 12.2, 25);
-    if (outside) try forest(s, above, bagel.math.rotate(turned(-32, 0, 0), .{ 0, 0, -1750 }), 1450, 45_000, .{ "far_fir_a", "far_fir_b", "far_fir_c" }, 17, 0.35);
+    if (outside) try forest(s, above, bagel.math.rotate(turned(-32, 0, 0), .{ 0, 0, -1750 }), 1450, 45_000, .{ "far_fir_a", "far_fir_b", "far_fir_c" }, 17, 0.7);
     if (try s.use("crack", .ground, .{ .position = .{ 0.2, 1.9, 0 }, .scale = 1, .rotation = turned(64.3, -25.5, -8.6) })) {
         // Where the reel's own stood and how it turned, found from what moves how far from one picture to the next, and level by the far skyline.
         s.turns = &.{};
@@ -737,16 +738,17 @@ pub fn rockGully(s: *Stage) !void {
         s.environment.atmosphere.ozone_absorption *= @splat(1.7);
         // White slopes in the sun, never in the picture, low, and nearly all the light there is: most of it from behind his left shoulder, a third as much from behind the right one, which lights the
         // bank and leaves its flank and the ground at its foot in the shade. Solved from the reel's brightness in 28 places, each light drawn by itself.
-        s.environment.sky_light = 0.15;
+        s.environment.sky_light = 0.075;
         const glows = [_]Stage.Glow{ whiteSlope(270), whiteSlope(180) };
-        try s.glow(.box, 0, .{ 41_000, 44_000, 47_000 }, glows[0..1]);
-        try s.glow(.box, 1, .{ 13_000, 14_000, 15_000 }, glows[1..]);
+        try s.glow(.box, 0, .{ 20_500, 22_000, 23_500 }, glows[0..1]);
+        try s.glow(.box, 1, .{ 6_500, 7_000, 7_500 }, glows[1..]);
         // The reel's camera takes snow in the shade for white.
         s.environment.grade = .{ .white = .{ 1.0, 1.15, 1.0 }, .power = @splat(1.6), .saturation = 1.42 };
-        s.environment.exposure = 9.9; // most of it lies in the shade, and the camera opens as the bright slope leaves its picture
+        s.environment.lens.shutter = 1.0 / 800.0; // so bright is the snow
+        s.environment.exposure = 8.9; // most of it lies in the shade, and the camera opens as the bright slope leaves its picture
         s.move = struct {
             /// The reel's camera sets itself anew all the while: frames, stops darker than `exposure`, and how much of `start`'s white balance there still is.
-            const settings = [_][3]f32{ .{ 0, 3.15, 1 }, .{ 8, 2.6, 1 }, .{ 16, 1.93, 0.6 }, .{ 28, 1.65, 0.4 }, .{ 32, 1.21, 0.3 }, .{ 36, 0.79, 0.25 }, .{ 40, 0.56, 0.2 }, .{ 48, 0.42, 0.1 }, .{ 60, 0.77, 0 }, .{ 72, 0.98, 0 }, .{ 80, 1.1, 0 }, .{ 88, 1.37, 0 }, .{ 104, 1.75, 0 }, .{ 142, 1.84, 0 } };
+            const settings = [_][3]f32{ .{ 0, 3.55, 1 }, .{ 8, 2.95, 1 }, .{ 16, 2.3, 0.6 }, .{ 24, 2.35, 0.5 }, .{ 28, 2.0, 0.4 }, .{ 32, 1.21, 0.3 }, .{ 36, 0.79, 0.25 }, .{ 40, 0.56, 0.2 }, .{ 48, 0.42, 0.1 }, .{ 60, 0.77, 0 }, .{ 72, 0.98, 0 }, .{ 80, 1.1, 0 }, .{ 88, 1.37, 0 }, .{ 104, 1.75, 0 }, .{ 142, 1.84, 0 } };
             const start: V = .{ 1.09, 1.15, 0.98 };
             fn move(st: *Stage, t: f32) !void {
                 var i: usize = 0;

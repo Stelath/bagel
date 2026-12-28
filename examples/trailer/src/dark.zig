@@ -186,28 +186,28 @@ pub fn nightRun(s: *Stage) !void {
     // Every lamp but the small ones burns yellow; the print has that, so that their light can be plain.
     const print: V = .{ 1, 0.40, 0.10 };
     s.environment.grade.white = print;
-    const white: V = V{ 110, 190, 350 } / print;
+    const white: V = V{ 120, 165, 270 } / print;
     try lit(s, &.{
-        .{ .position = onIce(18.5, -1.12, 1.02), .light = white, .radius = 0.12, .reach = 16 },
-        .{ .position = onIce(38, -1.12, 1.02), .light = white, .radius = 0.12, .reach = 16 },
-        .{ .position = onIce(58, -1.12, 1.02), .light = white, .radius = 0.12, .reach = 16 },
+        .{ .position = onIce(15.5, -0.5, 2.4), .light = white, .radius = 0.12, .reach = 16 },
+        .{ .position = onIce(32, -0.5, 2.4), .light = white, .radius = 0.12, .reach = 16 },
+        .{ .position = onIce(48.5, -0.5, 2.4), .light = white, .radius = 0.12, .reach = 16 },
         // The far lamp's body, so that no ray takes it for a light of its own; the scene's sun is its light.
-        .{ .position = .{ 0, 0, 0 }, .light = splat(0.01), .radius = 0.6, .reach = 200, .highlight = 0 },
+        .{ .position = .{ 0, 0, 0 }, .light = splat(0.01), .radius = 0.6, .reach = 90, .highlight = 0 },
     });
-    try s.glow(.box, 1, V{ 2000, 2900, 4600 } / print, &.{ .{ .at = onIce(18.5, -1.19, 1.02), .size = 0.07 }, .{ .at = onIce(38, -1.19, 1.02), .size = 0.07 }, .{ .at = onIce(58, -1.19, 1.02), .size = 0.07 } });
-    s.movers[0] = try s.glowing(.box, 0, splat(160000), 1);
+    try s.glow(.box, 1, V{ 2000, 2900, 4600 } / print, &.{ .{ .at = onIce(15.5, -0.5, 2.5), .size = 0.07 }, .{ .at = onIce(32, -0.5, 2.5), .size = 0.07 }, .{ .at = onIce(48.5, -0.5, 2.5), .size = 0.07 } });
+    s.movers[0] = try s.glowing(.box, 0, splat(600000), 1);
     s.move = struct {
         fn move(st: *Stage, t: f32) !void {
             const from = st.eye(t).at;
             // He passes under a lamp that stands behind the boards. It is the scene's sun, which alone throws shadows: they sweep over the ice as he goes.
-            const way = onIce(23, 5, 8) - from;
+            const way = onIce(24, 6.5, 9) - from;
             const far = bagel.math.length(way);
             const at = camera.sunAt(std.math.atan2(way[0], -way[2]) * std.math.deg_per_rad, std.math.asin(way[1] / far) * std.math.deg_per_rad);
             const e = &st.app.environment;
             e.latitude = at.latitude;
             e.time_of_day = at.hour;
-            // A house by the run hides it at first.
-            e.sun_illuminance = 62000 / (far * far) * (0.10 + 0.90 * smooth(4, 11, t));
+            // A house by the run hides it at first, and a wood later on.
+            e.sun_illuminance = 58000 / (far * far) * (0.04 + 0.96 * smooth(7, 13, t)) * (1 - 0.5 * smooth(28, 42, t));
             // Another far down the hill stays ahead of him: frame, degrees from straight ahead, and up.
             const seen = [_][3]f32{ .{ 0, -17, 49 }, .{ 7, -25, 47 }, .{ 15, -48, 45 }, .{ 30, -65, 50 }, .{ 42, -79, 52 } };
             var i: usize = 0;
@@ -216,6 +216,8 @@ pub fn nightRun(s: *Stage) !void {
             const turn = turned(std.math.lerp(seen[i][1], seen[i + 1][1], along), std.math.lerp(seen[i][2], seen[i + 1][2], along), 0);
             const there = from + bagel.math.rotate(turn, .{ 0, 0, -60 });
             st.lamps[3].position = there;
+            // It lights the ice at the right, until the boards hide it there.
+            st.lamps[3].light = splat(4.5e5 * (1 - 0.8 * smooth(18, 36, t)));
             try st.put(st.movers[0], .{ .position = there, .scale = 0.6, .rotation = stage.no_turn });
         }
     }.move;

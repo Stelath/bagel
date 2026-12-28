@@ -110,7 +110,7 @@ def firs(out):
         r = np.random.default_rng(k); many, m = 11, 14; a = np.linspace(0, 2 * np.pi, m, endpoint=False); rings = [np.zeros((m, 3))]; white = []
         for j in range(many):
             t = j / many; wide = (0.05 + 0.10 * (1 - t) ** 0.7) * r.uniform(0.8, 1.2); y = 0.05 + 0.93 * t; out_ = wide * (0.55 + 0.65 * r.random(m)); lean = 0.02 * r.normal(size=2)
-            rings += [np.stack([out_ * np.cos(a) + lean[0], y - 0.35 * out_ + 0.012 * r.normal(size=m), out_ * np.sin(a) + lean[1]], 1), np.stack([0.3 * wide * np.cos(a), np.full(m, y + 0.055), 0.3 * wide * np.sin(a)], 1)]; white.append(gaussian_filter(r.normal(size=m), 1, mode='wrap') > 0.05)
+            rings += [np.stack([out_ * np.cos(a) + lean[0], y - 0.35 * out_ + 0.012 * r.normal(size=m), out_ * np.sin(a) + lean[1]], 1), np.stack([0.3 * wide * np.cos(a), np.full(m, y + 0.055), 0.3 * wide * np.sin(a)], 1)]; white.append(gaussian_filter(r.normal(size=m), 1, mode='wrap') > 0.3)
         rings.append(np.tile([0, 1.02, 0], (m, 1))); parts = [[], []]
         for j, (low, high) in enumerate(zip(rings, rings[1:])):
             for i in range(m):
