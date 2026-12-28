@@ -72,7 +72,7 @@ struct Snowy : ISurface {
         s.normal = normalize(lerp(s.normal, even, snow));
         s.base_color = lerp(s.base_color, float3(0.86, 0.885, 0.91), snow);
         s.roughness = lerp(s.roughness, 0.62, snow);
-        skin = lerp(skin, float4(0.05, 0.08, 0.13, skin.w), snow);
+        skin = lerp(skin, float4(0.10, 0.11, 0.12, skin.w), snow);
         skin_depth = lerp(skin_depth, 0.03, snow);
         coat_normal = normalize(lerp(coat_normal, smooth, 0.5));
         grain_at = p;
