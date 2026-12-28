@@ -305,6 +305,8 @@ pub const Renderer = struct {
     wind: std.ArrayList([]wind.Response) = .empty,
     /// The wind of the last `render`, all zero for none.
     wind_now: shared.Wind = .{},
+    /// How far that went since the `render` before, `wind.way`.
+    wind_went: f32 = 0,
     /// What each pass of the last frame did, after the sky's, for `Device.passTimes`.
     pass_labels: [128][]const u8 = undefined,
     pass_count: usize = 0,
@@ -1241,7 +1243,9 @@ pub const Renderer = struct {
         const guides = self.taa.guides != null;
 
         const v = view.lod;
-        self.wind_now = wind.of(environment, v.eye, v.proj_px);
+        const blows = wind.of(environment, v.eye, v.proj_px);
+        self.wind_went = wind.way(self.wind_now, blows);
+        self.wind_now = blows;
         const windy = wind.on(self.wind_now) and stream.instance_count > 0;
         const wind_pipelines = if (windy) try self.windPipelines() else null;
         // Where shaders/windstand.slang leaves what this wind and the last do.
