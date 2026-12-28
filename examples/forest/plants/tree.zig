@@ -33,7 +33,7 @@ pub fn tinted(comptime s: plant.Shape, comptime of: plant.V) plant.Shape {
 }
 
 pub fn make(p: *plant.Plant) !void {
-    _ = try grown(p, .{ .high = 12, .wide = 10.2, .clear = 2.7, .leafy = 2.0, .trunk = 0.24, .leader = 0.4, .limbs = 6, .mass = 1.1, .gap = 1.45, .apart = 1.0, .branch = 1.4, .foot = .{ .reach = 1.1 }, .form = open });
+    _ = try grown(p, .{ .high = 12, .wide = 10.2, .clear = 2.7, .leafy = 2.0, .trunk = 0.24, .leader = 0.4, .limbs = 6, .mass = 1.1, .gap = 1.45, .apart = 0.9, .branch = 1.4, .foot = .{ .reach = 1.1 }, .form = open });
 }
 
 pub const open: plant.Crown.Form = blk: {

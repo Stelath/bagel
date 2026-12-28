@@ -13,7 +13,7 @@ pub fn build(b: *std.Build) void {
     })).step);
     // The tree first: the self-test draws the game's first mesh.
     const stand_in_meshes = [_]bagel.MeshSource{
-        standIn(b, "tree", "plants/tree.zig", 1, null, 0.8),
+        standIn(b, "tree", "plants/tree.zig", 1, null, 0.95),
         standIn(b, "conifer", "plants/conifer.zig", 1, 160_000, 2),
         standIn(b, "shrub", "plants/shrub.zig", 1, 25_000, 2),
         standIn(b, "rock", "../plants/plants/boulder.zig", 1, 25_000, 2),
@@ -42,10 +42,10 @@ pub fn build(b: *std.Build) void {
     meshes[base.len + 1] = stand_in_meshes[3];
     meshes[base.len + 1].name = "stump";
     if (assets == null) for ([_][]const u8{ "tall_tree", "tall_tree_light", "tall_tree_dark" }, base.len + 2.., 1..) |name, i, seed| {
-        meshes[i] = standIn(b, name, b.fmt("plants/{s}.zig", .{name}), seed, null, 0.8);
+        meshes[i] = standIn(b, name, b.fmt("plants/{s}.zig", .{name}), seed, null, 0.95);
     };
     if (assets == null) for ([_][]const u8{ "tree_2", "tree_3", "tree_4" }, [_][]const u8{ "young_tree", "oak", "tree" }, base.len + 5.., 2..) |name, recipe, i, seed| {
-        meshes[i] = standIn(b, name, b.fmt("plants/{s}.zig", .{recipe}), seed, null, 0.8);
+        meshes[i] = standIn(b, name, b.fmt("plants/{s}.zig", .{recipe}), seed, null, 0.95);
     };
     // What lies on the wood's floor.
     if (assets == null) for ([_][]const u8{ "litter", "sticks" }, base.len + 8..) |name, i| {

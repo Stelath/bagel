@@ -1329,9 +1329,9 @@ float valueNoise(float2 p, uint period, uint salt) {
 }
 
 /// The light a meadow's tussocks and the hollows between them keep, about 1 on average: the blades and the ground that
-/// takes over from them agree on it.
-float tussock(float2 p) {
-    return 0.46 + 1.08 * smoothstep(0.22, 0.78, 0.65 * valueNoise(p * 0.8, 4096, 47) + 0.35 * valueNoise(p * 1.9, 4096, 48));
+/// takes over from them agree on it. A simple sward is far more even: photographs of such meadows vary by a tenth over one to two metres.
+float tussock(float2 p, bool mixed) {
+    return 1 + (mixed ? 1.08 : 0.45) * (-0.5 + smoothstep(0.22, 0.78, 0.65 * valueNoise(p * 0.8, 4096, 47) + 0.35 * valueNoise(p * 1.9, 4096, 48)));
 }
 
 /// The light a mixed sward keeps `d` metres away: deep and open near, it closes into a lit surface far off.

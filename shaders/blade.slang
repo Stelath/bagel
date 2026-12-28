@@ -110,7 +110,7 @@ Surface grassSurface(Grass g, GrassBlade k, float3 p, float3 face, float3 round,
         // square metres of blades on each of ground that leaves exp(-3 / 2) of the light, under fewer more (`apart`).
         float closes = lerp(k.height, l.colour.a, smoothstep(0.45, 0.9, k.height / l.colour.a));
         float open = smoothstep(0.22, 1.12, t * k.height / closes);
-        s.base_color *= lerp(variation * lerp(1, lerp(0.22, 1.35, open), apart) * lerp(0.62, 1.38, clump), float3(1), k.fade * k.fade) * lerp(1, tussock(k.root.xz), smoothstep(8, 24, d));
+        s.base_color *= lerp(variation * lerp(1, lerp(0.22, 1.35, open), apart) * lerp(0.62, 1.38, clump), float3(1), k.fade * k.fade) * lerp(1, tussock(k.root.xz, l.flowers.w > 0), smoothstep(8, 24, d));
     }
     if (k.variant >= BLADE_LONG) {
         // Blue-green to straw, a blade in twenty dead; seed heads pale towards their tips, soft turf lime all over.
