@@ -554,7 +554,7 @@ pub const Cascades = struct {
         p.count = cascade_count;
         for (c.drawn, &p.proj, &p.cascade, &p.winds) |dr, *proj, *cascade, *w| {
             const s = dr.?.square;
-            w.* = dr.?.wind;
+            w.* = wind.told(dr.?.wind, r.wind_now, r.taa.last_wind);
             proj.* = @bitCast(s.view_proj);
             cascade.* = .{ s.texel, s.depth, 1.0 / @as(f32, resolution), 0 };
         }
