@@ -1,6 +1,6 @@
 # FSR
 
-AMD's FSR as steps of the picture ([docs/packages.md](../../docs/packages.md#the-last-steps-of-the-picture)), on any graphics card with Vulkan:
+AMD's FSR as steps of the picture ([docs/packages.md](../../docs/packages.md#the-last-steps-of-the-picture)). It is made for any graphics card with Vulkan, but **has only run on an NVIDIA one: on AMD's own cards neither step has been tried**:
 
 - `upscaler`, for `rebuild`: in place of the engine's own anti-aliasing, on Linux and Windows.
 - `frames`, for `between`: a picture made between every two drawn ones, on Linux. AMD's own swapchain is not used: the engine shows the pictures.

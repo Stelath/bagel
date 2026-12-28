@@ -1,5 +1,6 @@
 // Vulkan VK_EXT_mesh_shader visibility pass for NVIDIA RTX and AMD RDNA2+: one 32-thread mesh workgroup per
-// selected (instance, cluster) pair. Mirrors shaders/visibility_mesh.metal.
+// selected (instance, cluster) pair. Mirrors shaders/visibility_mesh.metal. Never run on an AMD card yet, which may prefer the
+// triangles that are kept packed first, not culled one by one.
 import shared;
 
 ConstantBuffer<View> view;

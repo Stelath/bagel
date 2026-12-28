@@ -149,7 +149,7 @@ Surfaces and lights take `.last`. To mix two in one game, write one that calls e
 .clashes = .{ .rebuild = .first }, // several may be built for one system; without this that stops the build
 ```
 
-The first that runs on the card there is makes the picture. If none does, the engine's own does it and the log says so. `app.setUpscaler("fsr")`, or `--upscaler fsr`, asks for one by name, and `"taa"` for the engine's own. NVIDIA's and AMD's libraries are not in this repository: each folder's README says where to get them, how to build with them and what a game that ships them has to do.
+The first that runs on the card there is makes the picture. If none does, the engine's own does it and the log says so. `app.setUpscaler("fsr")`, or `--upscaler fsr`, asks for one by name, and `"taa"` for the engine's own. The FSR package has only run on an NVIDIA card so far, never on one of AMD's. NVIDIA's and AMD's libraries are not in this repository: each folder's README says where to get them, how to build with them and what a game that ships them has to do.
 
 A `rebuild` package that takes the grain out of light by rays itself says so with `.raw = true`, in its `Package` and in its `Step`. While it makes the picture, such light goes into it with its grain, not filtered and hardly shared between frames, and `picture.guides` has what each surface scatters and mirrors, which way it faces and how rough it is. A game without one has none of those shaders, textures or passes. Rays are Vulkan's alone; where the engine finds light without them its grain is out of it already.
 

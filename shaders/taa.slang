@@ -4,8 +4,8 @@
 // is drawn with its projection moved within a pixel, src/render/taa.zig), finds where its surface was last frame from
 // depth and the two cameras, reads the history there with a five-tap Catmull-Rom filter (Jimenez 2016, "Filmic
 // SMAA"), or where it moved with a wider Lanczos one, held to the four texels about it (as AMD's FSR 2 holds its
-// narrower one), clips it to the range of the sample's 3x3 neighbourhood in YCoCg, narrowed to its variance while the
-// camera moves (Salvi 2016, "An Excursion in Temporal Supersampling"), and blends. Light is compressed by x / (1 + x)
+// narrower one), clips it to the range of the sample's 3x3 neighbourhood in YCoCg, or while it moves to its variance
+// (Salvi 2016, "An Excursion in Temporal Supersampling"), and blends. Light is compressed by x / (1 + x)
 // of its exposed luminance throughout, so the blend weights every sample by its inverse luminance (Karis 2014) and a
 // lone glint does not flicker. Built again with WIND, which adds to the motion from depth how the wind moved the
 // nearest surface since last frame, recomputed from its id (`windMotion`).
@@ -209,9 +209,10 @@ float2 fs_main(float4 position : SV_Position) : SV_Target {
 static const float DEPTH_TOLERANCE = 0.1;
 /// The history is clipped to the neighbourhood's colours, at most its mean plus and minus this many standard
 /// deviations: `STILL_SIGMAS` while the camera stands still, so its converged edges are not pulled towards the 3x3 mean
-/// (which blurs), and `CLIP_SIGMAS` while it moves.
+/// (which blurs), and `CLIP_SIGMAS` while it moves. Tighter, or by the range of the nine samples too, thin grass flickers: they are
+/// other blades every frame, and throw out other parts of the history. Of 25 samples, leaves that pass others get ragged edges.
 static const float STILL_SIGMAS = 4;
-static const float CLIP_SIGMAS = 1;
+static const float CLIP_SIGMAS = 2;
 /// The current frame's weight from the same view where nothing moves: a leaf smaller than a pixel is in some of the
 /// jitter's eight frames and not in others, and at `Taa.blend` it flickers.
 static const float STILL_BLEND = 0.05;
@@ -441,8 +442,9 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     float strands = smoothstep(0, 0.3, hairs) * max(lost / max(hairs, 0.1), smoothstep(0, 0.3, max(motion, leafMotion)));
     current = lerp(current, mean, hfloat(0.75 * strands));
     hfloat sigmas = hfloat(lerp(lerp(STILL_SIGMAS, CLIP_SIGMAS, speed), 2.5, strands));
-    low = max(low, mean - sigmas * sigma);
-    high = min(high, mean + sigmas * sigma);
+    const bool moves = max(motion, leafMotion) > 0.05;
+    low = moves ? mean - sigmas * sigma : max(low, mean - sigmas * sigma);
+    high = moves ? mean + sigmas * sigma : min(high, mean + sigmas * sigma);
     const bool still = taa.valid > 1;
     if (taa.valid != 0 && last.w > 0 && all(last_uv >= 0) && all(last_uv <= 1)) {
         float2 last_px = last_uv * taa.size;
