@@ -83,6 +83,8 @@ pub const Settings = struct {
     /// Edges that blur with the way to what casts them, as the sun's width has it: sharp under a chair, soft under a tree.
     /// Off, all blur alike.
     soft: bool = false,
+    /// With `soft`: how many times as wide as the sun the light is, for a lamp that stands in for it.
+    wide: f32 = 1,
     /// Tints the sun's light by the cascade that shadows it: red, green, blue, yellow from the finest, white past them.
     tint: bool = false,
 };
@@ -104,7 +106,7 @@ pub const Params = extern struct {
     frame: u32 = 0,
     /// Pixels of the scene, along each side, to a texel of the near shadows' layer; 0 without them.
     near: u32 = 0,
-    soft: u32 = 0,
+    soft: f32 = 0,
     /// 1 when that layer holds what hides the sun close by, 2 when rays found it (gi.zig), and what hides the light about.
     contact: u32 = 0,
     folds: u32 = 0,
@@ -455,7 +457,7 @@ pub const Cascades = struct {
         const d = r.device;
         const l = e.sunDirection();
         const size = r.targets.?.size;
-        var p: Params = .{ .screen = .{ @floatFromInt(size[0]), @floatFromInt(size[1]) }, .tint = @intFromBool(r.shadows.tint), .soft = @intFromBool(r.shadows.soft), .frame = r.taa.noise()[1], .wind = r.wind_now };
+        var p: Params = .{ .screen = .{ @floatFromInt(size[0]), @floatFromInt(size[1]) }, .tint = @intFromBool(r.shadows.tint), .soft = if (r.shadows.soft) r.shadows.wide else 0, .frame = r.taa.noise()[1], .wind = r.wind_now };
         c.redrawn = 0;
         const lit = r.shadows.enabled and l[1] > lowest_sun;
         if (lit) {

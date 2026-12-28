@@ -31,6 +31,7 @@ struct Air {
     uint _pad0, _pad1;
     float4 cloud_base; // weather: rgb the cloud base's radiance per unit of the sun's outside, a the share covered
     float4 cloud; // weather: x the covered part's mean optical depth, y the sun's mean share through the clouds
+    float4 eclipse; // x the radius in km of the moon's shadow, 0 for none; yz km, east and south from the camera to its axis
 };
 
 /// Table sizes, as the reference implementation's; mirrored in src/render/sky.zig.
@@ -210,6 +211,16 @@ float2 irradianceUv(float3 n, float2 sun_azimuth) {
     return float2(toTexels(x.x, IRRADIANCE_SIZE), toTexels(x.y, IRRADIANCE_SIZE));
 }
 
+/// The share of the sun, towards `sun`, that the moon leaves free `off` km from the camera, `more` km farther from the axis of its shadow
+/// `eclipse` than that is: 0 within the shadow, all of it 3500 km beyond, as one disc draws off another as wide.
+float moonless(float4 eclipse, float3 off, float3 sun, float more) {
+    if (eclipse.x <= 0) return 1;
+    off -= float3(eclipse.y, 0, eclipse.z);
+    off -= dot(off, sun) * sun;
+    float x = saturate((sqrt(dot(off, off) + more * more) - eclipse.x) / 3500);
+    return 1 - 2 / PI * (acos(x) - x * sqrt(1 - x * x));
+}
+
 struct Scattering {
     float3 light; // in-scattered towards the origin, per unit of sun illuminance outside the atmosphere
     float3 transmittance; // from the origin to the ray's end
@@ -245,6 +256,12 @@ Scattering integrate(Air a, Texture2D<float4> transmittance, Texture2D<float4> m
         float3 sunlight = transmittanceToSun(transmittance, s, a.ground_radius, a.top_radius, r, mu_sun);
         float3 phase_scattering = phases ? m.rayleigh * rayleigh_phase + m.mie * mie_phase : m.scattering / (4 * PI);
         float3 multiple = use_multiple ? multiscattering.SampleLevel(s, multiscatteringUv(a, r, mu_sun), 0).rgb : 0;
+        // shortcut: what is scattered into the shadow comes from about a third of its radius beyond it; a table of its own when one flies through its edge.
+        if (use_multiple) {
+            float3 off = p - float3(0, a.camera_radius, 0);
+            sunlight *= moonless(a.eclipse, off, sun, 0);
+            multiple *= moonless(a.eclipse, off, sun, 1.3 * a.eclipse.x);
+        }
         float3 step = exp(-m.extinction * dt);
         // The step's own transmittance, integrated over it.
         float3 through = (1 - step) / max(m.extinction, 1e-9);
@@ -256,7 +273,7 @@ Scattering integrate(Air a, Texture2D<float4> transmittance, Texture2D<float4> m
         float3 p = origin + t_max * dir;
         float r = length(p);
         float mu_sun = dot(sun, p) / r;
-        o.light += transmittanceToSun(transmittance, s, a.ground_radius, a.top_radius, r, mu_sun) * o.transmittance * saturate(mu_sun) * a.ground_albedo.rgb / PI;
+        o.light += (use_multiple ? moonless(a.eclipse, p - float3(0, a.camera_radius, 0), sun, 0) : 1) * transmittanceToSun(transmittance, s, a.ground_radius, a.top_radius, r, mu_sun) * o.transmittance * saturate(mu_sun) * a.ground_albedo.rgb / PI;
     }
     return o;
 }

@@ -24,6 +24,9 @@ pub const Atmosphere = struct {
     /// Ozone density is a tent: 1 at this height, 0 at `ozone_half_width` above and below.
     ozone_center: f32 = 25_000,
     ozone_half_width: f32 = 15_000,
+    /// The moon before the sun: x the radius in metres of its shadow, about 90 km, and yz how far east and south of the
+    /// camera the shadow's axis goes by. 0 for none. Within it no sun shines and the sky is lit from beyond its edge.
+    eclipse: Vec3 = .{ 0, 0, 0 },
 
     /// What the air removes from a ray per metre at `height` above the ground.
     pub fn extinction(a: Atmosphere, height: f32) Vec3 {
@@ -405,6 +408,7 @@ pub const Environment = struct {
     /// The sun's illuminance at `height` above the ground, in lux for red, green and blue: it
     /// dims and reddens towards the horizon and is zero below it.
     pub fn sunLight(e: Environment, height: f32) Vec3 {
+        if (e.atmosphere.eclipse[0] > 0) return splat(0);
         return splat(e.sun_illuminance) * e.atmosphere.transmittance(height, e.sunDirection()[1]);
     }
 
