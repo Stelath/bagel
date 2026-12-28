@@ -16,15 +16,6 @@ Texture3D<float4> air;
 [format("rgba16f")] WTexture2D<float4> away; // x how far off the spray is that is seen, in metres
 StructuredBuffer<Shot> shots;
 
-#ifndef TEETH
-#define TEETH 0
-#endif
-#ifndef FADE
-#define FADE 0
-#endif
-#ifndef WISP
-#define WISP 0.45
-#endif
 /// What one metre of the thickest spray dims.
 static const float THICK=0.2;
 
@@ -75,7 +66,7 @@ float3 shotUp(float3 p,float size) {
         // Its form stays with it from its birth and swells with it: fingers along its way at first, then ever larger round heads.
         float3 way=normalize(-stem), q=x/s.wide+s.seed*float3(1,1.7,0.6);
         float n=0.5+lerp(0.55,0.75,s.young)*(lerp(billow(q/2.2),billow((q-0.75*dot(x/s.wide,way)*way)/0.8),0.6*s.young)-0.5);
-        n+=TEETH*(0.65*billow(q.zxy/0.7)+0.35*billow(q.yzx/0.3)-0.5);
+        n+=0.4*(0.65*billow(q.zxy/0.7)+0.35*billow(q.yzx/0.3)-0.5);
         float share=held*held;
         o.x=1-(1-o.x)*(1-held);
         sum+=share*n; all+=share;
@@ -92,7 +83,7 @@ float spray(float3 p,float3 drift,out float3 shot) {
     float2 held=light.SampleLevel(linearClamp,uv,0).xw;
     float3 q=p+drift;
     // Fine spray before the falling water, in wisps: the rolls of the bank would cut it off at their edge.
-    float wisps=held.y<0.01 ? 0 : WISP*held.y*saturate(2.8*billow(q*float3(1,0.35,1)/21)-0.75);
+    float wisps=held.y<0.01 ? 0 : 0.45*held.y*saturate(2.8*billow(q*float3(1,0.35,1)/21)-0.75);
     // Where the air is left to itself: what the grid holds.
     float loose=b.clear.w, plain=3.4*held.x, size=(b.rim.w-b.pool.x)/54;
     if(loose>0) shot=shotUp(p,size);
@@ -104,7 +95,7 @@ float spray(float3 p,float3 drift,out float3 shot) {
         float old=plain*lerp(1,saturate((n-least)/(1-least)*1.6),0.7*lerp(0.75,1,whole))*lerp(0.35,2,smoothstep(0.3,0.6,n));
         // Fresh by the foot it stands in bulges: they move the face of the whole body, not only its edge, and the face is crisp where it
         // is dense. What the body holds is drawn together in them, but for its thin edge, where they would be scraps.
-        float foot=(lipAt(b,alongRim(b,off))-b.grid.y*b.pool.y-length(off))/size, fresh=(1-smoothstep(12,45,foot))*(1-FADE*smoothstep(0.45,0.75,(p.y-b.pool.x)/(54*size)));
+        float foot=(lipAt(b,alongRim(b,off))-b.grid.y*b.pool.y-length(off))/size, fresh=(1-smoothstep(12,45,foot))*(1-smoothstep(0.45,0.75,(p.y-b.pool.x)/(54*size)));
         // Haze hangs low down, close to where the water lands: farther out it would fill the gaps between the bulges, and higher up the
         // falling water draws clear air along with it.
         float haze=min(old,0.3*(1-smoothstep(4,8,foot))*(1-smoothstep(0.25,0.55,(p.y-b.pool.x)/(54*size))));
@@ -185,7 +176,9 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         // The face of a hollow lies deep in the body, that of a bulge at its edge, and light from all round gets less far in (after
         // Schneider, "Nubis", 2017); what does comes more off water and sky than off the sun.
         float bank=within(3.4*data.x), share=shot.x/max(shot.x+bank,0.001);
-        lit*=lerp(1,pow(max(1-lerp(bank,0.9*saturate(1.25*shot.x-0.5),share),0.05),float3(0.6,0.5,0.46)),loose);
+        // A puff that is only some metres through is not deep, however thick.
+        float inside=lerp(bank,0.9*saturate(1.25*shot.x-0.5),share)*saturate(data.y/12);
+        lit*=lerp(1,pow(max(1-inside,0.05),float3(0.6,0.5,0.46)),loose);
         // Behind the falling water it has only the light that comes through that.
         float edge=lipAt(b,alongRim(b,p.xz-b.rim.xy)), off_=length(p.xz-b.rim.xy);
         lit*=lerp(1,0.3,loose*smoothstep(-0.5,1.5,off_-edge+b.pool.y*fallen(float3(0,b.rim.w-p.y,0))));

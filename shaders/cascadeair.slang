@@ -1,24 +1,6 @@
 // xyz velocity; w suspended mist above the water and entrained air below. The lower four slices form the
 // local particle-in-cell impact layer. flowpress projects both velocities before the next step.
 import cascade;
-#ifndef THIN
-#define THIN 0.05
-#endif
-#ifndef LIFT
-#define LIFT 14
-#endif
-#ifndef DENSE
-#define DENSE 6
-#endif
-#ifndef LEAVES
-#define LEAVES 0.12
-#endif
-#ifndef DRY
-#define DRY 0
-#endif
-#ifndef ROCK
-#define ROCK 0
-#endif
 ConstantBuffer<Basin> b;
 Texture3D<float4> air;
 SamplerState linearClamp;
@@ -52,7 +34,7 @@ float4 carried(int3 c, float3 back) {
     }
     float4 now=clamp(was(back)+0.5*(air.Load(int4(c,0))-again),least,most);
     // Rock is marked by a number below 0 (flowpress.slang): mixed in, it would eat the spray before it cell by cell.
-    if((ROCK&1)!=0 && least.w<0) now.w=held/max(free,0.05);
+    if(least.w<0) now.w=held/max(free,0.05);
     return now;
 }
 
@@ -139,7 +121,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             float strong=clamp(0.5+1.7*burst.x,0,1.6), out_=(d-3*size)/max(8*size,cell);
             float foot=loose*wall*(1-exp(-5*dt*exp(-out_*out_)*(1-smoothstep(2,6,h/max(size,b.grid.z/6)))));
             float2 throws=-(0.5+4*strong)*dir+8*burst.z*float2(-dir.y,dir.x);
-            if(strong>0.2) state.y=lerp(state.y,LIFT*quick*strong,foot);
+            if(strong>0.2) state.y=lerp(state.y,14*quick*strong,foot);
             state.xz=lerp(state.xz,quick*throws,foot);
             state.w=max(lerp(state.w,0.06+3*strong*strong,foot),state.w);
             // What is shot up there takes the air along, out over the pool, and leaves a little of its water in it: the rest falls back.
@@ -152,7 +134,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
                     float low=saturate(dot(x,stem)/max(dot(stem,stem),0.001)), deep=s.wide*lerp(1,0.5,low)-length(x-low*stem);
                     float has=wall*smoothstep(-0.5*b.grid.z,0.5*b.grid.z,deep), takes=has*(1-exp(-15*dt));
                     state.xz-=dir*takes*(quick*lerp(12,5,s.young)+dot(state.xz,dir));
-                    state.w=max(state.w,LEAVES*has*s.thick);
+                    state.w=max(state.w,0.05*has*s.thick);
                 }
             }
             // Heavy with drops it stays low, until they have fallen out.
@@ -162,9 +144,11 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             float high_=h/size;
             float3 blown=1-exp(-dt*(float3(0.15,0.05,0.15)+0.6*smoothstep(45,60,high_)));
             state.xyz=lerp(state.xyz,float3(b.arc.z,0,b.arc.w)*(0.6+0.4*smoothstep(25,75,high_)),loose*blown);
-            state.w*=lerp(1,exp(-dt*(lerp(THIN,1,smoothstep(0.03,0.3,state.w))/(DENSE*quick)+(c.y==4 ? 0.8/b.grid.z : 0))),loose);
+            state.w*=lerp(1,exp(-dt*(lerp(0.05,1,smoothstep(0.03,0.3,state.w))/(1.8*quick)+(c.y==4 ? 0.8/b.grid.z : 0))),loose);
             // The dry air it is mixed with takes up so much of it a second, however much there is: thin haze is gone soon, a dense body stays.
-            state.w=max(state.w-loose*dt*DRY/quick,0);
+            // The wind brings that air in dry on one side and takes it away moist on the other, where the haze lasts.
+            float down=dot(offset,b.arc.zw)/(max(length(b.arc.zw),0.1)*b.rim.z);
+            state.w=max(state.w-loose*dt*0.05*(1-smoothstep(-0.5,0.5,down))/quick,0);
         }
         uint j=id.x*5;
         float mass=float(deposit[j])/32;
@@ -188,6 +172,6 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float shade=smoothstep(-3,1,over);
     next.Store(c,rock ? float4(0,0,0,-1-state.w) : state);
     // In the rock stands what is before it, or the spray would end there in the steps of the cells.
-    float seen=(ROCK&2)!=0 && rock ? max(was(p-(radius-lip+1.5*b.grid.z)*float3(dir.x,0,dir.y)).w,0) : state.w;
+    float seen=rock ? max(was(p-(radius-lip+1.5*b.grid.z)*float3(dir.x,0,dir.y)).w,0) : state.w;
     light.Store(c,float4(c.y<4 ? 0 : seen,shadow+3.5*shade,saturate(h/high),torn));
 }
