@@ -10,6 +10,7 @@ const Colour = stage.Colour;
 const smooth = stage.smooth;
 const turned = stage.turned;
 const splat = stage.splat;
+const place = stage.place;
 const rad = std.math.rad_per_deg;
 
 /// No air: a black sky, and the sun as it is.
@@ -328,21 +329,31 @@ fn high(s: *Stage) void {
     s.environment.exposure = 14.2;
 }
 
+/// Past the pilot's helmet in a high jet, while the moon covers the sun: dark blue overhead, day beyond the shadow's edge all round.
 pub fn overShoulder(s: *Stage) !void {
-    high(s);
-    s.sun(4, 24, .clear);
-    s.environment.exposure = 15;
-    s.keys = &.{.{ .pitch = 4 }};
-    var frame = s.shape();
-    try frame.tube(&.{ .{ -1.2, -0.25, -0.9 }, .{ -0.3, 0.42, -0.9 }, .{ 1.2, 0.85, -0.6 } }, &.{0.045});
-    try frame.ring(.{ -0.62, -0.42, -1.1 }, .{ 0.2, 0.1, 1 }, 0.36, 0.05);
-    try frame.box(.{ -0.6, -0.85, -0.9 }, .{ 1.6, 0.3, 0.6 }, stage.no_turn);
-    try frame.box(.{ 0.95, -0.2, -0.6 }, .{ 0.1, 0.7, 0.4 }, turned(0, 0, 8));
-    _ = try s.add(kit.black, frame);
-    var helmet = s.shape();
-    try helmet.ball(.{ 0.3, -0.42, -0.78 }, .{ 0.27, 0.3, 0.27 });
-    _ = try s.add(.{ 0.35, 0.36, 0.38 }, helmet);
-    try snow.clouds(s, -6000, 90000);
+    s.sun(42.5, 45.5, .clear);
+    // At 12 km: the air above that, for the camera stands at 0. The shadow's near edge is 25 km off to the left, its far one 150 km to the right.
+    s.environment.atmosphere = .{ .rayleigh_scattering = .{ 1.29e-6, 3.02e-6, 7.38e-6 }, .mie_scattering = 0.15e-6, .mie_absorption = 0.05e-6, .mie_scale_height = 4000, .ozone_center = 13_000, .eclipse = .{ 90_000, 58_000, 21_000 } };
+    s.environment.ground_albedo = @splat(0.6);
+    s.environment.exposure = 7;
+    // The scratched canopy lays a veil over it all, and takes blue away.
+    s.environment.grade.white = .{ 1.06, 0.9, 0.66 };
+    s.environment.grade.offset = .{ 0.03, 0.028, 0.02 };
+    s.turns = &.{};
+    s.keys = &.{.{ .pitch = 29.73, .roll = -9.87 }};
+    // The day in the window at his left, which lies too far beyond this air's end to light his helmet by itself.
+    s.environment.sky_light = 0.4; // the canopy's frame and the seat behind him keep most of the sky off
+    s.lamps = try s.a.dupe(bagel.Lamp, &.{.{ .position = bagel.math.rotate(s.eye(0).turn, .{ -0.6, -0.2, 0.35 }), .light = .{ 72, 77, 92 }, .radius = 0.15, .reach = 3, .highlight = 0.4 }});
+    if (!try s.use("cockpit", .camera, place.still)) return;
+    _ = try s.use("cockpit_deck", .ground, place.still);
+    const lights = try s.model("cockpit_lights") orelse return;
+    // In the order of its materials: the ring of sun the moon leaves, the scratches in the canopy it lights, a map's blue, its white and darker blue, green and red lamps, what the
+    // canopy mirrors of a screen, and the map's land.
+    const shine = [_]V{ splat(1.5e5), .{ 500, 560, 640 }, .{ 4, 14, 120 }, .{ 70, 75, 85 }, .{ 2, 6, 70 }, .{ 12, 180, 60 }, .{ 260, 12, 9 }, .{ 3, 40, 18 }, .{ 5, 12, 64 } };
+    for (shine, 0..) |light, i| try s.app.setFinish(lights, @intCast(i), .{ .glow = light });
+    const part = try s.addAt(lights, place.still);
+    s.parts.items[part].with = .camera;
+    s.parts.items[part].from = place.still;
 }
 
 pub fn yellowPlane(s: *Stage) !void {

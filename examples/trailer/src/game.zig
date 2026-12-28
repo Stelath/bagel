@@ -183,7 +183,14 @@ fn build(app: *bagel.App, i: usize) !*Stage {
     var all = std.mem.tokenizeScalar(u8, sets, ',');
     while (all.next()) |one| {
         const is = std.mem.indexOfScalar(u8, one, '=') orelse return error.NoSuchValue;
-        try set(&s.environment, one[0..is], try std.fmt.parseFloat(f32, one[is + 1 ..]));
+        const value = try std.fmt.parseFloat(f32, one[is + 1 ..]);
+        if (std.mem.startsWith(u8, one, "light.")) {
+            // One light by itself, for trailer/lights.py: the shot's own go out; numbers 0 to 7 stand low all round, 8 to 15 half up, 16 overhead.
+            const n = try std.fmt.parseInt(u32, one[6..is], 10);
+            try s.app.setFinish((try s.model("glow_box_0")).?, 0, .{ .glow = @splat(0) });
+            const turn = camera.turned(@floatFromInt(45 * (n % 8)), if (n < 8) 5 else if (n < 16) 48 else 90, 0);
+            try s.glow(.box, 1, @splat(value), &.{.{ .at = bagel.math.rotate(turn, .{ 0, 0, -80 }), .size = 48, .turn = turn }});
+        } else try set(&s.environment, one[0..is], value);
     }
     if (s.environment.lens.shutter == 0) s.environment.lens.shutter = camera.shutter(s.environment.exposure);
     return s;

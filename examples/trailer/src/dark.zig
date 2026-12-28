@@ -4,12 +4,14 @@ const bagel = @import("bagel");
 const kit = @import("kit.zig");
 const stage = @import("stage.zig");
 const air = @import("air.zig");
+const camera = @import("camera.zig");
 const Stage = stage.Stage;
 const V = stage.V;
 const Colour = stage.Colour;
 const smooth = stage.smooth;
 const turned = stage.turned;
 const splat = stage.splat;
+const place = stage.place;
 
 /// Night: no sun, no sky, and an exposure to see lamps by.
 fn night(s: *Stage, exposure: f32) void {
@@ -24,26 +26,42 @@ fn lit(s: *Stage, lamps: []const bagel.Lamp) !void {
     s.lamps = try s.a.dupe(bagel.Lamp, lamps);
 }
 
-/// The film's name in blocks, white on black.
+/// The film's name, white on black.
 pub fn title(s: *Stage) !void {
     air.airless(s);
     s.turns = &.{};
     s.sun(180, 30, .clear);
     s.environment.lens = .{};
-    s.environment.exposure = 14;
+    s.environment.exposure = 13.7;
     s.keys = &.{.{ .at = .{ 0, 0, 14 } }};
-    const letters = [_][5]u5{
-        .{ 0b11110, 0b10001, 0b11110, 0b10001, 0b11110 },
-        .{ 0b01110, 0b10001, 0b11111, 0b10001, 0b10001 },
-        .{ 0b01111, 0b10000, 0b10011, 0b10001, 0b01111 },
-        .{ 0b11111, 0b10000, 0b11110, 0b10000, 0b11111 },
-        .{ 0b10000, 0b10000, 0b10000, 0b10000, 0b11111 },
+    // Straight strokes from one place to another, and rounds by their middle, their radii and the degrees they go from and to; a letter is 1 high.
+    const lines = [_][4]f32{
+        .{ 0, 0, 0, 1 },            .{ 0, 1, 0.36, 1 },    .{ 0, 0.52, 0.38, 0.52 },    .{ 0, 0, 0.38, 0 },
+        .{ 0.96, 0, 1.38, 1 },      .{ 1.80, 0, 1.38, 1 }, .{ 1.12, 0.34, 1.64, 0.34 }, .{ 2.80, 0.21, 2.84, 0.46 },
+        .{ 2.84, 0.46, 2.5, 0.46 }, .{ 3.2, 0, 3.2, 1 },   .{ 3.2, 1, 3.76, 1 },        .{ 3.2, 0.51, 3.70, 0.51 },
+        .{ 3.2, 0, 3.76, 0 },       .{ 4.12, 0, 4.12, 1 }, .{ 4.12, 0, 4.66, 0 },
     };
+    const rounds = [_][6]f32{ .{ 0.36, 0.76, 0.26, 0.24, -90, 90 }, .{ 0.38, 0.26, 0.30, 0.26, -90, 90 }, .{ 2.44, 0.5, 0.44, 0.5, 48, 325 } };
+    const thick = 0.16;
     var it = s.shape();
-    for (letters, 0..) |rows, l| for (rows, 0..) |row, y| for (0..5) |x| if (row >> @intCast(4 - x) & 1 != 0) {
-        const at = V{ 0.09 * (@as(f32, @floatFromInt(6 * l + x)) - 14), 0.09 * (2 - @as(f32, @floatFromInt(y))), 0 };
-        try it.box(at, .{ 0.09, 0.09, 0.03 }, stage.no_turn);
-    };
+    const stroke = struct {
+        fn draw(shape: *stage.Shape, a: V, b: V, more: f32) !void {
+            const d = b - a;
+            const long = @sqrt(d[0] * d[0] + d[1] * d[1]);
+            try shape.box(((a + b) * splat(0.5) - V{ 2.33, 0.5, 0 }) * splat(0.8), V{ long + more, thick, 0.05 } * splat(0.8), turned(0, 0, -std.math.radiansToDegrees(std.math.atan2(d[1], d[0]))));
+        }
+    }.draw;
+    for (lines) |l| try stroke(&it, .{ l[0], l[1], 0 }, .{ l[2], l[3], 0 }, if (l[0] == l[2] or l[1] == l[3]) thick else 0);
+    for (rounds) |r| {
+        const steps = 48;
+        var last: V = undefined;
+        for (0..steps + 1) |i| {
+            const angle = std.math.degreesToRadians(std.math.lerp(r[4], r[5], @as(f32, @floatFromInt(i)) / steps));
+            const at: V = .{ r[0] + r[2] * @cos(angle), r[1] + r[3] * @sin(angle), 0 };
+            if (i > 0) try stroke(&it, last, at, 0.02);
+            last = at;
+        }
+    }
     _ = try s.add(.{ 0.95, 0.95, 0.95 }, it);
 }
 
@@ -147,34 +165,62 @@ pub fn sparkTunnel(s: *Stage) !void {
     }.move;
 }
 
+/// `along` metres down the ice run of assets/ice.py, `right` of its middle and `up`.
+fn onIce(along: f32, right: f32, up: f32) V {
+    const bend = 75.0;
+    const a = along / bend;
+    return .{ -bend * (1 - @cos(a)) + right * @cos(a), up, -bend * @sin(a) - right * @sin(a) };
+}
+
+/// Feet first down an ice run at night, a yellow lamp over it and small white ones in it.
 pub fn nightRun(s: *Stage) !void {
-    night(s, 7);
-    s.environment.grade.white = .{ 1.15, 0.95, 0.72 };
-    s.keys = &.{ .{ .at = .{ 0, 0.55, 0 }, .pitch = 12 }, .{ .frame = 42, .at = .{ 0, 0.55, -44 }, .pitch = 12 } };
-    var lamps: [8]bagel.Lamp = undefined;
-    for (&lamps, 0..) |*l, i| l.* = .{ .position = .{ 1.4, 3.6, -8 - 9 * @as(f32, @floatFromInt(i)) }, .light = .{ 1500, 1050, 560 }, .radius = 0.12, .reach = 13 };
-    try lit(s, &lamps);
-    var ice = s.shape();
-    try ice.sheet(40, 160, {}, struct {
-        fn at(_: void, u: f32, v: f32) V {
-            const z = 3 - 95 * v;
-            const a = (-15 + 210 * (1 - u)) * std.math.rad_per_deg;
-            return .{ 0.0009 * z * z + 1.55 * @cos(a), 1.55 - 1.55 * @abs(@sin(a)) + (if (@sin(a) < 0) @as(f32, -1.4) * @sin(a) else 0), z };
+    night(s, 6.4);
+    // A street lamp near by is some thirty times as wide as the sun.
+    s.app.renderer.shadows.wide = 30;
+    s.turns = &.{};
+    // From the left wall over to the right one, as the bend throws him: frame, right, up, and how he looks.
+    const rides = [_][6]f32{ .{ 0, -0.70, 0.44, -10.3, 23.2, 17 }, .{ 7, -0.10, 0.42, -21.9, 16.0, -4 }, .{ 15, 0.85, 0.70, -31.3, 10.2, -36 }, .{ 23, 1.05, 0.84, -38.8, 9.5, -46 }, .{ 30, 1.12, 0.88, -42.1, 4.8, -51 }, .{ 37, 1.12, 0.88, -46.0, 3.1, -50 }, .{ 42, 1.08, 0.86, -51.4, 2.8, -48 } };
+    const keys = try s.a.alloc(stage.Key, rides.len);
+    for (keys, rides) |*k, o| k.* = .{ .frame = o[0], .at = onIce(o[0], o[1], o[2]), .yaw = o[3], .pitch = o[4], .roll = o[5] };
+    s.keys = keys;
+    // Every lamp but the small ones burns yellow; the print has that, so that their light can be plain.
+    const print: V = .{ 1, 0.40, 0.10 };
+    s.environment.grade.white = print;
+    const white: V = V{ 110, 190, 350 } / print;
+    try lit(s, &.{
+        .{ .position = onIce(18.5, -1.12, 1.02), .light = white, .radius = 0.12, .reach = 16 },
+        .{ .position = onIce(38, -1.12, 1.02), .light = white, .radius = 0.12, .reach = 16 },
+        .{ .position = onIce(58, -1.12, 1.02), .light = white, .radius = 0.12, .reach = 16 },
+        // The far lamp's body, so that no ray takes it for a light of its own; the scene's sun is its light.
+        .{ .position = .{ 0, 0, 0 }, .light = splat(0.01), .radius = 0.6, .reach = 200, .highlight = 0 },
+    });
+    try s.glow(.box, 1, V{ 2000, 2900, 4600 } / print, &.{ .{ .at = onIce(18.5, -1.19, 1.02), .size = 0.07 }, .{ .at = onIce(38, -1.19, 1.02), .size = 0.07 }, .{ .at = onIce(58, -1.19, 1.02), .size = 0.07 } });
+    s.movers[0] = try s.glowing(.box, 0, splat(160000), 1);
+    s.move = struct {
+        fn move(st: *Stage, t: f32) !void {
+            const from = st.eye(t).at;
+            // He passes under a lamp that stands behind the boards. It is the scene's sun, which alone throws shadows: they sweep over the ice as he goes.
+            const way = onIce(23, 5, 8) - from;
+            const far = bagel.math.length(way);
+            const at = camera.sunAt(std.math.atan2(way[0], -way[2]) * std.math.deg_per_rad, std.math.asin(way[1] / far) * std.math.deg_per_rad);
+            const e = &st.app.environment;
+            e.latitude = at.latitude;
+            e.time_of_day = at.hour;
+            // A house by the run hides it at first.
+            e.sun_illuminance = 62000 / (far * far) * (0.10 + 0.90 * smooth(4, 11, t));
+            // Another far down the hill stays ahead of him: frame, degrees from straight ahead, and up.
+            const seen = [_][3]f32{ .{ 0, -17, 49 }, .{ 7, -25, 47 }, .{ 15, -48, 45 }, .{ 30, -65, 50 }, .{ 42, -79, 52 } };
+            var i: usize = 0;
+            while (i + 2 < seen.len and t > seen[i + 1][0]) i += 1;
+            const along = std.math.clamp((t - seen[i][0]) / (seen[i + 1][0] - seen[i][0]), 0, 1);
+            const turn = turned(std.math.lerp(seen[i][1], seen[i + 1][1], along), std.math.lerp(seen[i][2], seen[i + 1][2], along), 0);
+            const there = from + bagel.math.rotate(turn, .{ 0, 0, -60 });
+            st.lamps[3].position = there;
+            try st.put(st.movers[0], .{ .position = there, .scale = 0.6, .rotation = stage.no_turn });
         }
-    }.at);
-    _ = try s.add(.{ 0.55, 0.52, 0.48 }, ice);
-    var frame = s.shape();
-    for (0..32) |i| {
-        const z = 2 - 3 * @as(f32, @floatFromInt(i));
-        const x = 0.0009 * z * z;
-        for ([_]f32{ -1.75, 1.75 }) |side| try frame.box(.{ x + side, 2.4, z }, .{ 0.1, 2.4, 0.12 }, stage.no_turn);
-        try frame.box(.{ x, 3.7, z }, .{ 3.7, 0.12, 0.12 }, stage.no_turn);
-    }
-    for ([_]f32{ -1.8, 1.8 }) |side| try frame.box(.{ side, 2.0, -20 }, .{ 0.08, 1.2, 46 }, stage.no_turn);
-    _ = try s.add(.{ 0.16, 0.09, 0.05 }, frame);
-    var helmet = s.shape();
-    try helmet.ball(.{ 0.02, -0.52, -0.42 }, .{ 0.13, 0.12, 0.15 });
-    try s.hold(.{ 0.15, 0.13, 0.3 }, helmet);
+    }.move;
+    _ = try s.use("ice_run", .ground, place.still);
+    _ = try s.use("ice_rider", .camera, .{ .position = .{ 0.02, -0.10, 0.68 }, .scale = 1, .rotation = stage.no_turn });
 }
 
 pub fn startHut(s: *Stage) !void {

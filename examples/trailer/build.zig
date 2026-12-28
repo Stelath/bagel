@@ -43,6 +43,7 @@ pub fn build(b: *std.Build) void {
                 var mesh: bagel.MeshSource = .{ .name = b.dupe(file.name[0 .. file.name.len - 4]), .source = .{ .cwd_relative = b.pathJoin(&.{ folder, file.name }) } };
                 if (std.mem.eql(u8, mesh.name, "crack")) mesh.materials = ours(b, &.{ "lichen_rock", "lichen_rock_dark", "packed_snow", "settled_snow" });
                 if (std.mem.eql(u8, mesh.name, "spruce_snow")) mesh.materials = ours(b, &.{"settled_snow"});
+                if (std.mem.eql(u8, mesh.name, "cockpit_deck")) mesh.materials = ours(b, &.{"cloud_deck"});
                 meshes.append(b.allocator, mesh) catch @panic("OOM");
             };
         } else |_| std.debug.print("-Dassets: no {s}, so every shot is plain shapes\n", .{folder});
