@@ -621,6 +621,8 @@ pub const SelfTest = struct {
         if (self.step == .done and self.occlusion_shots.len > 0) {
             if (self.occlusion == null) {
                 self.lod_renderer.?.far = .{};
+                // The step before left it shading forward, where nothing draws in pass one and the pyramid stays empty.
+                self.lod_renderer.?.reference = false;
                 self.occlusion = try .init(self.allocator, self.device, &self.lod_renderer.?, "forest", self.occlusion_shots);
             }
             const passed = try self.occlusion.?.frame() orelse return null;
