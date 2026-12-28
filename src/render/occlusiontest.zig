@@ -11,7 +11,7 @@
 //! the GPU's pyramid only ever holds depth from farther away and over more pixels, so it hides less. The same for
 //! instances drawn as voxels, by the boxes up their height, which are in the depth as occluders themselves; and over
 //! all the shots, culling drops at least half as many far instances as the CPU reference finds wholly behind the
-//! depth, and some of the pairs it finds there: without any, nothing hid and the checks above say nothing.
+//! depth, and some of the pairs it finds there: without any behind it, nothing hid and the checks above say nothing.
 
 const std = @import("std");
 const gpu = @import("../gpu.zig");
@@ -41,6 +41,9 @@ pub const Shot = struct {
     again: bool = false,
     /// Also check against the CPU reference.
     reference: bool = false,
+    /// From here on instances are voxels where the cube of their voxel form is seen under this, its side over its
+    /// distance: for a small scene, whose trees are else clusters to its far side.
+    voxels_under: ?f32 = null,
 };
 
 pub const OcclusionTest = struct {
@@ -120,8 +123,8 @@ pub const OcclusionTest = struct {
             if (self.starting()) return null;
         };
         if (self.index == self.shots.len) {
-            self.report(self.far_on <= self.far_off and 2 * (self.far_off - self.far_on) >= self.far_hidden, "occlusion, {s}: far instances drawn over every shot: {d} with all culling off, {d} with it on, where the CPU reference finds {d} wholly behind the depth (at least half of them culled)", .{ self.scene, self.far_off, self.far_on, self.far_hidden });
-            // With an empty pyramid every check above passes, having checked nothing.
+            self.report(self.far_on <= self.far_off and 2 * (self.far_off - self.far_on) >= self.far_hidden and (self.far_hidden > 0 or self.far_off == 0), "occlusion, {s}: far instances drawn over every shot: {d} with all culling off, {d} with it on, where the CPU reference finds {d} wholly behind the depth (some wanted, and at least half of them culled)", .{ self.scene, self.far_off, self.far_on, self.far_hidden });
+            // With an empty pyramid every check of a shot passes, having checked nothing.
             const rounding = pair_tolerance * @as(f32, @floatFromInt(self.pairs_hidden));
             self.report(@as(f32, @floatFromInt(self.pairs_dropped)) > rounding, "occlusion, {s}: of {d} pairs the CPU reference finds wholly behind the depth, culling dropped {d} (more than {d:.1} needed)", .{ self.scene, self.pairs_hidden, self.pairs_dropped, rounding });
             r.freeze = false;
@@ -136,6 +139,7 @@ pub const OcclusionTest = struct {
         // Without frustum culling the pair lists keep the ones the frustum would drop; the instances' own test
         // in selection always runs, so that is everything the view can show.
         r.culling = if (self.phase == .off or self.phase == .off_args) all_off else .{};
+        if (shot.voxels_under) |seen| r.far.switch_px = seen * v.lod.proj_px;
         r.freeze = switch (self.phase) {
             .off_args, .on_args, .draws, .far, .depth => true,
             .off, .on, .again => false,

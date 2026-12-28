@@ -578,7 +578,7 @@ pub const SelfTest = struct {
         self.opaque_renderer = opaque_renderer;
         self.lod_blob = blob;
         self.lod_instances = trees;
-        self.occlusion_shots = try forestShots(allocator, trees[forest_side * forest_side / 2]);
+        self.occlusion_shots = try forestShots(allocator, self.lod_mesh, trees[forest_side * forest_side / 2], trees[forest_side / 2]);
     }
 
     pub fn deinit(self: *SelfTest) void {
@@ -1371,14 +1371,21 @@ pub const SelfTest = struct {
     }
 };
 
-/// The occlusion checks' shots of the forest: a cut to each of `lod_cameras`, turning inside it, and walking
-/// through the trunk of `tree`.
-fn forestShots(allocator: std.mem.Allocator, tree: render.Instance) ![]occlusion_test.Shot {
+/// The occlusion checks' shots of the forest: a cut to each of `lod_cameras`, turning inside it, walking through the
+/// trunk of `tree`, and up to that of `edge`, which hides trees that are voxels: half the forest, however large the `model`.
+fn forestShots(allocator: std.mem.Allocator, model: baked.Mesh, tree: render.Instance, edge: render.Instance) ![]occlusion_test.Shot {
     var shots: std.ArrayList(occlusion_test.Shot) = .empty;
     errdefer shots.deinit(allocator);
     for (lod_cameras, [_][]const u8{ "cut to the forest's edge", "cut to above the forest", "cut to inside the forest" }) |c, name| try shots.append(allocator, .{ .eye = c.eye, .target = c.target, .name = name, .again = true, .reference = true });
     try turnShots(allocator, &shots, lod_cameras[2].eye);
     try trunkShots(allocator, &shots, tree);
+    const side: ?f32 = if (model.voxel_levels.len == 0) null else model.voxel_levels[0].voxel_size * @as(f32, @floatFromInt(@reduce(.Max, @as(@Vector(3, u32), model.voxel_levels[0].dims))));
+    // A trunk before the whole forest, each time then a step nearer: what it hid in the shot before is left out in the first
+    // frame. The first two are for a trunk so thick that the eye is inside it at the others.
+    inline for (.{ 1.2, 1.0, 0.5, 0.4 }) |z| {
+        const eye = @as(math.Vec3, edge.position) + math.Vec3{ 0, 1.5 * edge.scale, -z * edge.scale };
+        try shots.append(allocator, .{ .eye = eye, .target = eye + math.Vec3{ 0.05, 0, 1 }, .name = std.fmt.comptimePrint("{d} m before a trunk at the forest's edge", .{z}), .again = z == 1.0 or z == 0.4, .reference = z == 1.0 or z == 0.4, .voxels_under = if (side) |s| s / 75 else null });
+    }
     return shots.toOwnedSlice(allocator);
 }
 
