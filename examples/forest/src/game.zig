@@ -23,7 +23,7 @@ pub fn init(app: *bagel.App) !void {
     const world = try app.openWorld(if (app.canopy) world_radius else horizon_radius);
     const reference = world.populated("pasture_oak");
     // Set by films of trees in a storm: at 20 m/s a crown goes some 20 cm as a whole and its boughs as far again against it.
-    const broad: @FieldType(bagel.WorldKind, "wind") = .{ .wood = .{ .bend = 2, .branch = 3 }, .foliage = .{ .bend = 2, .branch = 3, .flutter = 1 } };
+    const broad: @FieldType(bagel.WorldKind, "wind") = .{ .wood = .{ .bend = 1, .branch = 3.5 }, .foliage = .{ .bend = 1, .branch = 3.5, .flutter = 1 } };
     const kinds = [_]bagel.WorldKind{
         .{ .kind = "broadleaf", .mesh = "tree", .wind = broad },
         // Needles flutter less than leaves, and the trunk is stiffer.
@@ -47,6 +47,9 @@ pub fn init(app: *bagel.App) !void {
         .{ .kind = "tall_tree", .mesh = "tall_tree", .wind = broad },
         .{ .kind = "tall_tree_light", .mesh = "tall_tree_light", .wind = broad },
         .{ .kind = "tall_tree_dark", .mesh = "tall_tree_dark", .wind = broad },
+        .{ .kind = "broadleaf_2", .mesh = "tree_2", .wind = broad },
+        .{ .kind = "broadleaf_3", .mesh = "tree_3", .wind = broad },
+        .{ .kind = "broadleaf_4", .mesh = "tree_4", .wind = broad },
     };
     var used: [kinds.len]bagel.WorldKind = undefined;
     var count: usize = 0;

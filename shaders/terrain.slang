@@ -468,6 +468,7 @@ Surface groundSurface(float3 position, float3 normal, float3 p_dx, float3 p_dy, 
             }
             // Under the blades the ground is in their shade; past them it stands in for their tips.
             colour *= lerp(0.36, 1, smoothstep(14, 60, length(position - view.eye.xyz)));
+            if (view.wind.field.y > 0) colour *= lerp(1, grassSheen(grassPress(view.wind, position.xz, 0, length(along)), view.wind.field.y), distant);
             float2 tip = float2(tuft - 0.5, strand - 0.5);
             layer = normalize(layer + float3(tip.x, 0, tip.y) * (0.46 * distant));
             colour += bloom * (0.05 + 2.6 * flecks) * float3(0.125, 0.102, 0.025) * distant;
