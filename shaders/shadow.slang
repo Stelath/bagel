@@ -111,7 +111,7 @@ float sunVisibilityUv(float3 position, float3 geo, float2 screen_uv, out uint ca
                 met++;
             }
             if (met == 0) break;
-            wide = clamp(above / met * c.y * SUN_RADIUS / c.x, 1, SOFT_REACH) / RADIUS;
+            wide = clamp(above / met * c.y * SUN_RADIUS * shadow.soft / c.x, 1, SOFT_REACH) / RADIUS;
         }
         float sum = 0;
         [unroll] for (uint i = 0; i < TAPS; i++) {

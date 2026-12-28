@@ -208,6 +208,7 @@ pub const Sky = struct {
             .cirrus = [2]f32{ std.math.clamp(w.cirrus, 0, 1), std.math.clamp(w.cirrus_cover, 0, 1) } ++ e.cirrusDrift(),
             .haze = .{ a.mie_scattering + a.mie_absorption, a.mie_scale_height, w.cloudScale()[1], w.skylit() * environment.skyIlluminance(sun[1]) },
             .snow = .{ std.math.clamp(w.snow, 0, 1), e.sky_tint[0], e.sky_tint[1], e.sky_tint[2] },
+            .eclipse = vec4(a.eclipse / splat(1000))[0..3].* ++ .{a.rayleigh_scattering[1] / 13.558e-6 * @exp(-height * 1000 / a.rayleigh_scale_height)},
             .seconds = @floatCast(@mod(e.seconds, 3600)),
             .fog_sun = @max(0, w.fog_sun),
         };
@@ -250,6 +251,7 @@ pub const Sky = struct {
             .high_haze_height = a.high_haze_height / 1000,
             .cloud_base = .{ base[0], base[1], base[2], mean.cover },
             .cloud = .{ mean.depth, mean.share, 0, 0 },
+            .eclipse = vec4(a.eclipse / km),
         };
         if (round) self.planet.?.update(self.device, frame, e, air, view.lod.eye, 1 / view.lod.proj_px);
         if (!haze_changed) return;
