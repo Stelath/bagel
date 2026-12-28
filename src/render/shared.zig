@@ -132,6 +132,8 @@ pub const Taa = extern struct {
     ball: [4]f32 = @splat(0),
 };
 
+pub const mesh_slices = 4;
+
 /// A baked mesh in the geometry stream.
 pub const BakedMesh = extern struct {
     bounds: [4]f32,
@@ -148,6 +150,8 @@ pub const BakedMesh = extern struct {
     minimum_px: f32 = 0,
     /// Over its materials' `Material.wind`: the bend's middle and half its range, the most branch and flutter.
     wind: [4]f32 = @splat(0),
+    /// The least and the most corner of its voxel form in each `mesh_slices`th of its height, the least above the most where nothing is.
+    slices: [2 * mesh_slices][4]f32 = @splat(@splat(0)),
 };
 
 /// `baked.Material` as the renderer uploads it, with its wind response.

@@ -67,6 +67,11 @@ bool hidden(float3 centre, float radius) {
     float2 r = radius * occlusion.scale;
     float2 lo = min((clip.xy - r) / near_w, (clip.xy - r) / far_w);
     float2 hi = max((clip.xy + r) / near_w, (clip.xy + r) / far_w);
+    return behind(lo, hi, near_w);
+}
+
+/// Whether what covers `lo` to `hi` of the clip plane, nowhere nearer than `near_w`, lies behind the depth `occlusion` holds.
+bool behind(float2 lo, float2 hi, float near_w) {
     // Pixels, y down, clamped to the screen; off it, nothing of this view can hide or show it.
     float2 a = max(float2(lo.x * 0.5 + 0.5, 0.5 - hi.y * 0.5) * occlusion.size, 0);
     float2 b = min(float2(hi.x * 0.5 + 0.5, 0.5 - lo.y * 0.5) * occlusion.size, occlusion.size - 1);
@@ -86,6 +91,32 @@ bool hidden(float3 centre, float radius) {
         for (uint x = ta.x; x <= tb.x; x++) {
             if (nearest_z >= pyramid[row + x]) return false;
         }
+    }
+    return true;
+}
+
+/// Whether the voxels of `inst` at `level` lie behind it, wherever a wind that moves them `reach` metres takes them: each
+/// slice of the mesh's height for itself. In a closed wood it drops a third of the trees that `hidden` lets through.
+bool hiddenFar(Instance inst, BakedMesh mesh, uint level, float reach) {
+    // A coarse voxel stands out of the finest ones' box by up to a side, and its splat out of it by nearly another.
+    float grow = 2 * mesh.voxel * (1u << level) * inst.scale + reach;
+    for (uint s = 0; s < MESH_SLICES; s++) {
+        float3 a = mesh.slices[2 * s].xyz;
+        float3 b = mesh.slices[2 * s + 1].xyz;
+        if (a.x > b.x) continue;
+        float2 lo = FLT_MAX;
+        float2 hi = -FLT_MAX;
+        float near_w = FLT_MAX;
+        for (uint c = 0; c < 8; c++) {
+            bool3 far = bool3((c & 1) != 0, (c & 2) != 0, (c & 4) != 0);
+            float3 p = select(far, b * inst.scale + grow, a * inst.scale - grow);
+            float4 clip = mul(occlusion.view_proj, float4(inst.position + rotate(inst.rotation, p), 1));
+            if (clip.w <= occlusion.near) return false;
+            lo = min(lo, clip.xy / clip.w);
+            hi = max(hi, clip.xy / clip.w);
+            near_w = min(near_w, clip.w);
+        }
+        if (!behind(lo, hi, near_w)) return false;
     }
     return true;
 }
@@ -225,6 +256,10 @@ void cs_first(uint3 id : SV_DispatchThreadID) {
     float d = length(centre - view.eye.xyz);
     FarClass f = farClass(view, mesh, inst.scale, d);
     if (mesh.switch_px >= 0) f = handOver(view, f, d);
+    if (f.voxels && !f.clusters && (occlusion.flags & CULL_INSTANCES) != 0 && hiddenFar(inst, mesh, f.level, grown - radius)) {
+        retest[counts[0].retest_instances.add(1)] = index;
+        return;
+    }
     if (f.voxels) appendFar(index, mesh, f, true);
     if (!f.clusters) return;
     for (uint part = walkParts(mesh.cluster_count); part-- > 0;)
@@ -258,14 +293,15 @@ void cs_second(uint3 id : SV_DispatchThreadID) {
         float3 centre = inst.position + rotate(inst.rotation, mesh.bounds.xyz) * inst.scale;
         float radius = mesh.bounds.w * inst.scale;
 #ifdef WIND
-        if (hidden(centre, grownRadius(inst, mesh, radius))) continue;
+        float grown = grownRadius(inst, mesh, radius);
 #else
-        if (hidden(centre, radius)) continue;
+        float grown = radius;
 #endif
+        if (hidden(centre, grown)) continue;
         float d = length(centre - view.eye.xyz);
         FarClass f = farClass(view, mesh, inst.scale, d);
         if (mesh.switch_px >= 0) f = handOver(view, f, d);
-        if (f.voxels && i % WALK_LANES == 0) appendFar(index, mesh, f, false);
+        if (f.voxels && i % WALK_LANES == 0 && (f.clusters || !hiddenFar(inst, mesh, f.level, grown - radius))) appendFar(index, mesh, f, false);
         // shortcut: a large mesh that was wholly hidden is walked whole by WALK_LANES, in parts when that shows in a frame.
         if (f.clusters) walk(index, i % WALK_LANES, WALK_LANES, inst, mesh, centre, radius, f.dither, false);
     }

@@ -299,7 +299,7 @@ pub const Renderer = struct {
     /// How finely live water is worked out, from the next frame on.
     live_detail: live.Detail = .{},
     /// Per-mesh projected diameters. Zero inherits the switch or keeps all detail.
-    detail: std.ArrayList(struct { name: []const u8 = "", switch_px: f32 = 0, minimum_px: f32 = 0, mineral: bool = false, voxels: bool = true }) = .empty,
+    detail: std.ArrayList(struct { name: []const u8 = "", switch_px: f32 = 0, minimum_px: f32 = 0, mineral: bool = false, voxels: bool = true, slices: [2 * shared.mesh_slices][4]f32 = @splat(@splat(0)) }) = .empty,
     canopy_start: f32 = 0,
     /// Per mesh in `baked`, per material: how it moves in the wind (`setWind`).
     wind: std.ArrayList([]wind.Response) = .empty,
@@ -1921,7 +1921,7 @@ pub const Renderer = struct {
         var positions: std.ArrayList(u32) = .empty;
         defer positions.deinit(allocator);
         var far_records: [max_far_levels]u32 = @splat(0);
-        for (self.baked.items, self.detail.items, meshes[0..self.baked.items.len]) |m, detail, *gpu_mesh| {
+        for (self.baked.items, self.detail.items, meshes[0..self.baked.items.len]) |m, *detail, *gpu_mesh| {
             gpu_mesh.minimum_px = detail.minimum_px;
             const px = detail.switch_px;
             gpu_mesh.switch_px = px;
@@ -1963,7 +1963,9 @@ pub const Renderer = struct {
                         try positions.append(allocator, (at % b[0] * 4 + bit % 4) | (at / b[0] % b[1] * 4 + bit / 4 % 4) << 10 | (at / (b[0] * b[1]) * 4 + bit / 16) << 20);
                     }
                 }
+                if (k == 0) detail.slices = slicesOf(l, positions.items[positions.items.len - count ..]);
             }
+            gpu_mesh.slices = detail.slices;
             try records.appendSlice(allocator, @as([]const baked.Voxel, @alignCast(m.voxels)));
             std.debug.assert(positions.items.len == records.items.len);
         }
@@ -2315,6 +2317,41 @@ test "a mesh takes a part for every 8192 clusters, up to 32" {
     for ([_]usize{ 0, 1, 8192, 8193, 202_178, 262_144, 1 << 24 }, [_]u32{ 0, 0, 0, 1, 24, 31, 31 }) |clusters, more| try std.testing.expectEqual(more, moreParts(clusters));
 }
 
+/// `shared.BakedMesh.slices` of the voxels at `positions` (packed as the voxel buffer has them) of level `l`.
+fn slicesOf(l: baked.VoxelLevel, positions: []const u32) [2 * shared.mesh_slices][4]f32 {
+    var lo: [shared.mesh_slices]@Vector(3, u32) = @splat(@splat(1024));
+    var hi: [shared.mesh_slices]@Vector(3, u32) = @splat(@splat(0));
+    var least: u32 = 1023;
+    var most: u32 = 0;
+    for (positions) |p| {
+        least = @min(least, p >> 10 & 1023);
+        most = @max(most, p >> 10 & 1023);
+    }
+    for (positions) |p| {
+        const at: @Vector(3, u32) = .{ p & 1023, p >> 10 & 1023, p >> 20 };
+        const s = (at[1] - least) * shared.mesh_slices / (most - least + 1);
+        lo[s] = @min(lo[s], at);
+        hi[s] = @max(hi[s], at + @as(@Vector(3, u32), @splat(1)));
+    }
+    var out: [2 * shared.mesh_slices][4]f32 = undefined;
+    for (lo, hi, 0..) |a, b, s| for ([_]@Vector(3, u32){ a, b }, 0..) |corner, k| {
+        const c = @as(math.Vec3, l.origin) + @as(math.Vec3, @floatFromInt(corner)) * splat(l.voxel_size);
+        out[2 * s + k] = .{ c[0], c[1], c[2], 0 };
+    };
+    return out;
+}
+
+test "the slices of a voxel form hold each its share of the height, and one with nothing is inside out" {
+    const l: baked.VoxelLevel = .{ .origin = .{ -4, 0, -4 }, .voxel_size = 0.5, .dims = .{ 16, 16, 16 }, .first_brick = 0, .first_voxel = 0 };
+    // A trunk of two voxels, then nothing, then a crown at the top.
+    const s = slicesOf(l, &.{ 8 | 2 << 10 | 8 << 20, 8 | 3 << 10 | 8 << 20, 3 | 12 << 10 | 5 << 20, 14 | 13 << 10 | 9 << 20 });
+    try std.testing.expectEqual([4]f32{ 0, 1, 0, 0 }, s[0]);
+    try std.testing.expectEqual([4]f32{ 0.5, 2, 0.5, 0 }, s[1]);
+    for ([_]usize{ 1, 2 }) |k| try std.testing.expect(s[2 * k][0] > s[2 * k + 1][0]);
+    try std.testing.expectEqual([4]f32{ -2.5, 6, -1.5, 0 }, s[6]);
+    try std.testing.expectEqual([4]f32{ 3.5, 7, 1, 0 }, s[7]);
+}
+
 fn splat(x: f32) math.Vec3 {
     return @splat(x);
 }
@@ -2324,5 +2361,5 @@ fn vec4(v: math.Vec3) [4]f32 {
 }
 
 test "shaders repeat these constants" {
-    try shared.expectMirrored("shared.slang", .{ .{ "RETEST_THREADS", retest_threads }, .{ "WALK_LANES", walk_lanes }, .{ "PART_CLUSTERS", part_clusters }, .{ "NO_ID", no_id }, .{ "VOXEL_BASE", voxel_base }, .{ "TERRAIN_ID", terrain_id }, .{ "CANOPY_ID", canopy_id }, .{ "GRASS_ID", grass_id }, .{ "SLOT_BIT", @ctz(@as(u32, max_instances)) } });
+    try shared.expectMirrored("shared.slang", .{ .{ "RETEST_THREADS", retest_threads }, .{ "MESH_SLICES", shared.mesh_slices }, .{ "WALK_LANES", walk_lanes }, .{ "PART_CLUSTERS", part_clusters }, .{ "NO_ID", no_id }, .{ "VOXEL_BASE", voxel_base }, .{ "TERRAIN_ID", terrain_id }, .{ "CANOPY_ID", canopy_id }, .{ "GRASS_ID", grass_id }, .{ "SLOT_BIT", @ctz(@as(u32, max_instances)) } });
 }
