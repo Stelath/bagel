@@ -469,7 +469,7 @@ pub const Renderer = struct {
     };
 
     /// The resolve's without and with weather.
-    const WindPipelines = struct { select: [3]gpu.ComputePipeline, visibility: [list_count]gpu.RenderPipeline, mesh_visibility: ?[list_count]gpu.RenderPipeline = null, resolve: [2]Shading, stand: gpu.ComputePipeline };
+    const WindPipelines = struct { select: [3]gpu.ComputePipeline, visibility: [list_count]gpu.RenderPipeline, mesh_visibility: ?[list_count]gpu.RenderPipeline = null, resolve: [2]Shading, stand: gpu.ComputePipeline, last: gpu.Buffer };
 
     pub const Targets = struct {
         size: [2]u32,
@@ -696,14 +696,15 @@ pub const Renderer = struct {
                 .module = try d.createShaderModule(@embedFile("shaders/windstand")),
                 .entry = "cs_main",
                 .workgroup_size = 64,
-                .bindings = &.{ .uniform, .storage, .storage, .storage },
+                .bindings = &.{ .uniform, .uniform, .storage, .storage, .storage },
             });
+            p.last = try d.createBuffer(.{ .size = @sizeOf(shared.Wind), .usage = .{ .uniform = true, .copy_dst = true } });
             self.wind_pipelines = p;
         }
         const p = &self.wind_pipelines.?;
         const s = self.stream.?;
         if (s.wind_groups == null) {
-            s.stand_group = try d.createBindGroup(p.stand, &.{ .{ .buffer = self.view_buffer }, .{ .buffer = s.instances }, .{ .buffer = s.instance_meshes }, .{ .buffer = s.meshes } });
+            s.stand_group = try d.createBindGroup(p.stand, &.{ .{ .buffer = self.view_buffer }, .{ .buffer = p.last }, .{ .buffer = s.instances }, .{ .buffer = s.instance_meshes }, .{ .buffer = s.meshes } });
             var groups: [2 * list_count]gpu.BindGroup = undefined;
             for (&groups, s.visibility_groups, self.list_buffers, 0..) |*g, own, list, i| g.* = if (i & 2 != 0) own else try d.createBindGroup(p.visibility[i % list_count], &.{
                 .{ .buffer = self.view_buffer }, .{ .buffer = list },      .{ .buffer = s.instances }, .{ .buffer = s.clusters },
@@ -1237,7 +1238,10 @@ pub const Renderer = struct {
         self.wind_now = wind.of(environment, v.eye, v.proj_px);
         const windy = wind.on(self.wind_now) and stream.instance_count > 0;
         const wind_pipelines = if (windy) try self.windPipelines() else null;
+        // Where shaders/windstand.slang leaves what this wind and the last do.
         if (windy) self.wind_now.field[3] = @floatFromInt(stream.instance_count);
+        self.taa.last_wind.field[3] = self.wind_now.field[3];
+        self.taa.last_wind.drift[3] = 1;
         const select_pipelines = if (wind_pipelines) |p| p.select else self.select_pipelines;
         d.writeBuffer(self.view_buffer, 0, std.mem.asBytes(&shared.View{
             .view_proj = @bitCast(view.view_proj),
@@ -1359,11 +1363,12 @@ pub const Renderer = struct {
         // Unjittered: the haze volume is rebuilt whenever the view changes.
         self.sky.update(frame, environment, unjittered, salt);
         if (wind_pipelines) |p| {
+            d.writeBuffer(p.last, 0, std.mem.asBytes(&self.taa.last_wind));
             var stand = frame.beginComputePass();
             self.label("wind");
             stand.setPipeline(p.stand);
             stand.setBindGroup(stream.stand_group);
-            stand.dispatch(std.math.divCeil(u32, self.activeCount(), 64) catch unreachable);
+            stand.dispatch(std.math.divCeil(u32, @max(self.activeCount(), shared.beat_kinds * shared.beats), 64) catch unreachable);
             stand.end();
         }
         var compute = frame.beginComputePass();
@@ -1985,8 +1990,8 @@ pub const Renderer = struct {
             for (self.baked.items) |m| most = @max(most, moreParts(m.clusters.len));
             more_parts += (count - own) * most;
         }
-        // Twice, for what the wind does to each: shaders/windstand.slang.
-        const instances = try d.createBuffer(.{ .size = 2 * @max(1, count) * @sizeOf(Instance), .usage = storage });
+        // Twice, for what the wind does to each, and its beats: shaders/windstand.slang.
+        const instances = try d.createBuffer(.{ .size = (2 * @max(1, count) + shared.beat_kinds * shared.beats) * @sizeOf(Instance), .usage = storage });
         const instance_meshes = try d.createBuffer(.{ .size = @max(1, count) * 4, .usage = storage });
         if (own > 0) {
             d.writeBuffer(instances, 0, std.mem.sliceAsBytes(self.baked_instances.items));

@@ -83,7 +83,7 @@ Shaded fs_main(float4 position : SV_Position) : SV_Target {
     Feet feet = feetOf(cl, vertices[indices[first]].joints);
     if (moves) {
         a = windStood(view.wind, instances, p.instance, m.wind.x);
-        joint = windJoint(view.wind, a, m.wind, inst.rotation, inst.scale, feet);
+        joint = windJoint(view.wind, instances, a, m.wind, inst.rotation, inst.scale, feet);
     }
 #endif
     for (int k = 0; k < 3; k++) {
@@ -118,8 +118,8 @@ Shaded fs_main(float4 position : SV_Position) : SV_Target {
     if (moves) {
         Wind then = windThen(wind_rest);
         if (then.field.y > 0) {
-            WindAt was = windAt(then, inst.position, m.wind.x);
-            wind_stood += windOffsetAt(then, was, m.wind, windJoint(then, was, m.wind, inst.rotation, inst.scale, feet), wind_rest - inst.position);
+            WindAt was = windStood(then, instances, p.instance, m.wind.x);
+            wind_stood += windOffsetAt(then, was, m.wind, windJoint(then, instances, was, m.wind, inst.rotation, inst.scale, feet), wind_rest - inst.position);
         }
         float3 before = cross(rest[1]-rest[0], rest[2]-rest[0]);
         float3 after = cross(w[1]-w[0], w[2]-w[0]);

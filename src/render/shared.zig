@@ -90,9 +90,10 @@ pub const View = extern struct {
 
 /// The wind as shaders/shared.slang's `windAt` and `windOffset` take it (src/render/wind.zig): all zero for none.
 pub const Wind = extern struct {
-    /// xz the unit direction it blows towards, y the strength (1 at 10 m/s), w where shaders/windstand.slang writes, 0 for nowhere.
+    /// xz the unit direction it blows towards, y the strength (1 at 10 m/s), w where in the instances' buffer
+    /// shaders/windstand.slang writes, 0 for nowhere.
     field: [4]f32 = @splat(0),
-    /// xy the gust field's scroll in metres, wrapped by its tile; z how far into its clock's round, 0 to 1.
+    /// xy the gust field's scroll in metres, wrapped by its tile; z how far into its clock's round, 0 to 1; w 1 for last frame's wind.
     drift: [4]f32 = @splat(0),
     /// xyz the eye, w how many pixels a metre spans a metre from it.
     eye: [4]f32 = @splat(0),
@@ -209,6 +210,9 @@ pub const far_slots = 512;
 /// shaders/shared.slang's FAR_HEADER and FAR_RECORDS.
 pub const far_header = 4 * far_slots;
 pub const far_records = 4 * (far_slots / 2);
+/// shaders/shared.slang's BEATS and BEAT_KINDS: the beats that shaders/windstand.slang works out, of each kind.
+pub const beats = 512;
+pub const beat_kinds = 8;
 /// shaders/shared.slang's CLUSTER_MASK: `Pair.cluster` holds its instance's dither above it.
 pub const cluster_mask = (1 << 28) - 1;
 
@@ -619,11 +623,11 @@ fn number(text: []const u8) !f64 {
 }
 
 test "shaders repeat these constants" {
-    try expectMirrored("shared.slang", .{ .{ "FAR_SLOTS", far_slots }, .{ "CLUSTER_MASK", cluster_mask }, .{ "MOVES", moves } });
+    try expectMirrored("shared.slang", .{ .{ "FAR_SLOTS", far_slots }, .{ "BEATS", beats }, .{ "BEAT_KINDS", beat_kinds }, .{ "CLUSTER_MASK", cluster_mask }, .{ "MOVES", moves } });
     try expectMirrored("sky.slang", .{ .{ "MAX_LAMPS", max_lamps }, .{ "MAX_DUST", max_dust } });
     // The mesh shaders written by hand for Metal.
     try expectMirrored("voxel_mesh.metal", .{.{ "FAR_SLOTS", far_slots }});
-    inline for (.{ .{ "voxel_mesh.metal", &.{"VOXEL_BASE"} }, .{ "visibility_mesh.metal", &.{"CLUSTER_MASK"} }, .{ "wind.metal", &.{ "PI", "GUST_CELL", "GUST_PERIOD", "BEND", "GUST_HEIGHT", "BRANCH", "BRANCH_REACH", "FLUTTER", "TWIG", "UNREST", "BOUGH_UNREST", "LIMB_SWAY", "LIMB_STREAM", "LIMB_USUAL", "BOB_MOST", "LIMP" } } }) |mesh| inline for (mesh[1]) |name| {
+    inline for (.{ .{ "voxel_mesh.metal", &.{"VOXEL_BASE"} }, .{ "visibility_mesh.metal", &.{"CLUSTER_MASK"} }, .{ "wind.metal", &.{ "PI", "GUST_CELL", "GUST_PERIOD", "BEND", "GUST_HEIGHT", "BRANCH", "BRANCH_REACH", "FLUTTER", "TWIG", "UNREST", "BOUGH_UNREST", "LIMB_SWAY", "LIMB_STREAM", "LIMB_USUAL", "BOB_MOST", "LIMP", "BEATS" } } }) |mesh| inline for (mesh[1]) |name| {
         try std.testing.expectEqual(try number(try written(@embedFile("shared.slang"), name)), try number(try written(@embedFile(mesh[0]), name)));
     };
 }

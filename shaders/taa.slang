@@ -157,12 +157,13 @@ float4 windMotion(int2 p, float2 ndc, float d, out bool is_grass) {
     float focal = length(taa.last_view_proj[1].xyz) * taa.size.y * 0.5;
     if (!movedInstance && speed * seconds * focal * d < SLOW * taa.near) return 0;
     WindAt now = windStood(taa.wind, instances, pair.instance, r.x);
-    WindAt old = windAt(taa.last_wind, previous.position, r.x);
+    WindAt old = windStood(taa.last_wind, instances, pair.instance, r.x);
+    if (movedInstance) old = windAt(taa.last_wind, previous.position, r.x);
     // The point itself, not its triangle's three corners, which all turn about the same: where it stands at rest, found in two
     // steps, for a bough turns too far for one, and then what each wind adds to that.
     Cluster cl = clusters[pair.cluster & CLUSTER_MASK];
     Feet feet = feetOf(cl, wind_vertices[wind_indices[cl.index_offset + (id & 127) * 3]].joints);
-    WindJoint turns = windJoint(taa.wind, now, r, inst.rotation, inst.scale, feet);
+    WindJoint turns = windJoint(taa.wind, instances, now, r, inst.rotation, inst.scale, feet);
     float3 rest = at;
     for (int k = 0; k < 2; k++) rest = at - windOffsetAt(taa.wind, now, r, turns, rest);
     float3 was = rest;
@@ -175,7 +176,7 @@ float4 windMotion(int2 p, float2 ndc, float d, out bool is_grass) {
         was += rotate(previous.rotation, back) * previous.scale;
     }
     float3 moved = (previous.position - inst.position) + (was - rest)
-                 + windOffsetAt(taa.last_wind, old, r, windJoint(taa.last_wind, old, r, previous.rotation, previous.scale, feet), was)
+                 + windOffsetAt(taa.last_wind, old, r, windJoint(taa.last_wind, instances, old, r, previous.rotation, previous.scale, feet), was)
                  - windOffsetAt(taa.wind, now, r, turns, rest);
     return besides(moved * d);
 }
