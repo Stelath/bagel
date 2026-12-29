@@ -789,7 +789,9 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
     // Preserve the layer in shallow wash where flecks cannot sink.
     over.amount -= 1.5 * smoothstep(0.1, 0.6, fresh) * smoothstep(0.03, 0.2, s.height - m.g);
     over.amount = max(over.amount, lerp(-3.5, 0.5, turned));
-    fresh = max(fresh, turned * turned);
+    // Water on a face that goes over is clear until the white has come down to it: its air lit it all over at once, as a grey sheet.
+    fresh = max(fresh * (1 - slid.y), turned * turned);
+    air *= lerp(1, turned, slid.y);
     // A face as steep as this has its own roll before it, white and mostly in the sun, which lights it from below.
     float3 all_round = around + 0.2 * (sun * saturate(l.y) + around) * smoothstep(0.2, 0.6, length(rise));
     // What tumbles is loose, and the sun shines through its lumps.
