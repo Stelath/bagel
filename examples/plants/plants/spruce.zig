@@ -63,6 +63,10 @@ pub const Shape = struct {
     bare: f32 = 0.3,
     /// Small boughs between two whorls, as long as this share of theirs.
     between: f32 = 0.45,
+    /// From 0, a crown slim above as in a wood, to 1, the straight cone of one in the open.
+    cone: f32 = 0,
+    /// How much the twigs of its lower boughs hang.
+    hang: f32 = 0.7,
     /// Metres from one twig on a bough to the next, and how long they are against an old tree's.
     twigs: f32 = 0.078,
     full: f32 = 1,
@@ -110,7 +114,9 @@ pub fn crown(p: *plant.Plant, trunk: plant.Axis, shape: Shape, from: f32) !void 
         b.at = trunk.at(b.t);
         const low = 1 - b.t;
         const share = if (small_one) shape.between * p.between(0.75, 1.3) else 1;
-        const long = share * (shape.wide * std.math.pow(f32, top - b.t, 0.75) * (1.15 - 0.5 * b.t) * p.between(0.7, 1.1) + 0.06);
+        const slim = std.math.pow(f32, top - b.t, 0.75) * (1.15 - 0.5 * b.t);
+        const taper = std.math.lerp(slim, std.math.pow(f32, top - b.t, 0.6), shape.cone);
+        const long = share * (shape.wide * taper * p.between(0.7, 1.1) + 0.06);
         if (p.random.float(f32) < 2.5 * @max(0, shape.bare - 0.3) * @max(0, low - 0.4)) {
             try dead(p, shape.bark, b, 0.7 * long, 0.0028 + 0.0045 * long);
             continue;
@@ -151,7 +157,7 @@ fn bough(p: *plant.Plant, b: Bough) anyerror!void {
     for (try p.along(limb, .{ .count = 2 * pairs, .from = from, .turn = std.math.pi, .start = 0 })) |t| {
         // They hang, the more the longer they are.
         const reach = twigLength(shape, long, t.t) * p.between(0.75, 1.15);
-        const twig = try p.grow(.{ .at = t.at, .way = t.lean(0.95), .long = reach, .thick = .{ 0.0032, 0.0014 }, .pull = .{ 0, -0.7 * low, 0 }, .steps = 3 });
+        const twig = try p.grow(.{ .at = t.at, .way = t.lean(0.95), .long = reach, .thick = .{ 0.0032, 0.0014 }, .pull = .{ 0, -shape.hang * low, 0 }, .steps = 3 });
         try p.wood(shape.bark, twig);
         try needled(p, shape.shoot, twig, 0.1);
         const shoots: u32 = @intFromFloat(@max(2, reach / 0.043));
@@ -186,7 +192,7 @@ fn nearBough(p: *plant.Plant, shape: Shape, b: plant.Place, low: f32, long: f32,
         while (row + 1 < twig_lengths.len and reach > @sqrt(twig_lengths[row] * twig_lengths[row + 1])) row += 1;
         const twig = &twigs[row][p.random.uintLessThan(usize, twig_kinds)];
         if (twig.* == null) twig.* = try p.once(0, Twig{ .shape = shape, .long = twig_lengths[row] }, twigged);
-        try p.put(twig.*.?, t.at, t.lean(if (t.t == 1) 0 else 0.95), plant.up + p.stray(0.15), reach / twig_lengths[row]);
+        try p.put(twig.*.?, t.at, t.lean(if (t.t == 1) 0 else 0.95) - plant.up * plant.splat(if (t.t == 1) 0 else 0.6 * @max(shape.hang - 0.7, 0) * low), plant.up + p.stray(0.15), reach / twig_lengths[row]);
     }
     // A limb keeps the needles of its last years only.
     try needled(p, shape.shoot, limb, @max(from + 0.1, 1 - 1.1 / long));

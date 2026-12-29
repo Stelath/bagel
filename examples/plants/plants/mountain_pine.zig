@@ -10,7 +10,7 @@ pub const materials = .{
     .needles = plant.Leaf(.{
         .long = 0.12,
         .texels = 1024,
-        .wide = 0.46,
+        .wide = 0.35,
         .stalk = 0.03,
         .needles = 40,
         .needle = 0.014,
@@ -24,7 +24,7 @@ pub const materials = .{
         .through = .{ 0.4, 0.4, 0.15 },
         .tones = &.{
             .{ .young = .{ 0.052, 0.098, 0.020 }, .old = .{ 0.072, 0.122, 0.025 }, .vein = .{ 0.17, 0.12, 0.07 } },
-            .{ .young = .{ 0.066, 0.118, 0.022 }, .old = .{ 0.092, 0.146, 0.030 }, .vein = .{ 0.20, 0.14, 0.08 } },
+            .{ .young = .{ 0.080, 0.132, 0.022 }, .old = .{ 0.110, 0.165, 0.030 }, .vein = .{ 0.20, 0.14, 0.08 } },
         },
     }),
 };
@@ -40,14 +40,14 @@ pub fn make(p: *plant.Plant) !void {
         const turn = plant.golden * @as(f32, @floatFromInt(i));
         const out: plant.V = .{ @cos(turn), 0, @sin(turn) };
         // The first of them stand, the others lie outwards.
-        const lean = 0.3 + 1.05 * @as(f32, @floatFromInt(i)) / stems;
-        const long = p.age * p.between(1.5, 2.1);
+        const lean = 0.25 + 1.3 * @as(f32, @floatFromInt(i)) / stems;
+        const long = p.age * p.between(1.1, 2.3);
         const stem = try p.grow(.{ .at = out * plant.splat(0.08) - plant.V{ 0, 0.05, 0 }, .way = out * plant.splat(@sin(lean)) + plant.up * plant.splat(@cos(lean)), .long = long, .thick = .{ 0.017 * long, 0.005 }, .wander = 0.5, .pull = .{ 0, 0.9, 0 }, .steps = 12 });
         try p.wood("bark", stem);
         for (try p.along(stem, .{ .count = 7, .from = 0.3, .to = 0.97, .each = 3, .turn = 0.8, .stray = 0.4 })) |b| {
             const limb = try p.grow(.{ .at = b.at, .way = b.lean(p.between(0.8, 1.15)), .long = p.age * p.between(0.35, 0.65) * (1.2 - 0.75 * b.t), .thick = .{ @min(0.010, 0.6 * b.thick), 0.0035 }, .wander = 0.6, .pull = .{ 0, 0.8, 0 }, .steps = 5 });
             try p.wood("bark", limb);
-            for (try p.along(limb, .{ .count = 4, .from = 0.4, .each = 2, .stray = 0.4 })) |s|
+            for (try p.along(limb, .{ .count = 3, .from = 0.45, .each = 2, .stray = 0.4 })) |s|
                 try p.put(drawn[p.random.uintLessThan(u32, kinds)], s.at, s.lean(if (s.t == 1) 0.35 else p.between(0.6, 0.9)) + plant.up * plant.splat(0.35), plant.up + p.stray(0.4), p.between(0.85, 1.15));
         }
     }
