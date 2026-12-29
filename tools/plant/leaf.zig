@@ -54,6 +54,9 @@ pub const Shape = struct {
     /// Of more teeth than veins each vein ends in a large one, with the others small between them.
     teeth: f32 = 0,
     bite: f32 = 0.06,
+    /// For a round blade: so many scallops all round its edge, `bite` deep; odd, for the stalk to come in between two. Its veins fan
+    /// out from the stalk, one to every second scallop, and fork half way. Not with `lobes`, `teeth` or `ribbed`.
+    scallops: f32 = 0,
     /// The holes insects leave in the worst of them, as a share of eight: no two leaves of the image have as many.
     eaten: f32 = 0.5,
     /// Veins on each side and the radians they leave the rib at.
@@ -69,6 +72,9 @@ pub const Shape = struct {
     /// For a shoot looked at from near by: so many needles all round it, each of them drawn, those over and under it swept to its sides.
     /// The image gives them their colours alone, and one leaf is the whole shoot.
     round: u32 = 0,
+    /// How much of their way down and up those under and over such a shoot keep: a spruce's or a fir's lie flat, as here, a pine's
+    /// stand all round, 1 and 1.
+    swept: [2]f32 = .{ 0.35, 0.2 },
     /// Side shoots on each side, for a sheet that is a whole flat spray, `wide` from the tip of one to another's.
     shoots: u32 = 0,
     /// Its sides up from the rib; radians it bends down from foot to tip and from side to side; how far it is wrung; how wavy.
@@ -140,13 +146,27 @@ pub const Shape = struct {
         return (up * @cos(s.slant) + @abs(y) * @sin(s.slant) - below * (1.1 + 4 * below)) / apart + 0.2 * odd;
     }
 
+    /// Where on the smooth blade to look for a place on the scalloped one: further out, the more so between two scallops.
+    fn scalloped(s: Shape, x: f32, y: f32, odd: f32) [2]f32 {
+        const middle = 0.5 * (1 + s.stalk);
+        // 0 at the tip, 1 at the stalk.
+        const turn = std.math.atan2(@abs(y), x - middle) / std.math.pi;
+        const at = 0.5 * s.scallops * turn + 0.5 + 0.06 * @sin(9 * turn + odd);
+        // 1 between two, 0 on the middle of one.
+        const between = 1 - 2 * @abs(at - @round(at));
+        const deep = 0.85 + 0.25 * @sin(5.3 * @round(at) + odd + std.math.sign(y));
+        const by = 1 + s.bite * deep * (1 - @sqrt(@max(1 - between * between, 0)));
+        return .{ middle + (x - middle) * by, y * by };
+    }
+
     /// How far in from the leaf's edge, across it, less than 0 outside; `odd` for no two alike.
-    fn inside(s: Shape, x: f32, y: f32, odd: f32) f32 {
+    fn inside(s: Shape, along: f32, over: f32, odd: f32) f32 {
+        const x, const y = if (s.scallops > 0) s.scalloped(along, over, odd) else .{ along, over };
         const side: f32 = if (y < 0) -1 else 1;
         const hangs = if (s.ribbed > 0) s.heart * smooth(0.6, 0.2, x) else s.heart;
         const w = s.half(x + hangs * smooth(0, 0.1, @abs(y))) * (1 + 0.05 * side * @min(s.stray, 1) * @sin(1.7 * odd + 0.6));
-        const strip: f32 = if (s.rod() and x < s.stalk - s.heart - 0.02) 0.03 else 0.008;
-        const stalk = if (x > 0.004 and x < s.stalk + 0.06) strip - @abs(y) else -1;
+        const strip: f32 = if (s.rod() and along < s.stalk - s.heart - 0.02) 0.03 else 0.008;
+        const stalk = if (along > 0.004 and along < s.stalk + 0.06) strip - @abs(over) else -1;
         if (w <= 0) return stalk;
         var out = w;
         if (s.lobes > 0) {
@@ -319,11 +339,19 @@ fn paint(m: material.Maker, s: Shape, grid: Cells) !material.Surface {
         var k = s.count(n, f, side, odd) + @as(f32, if (s.lobes > 0) 0.5 else -0.2);
         if (s.ribbed > 0) k += n * @min(leaves, 0);
         var apart = (1 - s.stalk) / n * @sin(s.slant);
+        if (s.scallops > 0) {
+            k = std.math.atan2(@abs(y), x - s.stalk) * s.scallops / std.math.tau;
+            apart = std.math.tau / s.scallops * std.math.hypot(x - s.stalk, y);
+        }
         const off = @abs(k - @round(k)) * apart;
         const reach = std.math.clamp(@abs(y) / w, 0, 1);
         const field = 5.1 * @floor(k) + 2.3 * side + odd;
         var forked = off;
-        if (k < 0) {
+        if (s.scallops > 0) {
+            const angle = std.math.atan2(@abs(y), x - s.stalk);
+            const far = std.math.hypot(x - s.stalk, y) / ((1 - s.stalk) * @max(@cos(angle), 0.2));
+            forked = @min(off, @abs(@abs(k - @round(k)) - 0.5 * std.math.clamp((far - 0.45) / 0.55, 0, 1)) * apart);
+        } else if (k < 0) {
             // Out of the lowest vein's lower side a few others branch, and bend forward to the edge there.
             apart *= 1.05;
             const branch = s.branch(x, y, odd);
@@ -338,7 +366,8 @@ fn paint(m: material.Maker, s: Shape, grid: Cells) !material.Surface {
         // Rungs from one side vein to the next, and the net between those.
         const rung = ((x - s.stalk) * @cos(s.slant) + @abs(y) * @sin(s.slant)) / rungs + 7.3 * @floor(k) * side + 0.06 * patchy[i] + 0.25 * slow[i];
         const between = @abs(rung - @round(rung));
-        const ladder = if (in > 0 and s.lobes == 0) line(between * rungs, 0.002, texel) else 0;
+        const rungs_too = s.lobes == 0 and s.scallops == 0;
+        const ladder = if (in > 0 and rungs_too) line(between * rungs, 0.002, texel) else 0;
         const fine = @max(0.5 * smooth(0.12, 0.02, net.inside[i]), 0.3 * ladder);
         const beside = @max(smooth(0.035, 0, @abs(y)), 0.7 * smooth(0.03, 0, forked));
         const thin = smooth(0.30, 0.03, mesh.inside[i]);
@@ -355,7 +384,7 @@ fn paint(m: material.Maker, s: Shape, grid: Cells) !material.Surface {
         const spot = smooth(0, 0.2, 0.9 * patchy[i] + 0.35 * grain[i] - 2.3 + tone.spots);
         color = mix(color, shade(tone.edge, 0.55), 0.85 * spot);
         // What is sunk between its swells sees less of the sky.
-        const sunk = @max(smooth(0.006, 0.001, @min(forked, @abs(y))), if (s.lobes == 0) 0.3 * smooth(0.0035, 0.0005, between * rungs) else 0);
+        const sunk = @max(smooth(0.006, 0.001, @min(forked, @abs(y))), if (rungs_too) 0.3 * smooth(0.0035, 0.0005, between * rungs) else 0);
         color = shade(color, 1 - any * @min(45 * s.pleat, 0.3) * sunk);
         color = mix(color, tone.vein, @min(0.95 * main + 0.3 * fine, 0.95));
         // The stalk: like the twig at its foot, like the rib where the blade begins.
@@ -364,7 +393,7 @@ fn paint(m: material.Maker, s: Shape, grid: Cells) !material.Surface {
         c.* = @max(color, splat(0.002));
         // Up between its veins, one field more than the next, sunk along them, and the whole of it in broad swells.
         const swell = (1 - pow(f32, 1 - @min(2 * forked / apart, 1), 2.0)) * (1 + 0.6 * any * @sin(2.7 * field));
-        h.* = s.long * (s.pleat * (swell * smooth(0, 0.05, @abs(y)) - 0.25 * main + 1.3 * any * slow[i]) + (if (s.lobes == 0) 0.065 * s.pleat * (1 - pow(f32, 1 - 2 * between, 2.0)) else 0) - 0.0009 * fine - 0.0003 * thin + 0.00012 * grain[i]);
+        h.* = s.long * (s.pleat * (swell * smooth(0, 0.05, @abs(y)) - 0.25 * main + 1.3 * any * slow[i]) + (if (rungs_too) 0.065 * s.pleat * (1 - pow(f32, 1 - 2 * between, 2.0)) else 0) - 0.0009 * fine - 0.0003 * thin + 0.00012 * grain[i]);
         r.* = s.roughness + 0.03 * grain[i] + 0.05 * main + 0.2 * spot;
         // What comes through it there, of `finish.through`, over 1.25: less through its veins.
         on.* = 0.8 * (1 - 0.58 * rib) * (1 - 0.4 * vein) * (1 - 0.12 * fine) * (1 + 0.15 * (mesh.id[i] - 0.5)) * (1 - 0.6 * spot);
@@ -836,19 +865,20 @@ const Placed = struct {
         return l.axes[0] * splat(v[0]) + l.axes[1] * splat(v[1]) + l.axes[2] * splat(v[2]);
     }
 
-    /// The shoot of `Shape.round`. A needle is a blunt blade, and out of reach one triangle: of either the coarser levels leave
-    /// out some and widen the rest.
+    /// The shoot of `Shape.round`. A needle is straight and blunt, with a ridge, and out of reach one triangle: of either the
+    /// coarser levels leave out some and widen the rest. It is as large on a short shoot as on a long one, which has more of them.
     fn shoot(l: Placed, p: *plant.Plant, part: []const u8, high: bool) !void {
         const s = l.b.s;
         const m = &p.mesh;
         // Out of reach a few have the width of all, but no wider than still looks like needles.
         const few: f32 = if (high) @max(2, @as(f32, @floatFromInt(s.round)) / 40) else 1;
         const wider = @min(few, 4.8);
-        const count: usize = @max(1, s.round / @as(u32, @intFromFloat(few)));
+        const sized = s.long / l.long;
+        const count: usize = @intFromFloat(@max(1, @as(f32, @floatFromInt(s.round / @as(u32, @intFromFloat(few)))) / sized));
         const stem = [_]f32{ 0, 0.5, 0.98 };
         const first: u32 = @intCast(m.positions.items.len);
         for (stem) |x| for (0..3) |k| {
-            const r = 0.5 * lerp(0.016, 0.007, x);
+            const r = 0.5 * sized * lerp(0.018, 0.010, x);
             const angle = material.Mesh.around(k, 3);
             const side = l.axes[1] * splat(@cos(angle)) + l.axes[2] * splat(@sin(angle));
             _ = try m.vertex(l.foot + (l.out(l.b.at(x, 0)) + side * splat(r)) * splat(l.long), side, l.uv(.{ x, 0.5 * r * @cos(angle) }));
@@ -865,40 +895,37 @@ const Placed = struct {
             // Each a golden turn on from the one before.
             const turn = 2.39996 * @as(f32, @floatFromInt(i)) + 0.3 * p.random.floatNorm(f32);
             const up = @sin(turn);
-            const side = plant.unit(l.axes[1] * splat(@cos(turn)) + l.axes[2] * splat((if (up < 0) @as(f32, 0.35) else 0.45) * up));
+            const side = plant.unit(l.axes[1] * splat(@cos(turn)) + l.axes[2] * splat(s.swept[@intFromBool(up > 0)] * up));
             // The last of them close round the bud, as in the image.
-            const lean = s.slant * (1 + 0.16 * p.random.floatNorm(f32)) * lerp(0.4, 1, smooth(0, 0.16, 1 - x));
+            const lean = s.slant * (1 + 0.1 * p.random.floatNorm(f32)) * lerp(0.4, 1, smooth(0, 0.1, 1 - x));
             const long = 0.5 * s.wide / @sin(s.slant) * p.between(0.8, 1.1) * lerp(0.65, 1, smooth(0, 0.12, x));
             const along = plant.unit(way * splat(@cos(lean)) + side * splat(@sin(lean)));
-            // It bends forward as it goes.
-            const bent = [_]V{ plant.unit(way * splat(@cos(lean + 0.3)) + side * splat(@sin(lean + 0.3))), plant.unit(way * splat(@cos(lean - 0.3)) + side * splat(@sin(lean - 0.3))) };
             const roll = p.between(0, std.math.pi);
             const flat = plant.unit(plant.cross(along, side));
             const across = flat * splat(@cos(roll)) + plant.cross(along, flat) * splat(@sin(roll));
             const face = plant.cross(across, along);
-            // Its foot is wide for its tip has no width.
-            const half = if (high) 0.75 * s.needle * wider else 0.5 * s.needle;
             const at = l.foot + l.out(l.b.at(x, 0)) * splat(l.long);
+            const tip = at + along * splat(long * s.long);
             const hand: f32 = if (i % 2 == 0) 1 else -1;
-            const a = try m.vertex(at - across * splat(half * l.long), face - across, l.uv(.{ x - half, 0 }));
-            const b = try m.vertex(at + across * splat(half * l.long), face + across, l.uv(.{ x + half, 0 }));
-            const tip = at + along * splat(long * l.long);
-            const end = l.uv(.{ x + long * @cos(lean), hand * long * @sin(lean) });
+            const end = [2]f32{ x + long * @cos(lean), hand * long * @sin(lean) };
             if (high) {
-                try m.triangle(part, .{ a, b, try m.vertex(tip, face, end) });
+                // Its foot is wide for its tip has no width.
+                const half = 0.75 * s.needle * wider;
+                const a = try m.vertex(at - across * splat(half * s.long), face - across, l.uv(.{ x - half, 0 }));
+                const b = try m.vertex(at + across * splat(half * s.long), face + across, l.uv(.{ x + half, 0 }));
+                try m.triangle(part, .{ a, b, try m.vertex(tip, face, l.uv(end)) });
                 continue;
             }
-            var foot = [_]u32{ a, b };
-            var to = at;
-            for (bent, [_]f32{ 0.95, 0.5 }, [_]f32{ 0.5, 1 }) |on, share, t| {
-                to += on * splat(0.5 * long * l.long);
-                const narrow = share * half * l.long;
-                const where = l.uv(.{ x + t * long * @cos(lean), hand * t * long * @sin(lean) });
-                const c = try m.vertex(to + across * splat(narrow), face + across, where);
-                const d = try m.vertex(to - across * splat(narrow), face - across, where);
-                try m.triangle(part, .{ foot[0], foot[1], c });
-                try m.triangle(part, .{ foot[0], c, d });
-                foot = .{ d, c };
+            const root: u32 = @intCast(m.positions.items.len);
+            // Two faces that lean on each other: from edge to edge as wide as a needle, and half as high.
+            const half = 0.5 * s.needle * s.long;
+            for ([_]V{ -across, face, across }, 0..) |on, k| {
+                _ = try m.vertex(at + on * splat(half), on, l.uv(.{ x + 0.5 * s.needle * (@as(f32, @floatFromInt(k)) - 1), 0 }));
+                _ = try m.vertex(tip + on * splat(0.6 * half), on, l.uv(end));
+            }
+            for ([_]u32{ root, root + 2 }) |one| {
+                try m.triangle(part, .{ one, one + 2, one + 3 });
+                try m.triangle(part, .{ one, one + 3, one + 1 });
             }
         }
     }
@@ -912,6 +939,40 @@ test "a leaf's outline has no step where its tip is short" {
         try std.testing.expect(@abs(now - last) < 0.01);
         last = now;
     }
+}
+
+test "a round leaf has its scallops all round, as deep at the tip as at its sides, and none sticks out" {
+    const smooth_one: Shape = .{ .stalk = 0.1, .wide = 0.9, .widest = 0.5, .foot = 0.5, .tip = 0.5, .stray = 0, .bite = 0.1 };
+    var s = smooth_one;
+    s.scallops = 15;
+    var share: [1440]f32 = undefined;
+    for (&share, 0..) |*q, i| {
+        const angle = std.math.tau * (@as(f32, @floatFromInt(i)) + 0.5) / share.len;
+        var edges: [2]f32 = undefined;
+        for ([_]Shape{ smooth_one, s }, &edges) |l, *edge| {
+            var in: f32 = 0;
+            var out: f32 = 1;
+            for (0..20) |_| {
+                const m = 0.5 * (in + out);
+                if (l.inside(0.55 + m * @cos(angle), m * @sin(angle), 1) > 0) in = m else out = m;
+            }
+            edge.* = in;
+        }
+        q.* = edges[1] / edges[0];
+        try std.testing.expect(q.* < 1.001);
+    }
+    var notches: u32 = 0;
+    for (share, 0..) |q, i| {
+        const lowest = for (0..41) |k| {
+            const other = share[(i + share.len + k - 20) % share.len];
+            if (other < q or (other == q and k < 20)) break false;
+        } else true;
+        if (!lowest or q > 0.97) continue;
+        notches += 1;
+        try std.testing.expect(q > 0.88 and q < 0.96);
+    }
+    // The one at the stalk is hidden by it.
+    try std.testing.expect(notches == 14 or notches == 15);
 }
 
 test "a leaf sends on no more light than falls on it, the brightest petal too" {
@@ -994,7 +1055,7 @@ test "a shoot of single needles has them all, blunt, 1 mm wide and up to 2 cm lo
     var random: std.Random.DefaultPrng = .init(1);
     const shoot = Leaf(.{ .long = 0.16, .wide = 0.19, .needles = 58, .needle = 0.00625, .slant = 0.9, .round = 320, .stray = 0 });
     // The second as a piece that will stand out of reach.
-    for ([_]f32{ 0, in_reach }, [_]usize{ 4, 1 }, [_]usize{ 320, 40 }, [_]f32{ 0.001, 0.0072 }) |high, each, count, wide| {
+    for ([_]f32{ 0, in_reach }, [_]usize{ 4, 1 }, [_]usize{ 320, 40 }, [_]f32{ 0.001 / @sqrt(2.0), 0.0072 }) |high, each, count, wide| {
         var p: plant.Plant = try .init(arena.allocator(), random.random(), .{ .shoot = shoot });
         p.high = high;
         try p.leaf("shoot", .{ 0, 0.1, 0 }, .{ 1, 0, 0 }, plant.up, 0.16);
