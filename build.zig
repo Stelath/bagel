@@ -676,6 +676,7 @@ const variants = [_]Variant{
     .{ .name = "surfview", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "plungeview", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "plungeview", .suffix = "_glow", .defines = &.{"GLOW"} },
+    .{ .name = "plungeview", .suffix = "_wet", .defines = &.{"WET"} },
     .{ .name = "plungeview", .suffix = "_weather_glow", .defines = &.{ "WEATHER", "GLOW" } },
     .{ .name = "cascadepressure", .suffix = "_divergence", .defines = &.{"DIVERGENCE"} },
     .{ .name = "cascadepressure", .suffix = "_black", .defines = &.{"BLACK"} },

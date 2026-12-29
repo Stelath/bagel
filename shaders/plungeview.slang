@@ -29,6 +29,11 @@ ConstantBuffer<Water> open_water; // the sea's about it
 #else
 Texture3D<float4> glow;
 #endif
+#ifdef WET
+[format("rgba16f")] WTexture3D<float4> wet_about; // metres of water from there: x towards the sun as it comes through level water, y straight up, z towards the sun itself
+#else
+Texture3D<float4> wet_about;
+#endif
 
 /// The water that is seen: the wave's, and where that ends the sea's.
 static Water water;
@@ -153,18 +158,40 @@ float reach(float3 p, float3 ray, float from, float far, float side, uint steps)
     return far;
 }
 
+/// The way towards the sun in water that is level.
+float3 sunwardIn() { return -refract(-sky.sun_direction.xyz, float3(0, 1, 0), 1 / IOR); }
+
+/// Metres along those ways that are looked at.
+static const float3 LOOKED = float3(6, 4, 12);
+#ifdef WET
 /// How much of `metres` along `way` from `p` lies in the water, looked at closer the nearer it is.
 float under(float3 p, float3 way, float metres) {
     float sum = 0;
     float from = 0;
     [unroll] for (uint k = 0; k < 6; k++) {
         float to = metres * float(1u << k) / 32;
-        float d = gapAt(p + 0.5 * (from + to) * way);
+        float d = wholeAt(p + 0.5 * (from + to) * way).x;
         sum += (to - from) * saturate(0.5 - d / (to - from));
         from = to;
     }
     return sum;
 }
+
+/// Once a frame, before all else.
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void cs_wet(uint3 id : SV_DispatchThreadID) {
+    uint3 c;
+    float3 p = fromWave(sea.plunge, glowAt(id.x, c));
+    wet_about.Store(c, float4(under(p, sunwardIn(), LOOKED.x), under(p, float3(0, 1, 0), LOOKED.y), under(p, sky.sun_direction.xyz, LOOKED.z), 0));
+}
+#else
+/// How much water lies from `p` along `way`, that of `wet_about` in its place `which`. Under the table it is water all the way up to it.
+float under(float3 p, float3 way, uint which) {
+    float deep = max(sea.plunge.at.y + LOW * sea.plunge.at.w - p.y, 0) / max(way.y, 0.05);
+    return min(deep + wet_about.SampleLevel(linearClamp, cellOf(inWave(sea.plunge, p + deep * way)), 0)[which], LOOKED[which]);
+}
+#endif
 
 /// The slope of the ripples at `m`, a place in still water in metres: of the wind, all ways, that the flow has since drawn out.
 /// Those smaller than `pixel` metres are left out, and the `first` largest sizes.
@@ -290,14 +317,14 @@ struct Face {
     float2x2 lies; // metres on the face, along it and along the crest, that a metre of still water along x, and along y, has come to
 };
 
-/// The surface at `p`, `pixel` metres of which are seen as one.
-Face faceAt(float3 p, float pixel) {
+/// The surface at `p`, `pixel` metres of which are seen as one, and less exact where it is seen `through` the water.
+Face faceAt(float3 p, float pixel, bool through = false) {
     Plunge w = sea.plunge;
     float3 crest = float3(crestWay(w).x, 0, crestWay(w).y);
     float3 q = inWave(w, p);
     float in_from = hemAt(p);
     float3 smooth_n;
-    if (q.z > 57 && pixel < 0.2 && abs(marked(p).y - THROWN_MARK) < 1.1) {
+    if (!through && q.z > 57 && pixel < 0.2 && abs(marked(p).y - THROWN_MARK) < 1.1) {
         // The sheet is hardly thicker than a cell of the texture, so what one slice says is a little off, and the next otherwise: the mean
         // along the crest, and a little of its own by its edge.
         float3 sum = facing(p, 0.03, true);
@@ -436,10 +463,10 @@ float3 within(float3 p, float3 ray, Face face, float pixel, uint steps, uint loo
     float3 dims = water.absorption.rgb + 0.1 * water.scattering.rgb;
     float mean = max(min(lost.r, min(lost.g, lost.b)), 1e-3);
     float most = 1 - exp(-mean * path);
-    float3 sunward = -refract(-sky.sun_direction.xyz, float3(0, 1, 0), 1 / IOR);
+    float3 sunward = sunwardIn();
     float3 sun = 0.96 * sky.sun_illuminance.rgb * evened(dot(sunward, ray));
     // Where it comes in at the face that is seen, it has gone through the air before, lower than in the water, and through the wave.
-    sun *= exp(-dims * under(p + 0.05 * face.still, sky.sun_direction.xyz, 12) * smoothstep(0, 0.3, dot(face.still, sky.sun_direction.xyz)));
+    sun *= exp(-dims * under(p + 0.05 * face.still, sky.sun_direction.xyz, 2) * smoothstep(0, 0.3, dot(face.still, sky.sun_direction.xyz)));
     // What the wall of the tube glows with comes in at that face too: a tenth of what the sun makes in open water, fitted to three frames of a film and tried on three more.
     float3 glows = 0.1 * inScattered(water, 100, sky.sun_illuminance.rgb);
     // The wave itself hides most of the sky from its water, and little of what falls in from above is thrown back up.
@@ -449,13 +476,13 @@ float3 within(float3 p, float3 ray, Face face, float pixel, uint steps, uint loo
         // As many metres apart as the light from there is worth.
         float s = -log(1 - (float(i) + 0.5) / float(looks) * most) / mean;
         float3 q = p + s * ray;
-        sum += exp(mean * s - lost * s) * (glows * exp(-dims * 1.2 * s) + sun * exp(-dims * under(q, sunward, 6)) + around * exp(-dims * 1.2 * under(q, float3(0, 1, 0), 4)));
+        sum += exp(mean * s - lost * s) * (glows * exp(-dims * 1.2 * s) + sun * exp(-dims * under(q, sunward, 0)) + around * exp(-dims * 1.2 * under(q, float3(0, 1, 0), 1)));
     }
     // The ripples gather the light in the water under them, and spread it.
     float3 light = water.scattering.rgb * sum * most / (mean * float(looks)) * (1 + 0.8 * face.lean);
     if (path < FAR) {
         float3 out_at = p + path * ray;
-        Face back = faceAt(out_at, max(pixel, lerp(0.12, 0.012, face.film)));
+        Face back = faceAt(out_at, max(pixel, lerp(0.12, 0.012, face.film)), true);
         // Waves too small to follow roughen the back too, so that what is behind is never seen clear, and never not at all.
         back.n = normalize(back.n + 3 * (1 - back.torn) * (1 - back.film) * back.still);
         // Past the angle at which none gets out it sees more of the same water; near it a rough face lets some through.
@@ -533,8 +560,8 @@ float3 inTube(float3 p, float3 ray) {
 /// The sun's light at `p` in the air by the wave, as much of it as comes through its water, and through the haze of its spray.
 float3 sunAt(float3 p) {
     // Not marched: rays that graze the wall take more steps than there are, and what is left over would be lit.
-    float wet = under(p, sky.sun_direction.xyz, 12);
-    return sky.sun_illuminance.rgb * exp(-(water.absorption.rgb + 0.35 * water.scattering.rgb) * wet) * lerp(0.45, 0.25, saturate(wet / 0.1));
+    float through = under(p, sky.sun_direction.xyz, 2);
+    return sky.sun_illuminance.rgb * exp(-(water.absorption.rgb + 0.35 * water.scattering.rgb) * through) * lerp(0.45, 0.25, saturate(through / 0.1));
 }
 
 /// Where the lip comes down it throws froth up.
@@ -607,7 +634,7 @@ float4 sprayed(float3 eye, float3 ray, float far, float pixel, float chance, out
     return float4(light, left);
 }
 
-#ifndef GLOW
+#if !defined(GLOW) && !defined(WET)
 [shader("vertex")]
 float4 vs_main(uint vid : SV_VertexID) : SV_Position { return fullScreen(vid); }
 
@@ -694,13 +721,14 @@ Out fs_main(float4 position : SV_Position) {
     o.depth = view.near * length(way) / max(min(s, met), 1e-6);
     return o;
 }
-#else
+#endif
+#ifdef GLOW
 /// Once a frame, for what the inside of the tube mirrors of itself: light that leaves the face next to each cell of the air, straight out of it.
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void cs_glow(uint3 id : SV_DispatchThreadID) {
-    uint3 c = uint3(id.x % GLOWS.x, id.x / GLOWS.x % GLOWS.y, id.x / (GLOWS.x * GLOWS.y));
-    float3 q = float3(unitsAcross((float(c.x) + 0.5) / float(GLOWS.x)), lerp(LOW, TOP, (float(c.y) + 0.5) / float(GLOWS.y)), float(c.z) * float(CELLS.z) / float(GLOWS.z));
+    uint3 c;
+    float3 q = glowAt(id.x, c);
     float3 p = fromWave(sea.plunge, q);
     float4 lit = 0;
     float d = gapAt(p);

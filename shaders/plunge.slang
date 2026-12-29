@@ -4,7 +4,7 @@ import shared;
 /// Cells along, up and by age of the textures that hold it, how far up they start and end, and the points of its surface at one
 /// age, in the wave's own units. Mirrored in src/render/plunge.zig.
 static const uint3 CELLS = uint3(512, 128, 128);
-/// And of the one that holds what its inside glows with.
+/// And of the two that hold what its inside glows with, and how much water lies about it.
 static const uint3 GLOWS = uint3(256, 64, 128);
 static const float LOW = -0.06;
 static const float TOP = 1.22;
@@ -89,6 +89,13 @@ float cellAcross(float x) {
 float unitsAcross(float u) {
     if (u < CLOSER_AT.x) return u * 2 * PI;
     return u < CLOSER_AT.y ? CLOSER.x + (u - CLOSER_AT.x) * PI : lerp(CLOSER.y, 2 * PI, (u - CLOSER_AT.y) / (1 - CLOSER_AT.y));
+}
+
+/// Where in the wave cell `i` of `GLOWS` is, which is the one at `c`.
+float3 glowAt(uint i, out uint3 c) {
+    c = uint3(i % GLOWS.x, i / GLOWS.x % GLOWS.y, i / (GLOWS.x * GLOWS.y));
+    float3 at = (float3(c) + 0.5) / float3(GLOWS);
+    return float3(unitsAcross(at.x), lerp(LOW, TOP, at.y), at.z * float(CELLS.z) - 0.5);
 }
 
 /// Where `q` is in the texture of the marks, and in that of the shape.
