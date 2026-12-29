@@ -224,7 +224,7 @@ def ridge_way(z):
 
 def crest(x, z, d):
     """Where rock is left standing on the ridge's right, 0 to 1."""
-    return smooth(2.6, 1.4, np.abs(d - 4.2 - 0.5 * N4(x, z, 1.7))) * smooth(-0.1, 0.35, N3(x * 0, z, 7)) * smooth(7, 11, -z)
+    return smooth(2.6, 1.4, np.abs(d - 4.2 - 0.5 * N4(x, z, 1.7))) * smooth(-0.55, -0.1, N3(x * 0, z, 7)) * smooth(9, 13, -z)
 
 
 def ledges(shape, aside, d=0.05):
@@ -260,7 +260,9 @@ def ochre():
         side = 1 + 14 * smooth(-46, -36, z); e = d - 1.3 - 0.6 * N1(x, z, 2.7) - 0.25 * N2(x, z, 0.8); worn = 0.3 + 0.7 * smooth(side - 1, side + 4, d)
         # At first it climbs on his right too, past his eye, scraped in long bands beside the way; later it falls off there.
         early = smooth(-46, -36, z); bands = 0.16 * N2(x * 1.0, z * 0.10, 0.85) + 0.07 * N3(x, z * 0.08, 0.30)
-        drop = (0.24 * early - 0.10 * (1 - early)) * np.clip(e, 0, side) + bands * smooth(0.2, 1.2, e) * smooth(16, 9, e) * early - 0.55 * np.clip(e - side, 0, 14) - (1.5 * np.abs(N2(x * 0.3, z, 3.1)) * smooth(1.4, 6, d) + 0.5 * np.abs(N4(x * 0.4, z, 1.1)) * smooth(1.6, 4, d)) * worn; knobs = (2.0 + 1.5 * smooth(-17, -22, z)) * crest(x, z, d)
+        drop = (0.24 * early - 0.10 * (1 - early)) * np.clip(e, 0, side) + bands * smooth(0.2, 1.2, e) * smooth(16, 9, e) * early - 0.55 * np.clip(e - side, 0, 14) - (1.5 * np.abs(N2(x * 0.3, z, 3.1)) * smooth(1.4, 6, d) + 0.5 * np.abs(N4(x * 0.4, z, 1.1)) * smooth(1.6, 4, d)) * worn; knobs = (1.3 + 1.6 * smooth(-17, -22, z)) * crest(x, z, d)
+        # Behind the lip rain has cut the earth beside the way down to a trough full of furrows, before it climbs on.
+        cut = smooth(-9, -15, z) * early * smooth(8.5, 5.0, d); rim = d - 0.35 * N1(x, z, 1.5) - 0.16 * N2(x, z, 0.45); drop = drop - cut * (1.1 * smooth(1.2, 3.0, rim) + (0.9 * np.abs(N2(x * 0.35, z, 2.3)) + 0.45 * np.abs(N4(x * 0.45, z, 0.8))) * smooth(1.1, 2.4, rim))
         h = -1.45 + 0.02 * -z * smooth(20, -10, z) + wall + drop + knobs; far = np.hypot(x, z)
         # A lip built for jumping, 1.6 m high: 40 frames in the air at the reel's pace.
         h = h + 1.6 * np.clip((-0.6 - z) / 3.6, 0, 1) ** 2 * smooth(-4.95, -4.25, z) * smooth(2.7, 0.45, np.abs(d) + 0.30 * N3(x, z, 0.8) + 0.10 * N4(x, z, 0.25))
@@ -295,9 +297,9 @@ def mesa():
     top = top + 0.35 * N1(across, 0 * across, 160) + 0.15 * N2(across, 0 * across, 45); high = np.tan(np.radians(top)) * far; gully = np.abs(N3(across + 90 * N1(across, s * 700, 420), s * 160, 95)) + 0.45 * np.abs(N4(across, s * 260, 34)) + 0.22 * np.abs(N2(across, s * 180, 14))
     cliff = smooth(0.80, 0.86, s) * 0.5 + 0.5 * smooth(0.92, 0.97, s); y = -deep + (high + deep) * (0.80 * np.clip(s / 0.84, 0, 1) ** 1.25 + 0.20 * cliff); r = foot + (far - foot) * (0.93 * np.clip(s / 0.84, 0, 1) + 0.07 * smooth(0.84, 1, s)) - 105 * gully * smooth(0, 0.25, s) * smooth(1.02, 0.7, s) + 9 * N2(across, s * 700, 24)
     p = np.stack([r * np.sin(w), y, -r * np.cos(w)], -1); back = p[-1:] * [1.5, 1, 1.5] - [0, 260, 0]; p = np.concatenate([p, back]); n = k = 2048
-    u, v = np.meshgrid(np.linspace(-100, 24, n), np.linspace(0, 1, k)); x = np.radians(u) * far; q = v * 760; g = np.abs(N3(x + 90 * N1(x, q * 0.92, 420), q * 0.21, 95)) + 0.45 * np.abs(N4(x, q * 0.34, 34)) + 0.22 * np.abs(N2(x, q * 0.24, 14)); r_ = np.random.default_rng(31)
+    u, v = np.meshgrid(np.linspace(-100, 24, n), np.linspace(0, 1, k)); x = np.radians(u) * far; q = v * 760; g = np.abs(N3(x + 90 * N1(x, q * 0.92, 420), q * 0.21, 95)) + 0.45 * np.abs(N4(x, q * 0.34, 34)) + 0.40 * np.abs(N2(x, q * 0.24, 14)); r_ = np.random.default_rng(31)
     spots = gaussian_filter(r_.normal(size=(k, n)).astype(np.float32), (3.4, 0.9)); spots /= spots.std(); broad = N1(x, q, 150) + 0.6 * N2(x, q, 48); brush = np.clip(0.50 + 0.42 * spots + 0.28 * broad - 0.38 * (g - 0.55), 0, 1) * smooth(0.99, 0.80, v); beds = N4(x * 0.02, q + 5 * N2(x, q, 90), 9)
-    rock = np.float32((0.165, 0.138, 0.090)) * (1 + 0.16 * beds + 0.08 * spots)[..., None]; earth = np.float32((0.128, 0.112, 0.068)) * (1 + 0.10 * spots + 0.10 * broad)[..., None]; stone = smooth(0.79, 0.84, v)[..., None]; c = earth * (1 - stone) + rock * stone; c = c * (0.52 + 0.48 * smooth(0, 0.50, g))[..., None]; c = c * (1 - brush[..., None]) + np.float32((0.060, 0.072, 0.034)) * (1 + 0.20 * np.clip(spots, -1.5, 1.5))[..., None] * brush[..., None]
+    rock = np.float32((0.165, 0.138, 0.090)) * (1 + 0.16 * beds + 0.08 * spots)[..., None]; earth = np.float32((0.128, 0.112, 0.068)) * (1 + 0.10 * spots + 0.10 * broad)[..., None]; stone = smooth(0.79, 0.84, v)[..., None]; c = earth * (1 - stone) + rock * stone; c = np.float32((2.0, 1.9, 1.62)) * c * (0.30 + 0.70 * smooth(0, 0.62, g))[..., None]; c = c * (1 - brush[..., None]) + np.float32((0.098, 0.096, 0.042)) * ((1 + 0.20 * np.clip(spots, -1.5, 1.5)) * (0.45 + 0.55 * smooth(0, 0.62, g)))[..., None] * brush[..., None]
     m = {'color': glb.png(glb.srgb(np.clip(c, 0.01, 1))), 'normal': relief(0.35 * spots * (0.4 + brush) + 0.5 * beds * stone[..., 0], 0.5), 'roughness': 0.95, 'metallic': 0}; rows = np.concatenate([s_, [1.0]]); uv = np.stack([np.broadcast_to((a + 100) / 124, p.shape[:2]), np.broadcast_to(rows[:, None], p.shape[:2])], -1)
     out = Parts(); shape = sheet(p, uv); face = (shape[1] * -shape[0]).sum(-1).mean() > 0; out.add(m, shape if face else sheet(p, uv, flip=True)); out.write('mesa')
 
@@ -393,7 +395,7 @@ def write(name):
         # A line someone sprayed across the way to the lip.
         u, v = np.meshgrid(np.linspace(0, 1, 500), np.linspace(-1, 1, 36)); x = -0.30 + 0.98 * u; z = -1.42 - 0.16 * u + v * (0.032 + 0.010 * N1(x, 0 * x, 0.12)) * smooth(0, 0.05, u) * smooth(1, 0.95, u)
         paint, n, t = sheet(np.stack([x, shape(x, z)[0] + 0.006, z], -1), flip=True)[:3]; c = paint[t].mean(1); t = t[N1(c[:, 0], c[:, 2], 0.035) + 0.5 * N2(c[:, 0], c[:, 2], 0.011) > -0.55]; out.add(lot.plain((0.50, 0.035, 0.02), 0.85), (paint, n, t))
-    if name == 'ochre': turned_over(out, (soil, green), recipe('ochre_dug'), lambda x, z: np.minimum(z + 13.5 + 1.8 * N1(x, z, 2.6), x - ridge_way(z) + 1.0) + 0.22 * N2(x, z, 0.9) + 0.12 * N3(x, z, 0.24) + 0.08 * N4(x, z, 0.07))
+    if name == 'ochre': turned_over(out, (soil, green), recipe('ochre_dug'), lambda x, z: (lambda d: np.maximum.reduce([np.minimum(z + 21.5 + 1.8 * N1(x, z, 2.6), d + 1.0 + (1.8 + 0.6 * N1(x, z, 1.8)) * smooth(-12, -17, z)), np.minimum.reduce([-11.5 - z, d - 1.5 - 0.5 * N1(x, z, 2.0), 7.5 - d])]))(x - ridge_way(z)) + 0.22 * N2(x, z, 0.9) + 0.12 * N3(x, z, 0.24) + 0.08 * N4(x, z, 0.07))
     out.of = {k: v for k, v in out.of.items() if v}; out.write(name)
 
 
