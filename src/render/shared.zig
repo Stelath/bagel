@@ -640,6 +640,15 @@ test "shaders repeat these constants" {
     inline for (.{ .{ "voxel_mesh.metal", &.{ "VOXEL_BASE", "VOXEL_WOOD", "FAR_PIECE" } }, .{ "visibility_mesh.metal", &.{"CLUSTER_MASK"} }, .{ "wind.metal", &.{ "PI", "GUST_CELL", "GUST_PERIOD", "BEND", "GUST_HEIGHT", "BRANCH", "BRANCH_REACH", "FLUTTER", "TWIG", "UNREST", "BOUGH_UNREST", "LIMB_SWAY", "LIMB_STREAM", "LIMB_USUAL", "BOB_MOST", "LIMP", "BEATS" } } }) |mesh| inline for (mesh[1]) |name| {
         try std.testing.expectEqual(try number(try written(@embedFile("shared.slang"), name)), try number(try written(@embedFile(mesh[0]), name)));
     };
+    // `wind.branchShare` works with these by hand: with old ones there, what shows would be hidden in the wind.
+    inline for (.{
+        .{ "LIMB_GIVES", "float4(0.07, 0.3, 0.8, 1)" },
+        .{ "LIMB_SWAY", "0.8" },
+        .{ "TWIG", "0.3" },
+        .{ "WANDERS", "1.3" },
+        .{ "BRANCH_REACH", "4" },
+        .{ "BRANCH_MOST", "(1.53 * (1 + LIMB_SWAY) + WANDERS * TWIG) * BRANCH" },
+    }) |c| try std.testing.expectEqualStrings(c[1], try written(@embedFile("shared.slang"), c[0]));
 }
 
 test "layouts match slangc's reflection" {
