@@ -203,7 +203,7 @@ pub const Stage = struct {
     sea: ?bagel.WorldSea = null,
     strands: []const bagel.Strand = &.{},
     sheets: []const bagel.Sheet = &.{},
-    lamps: []const bagel.Lamp = &.{},
+    lamps: []bagel.Lamp = &.{},
     /// Whether the light that comes off things lights others.
     /// It has loose snow of its own.
     snows: bool = false,

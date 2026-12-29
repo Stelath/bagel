@@ -55,6 +55,7 @@ pub fn build(b: *std.Build) void {
                     mesh.materials = soil;
                 };
                 if (std.mem.eql(u8, mesh.name, "night_moto_steer")) continue; // tools/bike.zig makes it
+                if (std.mem.eql(u8, mesh.name, "cockpit_deck")) mesh.materials = ours(b, "../materials/materials", &.{"cloud_deck"}, 4096);
                 meshes.append(b.allocator, mesh) catch @panic("OOM");
             };
         } else |_| std.debug.print("-Dassets: no {s}, so every shot is plain shapes\n", .{folder});
