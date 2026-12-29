@@ -1,6 +1,7 @@
 """earth.py HEIGHTS TEXTURES OUT_FOLDER [NAME…]: dirt that people ride on, each shot's piece of it about its own origin and looking along -z,
 in a country of hills (`hills`, and where it lies for each piece in PIECES), and earth.bin: for each piece in order its size, how many plants,
-384 x 384 heights and for each plant which one, x, y, z, size and turn. HEIGHTS is 6 km of relief as a square of numpy floats, north first."""
+384 x 384 heights and for each plant which one, x, y, z, size and turn. HEIGHTS is 6 km of relief as a square of numpy floats, north first.
+TEXTURES also holds the folders that `material 1024 TEXTURES/stony_trail` and `… stony_bank` of tools/material write."""
 import functools
 import sys
 import cv2
@@ -9,6 +10,7 @@ from scipy.ndimage import gaussian_filter, map_coordinates
 import glb
 import lot
 from lot import Parts, field, lumps, painted, relief, sheet
+from rock import Recipe
 from sculpt import surface, text
 
 HEIGHTS, TEXTURES, OUT = sys.argv[1:4]
@@ -193,14 +195,17 @@ def edge():
         scattered(r, 1500, (-210, 210, -215, -20), h, lambda x, z: 0.8 * (np.hypot(x * 0.8, -z - 20) > 175) + 0.6 * (np.hypot(x + 60, z + 35) < 30), ['karoo_l', 'karoo_m', 'oak'], (0.8, 1.5))]
 
 
+way = lambda z: 0.7 * np.sin(z / 7.5)
+
+
 def trail():
     """A stony red path down through scrub oaks, as seen by one who looks back up it."""
     p = Piece((420, -760), 20, 0.5)
     def shape(x, z):
-        mid = 0.7 * np.sin(z / 7.5); d = np.abs(x - mid) - 0.55; base = p.around(x, z); up = -1.0 + 0.10 * -z * (z < 0) + 0.12 * -z * (z >= 0)
+        mid = way(z); d = np.abs(x - mid) - 0.55; base = p.around(x, z); up = -1.0 + 0.10 * -z * (z < 0) + 0.12 * -z * (z >= 0)
         h = up + np.where(x > mid, -0.32 * np.clip(d - 0.3, 0, 5), 0.42 * np.clip(d - 0.1, 0, 5)) - 0.10 * smooth(0.5, -0.5, d); away = smooth(14, 45, np.hypot(x, z)); h = h * (1 - away) + base * away
-        return h + 0.09 * N1(x, z, 1.4) * smooth(-0.2, 0.8, d) + clods(x, z, 0.02 + 0.08 * smooth(-0.1, 0.8, d)), 1.0 - 1.4 * smooth(1.2, 3.5, d + N2(x, z, 1.5))
-    r = np.random.default_rng(4); h = lambda x, z: shape(x, z)[0]; off = lambda x, z: np.abs(x - 0.7 * np.sin(z / 7.5))
+        return h + 0.09 * N1(x, z, 1.4) * smooth(-0.2, 0.8, d) + clods(x, z, 0.004 + 0.07 * smooth(-0.1, 0.8, d)), 1.0 - 1.4 * smooth(1.2, 3.5, d + N2(x, z, 1.5))
+    r = np.random.default_rng(4); h = lambda x, z: shape(x, z)[0]; off = lambda x, z: np.abs(x - way(z))
     return p, shape, 90, [scattered(r, 1100, (-24, 24, -34, 24), h, lambda x, z: smooth(1.9, 2.8, off(x, z)) * 0.8, ['oak', 'karoo_l', 'karoo_m', 'tree', 'oak'], (0.65, 1.1)), scattered(r, 2600, (-8, 8, -26, 20), h, lambda x, z: smooth(1.0, 1.7, off(x, z)) * 0.8, ['hay_e', 'hay_d', 'grass_mid_a', 'bush_c'], (0.4, 1.0)), scattered(r, 2600, (-4, 4, -24, 18), h, lambda x, z: 0.12 + 0.85 * smooth(0.35, 0.9, off(x, z)), ['pebble_a', 'pebble_b', 'pebble_c'], (0.25, 1.3), 0.02)]
 
 
@@ -238,6 +243,14 @@ def beyond(rng, p, n, size, far, wide=62):
     return np.stack([rng.choice([PLANTS.index(q) for q in ('karoo_l', 'oak', 'karoo_m', 'oak')], m).astype(float), x, p.around(x, z) - 0.3, z, rng.uniform(1.0, 2.4, m), rng.uniform(0, 360, m)], 1)
 
 
+def stony_way(out, shape, broken, green):
+    """`trail` within reach of the lens, 18 mm apart: what is ridden and the broken earth beside it with the relief of their recipes; where one goes over into the other the higher crumbs of each show."""
+    x, z = np.meshgrid(np.arange(-4.4, 4.4, 0.018), np.arange(-16, 10, 0.018)); h, bare = shape(x, z); x_ = x - way(z); rode, broke = (Recipe(f'{TEXTURES}/{k}') for k in ('stony_trail', 'stony_bank')); a, b = (q.out(x_ / q.size, z / q.size) for q in (rode, broke))
+    k = smooth(0.38, 0.80, np.abs(x_) + 0.13 * N3(x, z, 0.8) + 0.05 * N4(x, z, 0.2)) + 14 * (b - a); k = smooth(0.35, 0.65, k); h = h + a * (1 - k) + b * k; v, n, t, uv = sheet(np.stack([x, h, z], -1), np.stack([x_, z], -1) / 2, flip=True); k = k.reshape(-1)[t].mean(1); earthy = bare.reshape(-1)[t].mean(1) > 0
+    for m, on in ((rode.material, earthy & (k < 0.5)), (broken, earthy & (k >= 0.5)), (green, ~earthy)):
+        if on.any(): used, index = np.unique(t[on], return_inverse=True); out.of.setdefault(id(m), []); out.add(m, (v[used], n[used], index.reshape(-1, 3), uv[used]))
+
+
 def hills(dry=False):
     """The country: grass on its slopes, dark brush in its gullies and on its shaded sides, bare where it is steep; `dry` with the grass gone to straw and single shrubs in it."""
     n = 4096; d = ACROSS / n; brush, bare, broad, spots = growth()
@@ -254,7 +267,7 @@ def hills(dry=False):
 
 def pebbles():
     """Three broken stones about 10 cm across, of the earth they lie in."""
-    m = surface(TEXTURES, 'rocky_trail_02', 1024, (0.80, 0.68, 0.58))
+    m = {'name': 'stony_trail'}
     for i, name in enumerate('abc'):
         r = np.random.default_rng(40 + i); u, v = np.meshgrid(np.linspace(0, 2 * np.pi, 49), np.linspace(0, np.pi, 25)); d = np.stack([np.cos(u) * np.sin(v), np.cos(v), np.sin(u) * np.sin(v)], -1)
         # What planes about it leave of a ball.
@@ -286,13 +299,14 @@ def props():
 
 
 def write(name):
-    earth = dict(jump=('red_dirt_mud_01', (1.05, 1.42, 1.55)), hump=('rocky_trail_02', (0.62, 0.80, 1.02)), edge=('red_dirt_mud_01', (0.95, 0.82, 0.62)), trail=('rocky_trail_02', (1.40, 1.02, 0.74)), ochre=('sandstone_cracks', (0.80, 0.80, 0.56)))[name]
+    earth = dict(jump=('red_dirt_mud_01', (1.05, 1.42, 1.55)), hump=('rocky_trail_02', (0.62, 0.80, 1.02)), edge=('red_dirt_mud_01', (0.95, 0.82, 0.62)), trail=None, ochre=('sandstone_cracks', (0.80, 0.80, 0.56)))[name]
     p, shape, size, _ = PIECES[name](); near = {'edge': 34, 'trail': 40, 'ochre': 60}.get(name, 56); mid = {'jump': -12, 'hump': -14, 'ochre': -16, 'edge': -4}.get(name, -4)
     grown = ('sandstone_cracks', 4096, (0.46, 0.44, 0.36)) if name == 'ochre' else ('leafy_grass', 2048, (0.24, 0.36, 0.21) if name == 'jump' else (0.62, 0.63, 0.60))
-    soil, green = surface(TEXTURES, earth[0], 4096, earth[1]), surface(TEXTURES, *grown); field_ = arena() if name == 'edge' else None; out = Parts(); out.of = {id(m): [] for m in (soil, green, field_) if m}
-    # `loose_earth` lies over it there.
-    under = lambda x, y, z, bare: y - 0.5 * (np.abs(x + 1.75) < 15) * (np.abs(z + 28.75) < 29) * (bare > 0) * (name == 'hump')
+    soil, green = ({'name': 'stony_bank'}, {'name': 'oak_litter'}) if name == 'trail' else (surface(TEXTURES, earth[0], 4096, earth[1]), surface(TEXTURES, *grown)); field_ = arena() if name == 'edge' else None; out = Parts(); out.of = {id(m): [] for m in (soil, green, field_) if m}
+    # `loose_earth` or `stony_way` lies over it there.
+    under = lambda x, y, z, bare: y - 0.5 * (np.abs(x + 1.75) < 15) * (np.abs(z + 28.75) < 29) * (bare > 0) * (name == 'hump') - 0.3 * (np.abs(x) < 4.3) * (np.abs(z + 3) < 12.9) * (name == 'trail')
     if name == 'hump': loose_earth(out, shape)
+    if name == 'trail': stony_way(out, shape, soil, green)
     x, z = grid(near, 900, 0, mid); y, bare = shape(x, z); y = under(x, y, z, bare); cover(out, x, y, z, bare, soil, green, field_)
     x, z = grid(size, 700, 0, 0, 1.25); y, bare = shape(x, z); inner = np.maximum(np.abs(x), np.abs(z - mid)) < near / 2 - 0.6; cover(out, x, under(x, y, z, bare) - 1.2 * inner, z, bare, soil, green, field_)
     if name == 'edge':

@@ -149,6 +149,10 @@ const of_ours = [_]struct { []const u8, []const []const u8 }{
     .{ "summit_mid", &.{ "cliff_rock", "heath_rust" } },
     .{ "pass_near", &.{ "cliff_rock", "heath_rust", "cliff_rock_mossy", "heath_green", "river_gravel" } },
     .{ "pass_road", &.{ "worn_asphalt", "hewn_granite", "cliff_rock_mossy" } },
+    .{ "trail", &.{ "stony_trail", "stony_bank", "oak_litter" } },
+    .{ "pebble_a", &.{"stony_trail"} },
+    .{ "pebble_b", &.{"stony_trail"} },
+    .{ "pebble_c", &.{"stony_trail"} },
     .{ "crag", &.{ "lichen_rock", "cliff_rock_mossy", "heath_green" } },
     .{ "summit", &.{ "lichen_rock", "cliff_rock_mossy", "heath_rust" } },
 };

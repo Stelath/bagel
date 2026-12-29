@@ -65,7 +65,7 @@ const Piece = enum { jump, hump, edge, trail, ochre };
 const relief align(4) = @embedFile("earth").*;
 const plants = [_]struct { []const u8, f32 }{
     .{ "sumac", 1.1 },         .{ "scrub", 1.2 },           .{ "scrub_other", 0.6 }, // three sizes of one dry country's bush
-    .{ "oak_young", 1.0 },     .{ "oak_young_other", 1.0 }, .{ "scrub", 0.6 },
+    .{ "scrub_oak", 1.2 },     .{ "scrub_oak_other", 1.3 }, .{ "scrub", 0.6 },
     .{ "scrub_other", 0.5 },   .{ "meadow", 0.9 },          .{ "meadow_other", 0.7 },
     .{ "hay", 0.9 },           .{ "hay_other", 0.8 },       .{ "granite", 0.35 },
     .{ "granite_other", 0.4 }, .{ "granite", 0.12 },        .{ "mustard", 0.25 },
