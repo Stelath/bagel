@@ -253,6 +253,8 @@ const growth = [_]Grown{
     .{ "oak_other", "oak", .{ .seed = 2 } },
     .{ "oak_live", "oak_live", .{} },
     .{ "oak_live_other", "oak_live", .{ .seed = 2 } },
+    .{ "oak_gambel", "oak_gambel", .{} },
+    .{ "oak_gambel_other", "oak_gambel", .{ .seed = 2 } },
     .{ "oak_young", "oak_young", .{} },
     .{ "oak_young_other", "oak_young", .{ .seed = 2 } },
     .{ "scrub", "scrub", .{} },

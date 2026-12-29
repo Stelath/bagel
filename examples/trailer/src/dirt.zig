@@ -75,7 +75,7 @@ const plants = [_]struct { []const u8, f32 }{
     .{ "car_dark", 1 },        .{ "pebble_a", 1 },          .{ "pebble_b", 1 },
     .{ "pebble_c", 1 },        .{ "sumac", 1.0 },           .{ "sumac_other", 0.8 },
     .{ "scrub", 1.0 },         .{ "scrub_other", 0.7 },     .{ "mustard", 0.7 },
-    .{ "mustard_other", 0.7 },
+    .{ "mustard_other", 0.7 }, .{ "oak_gambel", 1 },        .{ "oak_gambel_other", 1 },
 };
 const samples = 384;
 /// The heights of the piece the shot stands on.
@@ -289,8 +289,11 @@ pub fn bikeRidge(s: *Stage) !void {
 /// Down a stony path on a bike with a child before him, seen from a pole ahead of his bars.
 pub fn dryTrail(s: *Stage) !void {
     s.sun(4, 48, .clear);
-    // The sun is in the picture, and what matters has its back to it.
-    s.environment.exposure -= 1.9;
+    // The sun is in the picture, and what matters has its back to it. The place lies 2000 m up, in less air and hardly any haze.
+    s.environment.exposure -= 2.25;
+    s.environment.atmosphere.rayleigh_scattering *= @splat(0.78);
+    s.environment.atmosphere.mie_scattering *= 0.19;
+    s.environment.atmosphere.mie_absorption *= 0.19;
     s.environment.grade.saturation = 1.5;
     s.environment.grade.power = @splat(1.3);
     s.turns = &.{};
