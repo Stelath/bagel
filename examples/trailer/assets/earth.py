@@ -209,8 +209,8 @@ def trail():
     r = np.random.default_rng(4); h = lambda x, z: shape(x, z)[0]; off = lambda x, z: np.abs(x - way(z))
     # In the picture thickets stand on the right down to the edge of the path, and on the left dry grass comes first; small oaks behind both.
     side = lambda x, z: x - way(z)
-    return p, shape, 90, [scattered(r, 900, (-24, 24, -34, 24), h, lambda x, z: np.where(side(x, z) > 0, 0.46 * smooth(2.9, 3.8, side(x, z)), 0.62 * smooth(-2.8, -3.6, side(x, z))), ['gambel_a', 'gambel_b'], (0.62, 1.15)),
-        scattered(r, 1500, (0, 11, -32, 20), h, lambda x, z: smooth(1.7, 2.3, side(x, z)) * 0.42, ['low_a', 'low_b'], (0.36, 0.70)), scattered(r, 1200, (1, 13, -32, 20), h, lambda x, z: smooth(2.7, 3.4, side(x, z)) * 0.16, ['low_a', 'low_b'], (0.40, 0.85)), scattered(r, 700, (-12, 0, -32, 20), h, lambda x, z: smooth(-2.9, -3.8, side(x, z)) * 0.16, ['low_a', 'low_b'], (0.25, 0.55)),
+    return p, shape, 90, [scattered(r, 900, (-24, 24, -34, 24), h, lambda x, z: np.where(side(x, z) > 0, 0.20 * smooth(3.0, 4.0, side(x, z)), 0.20 * smooth(-3.4, -4.6, side(x, z))), ['gambel_a', 'gambel_b'], (0.55, 1.05)),
+        scattered(r, 1500, (0, 11, -32, 20), h, lambda x, z: smooth(1.6, 2.1, side(x, z)) * smooth(4.2, 2.8, side(x, z)) * 0.45, ['low_a', 'low_b'], (0.28, 0.58)), scattered(r, 1200, (1, 13, -32, 20), h, lambda x, z: smooth(2.7, 3.4, side(x, z)) * 0.07, ['low_a', 'low_b'], (0.35, 0.75)), scattered(r, 700, (-12, 0, -32, 20), h, lambda x, z: smooth(-2.9, -3.8, side(x, z)) * 0.07, ['low_a', 'low_b'], (0.25, 0.50)),
         scattered(r, 9000, (-9, 3, -28, 20), h, lambda x, z: smooth(-1.45, -2.2, side(x, z)) * (0.35 + 0.65 * smooth(-0.5, 0.3, N1(x, z, 1.6))), ['straw_a', 'straw_b', 'straw_a', 'straw_b', 'hay_e'], (0.5, 1.15)), scattered(r, 1400, (-1, 4, -28, 20), h, lambda x, z: smooth(0.95, 1.4, side(x, z)) * 0.5, ['straw_a', 'straw_b'], (0.4, 0.9)),
         scattered(r, 120, (-6, 0, -26, 18), h, lambda x, z: smooth(-1.8, -2.5, side(x, z)) * 0.8, ['dry_a', 'dry_b', 'low_a'], (0.45, 0.9)),
         # Broken bits of its stone: small ones all over it, more and larger ones where no tyre comes.
@@ -393,7 +393,7 @@ def write(name):
         # A line someone sprayed across the way to the lip.
         u, v = np.meshgrid(np.linspace(0, 1, 500), np.linspace(-1, 1, 36)); x = -0.30 + 0.98 * u; z = -1.42 - 0.16 * u + v * (0.032 + 0.010 * N1(x, 0 * x, 0.12)) * smooth(0, 0.05, u) * smooth(1, 0.95, u)
         paint, n, t = sheet(np.stack([x, shape(x, z)[0] + 0.006, z], -1), flip=True)[:3]; c = paint[t].mean(1); t = t[N1(c[:, 0], c[:, 2], 0.035) + 0.5 * N2(c[:, 0], c[:, 2], 0.011) > -0.55]; out.add(lot.plain((0.50, 0.035, 0.02), 0.85), (paint, n, t))
-    if name == 'ochre': turned_over(out, (soil, green), recipe('ochre_dug'), lambda x, z: np.minimum(z + 13.5 + 1.8 * N1(x, z, 2.6), x - ridge_way(z) + 1.0) + 0.55 * N2(x, z, 0.9) + 0.45 * N3(x, z, 0.24) + 0.35 * N4(x, z, 0.07))
+    if name == 'ochre': turned_over(out, (soil, green), recipe('ochre_dug'), lambda x, z: np.minimum(z + 13.5 + 1.8 * N1(x, z, 2.6), x - ridge_way(z) + 1.0) + 0.22 * N2(x, z, 0.9) + 0.12 * N3(x, z, 0.24) + 0.08 * N4(x, z, 0.07))
     out.of = {k: v for k, v in out.of.items() if v}; out.write(name)
 
 

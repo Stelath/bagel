@@ -20,5 +20,5 @@ pub const materials = .{
 };
 
 pub fn make(p: *plant.Plant) !void {
-    try oak.grown(p, .{ .high = 4.0, .wide = 2.9, .clear = 1.45, .leafy = 1.9, .trunk = 0.055, .limbs = 6, .leader = 0.15, .wander = 0.2, .spread = .{ 0.65, 0.25 }, .mass = 0.42, .gap = 1.7, .apart = 0.28, .branch = 0.42, .gnarl = 0.1, .form = .open }, 7);
+    try oak.grown(p, .{ .high = 4.0, .wide = 2.9, .clear = 1.45, .leafy = 1.9, .trunk = 0.055, .limbs = 6, .leader = 0.15, .wander = 0.2, .spread = .{ 0.65, 0.25 }, .mass = 0.36, .gap = 2.3, .apart = 0.28, .branch = 0.42, .gnarl = 0.1, .form = .open }, 6);
 }

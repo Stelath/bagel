@@ -160,6 +160,7 @@ pub fn ochreRidge(s: *Stage) !void {
     // Broken heaps of cloud with the sun half behind one, drifted to where the reel's stand.
     s.sun(12, 60, .{ .cloud_cover = 0.55, .cloud_depth = 30, .cloud_height = 1300, .cloud_thickness = 1500, .cloud_size = 1.4, .cirrus = 0.9, .wind_speed = 1 });
     s.environment.seconds = 29_000;
+    s.environment.lens.shutter = 1.0 / 100.0; // as the ground beside him is smeared in the reel
     s.environment.exposure -= 0.9;
     s.environment.grade.saturation = 1.12;
     s.environment.grade.power = @splat(1.15);
@@ -175,6 +176,13 @@ pub fn ochreRidge(s: *Stage) !void {
         fn bike(t: f32) bagel.Instance {
             var b = rolling(aside, height, -pace * t);
             const left = (4.2 - 0.61) / pace;
+            // Fork, tyres and arms spread what tips him over a third of a second.
+            var way: V = @splat(0);
+            for (0..11) |k| {
+                const near = t + @as(f32, @floatFromInt(k)) - 5;
+                way += math.rotate(rolling(aside, height, -pace * if (t < left) @min(near, left) else near).rotation, V{ 0, 0, -1 });
+            }
+            b.rotation = turned(std.math.atan2(way[0], -way[2]) / std.math.rad_per_deg, std.math.atan2(way[1], @sqrt(way[0] * way[0] + way[2] * way[2])) / std.math.rad_per_deg, 0);
             const flown = (t - left) / 30;
             if (flown <= 0) return b;
             const up = rolling(aside, height, -pace * left).position[1] + 5.7 * flown - 4.905 * flown * flown;
