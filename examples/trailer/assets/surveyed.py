@@ -201,7 +201,7 @@ def laid(a, b, w):
 
 ROCK = F((0.158, 0.143, 0.133)); LICHEN = F((0.150, 0.150, 0.078)); GRAVEL = F((0.185, 0.172, 0.160))
 # What grows there, from heather in the shade over rust and straw to green.
-GROWS = np.array([(0.036, 0.030, 0.018), (0.082, 0.059, 0.027), (0.124, 0.095, 0.037), (0.117, 0.110, 0.042), (0.092, 0.104, 0.037), (0.059, 0.077, 0.028)])
+GROWS = np.array([(0.032, 0.026, 0.018), (0.071, 0.052, 0.027), (0.106, 0.082, 0.037), (0.100, 0.095, 0.042), (0.079, 0.089, 0.037), (0.050, 0.065, 0.028)])
 
 
 def broken(s, z, d):
@@ -282,7 +282,7 @@ def planted(k, d, shape, colour, green):
     fringe = np.r_[np.zeros(s.size, bool), np.ones(mine.sum(), bool)]; s, z, kind = np.r_[s, w[mine]], np.r_[z, v[mine]], np.r_[kind, np.zeros(mine.sum())]; small = np.r_[small, np.zeros(mine.sum(), bool)]; at = [(z - z0) / d - 0.5, (s - s0) / d - 0.5]
     p, n = stood(s, z); p = p + n * seen(shape)[:, None]; alive = seen(green); red = seen(colour[..., 0]) / seen(colour[..., 1]); lot = r.uniform(size=s.size); cushion = hummocks(s.astype(F), z.astype(F)); between = (cushion < -0.5 - 0.6 * lot) & (kind < 2) & ~fringe & (np.abs(s) > 9 + 3 * lot);  # one looks into those by the road
     kind = np.where((kind == 0) & (red > 1.30), 1.0, kind); kind = np.where((kind < 2) & ~fringe & (np.abs(s) < 20) & (r.uniform(size=s.size) < (0.12 + 0.08 * (z < 0)) * smooth(-0.1, 0.8, N2(s, z, 3.1))), 3.0, kind)
-    keep = np.where(kind == 4, n[:, 1] > 0.3, np.where(kind == 2, (s > 0) & (n[:, 1] > 0.45) & (lot < np.where(z < 8, 0.2, 0.45)), (alive > np.where(fringe, 0.3, np.where(small, 0.22, 0.5))) & (n[:, 1] > 0.5) & (lot < smooth(42, 6, np.abs(s))) & (fringe | (np.abs(s) > half(z) + 0.25)))) & (z > -120) & ~between; cushion = cushion[keep]; p, n, kind, fringe, small = p[keep], n[keep], kind[keep], fringe[keep], small[keep]
+    keep = np.where(kind == 4, n[:, 1] > 0.3, np.where(kind == 2, (s > 0) & (n[:, 1] > 0.45) & (lot < np.where(z < 8, 0.2, 0.45) * smooth(-0.3, 0.5, N2(0.3 * s, z, 5.5))), (alive > np.where(fringe, 0.3, np.where(small, 0.22, 0.5))) & (n[:, 1] > np.where(s > 0, 0.36, 0.5)) & (lot < np.where(s > 0, smooth(60, 16, s), smooth(42, 6, -s))) & (fringe | (np.abs(s) > half(z) + 0.25)))) & (z > -120) & ~between; cushion = cushion[keep]; p, n, kind, fringe, small = p[keep], n[keep], kind[keep], fringe[keep], small[keep]
     # Turned at random about its own up, and that laid along the slope; a shoot stands straighter than its slope.
     n = np.where(kind[:, None] >= 2, n * 0.25 + F((0, 1, 0)) * 0.75, n); n /= np.linalg.norm(n, axis=1, keepdims=True); h = r.uniform(0, np.pi, len(p)); lay = np.stack([n[:, 2], 0 * h, -n[:, 0], 1 + n[:, 1]], -1); lay /= np.linalg.norm(lay, axis=1, keepdims=True); a, b, c, w = lay.T; q = np.stack([a * np.cos(h) - c * np.sin(h), w * np.sin(h), c * np.cos(h) + a * np.sin(h), w * np.cos(h)], -1)
     return np.concatenate([p - [0, 0.03, 0], np.where(kind == 4, r.uniform(0.45, 1.0, len(p)), np.where(kind == 2, r.uniform(0.5, 1.15, len(p)), np.where(kind == 3, r.uniform(0.18, 0.45, len(p)), r.uniform(0.6, 1.05, len(p)) * (1 + 0.2 * np.clip(cushion, -1, 1.5)) * (1 + 0.25 * fringe) * (1 - 0.45 * small))))[:, None], q, np.minimum(kind, 2)[:, None]], 1).astype('<f4')
@@ -541,7 +541,7 @@ def tarmac(seed, lines=True):
     at = (((s / 2.0 + 0.31 * seed) * k % k).astype(F), ((z / PACE * 3 * k) % k).astype(F)); lay = lambda a: cv2.remap(a, *at, cv2.INTER_LINEAR, borderMode=cv2.BORDER_WRAP); c = (stone / 255.0) ** 2.2; hue = c / c.mean((0, 1)); arm = np.stack([arm[..., i] - gaussian_filter(arm[..., i], 0.10 * k / 2, mode='wrap') + arm[..., i].mean() for i in range(3)], -1); arm = np.clip(lay(arm), 0, 255)
     # Its stones, light and dark, without the blotches by which one would see it repeat.
     g = c.mean(-1).astype(F); flat = lambda a: gaussian_filter(a, 0.05 * k / 2, mode='wrap'); g = g / flat(g) - 1; g = 1 + g * g.std() / np.sqrt(flat(g * g)); g = np.maximum(lay(g), 0.05) ** 1.2; g /= g.mean(); hue = lay((hue / hue.mean(-1, keepdims=True)).astype(F))
-    here = np.sin(np.pi * z / PACE) ** 0.5; o = 37.0 * seed; wheel = np.exp(-((np.abs(s) - 0.78) / 0.30) ** 2); wear = 0.06 * wheel + here * (0.05 * N1(s, z + o, 1.3) + 0.04 * N2(s, z + o, 0.31)); colour = 0.165 * (g * np.exp(wear))[..., None] * F((1.03, 1.0, 0.975)) * hue
+    here = np.sin(np.pi * z / PACE) ** 0.5; o = 37.0 * seed; wheel = np.exp(-((np.abs(s) - 0.78) / 0.30) ** 2); wear = 0.06 * wheel + here * (0.05 * N1(s, z + o, 1.3) + 0.04 * N2(s, z + o, 0.31)); colour = 0.190 * (g * np.exp(wear))[..., None] * F((1.055, 0.985, 0.985)) * hue
     # Dust and earth at its sides.
     rag = 0.05 * N3(s, z + o, 0.23) * here; dust = lines * smooth(0.34, 0.02, HALF + s + rag)[..., None] * 0.55 + lines * smooth(0.16, 0.03, HALF - s + rag)[..., None] * 0.75; colour = colour * (1 - dust) + dust * F((0.115, 0.095, 0.070)) * (0.6 + 0.4 * g)[..., None]
     crumbled = lines * smooth(0.115, 0.075, HALF - s + 0.035 * N4(s, z + o, 0.09) * here + 0.03 * N3(s, z + o, 0.31) * here)[..., None]; colour = colour * (1 - 0.82 * crumbled)
@@ -580,7 +580,7 @@ def road():
         p.add(paint, (v, rock.normals(v, i), i, t))
     z = 6.0
     while z > -300:
-        big = float(np.clip(r.lognormal(-0.28, 0.32), 0.40, 1.35)); block('guard', big, half(z) + 0.42 + 0.30 * big + abs(r.normal(0, 0.15)), z, 0.22, False, float(level(z)) + 0.02); z -= big * 0.8 + r.gamma(2.0, 0.55)
+        big = float(np.clip(r.lognormal(-0.28, 0.32), 0.40, 1.35)); block('guard', big, half(z) + 0.42 + 0.30 * big + abs(r.normal(0, 0.15)), z, 0.22, False, float(level(z)) + 0.02); z -= big * 0.8 + (r.gamma(2.0, 0.55) if z < -42 else 1.0 + r.gamma(2.0, 1.1))
     for many, low, high, spread, (m, e), z0, z1, what in ((6500, 2.75, 6.8, 1.8, (-1.45, 0.5), -40, 96, 'rubble'), (1100, 2.9, 6.2, 1.2, (-0.55, 0.35), -20, 70, 'rubble'), (900, 2.75, 12, 3.0, (-1.2, 0.55), -120, 96, 'rubble'), (700, -16, -3.0, 3.5, (-1.95, 0.5), -60, 92, 'clean'), (900, -34, -4.0, 14.0, (-1.55, 0.5), -60, 92, 'clean'), (110, 3.6, 16, 5.0, (-0.45, 0.4), -60, 92, 'old'), (220, -46, -5, 13.0, (-0.75, 0.5), -120, 90, 'old'), (60, -30, -4, 9.0, (-0.55, 0.45), -60, 80, 'clean')):
         for _ in range(many):
             s = low + r.exponential(spread) if low > 0 else high - r.exponential(spread)
@@ -589,7 +589,7 @@ def road():
     s, z, big, lot = -26 - r.exponential(48, 9000), r.uniform(-240, 70, 9000), np.clip(r.lognormal(-0.75, 0.5, 9000), 0.22, 2.2), r.uniform(size=9000); keep = (lot < 0.06 + 0.5 * smooth(0.5, 1.5, N1(0.45 * s, z, 15) + 0.5 * N2(s, z, 5.5))) & (s > S0 + 4)
     for a_, b_, c_ in zip(s[keep], z[keep], big[keep]): block('rubble', float(c_), float(a_), float(b_), 0.25, True, far=1)
     # And the bank right of the road is what its builders broke out and threw over, with little that grows between.
-    s, z, big, lot = r.uniform(5, 27, 5200), r.uniform(-34, 84, 5200), np.clip(r.lognormal(-0.95, 0.55, 5200), 0.16, 1.5), r.uniform(size=5200); keep = lot < (0.10 + 0.75 * smooth(-0.5, 0.9, N1(s, 0.5 * z, 7) + 0.6 * N2(s, z, 2.6))) * smooth(27, 14, s) * smooth(-34, -14, z)
+    s, z, big, lot = r.uniform(5, 24, 5200), r.uniform(-34, 84, 5200), np.clip(r.lognormal(-0.95, 0.55, 5200), 0.16, 1.5), r.uniform(size=5200); keep = lot < (0.10 + 0.75 * smooth(-0.5, 0.9, N1(s, 0.5 * z, 7) + 0.6 * N2(s, z, 2.6))) * (0.12 + 0.88 * smooth(12, 7, s)) * smooth(-34, -14, z)
     for a_, b_, c_ in zip(s[keep], z[keep], big[keep]): block('rubble', float(c_), float(a_), float(b_), 0.3, True, far=int(a_ > 9))
     p.write('fly_road'); print(count, 'stones')
 

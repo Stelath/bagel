@@ -11,7 +11,7 @@ pub const size = .{ 4, 4 };
 pub const finish: material.Finish = .{ .vary = 0.6, .specular = 0.6 };
 
 /// How much of each it has, 1 for what this rock has.
-pub const Weather = struct { wet: f32 = 1, lichen: f32 = 1, moss: f32 = 1, fresh: f32 = 1 };
+pub const Weather = struct { wet: f32 = 1, lichen: f32 = 1, moss: f32 = 1, fresh: f32 = 1, layers: f32 = 1 };
 
 pub fn make(m: material.Maker) !material.Surface {
     return weathered(m, .{});
@@ -50,7 +50,7 @@ pub fn weathered(m: material.Maker, much: Weather) !material.Surface {
     for (out.height, broken, facets.out, facets.edge, facets.open, chips.tilt, chips.id, bands, ribs, rough, grain, blocks.id) |*h, b, stands, edge, open, ct, cid, band, rib, r, g, id| {
         h.* += b * (0.34 * stands - 0.004 * open * (1 - smooth(0, 0.004, edge))) + (0.12 + 0.6 * b) * (0.006 * ct + 0.003 * cid);
         // Only some split along their layers.
-        h.* += (0.10 + 0.90 * smooth(0.55, 0.85, @mod(id * 13, 1))) * 0.012 * sheet(1.1 * band + 0.06 * r) + (0.0030 - 0.0020 * b) * rib + 0.0022 * r + 0.0005 * g;
+        h.* += (0.10 + 0.90 * smooth(0.55, 0.85, @mod(id * 13, 1))) * 0.012 * much.layers * sheet(1.1 * band + 0.06 * r) + much.layers * (0.0030 - 0.0020 * b) * rib + 0.0022 * r + 0.0005 * g;
     }
 
     const open = try m.openness(out.height, 0.07);
@@ -61,8 +61,8 @@ pub fn weathered(m: material.Maker, much: Weather) !material.Surface {
     const wet = try m.blur(try m.bend(try m.drip(seep, 0.7), .{ .x = try m.scale(rough, 0.012), .y = try m.scale(rough, 0) }), 0.03);
     for (out.color, out.roughness, broken, facets.id, blocks.id, bands, ribs, chips.id, gap, wet, grain, rough, 0..) |*c, *q, b, fid, id, band, rib, cid, g, w, fine, r, i| {
         // Block by block it is browner or greener.
-        const dull = mix(.{ 0.172, 0.153, 0.153 }, .{ 0.283, 0.255, 0.255 }, 0.45 + 0.25 * band + 0.10 * rib);
-        const green = mix(.{ 0.146, 0.160, 0.150 }, .{ 0.268, 0.284, 0.266 }, 0.45 + 0.25 * band + 0.10 * rib);
+        const dull = mix(.{ 0.172, 0.153, 0.153 }, .{ 0.283, 0.255, 0.255 }, 0.45 + much.layers * (0.25 * band + 0.10 * rib));
+        const green = mix(.{ 0.146, 0.160, 0.150 }, .{ 0.268, 0.284, 0.266 }, 0.45 + much.layers * (0.25 * band + 0.10 * rib));
         c.* = mix(dull, green, smooth(0.45, 0.75, @mod(id * 7, 1)));
         c.* = mix(c.*, .{ 0.320, 0.305, 0.288 }, much.fresh * 0.75 * b * smooth(0.66, 0.80, fid + 0.04 * r));
         // Veins of quartz lie along its layers.
