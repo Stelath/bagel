@@ -348,9 +348,14 @@ def steeps(gap, r):
     print('cliffs of the hill', len(p), 'places,', len(kept), 'faces', flush=True); return p[kept], n[kept]
 
 
+def grown_over(h):
+    """Where turf that lies on the blocks hides them: up to the edge of a real step, and across a joint whose two sides are nearly level, or its rims would stand out of the turf like the walls of a ruin."""
+    return (h.wall > 0.16) | (h.own - h.other < 0.45)
+
+
 def hewn_square(at):
     """Six metres of the blocks left of the road, `at` in the plan, as a mesh: every 5 cm, further from the road every 10."""
-    h, d = hewn(), HEWN[4]; n = 120; i, j = at; far = 2 if HEWN[0] + (j + 1) * n * d < -14 else 1; cut = tuple(np.s_[max(k * n - far, 0):(k + 1) * n + far:far] for k in (i, j)); turf = TURF[cut] * (h.wall[cut] > 0.3)
+    h, d = hewn(), HEWN[4]; n = 120; i, j = at; far = 2 if HEWN[0] + (j + 1) * n * d < -14 else 1; cut = tuple(np.s_[max(k * n - far, 0):(k + 1) * n + far:far] for k in (i, j)); step = np.clip(h.own - h.other, 0, 1)[cut]; turf = TURF[cut] * (grown_over(h)[cut] + step / 0.30 * ((h.wall[cut] < 0.4) & (step < 0.45)))
     if (h.verge | ~h.broke[h.one] & (TURF > 0.25))[cut].all(): return None
     return h.solid(cut, lambda p: 0.17 * rock.facets(p, (2.6, 1.5, 2.0), 1) + 0.095 * rock.facets(p, (0.95, 0.55, 0.75), 2) + (0.038 * rock.facets(p, (0.34, 0.21, 0.28), 3) if far == 1 else 0), turf)
 
@@ -363,7 +368,7 @@ def hewn_rock(solid, s0, z0, size, rocks):
     with ProcessPoolExecutor(10) as pool: got = [q for q in pool.map(hewn_square, squares, chunksize=8) if q is not None and len(q[2])]
     p, n, t = rock.welded(got)
     # What lies under turf or on the verge is not seen.
-    c = p[t].mean(1); up = n[t].mean(1)[:, 1] > 0.75; i, j = ((c[:, 2] - z0_) / d).astype(int).clip(0, len(z) - 1), ((c[:, 0] - x0) / d).astype(int).clip(0, len(x) - 1); t = t[~(up & ((TURF[i, j] > 0.2) & (h.wall[i, j] > 0.5) | h.verge[i, j]))]
+    c = p[t].mean(1); up = n[t].mean(1)[:, 1] > 0.75; i, j = ((c[:, 2] - z0_) / d).astype(int).clip(0, len(z) - 1), ((c[:, 0] - x0) / d).astype(int).clip(0, len(x) - 1); t = t[~(up & ((TURF[i, j] > 0.2) & grown_over(h)[i, j] & ((h.wall[i, j] > 0.5) | (np.abs(h.own - h.other)[i, j] < 0.3)) | h.verge[i, j]))]
     r = np.random.default_rng(5); one = np.arange(len(h.broke)); many = np.bincount(h.one.ravel()); wet = N3(np.bincount(h.one.ravel(), np.repeat(x[None], len(z), 0).ravel()) / many, np.bincount(h.one.ravel(), np.repeat(z, len(x))) / many, 11.0) + r.normal(0, 0.5, len(one)); wet = np.argsort(np.argsort(wet)) / len(one)
     return rock.clad(p, n, t, h.block, rocks, np.where(wet < 0.30, 2, np.where(wet > 0.72, 1, 0)), STRIKE, 0.35)
 
