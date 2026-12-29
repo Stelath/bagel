@@ -102,8 +102,11 @@ fn earth(s: *Stage, piece: Piece) !bool {
     ground = all[i + 6 ..][0 .. samples * samples];
     const soil: bagel.Finish = .{ .vary = 2.5, .specular = 0.5, .cloth_roughness = 4 };
     if (!try s.use(@tagName(piece), .ground, place.still)) return false;
-    try s.app.setFinish((try s.model(@tagName(piece))).?, 0, soil);
-    if (piece != .ochre) try s.app.setFinish((try s.model(@tagName(piece))).?, 1, .{ .vary = 1.7, .specular = 0.12 });
+    // The recipes of these two bring a finish of their own.
+    if (piece != .trail and piece != .ochre) {
+        try s.app.setFinish((try s.model(@tagName(piece))).?, 0, soil);
+        try s.app.setFinish((try s.model(@tagName(piece))).?, 1, .{ .vary = 1.7, .specular = 0.12 });
+    }
     if (piece == .edge) try s.app.setFinish((try s.model("edge")).?, 2, .{ .specular = 0.4 });
     const turn = turned(-at[5], 0, 0);
     _ = try s.use(if (piece == .hump or piece == .ochre) "hills_dry" else "hills", .ground, .{ .position = -math.rotate(turn, V{ at[2], at[3], at[4] }), .scale = 1, .rotation = turn });
