@@ -181,7 +181,8 @@ pub fn ochreRidge(s: *Stage) !void {
             try cycle.put(st, 0, bike(t), pace * t, 0);
         }
     };
-    // Every five frames, as the reel's skyline tells.
+    // Every five frames, as the reel's skyline tells: what was followed from frame to frame lost its hold in the air.
+    s.turns = &.{};
     const rolls = [_]f32{ 6, 8, 11, 19, 27, 33, 38, 42, 45, 41, 31, 19, 9, 3, 2, 7, 8, 8 };
     const pitches = [_]f32{ -10, -10, -11, -13, -16, -19, -22, -24, -25, -24, -21, -18, -15, -14, -15, -17, -17, -17 };
     const keys = try s.a.alloc(stage.Key, rolls.len);
