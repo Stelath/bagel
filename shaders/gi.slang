@@ -1316,13 +1316,18 @@ float4 fs_stats(float4 position : SV_Position) : SV_Target {
 #ifdef RAYS
     // In sight too briefly for its own flicker to show, it takes that of the texels about it on its surface for its own ("SVGF",
     // Schied et al. 2017): held to be steady, what one ray found would be shared with none and stand out as a speck.
-    if (light.a > 0 && heldAge(held[heldAt(params.frame & 1, i)]) < (open_air ? 1 : 2) * YOUNG) {
+    uint lit = heldAge(held[heldAt(params.frame & 1, i)]);
+    // Leaves too far off for rays have no such age.
+    if ((light.a > 0 || (open_air && lit > 0)) && lit < (open_air ? 1 : 2) * YOUNG) {
         float3 about = float3(y, y * y, 1);
         for (int k = 0; k < 25; k++) {
             int2 q = i + int2(k % 5, k / 5) - 2;
             if (k == 12 || any(q < 0) || any(q >= int2(params.size))) continue;
             float4 other = history.Load(int3(q, 0));
-            if (other.a <= 0 || other.a >= 60000 || abs(dot(viewRay(view, float2(q * int(params.factor) + params.at) + 0.5) * other.a - at, n)) > 0.004 * light.a + 0.003) continue;
+            if (other.a * light.a <= 0 || abs(other.a) >= 60000) continue;
+            // Leaves have no plane to speak of.
+            if (light.a < 0 ? abs(other.a - light.a) > 0.01 - 0.02 * light.a
+                            : abs(dot(viewRay(view, float2(q * int(params.factor) + params.at) + 0.5) * other.a - at, n)) > 0.004 * light.a + 0.003) continue;
             float x = log2(1 + luminance(abs(other.rgb)));
             about += float3(x, x * x, 1);
         }
@@ -1486,17 +1491,23 @@ float4 fs_smooth(float4 position : SV_Position) : SV_Target {
         folded *= 1 + by * saturate(1 - DOUBT * clear * clear * own.w / max(dot(by, by), 1e-12)) / max(abs(folded), 1e-6);
     }
     // A strip too narrow to share with enough others would keep one ray's find as a speck: the light about it, on whatever
-    // surface, bounds it.
+    // surface, bounds it. That takes light and gives none, so out of doors, where few rays find the sky and leaves are all
+    // such strips, the mean of the leaves about it stands in for a leaf's: what a near trunk uncovers was dark. Not on what
+    // has a plane, where it would reach over the edge of a shade (the self-test's r6).
     float few = 1 - smoothstep(4, 9, c.total);
     if (few > 0) {
+        bool leaf = open_air && c.center.a < 0;
         float2 about = 0;
-        for (int k = 0; k < 9; k++) {
-            int2 q = i + 3 * (int2(k % 3, k / 3) - 1);
-            if (k == 4 || any(q < 0) || any(q >= int2(params.size))) continue;
+        float4 kin = float4(abs(c.center.rgb), 1);
+        for (int k = 0; k < (leaf ? 18 : 9); k++) {
+            int2 q = i + (k < 9 ? 3 : 6) * (int2(k % 3, k / 3 % 3) - 1);
+            if (k % 9 == 4 || any(q < 0) || any(q >= int2(params.size))) continue;
             float4 l = history.Load(int3(q, 0));
             if (abs(l.a) < 60000) about += float2(luminance(abs(l.rgb)), 1);
+            if (leaf && l.a < 0 && abs(l.a - c.center.a) < -0.2 * c.center.a) kin += float4(abs(l.rgb), 1);
         }
-        if (about.y > 0) folded *= lerp(1, min(1, 1.2 * about.x / (about.y * max(luminance(light), 1e-6))), few);
+        if (kin.w >= 4) folded = select(folded < 0, -1, 1) * lerp(abs(folded), kin.rgb / kin.w, few);
+        else if (about.y > 0) folded *= lerp(1, min(1, 1.2 * about.x / (about.y * max(luminance(light), 1e-6))), few);
     }
     return float4(folded, c.center.a);
 }
