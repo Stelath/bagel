@@ -103,8 +103,8 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     // A front takes in what the water it runs over does not bring.
     LiveCell full=cells[cellAt(crest)], thin=cells[cellAt(foot)];
     float front=clamp(dot(float2(full.qx-thin.qx,full.qz-thin.qz),way)/max(full.h-thin.h,0.03),0,3*sqrt(9.81*max(full.h,0.01)));
-    // The water that has gone over lies on the face, from the crest down to a blunt toe. Where a lip was thrown it is there once that has
-    // landed; what spills begins at the crest.
+    // The water that has gone over lies on the face, from the crest down to a blunt toe. It is there once the crest has come down, and grows out of
+    // water that is white by then (`whitened`): begun with the throw, it stood on clear water before the wave.
     float2 age=sum.zw;
     Lip lip=lipAt<true>(live,shape,beaten,linearClamp,xz,way,shore.g,0);
     // The air goes in where the front runs onto the water before it: there the roll lies, blunt ahead and thinning up the face, clear water
@@ -129,7 +129,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float2 behind_=stride*(ahead-back)+high*(lumps-0.5);
     float reach=AHEAD*high+FACE*max((behind_.x-behind_.y)/0.6,0.6*high), u=(behind_.x+AHEAD*high)/reach, nose=saturate(u/0.4), tail=saturate((u-0.4)/0.6);
     float holds=ROLLER*saturate(age.y*throwLasts(live)/(GROWS*sqrt(high/9.81)));
-    float over=u>=1 ? 0 : age.x*high*min(holds*high/(0.8*reach),MOST)*sqrt(nose*(2-nose))*(1-tail)*(1-tail)*lerp(1,rolledOver(age.y),lip.much);
+    float over=u>=1 ? 0 : age.x*high*min(holds*high/(0.8*reach),MOST)*sqrt(nose*(2-nose))*(1-tail)*(1-tail)*smoothstep(0.9,2.2,age.y);
     over*=smoothstep(0.03,0.08,high)*lerp(0.55,1.4,smoothstep(0.2,0.8,lumps));
     // Toward the ends of the stretch that breaks it grows lower, or it would stop like a cut-off log.
     float ends=0;

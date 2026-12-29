@@ -766,6 +766,8 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
     float path;
     float3 through = refracted(view, scene, depth, p, n, v, d, under, bed, behind, path);
     float3 ray = refract(-v, n, 1 / IOR);
+    Lip lip = {};
+    if (share > 0) lip = lipAt<THROWN>(live, live_shape, live_way, sky_sampler, from, -m.ba, m.g, spacing);
     float aeration = share * air * min(1, 0.25 / max(path, 1e-4));
     Water here = water;
     if (THROWN) here = carrying(stirred(from, m.g));
@@ -773,10 +775,21 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
 #ifdef THROWS
     Froth over = {};
     if (share > 0) over = frothLaid(from, to, pixel, along);
+    // Its own water turns white where it falls and tumbles. The streaks go with the sheet, whose length `along` tells.
+    float turned = 0;
+    if (lip.high > 0) {
+        float2 crestwise = float2(dot(from, float2(m.a, -m.b)), lip.along);
+        float streaks = 0.6 * noises(crestwise / float2(0.11, 0.35)).x + 0.4 * noises(crestwise / float2(0.04, 0.2) + 7.1).y;
+        turned = share * whitened(lip, streaks, 0.6 * noises(from / 1.3).x + 0.4 * noises(from / 0.4).z);
+    }
     // Preserve the layer in shallow wash where flecks cannot sink.
     over.amount -= 1.5 * smoothstep(0.1, 0.6, fresh) * smoothstep(0.03, 0.2, s.height - m.g);
+    over.amount = max(over.amount, lerp(-5, 0.5, smoothstep(0, 0.5, turned)));
+    fresh = max(fresh, turned * turned);
     // A face as steep as this has its own roll before it, white and mostly in the sun, which lights it from below.
     float3 all_round = around + 0.2 * (sun * saturate(l.y) + around) * smoothstep(0.2, 0.6, length(rise));
+    // What tumbles is loose, and the sun shines through its lumps.
+    all_round += 0.12 * turned * sun;
     // The eddies in water that has just broken lift its surface by their speed squared over twice the pull of the earth, some centimetres,
     // until they have died down (Brocchini and Peregrine 2001). Froth lies on that in lumps.
     // A thin wash cannot support the full relief, even where the bed is almost level.
@@ -829,14 +842,12 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
     }
 #endif
     float3 white = foamLight(foam, n, l, sun, around);
-    Lip lip = { float2(0), 0, float3(0, 1, 0), 0, 0, 0, 0 };
     if (share > 0) {
-        lip = lipAt<THROWN>(live, live_shape, live_way, sky_sampler, from, -m.ba, m.g, spacing);
         // The hollow is new water, drawn out from under the foam.
         float swept = 1 - saturate(6 * lip.much) * smoothstep(LIP_EDGE + 0.02, LIP_EDGE + 0.12, lip.along);
         foam.cover *= swept;
 #ifdef THROWS
-        froth_.cover *= share * swept;
+        froth_.cover *= share * max(swept, turned);
 #endif
         // Its edge comes apart into foam.
         if (lip.much > 0) foam.cover = max(foam.cover, lip.much * foamAt(from / float2(0.6), 0.75 * smoothstep(0.22, 0, abs(lip.along - LIP_EDGE)), pixel).cover);

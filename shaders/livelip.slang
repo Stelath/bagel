@@ -14,6 +14,9 @@ struct Lip {
     float along; // from the crest, 0, past the lip's edge, LIP_EDGE, and round the hollow to the foot, 1
     float high; // metres from foot to crest
     float hollow; // how deep under the lip it lies, 0 to 1
+    float age; // throws since its crest began to throw: it lands at 1
+    float air; // beaten into it, 0 to 1
+    float whole; // how much of the crest to both sides breaks as well: 1, and half that where the stretch that breaks ends
 };
 
 /// Where along the face the lip's edge is.
@@ -41,6 +44,17 @@ float lipPhase<let LONG : bool>(Live live, float2 at, float curl) {
 /// How far a crest that threw once, `curl` throws ago, has gone over into a roll that tumbles before it, 0 to 1.
 float rolledOver(float curl) { return smoothstep(0.8, 1.3, curl); }
 
+/// The share of a breaking wave's own water that has turned white at `lip`, which `streaks` and `lumps`, 0 to 1, leave uneven. The sheet tears
+/// into streaks as it falls, from its edge back. Where it lands the white begins, and climbs from there through the whole face to the crest,
+/// less far toward the ends of the stretch that breaks: those would else be cut off straight.
+float whitened(Lip lip, float streaks, float lumps) {
+    if (lip.high <= 0) return 0;
+    float up = lip.along < LIP_EDGE ? lip.along / LIP_EDGE : 0;
+    float torn = lip.much * smoothstep(0.1, 0.9, lip.age) * lerp(0.4, 1, up) * float(up > 0);
+    float climbs = min(0.8 * (lip.age - 0.8), 1.5) + 1.4 * (lumps - 0.5) - (1 - lip.along) - 1.8 * (1 - smoothstep(0.4, 1, lip.whole));
+    return max(smoothstep(0, 0.35, torn - 0.75 * streaks), smoothstep(-0.1, 0.25, climbs) * smoothstep(0.05, 0.3, lip.air)) * (1 - smoothstep(0.92, 1, lip.along));
+}
+
 /// The face `t` of the way from the crest, metres ahead of it and up, of a wave `high` that thrown for `phase` of its
 /// throw, with its foot `wide` metres ahead. It begins as the slope it was and only goes forward, or a
 /// stretch that starts to throw would draw back from the one beside it.
@@ -64,7 +78,7 @@ float2 lipCurve(float t, float phase, float high, float wide) {
 /// `LONG` where the sea throws white water: the lip is longer, and a crest throws no more once it is a roll.
 Lip lipAt<let LONG : bool>(Live live, Texture2D<float4> shape, Texture2D<float4> way, SamplerState linear, float2 xz, float2 landward, float ground, float spacing) {
     float stride = LONG ? max(LIP_STRIDE, LIP_LONG * live.shore.z) : LIP_STRIDE;
-    Lip o = { float2(0), 0, float3(0, 1, 0), 0, 0, 0, 0 };
+    Lip o = { float2(0), 0, float3(0, 1, 0), 0, 0, 0, 0, 0, 0, 0 };
     if (live.lively == 0 || spacing >= 0.2) return o;
     // The crest is here or behind, as far as is felt out below; look less far, and a lip is cut off where this misses it.
     float curl = 0;
@@ -110,7 +124,8 @@ Lip lipAt<let LONG : bool>(Live live, Texture2D<float4> shape, Texture2D<float4>
     float t = from / wide;
     if (t <= 0 || t >= 1) return o;
     float2 at = xz - landward * from;
-    curl = way.SampleLevel(linear, liveUv(live, at - landward * 0.12), 0).a;
+    float2 beaten = way.SampleLevel(linear, liveUv(live, at - landward * 0.12), 0).ba;
+    curl = beaten.y;
     float broken = smoothstep(0.02, 0.6, curl);
     // It falls the way its face looks. Where two crests run together that is along the wave, and nothing is thrown.
     float2 fall = -shape.SampleLevel(linear, liveUv(live, at + landward * (0.5 * wide)), 0).gb;
@@ -131,6 +146,9 @@ Lip lipAt<let LONG : bool>(Live live, Texture2D<float4> shape, Texture2D<float4>
     o.normal = normalize(float3(-d.y * landward.x, d.x, -d.y * landward.y) + float3(0, 1e-5, 0));
     o.along = t;
     o.high = high;
+    o.age = curl;
+    o.air = beaten.x;
+    if (LONG) [unroll] for (int i = 0; i < 4; i++) o.whole += 0.25 * smoothstep(0.05, 0.35, way.SampleLevel(linear, liveUv(live, at - landward * 0.12 + (i < 2 ? 0.8 : 2) * (i % 2 == 0 ? high : -high) * float2(-landward.y, landward.x)), 0).b);
     o.hollow = o.much * phase * smoothstep(LIP_EDGE, LIP_EDGE + 0.12, t) * (1 - smoothstep(0.75, 1, t));
     return o;
 }
