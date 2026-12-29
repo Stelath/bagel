@@ -76,7 +76,7 @@ const plants = [_]struct { []const u8, f32 }{
     .{ "pebble_c", 1 },        .{ "sumac", 1.0 },           .{ "sumac_other", 0.8 },
     .{ "scrub", 1.0 },         .{ "scrub_other", 0.7 },     .{ "mustard", 0.7 },
     .{ "mustard_other", 0.7 }, .{ "oak_gambel", 1 },        .{ "oak_gambel_other", 1 },
-    .{ "scrub_dry", 0.6 },     .{ "scrub_dry_other", 0.5 },
+    .{ "sagebrush", 0.6 },     .{ "sagebrush_other", 0.5 },
 };
 const samples = 384;
 /// The heights of the piece the shot stands on.
@@ -155,7 +155,7 @@ pub fn dirtEdge(s: *Stage) !void {
 
 /// Up an ochre ridge below a cliff on a downhill bike.
 pub fn ochreRidge(s: *Stage) !void {
-    s.sun(12, 60, .{ .cloud_cover = 0.6, .cloud_depth = 10, .cloud_height = 1300, .cloud_thickness = 500 });
+    s.sun(12, 60, .{ .cloud_cover = 0.8, .cloud_depth = 10, .cloud_height = 1300, .cloud_thickness = 500 });
     s.environment.exposure -= 1.0;
     s.environment.grade.saturation = 1.05;
     s.environment.grade.power = @splat(1.2);
@@ -174,7 +174,7 @@ pub fn ochreRidge(s: *Stage) !void {
             const up = rolling(aside, height, -pace * left).position[1] + 5.7 * flown - 4.905 * flown * flown;
             if (up <= b.position[1]) return b;
             b.position[1] = up;
-            b.rotation = turned(0, 36 - 34 * flown, -24 * @sin(std.math.pi * @min(flown / 1.3, 1)));
+            b.rotation = turned(0, 36 - 34 * flown, -15 * @sin(std.math.pi * @min(flown / 1.3, 1)));
             return b;
         }
         fn move(st: *Stage, t: f32) !void {
@@ -189,7 +189,7 @@ pub fn ochreRidge(s: *Stage) !void {
     for (keys, rolls, pitches, 0..) |*k, roll, pitch, i| {
         const t = 5 * @as(f32, @floatFromInt(i));
         const b = W.bike(t);
-        k.* = .{ .frame = t, .at = b.position + V{ 0, 1.60, -0.02 }, .roll = roll, .pitch = pitch };
+        k.* = .{ .frame = t, .at = b.position + V{ 0, 1.56, 0.15 }, .roll = -roll, .pitch = pitch };
     }
     s.keys = keys;
     if (try cycle.add(s, "ochre_cycle", "ochre_first", 0)) s.move = W.move;
@@ -314,14 +314,13 @@ pub fn bikeRidge(s: *Stage) !void {
 
 /// Down a stony path on a bike with a child before him, seen from a pole ahead of his bars.
 pub fn dryTrail(s: *Stage) !void {
-    s.sun(4, 48, .clear);
+    s.sun(-6, 43, .clear);
     // The sun is in the picture, and what matters has its back to it. The place lies 2000 m up, in less air and hardly any haze.
-    s.environment.exposure -= 2.25;
-    s.environment.atmosphere.rayleigh_scattering *= @splat(0.78);
-    s.environment.atmosphere.mie_scattering *= 0.19;
-    s.environment.atmosphere.mie_absorption *= 0.19;
+    s.environment.exposure -= 2.6;
+    s.environment.atmosphere.rayleigh_scattering *= @splat(0.55);
+    s.environment.atmosphere.mie_scattering *= 0.3;
+    s.environment.atmosphere.mie_absorption *= 0.3;
     s.environment.grade.saturation = 1.5;
-    s.environment.grade.power = @splat(1.3);
     s.turns = &.{};
     if (!try earth(s, .trail)) return;
     const W = struct {

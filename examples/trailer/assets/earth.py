@@ -207,7 +207,7 @@ def trail():
         h = up + np.where(x > mid, -0.32 * np.clip(d - 0.3, 0, 5), 0.42 * np.clip(d - 0.1, 0, 5)) - 0.10 * smooth(0.5, -0.5, d); away = smooth(14, 45, np.hypot(x, z)); h = h * (1 - away) + base * away
         return h + 0.09 * N1(x, z, 1.4) * smooth(-0.2, 0.8, d) + clods(x, z, 0.004 + 0.035 * smooth(-0.1, 0.8, d)), 1.0 - 1.4 * smooth(1.2, 3.5, d + N2(x, z, 1.5))
     r = np.random.default_rng(4); h = lambda x, z: shape(x, z)[0]; off = lambda x, z: np.abs(x - way(z))
-    return p, shape, 90, [scattered(r, 1100, (-24, 24, -34, 24), h, lambda x, z: smooth(2.2, 3.4, off(x, z)) * 0.55, ['gambel_a', 'gambel_b', 'gambel_a', 'gambel_b', 'oak', 'karoo_m'], (0.7, 1.15)), scattered(r, 2600, (-8, 8, -26, 20), h, lambda x, z: smooth(1.0, 1.7, off(x, z)) * 0.8, ['hay_e', 'hay_d', 'grass_mid_a', 'bush_c'], (0.4, 1.0)), scattered(r, 2600, (-4, 4, -24, 18), h, lambda x, z: 0.28 + 0.70 * smooth(0.35, 0.9, off(x, z)), ['pebble_a', 'pebble_b', 'pebble_c'], (0.25, 1.3), 0.02)]
+    return p, shape, 90, [scattered(r, 1100, (-24, 24, -34, 24), h, lambda x, z: smooth(2.2, 3.4, off(x, z)) * 0.30, ['gambel_a', 'gambel_b'], (0.75, 1.25)), scattered(r, 2600, (-8, 8, -26, 20), h, lambda x, z: smooth(1.0, 1.7, off(x, z)) * 0.8, ['hay_e', 'hay_d', 'grass_mid_a', 'bush_c'], (0.4, 1.0)), scattered(r, 2600, (-4, 4, -24, 18), h, lambda x, z: 0.28 + 0.70 * smooth(0.35, 0.9, off(x, z)), ['pebble_a', 'pebble_b', 'pebble_c'], (0.25, 1.3), 0.02)]
 
 
 def crest(x, z, d):
@@ -232,18 +232,18 @@ def ledges(shape, aside, d=0.05):
 
 def ochre():
     """A back of ochre earth along the foot of a hill whose hard beds stand out of it, broad on its right at first and then washed out to a knife; a mountain stands ahead on its left."""
-    p = Piece((-500, -1550), 60, 0.0)
+    p = Piece((-920, -1280), 60, 0.0)
     aside = lambda z: 1.5 * np.sin(z / 9)
     def shape(x, z):
         d = x - aside(z); u = -d - 1.0 - 0.5 * N1(x, z, 6); gully = np.abs(N2(x * 0.25, z, 3.4)); w = np.clip(u, 0, 60)
         # Slopes of earth: what stands out of them in ledges is `ledges`'.
-        wall = 0.62 * w + 0.030 * w ** 1.6 + (0.9 * N3(x, z, 13) + 0.45 * N4(x, z, 4.5)) * smooth(1, 9, w) + 0.8 * gully * smooth(1.5, 6, w) - 0.25 * np.abs(N1(x * 0.35, z, 1.3)) * smooth(1, 3, w)
+        high = 4 + 15 * smooth(-60, -8, z); wall = high * np.tanh((0.62 * w + 0.030 * w ** 1.6) / high) + (0.9 * N3(x, z, 13) + 0.45 * N4(x, z, 4.5)) * smooth(1, 9, w) + 0.8 * gully * smooth(1.5, 6, w) - 0.25 * np.abs(N1(x * 0.35, z, 1.3)) * smooth(1, 3, w)
         side = 1 + 14 * smooth(-12, -3, z); e = d - 1.3 - 0.6 * N1(x, z, 2.7) - 0.25 * N2(x, z, 0.8); worn = 0.3 + 0.7 * smooth(side - 1, side + 4, d)
-        drop = -0.10 * np.clip(e, 0, side) - 0.55 * np.clip(e - side, 0, 60) - (1.5 * np.abs(N2(x * 0.3, z, 3.1)) * smooth(1.4, 6, d) + 0.5 * np.abs(N4(x * 0.4, z, 1.1)) * smooth(1.6, 4, d)) * worn; knobs = 2.0 * crest(x, z, d)
+        drop = -0.10 * np.clip(e, 0, side) - 0.55 * np.clip(e - side, 0, 14) - (1.5 * np.abs(N2(x * 0.3, z, 3.1)) * smooth(1.4, 6, d) + 0.5 * np.abs(N4(x * 0.4, z, 1.1)) * smooth(1.6, 4, d)) * worn; knobs = 2.0 * crest(x, z, d)
         h = -1.45 + 0.02 * -z * smooth(20, -10, z) + wall + drop + knobs; far = np.hypot(x, z)
         # A lip built for jumping, 1.6 m high: 40 frames in the air at the reel's pace.
         h = h + 1.6 * np.clip((-0.6 - z) / 3.6, 0, 1) ** 2 * smooth(-4.95, -4.25, z) * smooth(1.7, 0.9, np.abs(d) + 0.15 * N3(x, z, 0.5))
-        h = h + 3 * N1(x, z, 45) * smooth(50, 120, far); away = smooth(60, 185, far); h = h * (1 - away) + p.around(x, z) * away
+        h = h + 3 * N1(x, z, 45) * smooth(50, 120, far); away = smooth(45, 130, far); h = h * (1 - away) + p.around(x, z) * away
         return h + 0.05 * N2(x, z, 1.1) + ruts(x, z, aside(z), 0.07, 0.03) + clods(x, z, 0.02 + 0.03 * smooth(0.6, 1.5, np.abs(d))), 1 - 2 * smooth(0.6, 1.2, np.abs(d) + 0.3 * N2(x, z, 0.9))
     r = np.random.default_rng(5); h = lambda x, z: shape(x, z)[0]; off = lambda x, z: np.abs(x - aside(z))
     return p, shape, 420, [scattered(r, 1500, (-26, 22, -80, 12), h, lambda x, z: 0.4 * (x - aside(z) > 1.5) + 0.25 * (x - aside(z) < -1.6), ['dry_a', 'dry_b', 'hay_e', 'dry_a', 'hay_d'], (0.35, 1.0)), beyond(r, p, 12000, 420, 900), scattered(r, 2600, (-14, 14, -60, 10), h, lambda x, z: 0.15 + 0.8 * (off(x, z) > 0.8), ['pebble_a', 'pebble_b', 'pebble_c'], (0.3, 2.2), 0.03)]
@@ -323,7 +323,7 @@ def props():
 
 
 def write(name):
-    named = dict(jump=('dun_earth', 'green_sward'), hump=('brown_bank', 'straw_sward'), edge=('red_earth', 'straw_sward'), trail=('stony_bank', 'oak_litter'), ochre=('ochre_way', 'ochre_bank'))[name]
+    named = dict(jump=('dun_earth', 'green_sward'), hump=('brown_bank', 'straw_sward'), edge=('red_earth', 'straw_sward'), trail=('stony_bank', 'straw_sward'), ochre=('ochre_way', 'ochre_bank'))[name]
     p, shape, size, _ = PIECES[name](); near = {'edge': 34, 'trail': 40, 'ochre': 60}.get(name, 56); mid = {'jump': -12, 'hump': -14, 'ochre': -16, 'edge': -4}.get(name, -4)
     soil, green = map(recipe, named); field_ = arena() if name == 'edge' else None; out = Parts(); out.of = {id(m): [] for m in (soil, green, field_) if m}
     # `loose_earth` or `stony_way` lies over it there.
