@@ -129,11 +129,14 @@ def split(p, t, longest):
         (a0, a1, a2), (m0, m1, m2) = t[many == 3].T, m[many == 3].T; t = np.concatenate(out + [np.stack(q, -1) for q in ((a0, m0, m2), (m0, a1, m1), (m2, m1, a2), (m0, m1, m2))])
 
 
-def stone(recipes, which, seed, cell, flat=0.6, faces=11):
-    """A loose stone about a metre long, broken along a few planes, with the true edges where those meet: (points, normals, uv, triangles, material). `flat`: how far those stand square to each other, as those of a block do."""
+def stone(recipes, which, seed, cell, flat=0.6, faces=11, big=1.0):
+    """A loose stone about `big` metres long, broken along a few planes, with the true edges where those meet: (points, normals, uv, triangles, material). `flat`: how far those stand square to each other, as those of a block do."""
     r = np.random.default_rng(seed); long = np.array([0.5, r.uniform(0.26, 0.42), r.uniform(0.30, 0.46)]); square = np.concatenate([np.eye(3), -np.eye(3)]); way = np.concatenate([square + r.normal(0, 0.5 * (1 - flat), (6, 3)), r.normal(size=(faces - 6, 3))]); way /= np.linalg.norm(way, axis=1, keepdims=True)
     reach = np.linalg.norm(way * long, axis=1) * np.r_[r.uniform(0.80, 1.0, 6), r.uniform(0.80, 1.15, faces - 6)]; p = HalfspaceIntersection(np.c_[way, -reach], np.zeros(3)).intersections; p = p[np.unique(np.round(p, 5), axis=0, return_index=True)[1]]; hull = ConvexHull(p); t = hull.simplices
-    turned = (np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]]) * hull.equations[:, :3]).sum(1) < 0; t = np.where(turned[:, None], t[:, ::-1], t); p, t = split(p, t, cell); return clad(p, normals(p, t, np.arange(len(p))), t, lambda q: np.zeros(len(q), int), recipes, np.array([which]), r.uniform(0, 3), 0.5, seed)[which]
+    turned = (np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]]) * hull.equations[:, :3]).sum(1) < 0; t = np.where(turned[:, None], t[:, ::-1], t); p, t = split(big * p, t, cell); n = normals(p, t, np.arange(len(p)))
+    # The larger one is, the more it has broken besides.
+    if big > 1: n = eased(n, t, 3); p = p + n * (0.055 * big * facets(p, big * np.array((0.42, 0.26, 0.36)), seed) + 0.018 * big * facets(p, big * np.array((0.13, 0.08, 0.12)), seed + 1))[:, None]; n = normals(p, t, np.arange(len(p)))
+    return clad(p, n, t, lambda q: np.zeros(len(q), int), recipes, np.array([which]), r.uniform(0, 3), 0.5, seed)[which]
 
 
 def normals(p, t, same=None):

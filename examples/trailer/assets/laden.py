@@ -1,5 +1,6 @@
 """laden.py TREES.gltf TWIGS OUT_FOLDER NAME [VOXEL]: the snow that lies on each tree of a file, as NAME_a.glb and on, in the
-place of its tree; TWIGS is the material that catches it. laden.py ROCK.gltf boulder OUT_FOLDER: a boulder and its cap.
+place of its tree; TWIGS is the material that catches it. laden.py MADE boulder OUT_FOLDER: a boulder and its cap, MADE the folder where
+lichen_rock_dark lies as `material 1024 MADE/lichen_rock_dark` of tools/material writes it.
 laden.py clods OUT_FOLDER: lumps of snow to throw. laden.py firs OUT_FOLDER: snowed-on firs to stand by the thousand, far off."""
 import json, os, sys
 import numpy as np
@@ -72,21 +73,10 @@ def laid(solid, d, deep, seed=0, more=None, steep=50):
     wide = 0.26 * deep; much = gaussian_filter(snow, wide / d) - 0.13; return (gaussian_filter(np.maximum(snow, s), wide / d) - 0.5 + np.where(much > 0, 1.1, 6) * much) * wide / 0.4
 
 
-def boulder(path, out):
-    """A scanned boulder as dark, lichened rock, and the cap of snow it carries."""
-    import cv2
-    folder = os.path.dirname(path); doc = json.load(open(path)); blob = open(os.path.join(folder, doc['buffers'][0]['uri']), 'rb').read(); q = doc['meshes'][0]['primitives'][0]; m = doc['materials'][0]; pbr = m['pbrMetallicRoughness']
-    image = lambda t: cv2.imread(os.path.join(folder, doc['images'][doc['textures'][t['index']]['source']]['uri']))[..., ::-1]
-    p, n, uv = (accessor(doc, blob, q['attributes'][k]) for k in ('POSITION', 'NORMAL', 'TEXCOORD_0')); t = accessor(doc, blob, q['indices']).reshape(-1, 3)
-    c = (image(pbr['baseColorTexture']) / 255.0) ** 2.2; c = c.astype(np.float32); grey = c.mean(-1); grey /= grey.mean(); k = len(c)
-    def lumps(size, seed): a = cv2.GaussianBlur(np.random.default_rng(seed).normal(size=(k, k)).astype(np.float32), (0, 0), size); return a / a.std()
-    # Pale crusts and black ones, in rounds that run together.
-    pale = np.clip(6 * (0.8 * lumps(k / 90, 1) + 0.45 * lumps(k / 300, 2) + 0.3 * lumps(k / 900, 3) - 1.05), 0, 1)[..., None]; dark = np.clip(5 * (0.8 * lumps(k / 60, 4) + 0.5 * lumps(k / 400, 5) - 0.8), 0, 1)[..., None]
-    tone = (0.13 * grey ** 1.3)[..., None] * np.float32([1.0, 0.97, 0.86]) * (1 + 0.25 * lumps(k / 14, 6)[..., None])
-    tone = tone * (1 - pale) + pale * np.float32([0.30, 0.31, 0.23]) * grey[..., None] ** 0.6; tone = tone * (1 - dark) + dark * 0.018
-    rough = image(pbr['metallicRoughnessTexture']).copy(); rough[..., 2] = 0
-    stone = {'color': glb.png(glb.srgb(tone)), 'normal': glb.png(image(m['normalTexture']).copy()), 'rough': glb.png(rough)}
-    glb.write(f'{out}/boulder.glb', [(p, n, uv, t, stone)])
+def boulder(made, out):
+    """A boulder of dark, lichened rock three metres long, a metre and a half of it out of the ground, and the cap of snow it carries."""
+    import rock
+    p, n, uv, t, stuff = rock.stone([rock.Recipe(f'{made}/lichen_rock_dark')], 0, 5, 0.05, 0.35, 15, 3.0); p = p - [0, p[:, 1].max() - 1.46, 0]; glb.write(f'{out}/boulder.glb', [(p, n, uv, t, stuff)])
     # Snow lies where the rock faces up; a dense shower of points on it stands for boughs.
     a = np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]]); size = np.linalg.norm(a, axis=1); up = a[:, 1] / (size + 1e-12); r = np.random.default_rng(3)
     pick = r.choice(len(t), 400000, p=size * (up > 0.55) / (size * (up > 0.55)).sum()); u = r.random((400000, 2)); u = np.where(u.sum(1, keepdims=True) > 1, 1 - u, u); tri = p[t[pick]]

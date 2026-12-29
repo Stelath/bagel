@@ -23,13 +23,14 @@ pub fn build(b: *std.Build) void {
         floor.materials = if (i == 0) soils[0..1] else soils;
         meshes.append(b.allocator, floor) catch @panic("OOM");
     }
+    // assets/laden.py lays the snow on these.
+    const laden = b.step("laden", "Write the glTF of the trees that bear snow into PREFIX/laden");
     for (wood) |w| {
         meshes.append(b.allocator, bagel.makePlantWith(b, w[0], b.path(b.fmt("../plants/plants/{s}.zig", .{w[1]})), w[2], &.{
             .{ "spruce_bark", b.path("../materials/materials/spruce_bark.zig") },
             .{ "rotten_wood", b.path("../materials/materials/rotten_wood.zig") },
         })) catch @panic("OOM");
-        // assets/laden.py lays the snow on this one.
-        if (std.mem.eql(u8, w[0], "spruce_laden")) b.step("laden", "Write the bent spruces' glTF into PREFIX/laden").dependOn(&b.addInstallDirectory(.{ .source_dir = meshes.items[meshes.items.len - 1].source.dirname(), .install_dir = .prefix, .install_subdir = "laden" }).step);
+        if (std.mem.eql(u8, w[0], "spruce_laden")) ladenWith(b, laden, meshes.items[meshes.items.len - 1], "laden");
     }
 
     // Every model the scripts in assets/ have made, by its file's name.
@@ -61,7 +62,10 @@ pub fn build(b: *std.Build) void {
         } else |_| std.debug.print("-Dassets: no {s}, so every shot is plain shapes\n", .{folder});
         for ([_][3][]const u8{ .{ "turf", "turf_other", "plants/turf.zig" }, .{ "turf_rusty", "turf_rusty_other", "plants/turf_rusty.zig" }, .{ "birch_shoot", "birch_shoot_other", "plants/birch_shoot.zig" } }) |two| for (two[0..2], 1..) |name, seed|
             meshes.append(b.allocator, bagel.makePlant(b, name, b.path(two[2]), .{ .seed = seed })) catch @panic("OOM");
-        for (growth) |g| meshes.append(b.allocator, bagel.makePlant(b, g[0], b.path(b.fmt("{s}{s}.zig", .{ grown, g[1] })), g[2])) catch @panic("OOM");
+        for (growth) |g| {
+            meshes.append(b.allocator, bagel.makePlant(b, g[0], b.path(b.fmt("{s}{s}.zig", .{ grown, g[1] })), g[2])) catch @panic("OOM");
+            if (std.mem.startsWith(u8, g[0], "spruce_young")) ladenWith(b, laden, meshes.items[meshes.items.len - 1], b.fmt("laden/{s}", .{g[0]}));
+        }
         // The front of the motocross bike, from code: tools/bike.zig says what each piece is made of. Trees for the lot.
         const bike = b.addRunArtifact(b.addExecutable(.{ .name = "bike", .root_module = b.createModule(.{
             .root_source_file = b.path("tools/bike.zig"),
@@ -148,6 +152,7 @@ const of_ours = [_]struct { []const u8, []const []const u8 }{
     .{ "train_garden", &.{"rotten_wood"} },
     .{ "train_ground", &.{"bark_mulch"} },
     .{ "pass_mid", &.{ "cliff_rock", "heath_rust" } },
+    .{ "boulder", &.{"lichen_rock_dark"} },
     .{ "summit_mid", &.{ "cliff_rock", "heath_rust" } },
     .{ "pass_near", &.{ "cliff_rock", "heath_rust", "cliff_rock_mossy", "heath_green", "river_gravel" } },
     .{ "pass_road", &.{ "worn_asphalt", "hewn_granite", "cliff_rock_mossy" } },
@@ -168,6 +173,10 @@ fn ours(b: *std.Build, folder: []const u8, names: []const []const u8, texels: u3
     const all = b.allocator.alloc(bagel.MeshSource.MaterialUse, names.len) catch @panic("OOM");
     for (all, names) |*m, name| m.* = .{ .material = name, .textures = bagel.makeMaterial(b, b.path(b.fmt("{s}/{s}.zig", .{ folder, name })), texels) };
     return all;
+}
+
+fn ladenWith(b: *std.Build, step: *std.Build.Step, tree: bagel.MeshSource, folder: []const u8) void {
+    step.dependOn(&b.addInstallDirectory(.{ .source_dir = tree.source.dirname(), .install_dir = .prefix, .install_subdir = folder }).step);
 }
 
 /// What grows in the wood, and beside the rock gully: its name, its recipe and how it does.
