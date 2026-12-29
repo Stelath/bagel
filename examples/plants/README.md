@@ -18,7 +18,7 @@ To plant a clearing of your own, start from three files: `clearing_ground.zig` s
 | --- | --- |
 | `oak` | grow a tree's crown, with twigs and leaves on its branches |
 | `oak_young`, `oak_autumn` | make other ages and seasons of a tree out of the same file |
-| `spruce`, `spruce_young`, `spruce_laden` | set boughs in whorls, and draw every needle; the last is young and bent by snow |
+| `spruce`, `spruce_open`, `spruce_laden` | set boughs in whorls, and draw every needle; the last is young and bent by snow |
 | `mountain_pine` | put brushes of long needles at the ends of a low pine's twigs |
 | `scrub_oak` | grow a thicket with the same crown |
 | `oak_thicket` | grow a clump of crooked stems, with dead twigs inside and leaves in tufts |
