@@ -39,6 +39,7 @@ const streamed = @import("streamed.zig");
 const shadow = @import("shadow.zig");
 const world = @import("../world/world.zig");
 const Taa = @import("taa.zig").Taa;
+pub const grass = @import("grass.zig");
 
 pub const Instance = shared.Instance;
 
@@ -229,6 +230,8 @@ pub const Renderer = struct {
     cascades: shadow.Cascades,
     /// Temporal anti-aliasing and render scale, on by default: `taa.on`, `taa.scale`, and `taa.cut()` when the camera jumps.
     taa: Taa,
+    /// TRIAL (milestone 11).
+    grass: ?grass.Grass = null,
 
     const GpuMesh = union(enum) {
         plain: struct { vertices: gpu.Buffer, indices: gpu.Buffer, index_count: u32, bounds: math.Vec4 },
@@ -462,6 +465,7 @@ pub const Renderer = struct {
     pub fn drawWorld(self: *Renderer, allocator: std.mem.Allocator, w: *const world.World, world_kinds: []const streamed.Kind, layers: []const terrain.Layer) !void {
         self.terrain = try .init(self.device, allocator, w.index, w.ground, layers, self.texture_size, sky_bindings, self.sky.resources());
         self.streamed = try .init(allocator, w, world_kinds);
+        self.grass = try grass.Grass.init(self.device, allocator, &self.terrain.?, self.view_buffer, sky_bindings, self.sky.resources());
         self.stale = true;
     }
 
@@ -604,6 +608,14 @@ pub const Renderer = struct {
         }));
         d.writeBuffer(self.tone_buffer, 0, std.mem.asBytes(&shared.Tone{ .exposure = environment.exposureScale() * light_unit, .curve = @backingInt(environment.tone_curve) }));
         if (self.terrain) |*t| t.prepare(d, view.view_proj, v, view.ray, size);
+        const grass_on = if (self.grass) |*g| g.on() else false;
+        const contact_on = if (self.grass) |*g| g.settings.contact_steps > 0 else false;
+        if (grass_on) self.grass.?.prepare(d, &self.terrain.?, v, environment.sunDirection());
+        if (contact_on) self.grass.?.params.shadow_steps = self.grass.?.settings.contact_steps;
+        if (contact_on and !grass_on) {
+            self.grass.?.prepare(d, &self.terrain.?, v, environment.sunDirection());
+            self.grass.?.tiles.clearRetainingCapacity();
+        }
         for (self.sets.items) |set| {
             const plain = self.meshes.items[set.mesh].plain;
             d.writeBuffer(set.camera, 0, std.mem.asBytes(&shared.Camera{
@@ -661,12 +673,18 @@ pub const Renderer = struct {
             if (!occluding) self.sortFar(frame, 1);
         }
 
+        if (grass_on and self.grass.?.tiles.items.len > 0) {
+            self.label("grass gen");
+            self.label("grass clamp");
+            self.grass.?.generate(frame);
+        }
         var pass = frame.beginRenderPass(.{
             .color = .{ .texture = targets.ids, .clear = @splat(no_id) },
             .depth = .{ .texture = targets.depth },
         });
         self.label("visibility 1");
         if (self.terrain) |*t| t.draw(&pass, t.id_pipeline, t.id_group);
+        if (grass_on and self.grass.?.settings.mode == .vis) self.grass.?.drawIds(&pass);
         // Without pass two its lists are empty, or frozen; either way they draw here.
         self.drawLists(&pass, 0, if (occluding) list_count else 2 * list_count);
         self.drawFar(&pass, 0, if (occluding) 1 else 2);
@@ -699,6 +717,11 @@ pub const Renderer = struct {
             self.history = current;
         }
 
+        if (contact_on) {
+            try self.grass.?.ensureContact(d, &self.terrain.?, self.view_buffer, targets.depth, targets.ids, size, sky_bindings, self.sky.resources());
+            self.label("contact");
+            self.grass.?.drawContact(frame);
+        }
         // Unjittered: a cascade is kept for the region the view sees, which must not shake.
         try self.cascades.draw(self, frame, unjittered, environment);
         pass = frame.beginRenderPass(.{
@@ -726,6 +749,7 @@ pub const Renderer = struct {
             pass.drawIndexedIndirect(set.args, 0);
         }
         if (self.terrain) |*t| t.draw(&pass, t.pipeline, t.group);
+        if (grass_on) self.grass.?.drawShaded(&pass);
         pass.end();
 
         var tone_group = targets.tone_group;
@@ -739,6 +763,10 @@ pub const Renderer = struct {
         pass.setBindGroup(tone_group);
         pass.draw(3, 1);
         pass.end();
+        if (self.grass) |*g| if (g.read) {
+            frame.readBuffer(g.args, 3 * @sizeOf(shared.DrawArgs), 3 * @sizeOf(shared.DrawArgs));
+            g.read = false;
+        };
     }
 
     /// Pass labels of the last `render`, one per pass it began after the sky's, for `Device.passTimes`.

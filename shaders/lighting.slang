@@ -89,13 +89,18 @@ Surface materialSurface(Material m, float3 position, float3 normal, bool back, f
 
 /// Radiance leaving `s` towards `eye`, as the camera sees it.
 float3 shade(Surface s, float3 eye) {
+    return shadeContact(s, eye, 1);
+}
+
+/// TRIAL (milestone 11): `shade` with the sun also multiplied by `contact`, a screen-space contact shadow.
+float3 shadeContact(Surface s, float3 eye, float contact) {
     float3 v = normalize(eye - s.position);
     float3 n = s.normal;
     float n_dot_v = max(dot(n, v), 1e-4);
     float3 l = sky.sun_direction.xyz;
     float n_dot_l = dot(n, l);
     uint cascade;
-    float3 sun = sky.sun_illuminance.rgb * sunVisibility(s.position, s.geo, cascade);
+    float3 sun = sky.sun_illuminance.rgb * sunVisibility(s.position, s.geo, cascade) * contact;
     sun *= cascadeTint(cascade);
     float3 diffuse = s.base_color * (1 - s.metallic);
     float3 f0 = lerp(float3(0.04), s.base_color, s.metallic);

@@ -30,6 +30,7 @@ pub fn main(init: std.process.Init) !u8 {
     var scale: ?f32 = null;
     var error_px: f32 = 1;
     var switch_px: ?f32 = null;
+    var grass_settings: bagel.grass_trial.Settings = .{};
     var i: usize = 1;
     while (i < args.len) : (i += 1) {
         if (std.mem.eql(u8, args[i], "--window")) {
@@ -85,6 +86,15 @@ pub fn main(init: std.process.Init) !u8 {
             switch_px = std.fmt.parseFloat(f32, value orelse return usage()) catch return usage();
         } else if (std.mem.eql(u8, args[i], "--time")) {
             shot.time = std.fmt.parseFloat(f32, value orelse return usage()) catch return usage();
+        } else if (std.mem.eql(u8, args[i], "--grass")) {
+            // TRIAL (milestone 11): MODE,DENSITY,RULE,RADIUS,CONTACT_STEPS
+            var parts = std.mem.splitScalar(u8, value orelse return usage(), ',');
+            grass_settings.mode = std.meta.stringToEnum(bagel.grass_trial.Mode, parts.next() orelse return usage()) orelse return usage();
+            if (parts.next()) |p| grass_settings.density = std.fmt.parseFloat(f32, p) catch return usage();
+            if (parts.next()) |p| grass_settings.rule = std.fmt.parseInt(u32, p, 10) catch return usage();
+            if (parts.next()) |p| grass_settings.radius = std.fmt.parseFloat(f32, p) catch return usage();
+            if (parts.next()) |p| grass_settings.contact_steps = std.fmt.parseInt(u32, p, 10) catch return usage();
+            if (parts.next()) |p| grass_settings.batch = std.fmt.parseInt(u32, p, 10) catch return usage();
         } else if (std.mem.eql(u8, args[i], "--look")) {
             var parts = std.mem.splitScalar(u8, value orelse return usage(), ',');
             var look: [6]f32 = undefined;
@@ -143,10 +153,11 @@ pub fn main(init: std.process.Init) !u8 {
     app.error_px = error_px;
     if (switch_px) |px| app.renderer.far.switch_px = px;
     if (passes) device.timePasses(true);
+    if (app.renderer.grass) |*g| g.settings = grass_settings;
 
     if (shot.path) |path| return writeFrame(&app, &device, init.io, path, shot);
     // The benchmark measures each of `App.bench_view`'s views, one after the other, each once its world is loaded.
-    if (bench) try startBenchView(&app, 0, shot.time);
+    if (bench) try startBenchView(&app, 0, shot.time, shot.look);
     var start = bagel.platform.now();
     var last = start;
     var frames: u32 = 0;
@@ -157,8 +168,8 @@ pub fn main(init: std.process.Init) !u8 {
         if (bench and frames == bench_frames) {
             try printBench(&app, &device, offscreen, start, frames, gpu_seconds, gpu_frames);
             if (passes) breakdown.print();
-            if (app.bench_view == 2) break;
-            try startBenchView(&app, app.bench_view.? + 1, shot.time);
+            if (app.bench_view == 2 or shot.look != null) break;
+            try startBenchView(&app, app.bench_view.? + 1, shot.time, shot.look);
             start = bagel.platform.now();
             frames = 0;
             gpu_seconds = 0;
@@ -175,6 +186,10 @@ pub fn main(init: std.process.Init) !u8 {
         const dt: f32 = if (bench) 1.0 / 60.0 else @floatCast(@as(f64, @floatFromInt(now - last)) / std.time.ns_per_s);
         last = now;
         try game.update(&app, dt);
+        if (bench) if (shot.look) |l| {
+            app.camera.position = l[0..3].*;
+            app.camera.target = l[3..6].*;
+        };
         try app.render();
         if (device.gpuTime()) |t| {
             gpu_seconds += t;
@@ -312,10 +327,14 @@ fn writePpm(device: *bagel.gpu.Device, io: std.Io, path: []const u8, bytes: []co
 
 /// Places the camera for bench view `v`, at the game's time of day or `time`, and loads the world around it, so
 /// every run times the same scene.
-fn startBenchView(app: *bagel.App, v: u32, time: ?f32) !void {
+fn startBenchView(app: *bagel.App, v: u32, time: ?f32, look: ?[6]f32) !void {
     app.bench_view = v;
     app.renderer.taa.cut();
     try game.update(app, 0);
+    if (look) |l| {
+        app.camera.position = l[0..3].*;
+        app.camera.target = l[3..6].*;
+    }
     if (time) |t| {
         app.environment.time_of_day = t;
         app.environment.exposure = app.environment.meteredExposure();
@@ -365,6 +384,18 @@ fn printBench(app: *bagel.App, device: *bagel.gpu.Device, offscreen: bool, start
     for (stats.cascades, 0..) |c, k| std.debug.print("shadow cascade {d}, {d:.1} m: {d} instances, {d} cluster pairs with {d} triangles, {d} drawn as voxels with {d} splats, draw list {s}\n", .{
         k, if (app.renderer.cascades.drawn[k]) |d| d.square.radius else 0, c.instances, c.pairs, c.triangles, c.far_instances, c.splats, if (c.overflow) "OVERFLOWED" else "did not overflow",
     });
+    if (app.renderer.grass) |*g| if (g.on()) {
+        g.read = true;
+        try app.render();
+        for (0..100) |_| {
+            if (device.readback()) |bytes| {
+                const a = std.mem.bytesAsSlice(bagel.grass_trial.DrawArgsAlias, bytes[0..60]);
+                std.debug.print("grass blades: {d} near, {d} mid, {d} far, {d} tiles (capacity {d} a list)\n", .{ a[0].instance_count, a[1].instance_count, a[2].instance_count, g.tiles.items.len, bagel.grass_trial.capacity });
+                break;
+            }
+            try app.render();
+        }
+    };
     std.debug.print("since the view began, shadow cascades redrawn {d} times, the terrain's shadow swept {d}\n", .{ app.renderer.cascades.redraws, app.renderer.cascades.sweeps });
 }
 

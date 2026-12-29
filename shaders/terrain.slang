@@ -32,6 +32,7 @@ Texture2DArray<float4> ground_color; // a layer per ground layer: sRGB base colo
 Texture2DArray<float4> ground_normal; // tangent-space x and y, green up the image
 Texture2DArray<float4> ground_roughness; // roughness in green
 SamplerState ground_sampler; // trilinear, repeating, anisotropic
+Texture2D<float4> contact; // TRIAL (milestone 11): r the sun's contact visibility, read where ground._pad0 is 1
 
 /// The second, larger repeat of each layer: this many times the first, and turned, so the two never line up.
 static const float SECOND_REPEAT = 4.37;
@@ -256,7 +257,8 @@ Surface groundAt(float2 pixel, float3 world) {
 
 [shader("fragment")]
 float4 fs_main(VsOut input) : SV_Target {
-    return float4(shade(groundAt(input.position.xy, input.world), view.eye.xyz), 1);
+    float c = ground._pad0 != 0 ? contact.Load(int3(int2(input.position.xy), 0)).r : 1.0;
+    return float4(shadeContact(groundAt(input.position.xy, input.world), view.eye.xyz, c), 1);
 }
 
 /// The visibility pass's: the terrain's id, so the resolve leaves its pixels to fs_main.

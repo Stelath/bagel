@@ -158,6 +158,8 @@ static const uint TWO_SIDED_LIST = 1;
 /// forward pass shades.
 static const uint NO_ID = 0xffffffff;
 static const uint TERRAIN_ID = 0xfffffffe;
+/// TRIAL (milestone 11): grass blades, shaded by their own forward draw as the terrain is.
+static const uint GRASS_ID = 0xfffffffd;
 // From here up to TERRAIN_ID, a voxel splat: its index in the order of the far list's splat starts. Pair ids stay below.
 static const uint VOXEL_BASE = 1u << 29;
 

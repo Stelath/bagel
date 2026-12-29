@@ -67,7 +67,9 @@ pub const GroundUniform = extern struct {
     /// Per layer: repeats per metre, mean roughness.
     tiling: [max_layers][4]f32,
     layers: u32,
-    _pad: [3]u32 = @splat(0),
+    /// TRIAL (milestone 11): 1 when `contact` holds contact shadows.
+    contact: u32 = 0,
+    _pad: [2]u32 = @splat(0),
 };
 
 /// The material fields of a ground set, with each array's format uncompressed and compressed, as the baked set
@@ -305,6 +307,8 @@ pub const Terrain = struct {
     /// Each of `set_kinds`, a layer per ground layer, all of one side.
     arrays: [set_kinds.len]gpu.Texture,
     sampler: gpu.Sampler,
+    /// TRIAL (milestone 11): the contact shadows' target, or a 1x1 stand-in.
+    contact: gpu.Texture,
     pipeline: gpu.RenderPipeline,
     group: gpu.BindGroup,
     /// The visibility pass's: depth, and the terrain's id.
@@ -313,7 +317,7 @@ pub const Terrain = struct {
 
     /// The bindings of shaders/terrain.slang before the sky's; the id and the self-test's depth pipelines take the
     /// first `height_bindings`, the self-test's ground pipeline all of these.
-    pub const bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .texture, .uniform, .texture, .texture, .texture, .texture, .sampler };
+    pub const bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .texture, .uniform, .texture, .texture, .texture, .texture, .sampler, .texture };
     pub const height_bindings = 4;
 
     /// `layers` are the ground's, at least one, their weights `index.texels` square, each set's textures drawn at
@@ -335,6 +339,7 @@ pub const Terrain = struct {
             .weights = undefined,
             .arrays = undefined,
             .sampler = undefined,
+            .contact = undefined,
             .pipeline = undefined,
             .group = undefined,
             .id_pipeline = undefined,
@@ -403,6 +408,8 @@ pub const Terrain = struct {
             .bindings = bindings[0..height_bindings],
         });
         t.sampler = try d.createSampler(.{ .max_anisotropy = 8 });
+        t.contact = try d.createTexture(.{ .width = 1, .height = 1, .format = .rgba8_unorm, .usage = .{ .sampled = true, .copy_dst = true } });
+        d.writeTexture(t.contact, 0, 0, &.{ 255, 255, 255, 255 });
         const own = t.resources();
         t.group = try d.createBindGroup(t.pipeline, &(own ++ sky_resources));
         t.id_group = try d.createBindGroup(t.id_pipeline, own[0..height_bindings]);
@@ -418,8 +425,16 @@ pub const Terrain = struct {
         return .{
             .{ .buffer = t.view_buffer },   .{ .buffer = t.uniform_buffer }, .{ .buffer = t.patch_buffer }, .{ .texture = t.heights },
             .{ .buffer = t.ground_buffer }, .{ .texture = t.weights },       .{ .texture = t.arrays[0] },   .{ .texture = t.arrays[1] },
-            .{ .texture = t.arrays[2] },    .{ .sampler = t.sampler },
+            .{ .texture = t.arrays[2] },    .{ .sampler = t.sampler },     .{ .texture = t.contact },
         };
+    }
+
+    /// TRIAL (milestone 11): shades with `contact`'s contact shadows from now on.
+    pub fn setContact(t: *Terrain, d: *gpu.Device, contact: gpu.Texture, comptime sky: anytype, sky_resources: [sky.len]gpu.Resource) !void {
+        t.contact = contact;
+        t.ground.contact = 1;
+        d.writeBuffer(t.ground_buffer, 0, std.mem.asBytes(&t.ground));
+        t.group = try d.createBindGroup(t.pipeline, &(t.resources() ++ sky_resources));
     }
 
     /// The layers' weights, four to a layer of an `rgba8_unorm` array, with a mip chain of 2x2 averages.

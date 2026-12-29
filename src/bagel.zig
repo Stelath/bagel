@@ -3,6 +3,8 @@
 const std = @import("std");
 const baked = @import("baked");
 const Renderer = @import("render/renderer.zig").Renderer;
+/// TRIAL (milestone 11).
+pub const grass_trial = @import("render/grass.zig");
 const View = @import("render/renderer.zig").View;
 const list_count = @import("render/renderer.zig").list_count;
 const mesh = @import("render/mesh.zig");
