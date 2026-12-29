@@ -5,7 +5,7 @@ const trail = @import("stony_trail.zig");
 
 pub const size = .{ 2, 2 };
 pub const finish = trail.finish;
-pub const soil: trail.Soil = .{ .dust = .{ 0.385, 0.215, 0.092 }, .earth = .{ 0.262, 0.126, 0.047 }, .rust = .{ 1.35, 0.82, 0.42 } };
+pub const soil: trail.Soil = .{ .dust = .{ 0.395, 0.226, 0.112 }, .earth = .{ 0.262, 0.138, 0.063 }, .rust = .{ 1.25, 0.87, 0.55 } };
 
 pub fn make(m: material.Maker) !material.Surface {
     return trail.laid(m, soil, 0.15, &.{
