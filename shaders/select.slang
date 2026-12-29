@@ -102,10 +102,27 @@ bool behind(float2 lo, float2 hi, float near_w) {
 }
 
 #ifdef WIND
-/// The most of BRANCH that a far voxel goes by its boughs and twigs (`farStir`), whose three waves reach 1.92 together, and by the
-/// crown's sway at the edge of a wide crown: `windOffsetAt`'s as BRANCH_MOST has it, and 0.15 for its turn's second order.
-static const float FAR_STIRS = (FAR_BOUGH.y + FAR_TWIG.y) * 1.92 + FAR_BOUGH.z + FAR_TWIG.z;
-static const float FAR_SWAY = 1.15 * 1.53 * LIMB_SWAY;
+/// The most that a `standingWave` of these two beats reaches anywhere, along each axis.
+float3 crest(float3 one, float3 other) {
+    return tamed(sqrt(one * one + other * other));
+}
+
+/// The most metres that `farStir` moves any piece just now, at strength 1.
+float farStirs(WindAt a, float gives, float3 like, uint kind) {
+    float far = gives * like.y;
+    uint seed = windHash(a.seed + kind);
+    return far * shown(a, far) * (length(crest(beatIn(view.wind, instances, kind, seed).xyz, beatIn(view.wind, instances, kind, windHash(seed)).xyz)) + like.z / like.y);
+}
+
+/// What `farOffset` adds to the bend just now, at the most: x, how fast the crown's sway turns, as `windOffsetAt` has it, 3.5 m out
+/// and more; y, metres by its boughs and twigs.
+float2 farMost(WindAt a, float4 mw) {
+    WindJoint j = windJoint(view.wind, instances, a, float4(mw.xzw, 0), float4(0, 0, 0, 1), 1, (Feet)0);
+    float3 wave = crest(j.sway, j.turned);
+    float gives = mw.z * BRANCH;
+    return a.s * a.bob * float2(0.73 * j.limb * (LIMB_STREAM + length(float2(0.50 * (wave.x + wave.y), 0.45 * wave.z))),
+        farStirs(a, gives, FAR_BOUGH, 2) + farStirs(a, gives, FAR_TWIG, 1));
+}
 #endif
 
 /// Whether the voxels of instance `index`, `inst`, at `level` lie behind it: each slice of the mesh's height for itself, where
@@ -113,6 +130,7 @@ static const float FAR_SWAY = 1.15 * 1.53 * LIMB_SWAY;
 bool hiddenFar(uint index, Instance inst, BakedMesh mesh, uint level) {
 #ifdef WIND
     WindAt wind = windOf(index, mesh);
+    float2 most = wind.s > 0 ? farMost(wind, mesh.wind) : 0;
 #endif
     for (uint s = 0; s < MESH_SLICES; s++) {
         float3 a = mesh.slices[2 * s].xyz;
@@ -123,15 +141,19 @@ bool hiddenFar(uint index, Instance inst, BakedMesh mesh, uint level) {
         float3 base = inst.position;
 #ifdef WIND
         if (wind.s > 0) {
+            // What leans, by this sine at the most, stands farther out by its height and higher or lower by its width.
+            float lean = 2 * length(inst.rotation.xz);
+            float top = max(abs(a.y), abs(b.y)) * inst.scale + grow;
+            float side = length(max(abs(a.xz), abs(b.xz))) * inst.scale + grow;
             // Of a sphere's place only the height counts, so one as tall as the slice goes as far as any of it.
-            float tall = 0.5 * (b.y - a.y) * inst.scale + grow;
-            float4 moved = windSphere(wind, mesh.wind, 0.5 * (a + b) * inst.scale, tall, base);
+            float tall = 0.5 * (b.y - a.y) * inst.scale + grow + lean * (side + 0.5 * lean * top);
+            // All of a far form bends alike, and does not flutter.
+            float4 moved = windSphere(wind, float4(mesh.wind.x, 0, 0, 0), 0.5 * (a + b) * inst.scale, tall, base);
             base = moved.xyz;
-            // For its branches that allows the longest limb far out. A far voxel goes less, the less the nearer it is to the trunk,
-            // and does not flutter.
-            float reach = length(max(abs(a.xz), abs(b.xz))) * inst.scale + grow;
-            float sway = any(inst.rotation.xz != 0) ? FAR_SWAY : FAR_SWAY * saturate(reach / BRANCH_REACH) * saturate(1.06 * reach / 3.5);
-            grow += moved.w - tall - wind.s * wind.bob * (mesh.wind.z * (BRANCH_MOST - BRANCH * (sway + FAR_STIRS)) + mesh.wind.w * FLUTTER);
+            // Its branches go the less the nearer they are to the trunk.
+            float reach = side + lean * top;
+            float turn = most.x * saturate(reach / BRANCH_REACH);
+            grow += moved.w - tall + turn * min(1.06 * reach / 3.5, 1) * (1 + 0.5 * turn / 3.5) + most.y * saturate(reach / 2);
         }
 #endif
         float2 lo = FLT_MAX;
