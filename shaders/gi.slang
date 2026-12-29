@@ -473,6 +473,12 @@ bool foldless(uint id, bool leaf) {
     return raw || (leaf && params.leaf_folds == 0) || isGrass(id) || ofHair(id);
 }
 
+/// Whether `id` is of a splat of a far tree. Rays are shared between places on one surface and kept from frame to frame there, and
+/// splats have none in common: each would keep what its own few rays found, most of them nothing. They take the cones' light.
+bool ofSplat(uint id) {
+    return id >= VOXEL_BASE && id != TERRAIN_ID && !isGrass(id);
+}
+
 /// The surface pixel `px` shows, from the eye in `local`; false for the sky and for what is `sunken`.
 bool looksFrom(int2 px, out float3 local, out float3 n, out bool leaf, out bool cloth) {
     float d = depth.Load(int3(px, 0));
@@ -637,8 +643,8 @@ void cs_rays(uint3 group : SV_GroupID, uint of : SV_GroupIndex) {
     }
     float3 p = view.eye.xyz + local;
     float dist = length(local);
-    if (open_air && dist > params.cell.z) {
-        // Too far off for rays: the passes after still ask which way it faces.
+    if (open_air && (dist > params.cell.z || ofSplat(ids.Load(int3(px, 0))))) {
+        // Too far off for rays, or a far tree's: the passes after still ask which way it faces.
         h.from = packWay(n);
         holding[heldAt(slot, gp)] = h;
         return;
@@ -1160,7 +1166,7 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
 #ifdef RAYS
     // Kept beside the light, in its signs, for `fs_smooth`.
     float open = foldless(id, foliage) ? 1 : unfolded(px, local, planeNormal(depth, view, px, local), FOLD_LINES, uint2(gp));
-    float4 near = float4(heldLight(gp, p, n, foliage), open_air ? raysFind(params, length(local)) : 1);
+    float4 near = float4(heldLight(gp, p, n, foliage), open_air ? (ofSplat(id) ? 0 : raysFind(params, length(local))) : 1);
     blend = lerp(blend, 1 / float(max(heldAge(held[heldAt(params.frame & 1, gp)]), 1)), near.w);
     const bool fine = false; // rays see a leaf as it is
 #else
