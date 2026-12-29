@@ -60,10 +60,10 @@ pub fn weathered(m: material.Maker, much: Weather) !material.Surface {
     const wet = try m.bend(try m.drip(seep, 0.7), .{ .x = try m.scale(rough, 0.012), .y = try m.scale(rough, 0) });
     for (out.color, out.roughness, broken, facets.id, blocks.id, bands, ribs, chips.id, gap, wet, grain, rough, 0..) |*c, *q, b, fid, id, band, rib, cid, g, w, fine, r, i| {
         // Block by block it is browner or greener.
-        const dull = mix(.{ 0.125, 0.105, 0.099 }, .{ 0.205, 0.175, 0.165 }, 0.45 + 0.25 * band + 0.10 * rib);
-        const green = mix(.{ 0.106, 0.110, 0.097 }, .{ 0.194, 0.196, 0.172 }, 0.45 + 0.25 * band + 0.10 * rib);
+        const dull = mix(.{ 0.150, 0.133, 0.133 }, .{ 0.246, 0.222, 0.222 }, 0.45 + 0.25 * band + 0.10 * rib);
+        const green = mix(.{ 0.127, 0.139, 0.130 }, .{ 0.233, 0.247, 0.231 }, 0.45 + 0.25 * band + 0.10 * rib);
         c.* = mix(dull, green, smooth(0.45, 0.75, @mod(id * 7, 1)));
-        c.* = mix(c.*, .{ 0.270, 0.247, 0.222 }, much.fresh * 0.75 * b * smooth(0.66, 0.80, fid + 0.04 * r));
+        c.* = mix(c.*, .{ 0.320, 0.305, 0.288 }, much.fresh * 0.75 * b * smooth(0.66, 0.80, fid + 0.04 * r));
         // Veins of quartz lie along its layers.
         c.* = mix(c.*, .{ 0.31, 0.29, 0.255 }, 0.65 * smooth(0.10, 0.03, @abs(band - 1.65)));
         c.* = mix(c.*, .{ 0.098, 0.054, 0.028 }, 0.5 * smooth(0.6, 1.8, damp[i] - 0.4 * band + 0.8 * g));

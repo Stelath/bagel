@@ -104,12 +104,9 @@ fn onFly(right: f32, z: f32) V {
     return .{ right + 0.191 + z * (-0.0262 + z * (-1.34e-4 - z * 1.59e-5)), -0.057 + z * (-8.4e-4 + z * (6.97e-5 + z * (5.08e-7 - z * 7.75e-9))), z };
 }
 
-/// Real plants beside that road, as assets/surveyed.py's `planted` has them stand: place, size, turn, and which kind.
+/// Real plants beside that road, as assets/surveyed.py's `planted` has them stand.
 fn heath(s: *Stage) !void {
-    const kinds = [_][2][]const u8{ .{ "turf", "turf_other" }, .{ "turf_rusty", "turf_rusty_other" }, .{ "birch_shoot", "birch_shoot_other" } };
-    for (kinds) |two| for (two) |name| if (try s.model(name) == null) return;
-    const rows: []const [9]f32 = @ptrCast(&stands);
-    for (rows, 0..) |p, i| _ = try s.use(kinds[@intFromFloat(p[8])][i % 2], .ground, .{ .position = p[0..3].*, .scale = p[3], .rotation = p[4..8].* });
+    try s.plant(&.{ .{ "turf", "turf_other" }, .{ "turf_rusty", "turf_rusty_other" }, .{ "birch_shoot", "birch_shoot_other" } }, &stands);
 }
 const stands align(4) = @embedFile("heath").*;
 
@@ -134,8 +131,9 @@ fn meeting(s: *Stage) !bool {
     // The mountains shade a valley four kilometres long.
     s.app.renderer.shadows.reach.far = 4000;
     // Small clouds all round and high streaks.
-    s.environment.weather.cloud_cover = 0.2;
-    s.environment.weather.cirrus = 0.4;
+    s.environment.weather.cloud_cover = 0.13;
+    s.environment.weather.cloud_height = 2600;
+    s.environment.weather.cirrus = 0.6;
     // Drifted to where none of them shades the road.
     s.environment.weather.wind_speed = 1;
     s.environment.weather.wind_direction = 0.9;
@@ -248,7 +246,8 @@ pub fn roadPass(s: *Stage) !void {
     for (way, 0..) |*k, i| {
         const t: f32 = @floatFromInt(i);
         const look = camera.eye(&looks, &.{}, t).at;
-        k.* = .{ .frame = t, .at = onFly(1.24, 10.44 - ridden(met(t)) - 0.95) + V{ 0, 0.87, 0 }, .yaw = look[0], .pitch = look[1], .roll = look[2] };
+        // The bar lies level on the horizon: the lens is as high as it is, and nearly in line with the wheel.
+        k.* = .{ .frame = t, .at = onFly(1.19, 10.44 - ridden(met(t)) - 0.95) + V{ 0, 0.99, 0 }, .yaw = look[0], .pitch = look[1], .roll = look[2] };
     }
     s.keys = way;
     if (!try meeting(s)) return;

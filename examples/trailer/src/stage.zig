@@ -243,6 +243,12 @@ pub const Stage = struct {
         return true;
     }
 
+    /// What grows there: `rows` holds a place, a size, a turn (x, y, z, w) and a kind for each, as the scripts of assets/ write them, and each kind has two of its sort to take in turn. None of them if one is missing.
+    pub fn plant(s: *Stage, kinds: []const [2][]const u8, rows: []align(4) const u8) !void {
+        for (kinds) |two| for (two) |name| if (try s.model(name) == null) return;
+        for (std.mem.bytesAsSlice([9]f32, rows), 0..) |p, i| _ = try s.use(kinds[@intFromFloat(p[8])][i % 2], .ground, .{ .position = p[0..3].*, .scale = p[3], .rotation = p[4..8].* });
+    }
+
     /// Something that shines by itself: a box `size` metres a side, or a rod that long along x.
     pub const Glow = struct { at: V, size: f32, turn: math.Quat = no_turn };
     pub const Form = enum { box, rod };

@@ -2,6 +2,8 @@
 const std = @import("std");
 const bagel = @import("bagel");
 const kit = @import("kit.zig");
+const math = bagel.math;
+const place = @import("place.zig");
 const stage = @import("stage.zig");
 const Stage = stage.Stage;
 const Key = stage.Key;
@@ -323,58 +325,45 @@ pub fn tower(s: *Stage) !void {
     }.move;
 }
 
+/// A garden railway from a car that runs a hand's breadth ahead of the engine: assets/train.py has made it all, and what grows there stands as its `ground` says.
 pub fn gardenTrain(s: *Stage) !void {
-    s.sun(130, 48, .clear);
-    s.keys = &.{ .{ .at = .{ 0, 0.32, 0 }, .pitch = -4 }, .{ .frame = 44, .at = .{ 0.03, 0.32, 0.02 }, .pitch = -4 } };
-    const H = struct {
-        fn at(x: f32, z: f32) f32 {
-            return 0.10 * smooth(0.12, 0.4, @abs(z + 1.0 + 0.1 * x)) + 0.05 * stage.hills(x * 3, z * 3);
-        }
-        fn grows(x: f32, z: f32) bool {
-            return @abs(z + 1.0) > 0.22 and z < -0.5 and !(x > 0.5 and z > -1.5);
-        }
-    };
-    try lay(s, .{ 0.03, 0.02, 0.015 }, 0, -3, 16, 160, H.at);
-    try kit.trees(s, .broad, .{ 0.07, 0.17, 0.05 }, 1300, 0, -2.4, 2.6, 0.22, H.at, H.grows);
-    var fence = s.shape();
-    var i: i32 = 0;
-    while (i < 60) : (i += 1) try fence.box(.{ -4.5 + 0.15 * @as(f32, @floatFromInt(i)), 0.9, -4.6 }, .{ 0.14, 1.8, 0.02 }, turned(0, 0, 0.6 * stage.hash(i, 1)));
-    _ = try s.add(.{ 0.2, 0.15, 0.11 }, fence);
-    var oak = s.shape();
-    for (0..90) |k| {
-        const n: i32 = @intCast(k);
-        try oak.ball(.{ 5.5 * stage.hash(n, 1), 2.6 + 0.9 * stage.hash(n, 2), -5 + 1.4 * stage.hash(n, 3) }, splat(0.42 + 0.15 * stage.hash(n, 4)));
-    }
-    try oak.ball(.{ 1.0, 1.35, -2.6 }, .{ 0.8, 0.5, 0.6 });
-    _ = try s.add(leaf, oak);
-    var house = s.shape();
-    try house.box(.{ 0.98, 0.42, -1.25 }, .{ 0.5, 0.5, 0.4 }, turned(-18, 0, 0));
-    _ = try s.add(.{ 0.5, 0.35, 0.12 }, house);
-    var roof = s.shape();
-    try roof.box(.{ 0.9, 0.72, -1.06 }, .{ 0.62, 0.03, 0.36 }, turned(-18, 35, 0));
-    try roof.box(.{ 1.02, 0.72, -1.4 }, .{ 0.62, 0.03, 0.36 }, turned(-18, -35, 0));
-    _ = try s.add(.{ 0.06, 0.05, 0.045 }, roof);
-    // An engine with a round nose and what it pulls, 1 in 22.
-    var body = s.shape();
-    var under = s.shape();
-    try body.tube(&.{ .{ 0, 0.13, -0.62 }, .{ 0, 0.13, 0.0 } }, &.{0.075});
-    try body.tube(&.{ .{ 0, 0.10, -0.6 }, .{ 0, 0.10, 0.06 } }, &.{0.075});
-    try body.box(.{ 0, 0.2, -0.17 }, .{ 0.13, 0.06, 0.12 }, turned(0, 0, 0));
-    try under.box(.{ 0, 0.035, -0.28 }, .{ 0.11, 0.05, 0.6 }, stage.no_turn);
-    for (1..5) |k| {
-        const z = -0.72 * @as(f32, @floatFromInt(k)) - 0.3;
-        try body.box(.{ 0, 0.14, z }, .{ 0.14, 0.15, 0.66 }, stage.no_turn);
-        try under.box(.{ 0, 0.04, z }, .{ 0.1, 0.05, 0.6 }, stage.no_turn);
-    }
-    s.movers[0] = try s.add(.{ 0.7, 0.42, 0.01 }, body);
-    s.movers[1] = try s.add(kit.black, under);
+    s.sun(-28, 50, .clear);
+    s.keys = &.{ .{ .at = .{ 0, 0.118, 0.04 }, .pitch = -2 }, .{ .frame = 44, .at = .{ 0, 0.118, 0.04 + 44 * line.speed }, .pitch = -2 } };
+    inline for (.{ "train_ground", "train_garden" }) |name| _ = try s.use(name, .ground, place.still);
+    try s.plant(&.{ .{ "saxifrage", "saxifrage_other" }, .{ "fern", "fern_other" }, .{ "grass", "grass_other" }, .{ "scrub_oak", "scrub_oak_other" }, .{ "oak", "oak_other" }, .{ "boulder", "boulder_other" } }, &beds);
+    const engine = try s.model("train_engine") orelse return;
+    // The lower headlight's bowl is that model's fifth material.
+    try s.app.setFinish(engine, 4, .{ .glow = .{ 9000, 5200, 1500 } });
+    s.movers[0] = try s.addAt(engine, place.still);
+    for (s.movers[1..5]) |*m| m.* = try s.addAt(try s.model("train_coach") orelse return, place.still);
     s.move = struct {
         fn move(st: *Stage, t: f32) !void {
-            const at = V{ -0.16 + 0.004 * t, 0.06, -0.72 };
-            for (st.movers[0..2]) |part| try st.put(part, .{ .position = at, .scale = 1, .rotation = turned(52 - 0.75 * t, 0, 0) });
+            const nose = -0.18 + line.speed * t;
+            try st.put(st.movers[0], line.on(nose, 0.138, 0.434));
+            for (st.movers[1..5], 0..) |part, k| try st.put(part, line.on(nose - 0.549 - 0.859 * @as(f32, @floatFromInt(k)), 0.110, 0.724));
         }
     }.move;
 }
+const beds align(4) = @embedFile("garden").*;
+
+/// That railway's line, as assets/train.py's `track` lays it: from the left, a quarter turn, then along z, straight from 0 on.
+const line = struct {
+    const bend = 0.95;
+    const speed = 0.014; // metres a frame
+
+    fn at(m: f32) V {
+        const a = std.math.clamp(-m / bend, 0, std.math.pi / 2.0);
+        const on_ = if (m > 0) m else @min(m + bend * std.math.pi / 2.0, 0);
+        return V{ -bend + bend * @cos(a) + on_ * @sin(a), 0, -bend * @sin(a) + on_ * @cos(a) };
+    }
+
+    /// Something with its nose `m` metres along, on two trucks so far behind that.
+    fn on(m: f32, front: f32, back: f32) bagel.Instance {
+        const a = at(m - front);
+        const way = math.normalize(a - at(m - back));
+        return .{ .position = a + way * splat(front), .scale = 1, .rotation = turned(std.math.atan2(way[0], -way[2]) / std.math.rad_per_deg, 0, 0) };
+    }
+};
 
 pub fn moorHorses(s: *Stage) !void {
     s.sun(-60, 24, .{ .cloud_cover = 0.9, .cloud_depth = 14, .cloud_height = 900, .cloud_thickness = 400 });

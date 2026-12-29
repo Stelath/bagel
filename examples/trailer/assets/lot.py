@@ -32,11 +32,19 @@ def turn(yaw=0, pitch=0, roll=0):
 
 
 def box(at, size, m=np.eye(3), edge=0.0):
+    """A box; with `edge` its corners are worn off by that much and shaded round."""
     v, n, t = [], [], []
     for a in range(3):
         for s in (-1, 1):
             b, c = (a + 1) % 3, (a + 2) % 3; q = np.zeros((4, 3)); q[:, a] = s; q[:, b] = np.array([-1, 1, 1, -1]) * s; q[:, c] = [-1, -1, 1, 1]
             w = np.zeros(3); w[a] = s; t += [[len(v), len(v) + 1, len(v) + 2], [len(v), len(v) + 2, len(v) + 3]]; v += list(q * np.array(size) / 2); n += [w] * 4
+    if edge:
+        v, n = np.array(v), np.array(n); half = np.array(size) / 2; way = np.sign(v); v = way * (half - min(edge, 0.49 * half.min() * 2) * (n == 0)); at_ = {(int(np.argmax(np.abs(q))), *w.astype(int)): i for i, (q, w) in enumerate(zip(n, way))}
+        def face(ids): a, b, c = v[list(ids[:3])]; f = np.cross(b - a, c - a) @ v[list(ids)].mean(0) > 0; ids = ids if f else ids[::-1]; t.extend([[ids[0], ids[k], ids[k + 1]] for k in range(1, len(ids) - 1)])
+        for x in (-1, 1):
+            for y in (-1, 1):
+                face((at_[0, x, y, -1], at_[1, x, y, -1], at_[1, x, y, 1], at_[0, x, y, 1])); face((at_[0, x, -1, y], at_[2, x, -1, y], at_[2, x, 1, y], at_[0, x, 1, y])); face((at_[1, -1, x, y], at_[2, -1, x, y], at_[2, 1, x, y], at_[1, 1, x, y]))
+                for z in (-1, 1): face((at_[0, x, y, z], at_[1, x, y, z], at_[2, x, y, z]))
     return np.array(v) @ m.T + at, np.array(n) @ m.T, np.array(t)
 
 

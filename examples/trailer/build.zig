@@ -37,7 +37,7 @@ pub fn build(b: *std.Build) void {
             mesh.alpha_masks = masks[0 .. @as(usize, @intFromBool(scan.leaves.len > 0)) + @intFromBool(scan.twigs.len > 0)];
             meshes.append(b.allocator, mesh) catch @panic("OOM");
         }
-        for ([_][3][]const u8{ .{ "turf", "turf_other", "plants/turf.zig" }, .{ "turf_rusty", "turf_rusty_other", "plants/turf_rusty.zig" }, .{ "birch_shoot", "birch_shoot_other", "plants/birch_shoot.zig" } }) |two| for (two[0..2], 1..) |name, seed|
+        for ([_][3][]const u8{ .{ "turf", "turf_other", "plants/turf.zig" }, .{ "turf_rusty", "turf_rusty_other", "plants/turf_rusty.zig" }, .{ "birch_shoot", "birch_shoot_other", "plants/birch_shoot.zig" }, .{ "saxifrage", "saxifrage_other", grown ++ "saxifrage.zig" }, .{ "fern", "fern_other", grown ++ "fern.zig" }, .{ "grass", "grass_other", grown ++ "grass.zig" }, .{ "scrub_oak", "scrub_oak_other", grown ++ "scrub_oak.zig" }, .{ "oak", "oak_other", grown ++ "oak.zig" }, .{ "boulder", "boulder_other", grown ++ "boulder.zig" } }) |two| for (two[0..2], 1..) |name, seed|
             meshes.append(b.allocator, bagel.makePlant(b, name, b.path(two[2]), seed)) catch @panic("OOM");
         std.mem.sort(bagel.MeshSource, meshes.items, {}, struct {
             fn less(_: void, x: bagel.MeshSource, y: bagel.MeshSource) bool {
@@ -60,6 +60,7 @@ pub fn build(b: *std.Build) void {
     const ground: std.Build.LazyPath = if (assets) |root| .{ .cwd_relative = b.pathJoin(&.{ root, "made", "ground.bin" }) } else written.add("bare", "");
     const earth: std.Build.LazyPath = if (assets) |root| .{ .cwd_relative = b.pathJoin(&.{ root, "made", "earth.bin" }) } else written.add("level", "");
     const heath: std.Build.LazyPath = if (assets) |root| .{ .cwd_relative = b.pathJoin(&.{ root, "made", "heath.bin" }) } else written.add("unplanted", "");
+    const garden: std.Build.LazyPath = if (assets) |root| .{ .cwd_relative = b.pathJoin(&.{ root, "made", "garden.bin" }) } else written.add("bed", "");
     const fjord: std.Build.LazyPath = if (assets) |root| .{ .cwd_relative = b.pathJoin(&.{ root, "made", "fjord.bin" }) } else written.add("roadless", "");
     const snow: bagel.Package = .{ .part = .surface, .name = "Snowy", .module = "snow", .file = b.path("snow.slang") };
     const crew: bagel.Package = .{ .part = .surface, .name = "Crew", .module = "crew", .file = b.path("crew.slang"), .spreads = true };
@@ -72,7 +73,7 @@ pub fn build(b: *std.Build) void {
         .meshes = meshes.items,
         .ground = &.{bed.ground(b, "bed")},
         .world = made,
-        .data = &.{ .{ .name = "turns", .file = turns }, .{ .name = "ground", .file = ground }, .{ .name = "earth", .file = earth }, .{ .name = "fjord", .file = fjord }, .{ .name = "heath", .file = heath } },
+        .data = &.{ .{ .name = "turns", .file = turns }, .{ .name = "ground", .file = ground }, .{ .name = "earth", .file = earth }, .{ .name = "fjord", .file = fjord }, .{ .name = "heath", .file = heath }, .{ .name = "garden", .file = garden } },
     });
 
     // The camera needs no more of the engine than its vectors.
@@ -87,6 +88,8 @@ const of_ours = [_]struct { []const u8, []const []const u8 }{
     .{ "fly_crags", &.{ "cliff_rock", "cliff_rock_mossy", "cliff_rock_dark" } },
     .{ "fly_road", &.{ "cliff_rock", "cliff_rock_mossy", "cliff_rock_dark", "hewn_granite" } },
     .{ "gorge", &.{"heath_rust"} },
+    .{ "train_garden", &.{"rotten_wood"} },
+    .{ "train_ground", &.{"bark_mulch"} },
     .{ "pass_mid", &.{ "cliff_rock", "heath_rust" } },
     .{ "summit_mid", &.{ "cliff_rock", "heath_rust" } },
     .{ "pass_near", &.{ "cliff_rock", "heath_rust", "cliff_rock_mossy", "heath_green", "river_gravel" } },
@@ -105,6 +108,7 @@ fn ours(b: *std.Build, names: []const []const u8, texels: u32) []const bagel.Mes
 /// What somebody wears: the name of its material there, a recipe, and how many texels a side.
 const Worn = struct { []const u8, []const u8, u32 };
 const recipes = "../materials/materials/";
+const grown = "../plants/plants/";
 
 /// Somebody of ../people/looks/ in his clothes.
 fn someone(b: *std.Build, name: []const u8, model: std.Build.LazyPath, wears: []const Worn) bagel.MeshSource {
