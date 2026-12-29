@@ -277,6 +277,12 @@ pub const Stage = struct {
         for (std.mem.bytesAsSlice([9]f32, rows), 0..) |p, i| _ = try s.use(kinds[@intFromFloat(p[8])][i % 2], .ground, .{ .position = p[0..3].*, .scale = p[3], .rotation = p[4..8].* });
     }
 
+    /// One of the plants or stones that a script of assets/ wrote as six numbers: which of `kinds`, place, size, degrees it is turned. A kind is a model and how much larger or smaller than that it is.
+    pub fn stand(s: *Stage, kinds: []const struct { []const u8, f32 }, row: *const [6]f32) !void {
+        const kind = kinds[@intFromFloat(row[0])];
+        _ = try s.use(kind[0], .ground, .{ .position = row[1..4].*, .scale = row[4] * kind[1], .rotation = turned(row[5], 0, 0) });
+    }
+
     /// Something that shines by itself: a box `size` metres a side, or a rod that long along x.
     pub const Glow = struct { at: V, size: f32, turn: math.Quat = no_turn };
     pub const Form = enum { box, rod };

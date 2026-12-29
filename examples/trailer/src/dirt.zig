@@ -63,7 +63,18 @@ const cycle: Machine = .{ .ends = .{ "_steer", "_wheel", "_wheel" }, .bars = .{ 
 /// What assets/earth.py wrote of its pieces, in this order: for each six numbers, 384 by 384 heights over 120 m and its plants.
 const Piece = enum { jump, hump, edge, trail, ochre };
 const relief align(4) = @embedFile("earth").*;
-const plants = [_][]const u8{ "karoo_l", "karoo_m", "karoo_s", "oak", "tree", "bush_a", "bush_c", "grass_large_b", "grass_mid_a", "hay_d", "hay_e", "rock_a", "rock_b", "stone", "flower_c", "van", "truck", "car_white", "car_dark", "pebble_a", "pebble_b", "pebble_c", "lucida_a", "lucida_b", "lucida_c", "lucida_e", "mustard_a", "mustard_b" };
+const plants = [_]struct { []const u8, f32 }{
+    .{ "sumac", 1.1 },         .{ "scrub", 1.2 },           .{ "scrub_other", 0.6 }, // three sizes of one dry country's bush
+    .{ "oak_young", 1.0 },     .{ "oak_young_other", 1.0 }, .{ "scrub", 0.6 },
+    .{ "scrub_other", 0.5 },   .{ "meadow", 0.9 },          .{ "meadow_other", 0.7 },
+    .{ "hay", 0.9 },           .{ "hay_other", 0.8 },       .{ "granite", 0.35 },
+    .{ "granite_other", 0.4 }, .{ "granite", 0.12 },        .{ "mustard", 0.25 },
+    .{ "van", 1 },             .{ "truck", 1 },             .{ "car_white", 1 },
+    .{ "car_dark", 1 },        .{ "pebble_a", 1 },          .{ "pebble_b", 1 },
+    .{ "pebble_c", 1 },        .{ "sumac", 1.0 },           .{ "sumac_other", 0.8 },
+    .{ "scrub", 1.0 },         .{ "scrub_other", 0.7 },     .{ "mustard", 0.7 },
+    .{ "mustard_other", 0.7 },
+};
 const samples = 384;
 /// The heights of the piece the shot stands on.
 var ground: []const f32 = &.{};
@@ -95,7 +106,7 @@ fn earth(s: *Stage, piece: Piece) !bool {
     _ = try s.use(if (piece == .hump) "hills_dry" else "hills", .ground, .{ .position = -math.rotate(turn, V{ at[2], at[3], at[4] }), .scale = 1, .rotation = turn });
     var rest = all[i + 6 + samples * samples ..][0 .. 6 * @as(usize, @intFromFloat(at[1]))];
     while (rest.len > 0) : (rest = rest[6..]) {
-        _ = try s.use(plants[@intFromFloat(rest[0])], .ground, .{ .position = .{ rest[1], rest[2], rest[3] }, .scale = rest[4], .rotation = turned(rest[5], 0, 0) });
+        try s.stand(&plants, rest[0..6]);
     }
     return true;
 }

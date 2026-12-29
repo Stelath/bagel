@@ -17,7 +17,7 @@ const bicycle: dirt.Machine = .{ .ends = .{ "_steer", "_wheel", "_wheel" }, .bar
 
 /// What assets/fjord.py wrote: how many plants there are and where the summit is; the road's x and y for each metre of z from -370 to 370; and the plants, six numbers each.
 const written align(4) = @embedFile("fjord").*;
-const plants = [_][]const u8{ "grass_mid_a", "grass_small_a", "hay_b", "hay_d", "bush_a", "bush_c", "fern_b" };
+const plants = [_]struct { []const u8, f32 }{ .{ "meadow", 0.7 }, .{ "meadow_other", 0.5 }, .{ "hay", 0.8 }, .{ "hay_other", 0.9 }, .{ "scrub", 0.6 }, .{ "scrub_other", 0.5 }, .{ "fern", 0.7 } };
 const reach = 370;
 
 fn numbers() []align(4) const f32 {
@@ -54,7 +54,7 @@ fn road(s: *Stage) !bool {
     const all = numbers();
     var rest = all[4 + 2 * (2 * reach + 1) ..][0 .. 6 * @as(usize, @intFromFloat(all[0]))];
     while (rest.len > 0) : (rest = rest[6..]) {
-        _ = try s.use(plants[@intFromFloat(rest[0])], .ground, .{ .position = .{ rest[1], rest[2], rest[3] }, .scale = rest[4], .rotation = turned(rest[5], 0, 0) });
+        try s.stand(&plants, rest[0..6]);
     }
     return true;
 }
