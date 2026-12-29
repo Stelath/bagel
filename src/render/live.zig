@@ -153,6 +153,9 @@ pub const Live = struct {
     flow: gpu.Texture,
     way: gpu.Texture,
     nets: gpu.Texture,
+    /// Where the sea throws white water, how what is seen goes, metres a second along x and z: the `flow`, and the roll over it; and how
+    /// many throws ago what a crest let go came by, and how much of it (src/render/surf.zig).
+    moves: ?gpu.Texture,
     /// Its foam's map (shaders/livelay.slang).
     foam: gpu.Texture,
     /// What flies over it (shaders/livespray.slang).
@@ -271,6 +274,7 @@ pub const Live = struct {
             .flow = try d.createTexture(target),
             .way = try d.createTexture(target),
             .nets = try d.createTexture(target),
+            .moves = if (detail.throws) try d.createTexture(.{ .width = side, .height = side, .format = .rgba16_float, .usage = .{ .sampled = true, .storage = true } }) else null,
             .bed_pipeline = bed_pipeline,
             .move_pipeline = move_pipeline,
             .step_pipeline = step_pipeline,
@@ -305,6 +309,7 @@ pub const Live = struct {
     /// Not while a frame that uses it is being recorded.
     pub fn deinit(self: *Live, d: *gpu.Device) void {
         for ([_]gpu.Texture{ self.still, self.shape, self.flow, self.way, self.nets, self.foam, self.none } ++ self.smoothed) |t| d.destroyTexture(t);
+        if (self.moves) |t| d.destroyTexture(t);
         for ([_]gpu.Buffer{ self.uniform, self.bed, self.held, self.spray, self.flecks, self.laid } ++ self.states) |b| d.destroyBuffer(b);
     }
 

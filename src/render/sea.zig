@@ -229,6 +229,8 @@ fn seen(ground: format.Ground, level: f32, eye: math.Vec3, from: f32, to: f32) b
 
 pub const Sea = struct {
     settings: Settings,
+    /// Whether its shader is the one with white water, as `parcels` were wanted at the start.
+    throws: bool,
     waves: [wave_count]Wave,
     variance: [3]f64,
     ground: format.Ground,
@@ -295,7 +297,7 @@ pub const Sea = struct {
                 .color_format = .rgba16_float,
                 .depth = .{ .compare = .always, .write = true },
                 .cull_mode = .none,
-                .bindings = &(own_bindings ++ sky),
+                .bindings = if (settings.parcels > 0) &(own_bindings ++ [_]gpu.Binding{.texture} ++ sky) else &(own_bindings ++ sky),
             });
             spray_pipelines[i] = try d.createRenderPipeline(.{
                 .module = try d.createShaderModule(@embedFile("shaders/spray" ++ suffix)),
@@ -346,6 +348,7 @@ pub const Sea = struct {
             .fine_pipeline = band_pipelines[1],
             .bands_group = try d.createBindGroup(band_pipelines[0], &.{.{ .buffer = uniform }}),
             .settings = settings,
+            .throws = settings.parcels > 0,
             .waves = all,
             .variance = variance(all, settings.wind_speed),
             .ground = ground,
@@ -381,18 +384,19 @@ pub const Sea = struct {
         const grid = try d.createTexture(desc);
         const moved = try d.createTexture(.{ .width = size[0], .height = size[1], .format = .rg16_float, .usage = .{ .render_target = true, .sampled = true } });
         const with_sea = try d.createTexture(desc);
+        const own = [_]gpu.Resource{
+            .{ .buffer = view },         .{ .buffer = self.medium },     .{ .buffer = self.uniform }, .{ .texture = scene },           .{ .texture = depth },
+            .{ .texture = grid },        .{ .texture = self.shore_map }, .{ .texture = self.bands },  .{ .texture = self.fine_bands }, .{ .sampler = self.bands_sampler },
+            .{ .buffer = live.uniform }, .{ .texture = live.shape },     .{ .texture = live.flow },   .{ .texture = live.way },        .{ .texture = live.nets },
+            .{ .texture = live.foam },   .{ .texture = self.speckle },   .{ .texture = moved },
+        };
         return .{
             .grid = grid,
             .moved = moved,
             .depth = with_sea,
             .spray_group = try d.createBindGroup(self.spray_pipelines[0], &([_]gpu.Resource{ .{ .buffer = view }, .{ .buffer = live.spray }, .{ .texture = with_sea } } ++ sky)),
             .grid_group = try d.createBindGroup(self.grid_pipelines[0], &.{ .{ .buffer = view }, .{ .buffer = self.uniform }, .{ .texture = self.shore_map }, .{ .sampler = self.grid_sampler }, .{ .buffer = live.uniform }, .{ .texture = live.shape }, .{ .texture = live.flow }, .{ .texture = live.way } }),
-            .group = try d.createBindGroup(self.pipelines[0], &([_]gpu.Resource{
-                .{ .buffer = view },         .{ .buffer = self.medium },     .{ .buffer = self.uniform }, .{ .texture = scene },           .{ .texture = depth },
-                .{ .texture = grid },        .{ .texture = self.shore_map }, .{ .texture = self.bands },  .{ .texture = self.fine_bands }, .{ .sampler = self.bands_sampler },
-                .{ .buffer = live.uniform }, .{ .texture = live.shape },     .{ .texture = live.flow },   .{ .texture = live.way },        .{ .texture = live.nets },
-                .{ .texture = live.foam },   .{ .texture = self.speckle },   .{ .texture = moved },
-            } ++ sky)),
+            .group = try d.createBindGroup(self.pipelines[0], if (self.throws) &(own ++ [_]gpu.Resource{.{ .texture = live.moves orelse live.none }} ++ sky) else &(own ++ sky)),
         };
     }
 

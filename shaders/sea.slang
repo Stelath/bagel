@@ -33,6 +33,9 @@ Texture2D<float4> live_nets;
 Texture2D<float4> live_foam; // bubbles below the surface, foam above
 Texture2D<float4> speckle; // four channels of chance, NOISE_SIDE texels a side
 Texture2D<float2> sea_moved; // shaders/seagrid.slang's: metres along x and z the live water is drawn from where it is
+#ifdef THROWS
+Texture2D<float4> live_moves; // shaders/surfparcel.slang's
+#endif
 
 /// The share of a wave a pixel's footprint leaves: exp(-FILTER radians^2 across it), a Gaussian about half a pixel wide.
 static const float FILTER = 0.035;
@@ -775,12 +778,13 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
 #ifdef THROWS
     Froth over = {};
     if (share > 0) over = frothLaid(from, to, pixel, along);
-    // Its own water turns white where it falls and tumbles. The streaks go with the sheet, whose length `along` tells.
+    // Its own water turns white where it falls and slides down, and the streaks go with it.
     float turned = 0;
-    if (lip.high > 0) {
-        float2 crestwise = float2(dot(from, float2(m.a, -m.b)), lip.along);
+    float2 slid = share > 0 ? live_moves.SampleLevel(sky_sampler, liveUv(live, from), 0).ba : 0;
+    if (max(slid.y, lip.much) > 0) {
+        float2 crestwise = float2(dot(from, float2(m.a, -m.b)), slid.x);
         float streaks = 0.6 * noises(crestwise / float2(0.11, 0.35)).x + 0.4 * noises(crestwise / float2(0.04, 0.2) + 7.1).y;
-        turned = share * whitened(lip, streaks, 0.6 * noises(from / 1.3).x + 0.4 * noises(from / 0.4).z);
+        turned = share * whitened(slid, tornOff(lip), streaks, 0.6 * noises(from / 1.3).x + 0.4 * noises(from / 0.4).z);
     }
     // Preserve the layer in shallow wash where flecks cannot sink.
     over.amount -= 1.5 * smoothstep(0.1, 0.6, fresh) * smoothstep(0.03, 0.2, s.height - m.g);

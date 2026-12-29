@@ -279,7 +279,9 @@ void cs_step(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint loca
         }
     }
     // Calm water forgets it and does not age meanwhile, or it would keep some for good and throw a lip wherever it is steep.
-    if (o.air < 0.05 && breaking <= 0) curl *= exp(-live.step / 0.15);
+    // Where the sea throws white water, water that a wave has left behind forgets it however full of air: the next wave took over its age at its
+    // foot, and had its roll before it broke.
+    if (breaking <= 0 && (o.air < 0.05 || (live.lively == 2 && length(u) < 0.25 * sqrt(G * o.h)))) curl *= exp(-live.step / 0.15);
     else if (curl > 0.02 || breaking > 0.3) curl += live.step / throwLasts(live);
     o.curl = min(curl, 30);
     // Thick foam falls together within a second or two, the lace it leaves lasts.

@@ -15,12 +15,12 @@ struct Lip {
     float high; // metres from foot to crest
     float hollow; // how deep under the lip it lies, 0 to 1
     float age; // throws since its crest began to throw: it lands at 1
-    float air; // beaten into it, 0 to 1
-    float whole; // how much of the crest to both sides breaks as well: 1, and half that where the stretch that breaks ends
 };
 
 /// Where along the face the lip's edge is.
 static const float LIP_EDGE = 0.45;
+/// How far ahead of the crest the lip lands, in heights of the wave. What goes over without a lip slides down the face as fast.
+static const float LIP_OUT = 1.4;
 /// The face is felt out in this many places, this many metres apart; where the sea throws white water a higher swell, which
 /// breaks with a longer face, is felt out this much of its height apart.
 static const int LIP_REACH = 8;
@@ -44,15 +44,19 @@ float lipPhase<let LONG : bool>(Live live, float2 at, float curl) {
 /// How far a crest that threw once, `curl` throws ago, has gone over into a roll that tumbles before it, 0 to 1.
 float rolledOver(float curl) { return smoothstep(0.8, 1.3, curl); }
 
-/// The share of a breaking wave's own water that has turned white at `lip`, which `streaks` and `lumps`, 0 to 1, leave uneven. The sheet tears
-/// into streaks as it falls, from its edge back. Where it lands the white begins, and climbs from there through the whole face to the crest,
-/// less far toward the ends of the stretch that breaks: those would else be cut off straight.
-float whitened(Lip lip, float streaks, float lumps) {
-    if (lip.high <= 0) return 0;
+/// How far the sheet at `lip` has come apart: more the longer it falls, from its edge back.
+float tornOff(Lip lip) {
     float up = lip.along < LIP_EDGE ? lip.along / LIP_EDGE : 0;
-    float torn = lip.much * smoothstep(0.1, 0.9, lip.age) * lerp(0.4, 1, up) * float(up > 0);
-    float climbs = min(0.8 * (lip.age - 0.8), 1.5) + 1.4 * (lumps - 0.5) - (1 - lip.along) - 1.8 * (1 - smoothstep(0.4, 1, lip.whole));
-    return max(smoothstep(0, 0.35, torn - 0.75 * streaks), smoothstep(-0.1, 0.25, climbs) * smoothstep(0.05, 0.3, lip.air)) * (1 - smoothstep(0.92, 1, lip.along));
+    return lip.much * smoothstep(0.1, 0.9, lip.age) * lerp(0.4, 1, up) * float(up > 0);
+}
+
+/// The share of a breaking wave's own water that has turned white, which `streaks` and `lumps`, 0 to 1, leave uneven: where the lip is `torn`,
+/// and where what goes over has slid down the face from the crest (Longuet-Higgins and Turner 1974), `slid.y` of it `slid.x` throws ago. It
+/// begins in streaks, and the face behind it clears again.
+float whitened(float2 slid, float torn, float streaks, float lumps) {
+    float since = slid.x + 0.7 * (lumps - 0.5);
+    float much = max(torn, slid.y * smoothstep(0, 0.4, since) * (1 - smoothstep(0.8, 2, since)));
+    return smoothstep(0, 0.35, 1.2 * much - 0.85 * lerp(streaks, lumps, smoothstep(0.5, 1, since)));
 }
 
 /// The face `t` of the way from the crest, metres ahead of it and up, of a wave `high` that thrown for `phase` of its
@@ -61,7 +65,7 @@ float whitened(Lip lip, float streaks, float lumps) {
 float2 lipCurve(float t, float phase, float high, float wide) {
     float2 slope = float2(wide, -high);
     float thrown = smoothstep(0, 0.4, phase);
-    float2 edge = lerp(LIP_EDGE * slope, float2(max(LIP_EDGE * min(wide, 2.5 * high), 1.4 * high * phase), -0.8 * high * phase * phase), thrown);
+    float2 edge = lerp(LIP_EDGE * slope, float2(max(LIP_EDGE * min(wide, 2.5 * high), LIP_OUT * high * phase), -0.8 * high * phase * phase), thrown);
     if (t < LIP_EDGE) {
         float a = t / LIP_EDGE;
         return float2(edge.x * a, edge.y * a * a);
@@ -78,7 +82,7 @@ float2 lipCurve(float t, float phase, float high, float wide) {
 /// `LONG` where the sea throws white water: the lip is longer, and a crest throws no more once it is a roll.
 Lip lipAt<let LONG : bool>(Live live, Texture2D<float4> shape, Texture2D<float4> way, SamplerState linear, float2 xz, float2 landward, float ground, float spacing) {
     float stride = LONG ? max(LIP_STRIDE, LIP_LONG * live.shore.z) : LIP_STRIDE;
-    Lip o = { float2(0), 0, float3(0, 1, 0), 0, 0, 0, 0, 0, 0, 0 };
+    Lip o = { float2(0), 0, float3(0, 1, 0), 0, 0, 0, 0, 0 };
     if (live.lively == 0 || spacing >= 0.2) return o;
     // The crest is here or behind, as far as is felt out below; look less far, and a lip is cut off where this misses it.
     float curl = 0;
@@ -124,8 +128,7 @@ Lip lipAt<let LONG : bool>(Live live, Texture2D<float4> shape, Texture2D<float4>
     float t = from / wide;
     if (t <= 0 || t >= 1) return o;
     float2 at = xz - landward * from;
-    float2 beaten = way.SampleLevel(linear, liveUv(live, at - landward * 0.12), 0).ba;
-    curl = beaten.y;
+    curl = way.SampleLevel(linear, liveUv(live, at - landward * 0.12), 0).a;
     float broken = smoothstep(0.02, 0.6, curl);
     // It falls the way its face looks. Where two crests run together that is along the wave, and nothing is thrown.
     float2 fall = -shape.SampleLevel(linear, liveUv(live, at + landward * (0.5 * wide)), 0).gb;
@@ -147,8 +150,6 @@ Lip lipAt<let LONG : bool>(Live live, Texture2D<float4> shape, Texture2D<float4>
     o.along = t;
     o.high = high;
     o.age = curl;
-    o.air = beaten.x;
-    if (LONG) [unroll] for (int i = 0; i < 4; i++) o.whole += 0.25 * smoothstep(0.05, 0.35, way.SampleLevel(linear, liveUv(live, at - landward * 0.12 + (i < 2 ? 0.8 : 2) * (i % 2 == 0 ? high : -high) * float2(-landward.y, landward.x)), 0).b);
     o.hollow = o.much * phase * smoothstep(LIP_EDGE, LIP_EDGE + 0.12, t) * (1 - smoothstep(0.75, 1, t));
     return o;
 }

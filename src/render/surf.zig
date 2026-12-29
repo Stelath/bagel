@@ -47,7 +47,7 @@ pub const Surf = struct {
     texture: gpu.Texture,
     /// The roll before the waves, for each cell of the live water.
     rolls: gpu.Texture,
-    /// How what is seen there goes, metres a second along x and z: the live water's `flow`, and the roll over it.
+    /// `Live.moves`.
     moves: gpu.Texture,
     pipelines: [passes]gpu.ComputePipeline,
     /// Those that read the live water, for each of the buffers it is in by turns.
@@ -68,7 +68,6 @@ pub const Surf = struct {
         const texture = try d.createTexture(.{ .width = pool[0] * (brick + 2), .height = pool[1] * (brick + 2), .layers = pool[2] * (brick + 2), .dimension = .@"3d", .format = .r32_float, .usage = .{ .sampled = true, .storage = true } });
         const map: gpu.TextureDesc = .{ .width = live.detail.side, .height = live.detail.side, .format = .rgba16_float, .usage = .{ .sampled = true, .storage = true } };
         const rolls = try d.createTexture(map);
-        const moves = try d.createTexture(map);
         const clamp = try d.createSampler(.{ .address_mode = .clamp_to_edge });
         const all = [_]gpu.Binding{ .uniform, .uniform, .storage, .storage, .storage, .storage, .storage, .storage, .storage, .texture, .texture, .texture, .sampler, .texture, .sampler, .texture };
         const codes = [passes][]const u8{
@@ -86,7 +85,7 @@ pub const Surf = struct {
             @embedFile("shaders/surfbricks"),
         };
         const own = [passes][]const gpu.Binding{ &.{.storage}, &.{ .uniform, .uniform, .storage, .texture, .texture, .texture, .texture, .sampler, .storage, .storage, .image, .image }, &all, &.{.storage}, all[0..4], &.{ .storage, .storage, .storage }, &.{.storage}, &.{.storage}, &.{.storage}, &all, &.{ .uniform, .storage, .storage }, &.{ .uniform, .storage, .storage, .storage, .storage, .image } };
-        var self: Surf = .{ .count = count, .uniform = uniform, .buffers = buffers, .texture = texture, .rolls = rolls, .moves = moves, .pipelines = undefined, .groups = undefined, .views = undefined, .clamp = clamp };
+        var self: Surf = .{ .count = count, .uniform = uniform, .buffers = buffers, .texture = texture, .rolls = rolls, .moves = live.moves.?, .pipelines = undefined, .groups = undefined, .views = undefined, .clamp = clamp };
         const u = R{ .buffer = uniform };
         const l = R{ .buffer = live.uniform };
         for (&self.pipelines, codes, own, 0..) |*p, code, layout, i| {
@@ -95,7 +94,7 @@ pub const Surf = struct {
                 const whole = [_]R{ u, l, .{ .buffer = parcels }, .{ .buffer = bricks }, .{ .buffer = water }, .{ .buffer = push }, .{ .buffer = tally }, .{ .buffer = crests }, .{ .buffer = state }, .{ .texture = live.shape }, .{ .texture = live.flow }, .{ .texture = rolls }, .{ .sampler = clamp }, .{ .texture = sea.speckle }, .{ .sampler = sea.bands_sampler }, .{ .texture = live.way } };
                 const bound: []const R = switch (i) {
                     0, 6 => &.{.{ .buffer = tally }},
-                    1 => &.{ u, l, .{ .buffer = state }, .{ .texture = live.shape }, .{ .texture = live.way }, .{ .texture = live.flow }, .{ .texture = sea.shore_map }, .{ .sampler = clamp }, .{ .buffer = crests }, .{ .buffer = tally }, .{ .texture = rolls }, .{ .texture = moves } },
+                    1 => &.{ u, l, .{ .buffer = state }, .{ .texture = live.shape }, .{ .texture = live.way }, .{ .texture = live.flow }, .{ .texture = sea.shore_map }, .{ .sampler = clamp }, .{ .buffer = crests }, .{ .buffer = tally }, .{ .texture = rolls }, .{ .texture = live.moves.? } },
                     2, 9 => &whole,
                     3 => &.{.{ .buffer = bricks }},
                     4 => whole[0..4],
@@ -125,7 +124,6 @@ pub const Surf = struct {
         d.destroyBuffer(self.uniform);
         d.destroyTexture(self.texture);
         d.destroyTexture(self.rolls);
-        d.destroyTexture(self.moves);
     }
 
     /// After the live water's own steps.

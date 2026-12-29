@@ -25,10 +25,10 @@ Texture2D<float4> beaten; // its fs_way's
 Texture2D<float4> speed; // its fs_flow's
 Texture2D<float4> shore_map;
 SamplerState linearClamp;
-RWStructuredBuffer<uint4> crests; // which cell; how much water it throws a second (cubic metres, as a float); in halves how much its roll takes in, and how far the lip's edge that it is thrown from is moved up, along x and along z: none if a roll throws it
+RWStructuredBuffer<uint4> crests; // which cell; in halves how much water it throws a second, 1e-4 cubic metres, and how far the lip has fallen there; how much its roll takes in, and how far the lip's edge that it is thrown from is moved up, along x and along z: none if a roll throws it
 RWStructuredBuffer<Atomic<uint>> tally;
 [format("rgba16f")] WTexture2D<float4> rolls; // r metres the roll stands over the water, g how high the wave is, ba how its front runs along x and z
-[format("rgba16f")] WTexture2D<float4> moves; // rg how what is seen there goes along x and z: the roll, or the water
+[format("rgba16f")] WTexture2D<float4> moves; // rg how what is seen there goes along x and z: the roll, or the water; b how many throws ago what goes over came by, a how much of it there is
 
 /// White water that tumbles before a front `high` metres high fills 0.9 high^2 of each metre of crest (Svendsen 1984), most of
 /// it air, and goes round once in about 4 sqrt(high / g): so much a second for each square metre of a front twice as long as high.
@@ -40,8 +40,8 @@ static const float ROLLER=0.9;
 static const float AHEAD=0.6;
 static const float FACE=0.55;
 static const float MOST=0.9;
-/// The share of the wave's height that the sheet's edge is thick, over the share of that which it is thrown from.
-static const float SHEET=0.06;
+/// The share of the wave's height that the sheet is thick.
+static const float SHEET=0.1;
 /// Seconds in which an empty roll fills, and in which its lumps go by.
 static const float FILLS=0.25;
 static const float LUMPS=0.8;
@@ -63,14 +63,22 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float2 way=-shore.ba;
     float here=topAt(xz), top=here, low=here;
     float2 foot=xz;
-    float stride=max(0.09,0.25*live.shore.z), behind[13], before[13];
+    int lowest=0;
+    // Felt out in steps that grow, from less than a front is long to all of a wave's face: it steepens at its foot, metres before the crest that
+    // goes over, and seen from there alone the white came out of the water at the foot. A crest beyond a dip is another wave's.
+    float stride=max(0.09,0.25*live.shore.z), behind[13], before[13], off[13];
     behind[0]=before[0]=here;
+    off[0]=0;
+    float same=1;
     [unroll] for(int k=1;k<=12;k++) {
-        float2 f=xz+stride*k*way;
+        off[k]=stride*k*(1+0.12*k);
+        float2 f=xz+off[k]*way;
         before[k]=topAt(f);
-        behind[k]=topAt(xz-stride*k*way);
+        behind[k]=topAt(xz-off[k]*way);
+        same*=1-smoothstep(LIP_DIP,3*LIP_DIP,top-behind[k]);
+        behind[k]=lerp(min(behind[k],top),behind[k],same);
         top=max(top,behind[k]);
-        if(before[k]<low) { low=before[k]; foot=f; }
+        if(before[k]<low) { low=before[k]; foot=f; lowest=k; }
     }
     float high=top-low;
     float2 flow=speed.SampleLevel(linearClamp,uvAt(xz),0).rg;
@@ -79,33 +87,27 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         moves.Store(c,float4(flow,0,0));
         return;
     }
-    // The roll begins at the highest place that is full of air. That is the crest where a wave spills or has thrown; one that surges up the
-    // beach against the backwash breaks at its toe first. Weighed, not picked, or it would jump from place to place; and looked for in
-    // steps no wider than a toe that has just begun to break, or it would begin as a row of beads.
-    float3 aired[13];
-    float best=-1e3;
-    [unroll] for(int k=0;k<=12;k++) {
-        float2 b=beaten.SampleLevel(linearClamp,uvAt(xz-stride*k*way),0).ba;
-        aired[k]=float3(behind[k],smoothstep(0.05,0.35,b.x),b.y);
-        best=max(best,aired[k].x+aired[k].y);
+    // A front takes in air where it is steepest, low on its face, but it is its crest that goes over: all of the front has got as far as the place
+    // on it that began first. What lies behind the crest is past it, and what lies before the foot is old: with its age a front that ran over
+    // foam had its roll at once. Weighed, not picked, or the crest would jump from place to place.
+    float3 peak=0;
+    [unroll] for(int k=0;k<=12;k++) peak+=exp((behind[k]-top)/0.012)*float3(k,off[k],1);
+    peak/=peak.z;
+    float2 age=0, aired=0;
+    [unroll] for(int k=-12;k<=12;k++) {
+        float along=k<0 ? -off[-k] : off[k];
+        float2 b=beaten.SampleLevel(linearClamp,uvAt(xz+along*way),0).ba;
+        float air=(k>0 ? float(k<=lowest) : saturate(peak.x+1+k))*smoothstep(0.15,0.35,((k>0 ? before[k] : behind[-k])-low)/high)*smoothstep(0.15,0.5,b.x);
+        age=max(age,air*float2(1,b.y));
+        aired+=air*float2(along,1);
     }
-    float4 sum=0;
-    float all=0;
-    [unroll] for(int k=0;k<=12;k++) {
-        float share=exp((aired[k].x+aired[k].y-best)/0.012);
-        sum+=share*float4(k,aired[k]);
-        all+=share;
-    }
-    sum/=all;
-    // All of the wave feeds it, however low down it begins.
-    float start=sum.y, from=stride*sum.x;
-    float2 crest=xz-from*way;
+    // Where along the face the air is, and the crest.
+    float2 broken=xz+aired.x/max(aired.y,1e-3)*way, crest=xz-peak.y*way;
     // A front takes in what the water it runs over does not bring.
     LiveCell full=cells[cellAt(crest)], thin=cells[cellAt(foot)];
     float front=clamp(dot(float2(full.qx-thin.qx,full.qz-thin.qz),way)/max(full.h-thin.h,0.03),0,3*sqrt(9.81*max(full.h,0.01)));
-    // The water that has gone over lies on the face, from the crest down to a blunt toe. It is there once the crest has come down, and grows out of
-    // water that is white by then (`whitened`): begun with the throw, it stood on clear water before the wave.
-    float2 age=sum.zw;
+    // The water that has gone over lies on the face, from the crest down to a blunt toe. That is where the lip's edge comes down, and runs on from
+    // there as fast as it was thrown: begun at the wave's foot, the roll rose out of clear water before the wave.
     Lip lip=lipAt<true>(live,shape,beaten,linearClamp,xz,way,shore.g,0);
     // The air goes in where the front runs onto the water before it: there the roll lies, blunt ahead and thinning up the face, clear water
     // above it. How far this place is behind where the face goes through a fifth of its height, its foot, and through four, for a crest may be
@@ -113,8 +115,8 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float2 edges=low+float2(0.2,0.8)*high, ahead=0, back=0, up=1, down=1;
     [unroll] for(int k=0;k<12;k++) {
         float2 a=over_(before[k],before[k+1],edges), b=1-over_(behind[k],behind[k+1],edges);
-        ahead+=up*a;
-        back+=down*b;
+        ahead+=up*a*(off[k+1]-off[k]);
+        back+=down*b*(off[k+1]-off[k]);
         up*=a;
         down*=b;
     }
@@ -126,14 +128,15 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         lumps+=(1-abs(2*f-1))*(0.55*valueNoise(rides/size,4096,151+k)+0.45*valueNoise(rides/(0.42*size)+7.3,4096,157+k));
     }
     // Its foot runs ahead in lobes.
-    float2 behind_=stride*(ahead-back)+high*(lumps-0.5);
-    float reach=AHEAD*high+FACE*max((behind_.x-behind_.y)/0.6,0.6*high), u=(behind_.x+AHEAD*high)/reach, nose=saturate(u/0.4), tail=saturate((u-0.4)/0.6);
+    float2 behind_=ahead-back+high*(lumps-0.5);
+    float wide=max((behind_.x-behind_.y)/0.6,0.6*high), toe=min(0.8*wide+AHEAD*high,LIP_OUT*high*age.y);
+    float reach=max(min(AHEAD*high+FACE*wide,toe),1e-3), u=(behind_.x-0.8*wide+toe)/reach, nose=saturate(u/0.4), tail=saturate((u-0.4)/0.6);
     float holds=ROLLER*saturate(age.y*throwLasts(live)/(GROWS*sqrt(high/9.81)));
-    float over=u>=1 ? 0 : age.x*high*min(holds*high/(0.8*reach),MOST)*sqrt(nose*(2-nose))*(1-tail)*(1-tail)*smoothstep(0.9,2.2,age.y);
+    float over=u>=1 ? 0 : age.x*high*min(holds*high/(0.8*reach),min(MOST,0.25*toe/high))*sqrt(nose*(2-nose))*(1-tail)*(1-tail)*smoothstep(0.05,0.3,age.y);
     over*=smoothstep(0.03,0.08,high)*lerp(0.55,1.4,smoothstep(0.2,0.8,lumps));
     // Toward the ends of the stretch that breaks it grows lower, or it would stop like a cut-off log.
     float ends=0;
-    [unroll] for(int k=0;k<4;k++) ends+=0.25*smoothstep(0.05,0.35,beaten.SampleLevel(linearClamp,uvAt(crest+(k<2 ? 0.6 : 1.3)*((k&1)!=0 ? high : -high)*float2(-way.y,way.x)),0).b);
+    [unroll] for(int k=0;k<4;k++) ends+=0.25*smoothstep(0.05,0.35,beaten.SampleLevel(linearClamp,uvAt(broken+(k<2 ? 0.6 : 1.3)*((k&1)!=0 ? high : -high)*float2(-way.y,way.x)),0).b);
     over*=smoothstep(0.4,1,ends);
     LiveCell w=cells[id.x];
     // In patches: a crest does not break alike all along.
@@ -142,20 +145,22 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float face=(here-low)/high, falling=smoothstep(0.08,0.25,(here-topAt(xz+0.36*way))/0.36);
     float spill=smoothstep(0.6,0.9,face)*falling;
     rolls.Store(c,float4(over,high,front*way));
-    moves.Store(c,float4(lerp(flow,front*way,smoothstep(0,0.05,over)),0,0));
+    // What the crest let go runs down the face as far ahead as a lip would land, and is the wave's own water turned white.
+    float below=0.8*wide-behind_.x;
+    float white=age.x*smoothstep(0.4,1,ends)*smoothstep(0.03,0.08,high)*smoothstep(-0.4*high,0,below)*(1-smoothstep(0.8*wide,0.8*wide+AHEAD*high,below));
+    moves.Store(c,float4(lerp(flow,front*way,smoothstep(0,0.05,over)),age.y-max(below,0)/(LIP_OUT*high),white));
 
     float most=w.h<0.05 ? 0 : ROLLS*patch*sqrt(9.81*high)*smoothstep(0.05,0.35,w.air)*smoothstep(0.04,0.12,high)*live.cell*live.cell;
     // It splashes up mostly where the roll lies, for there the water goes in; a little comes off the crest.
-    float splash=0.1*most*rolledOver(w.curl)*(smoothstep(0.02,0.08,over)+spill);
-    // Thrown from the lip's edge, where one is drawn.
-    // As much as the sheet is thick there, a twentieth of the wave's height, at the speed it runs out over the front.
-    float edge=SHEET*sqrt(9.81*high)*live.cell*live.cell*lip.much*smoothstep(LIP_EDGE-0.2,LIP_EDGE-0.1,lip.along)*(1-smoothstep(LIP_EDGE,LIP_EDGE+0.1,lip.along));
+    float splash=0.1*most*rolledOver(w.curl)*(smoothstep(0.02,0.08,over)+0.3*spill);
+    // Where a lip is drawn it comes apart as it falls, from its edge back: all that is white before the wave has come over with it.
+    float edge=SHEET*sqrt(9.81*high)*live.cell*live.cell*tornOff(lip)*(1-smoothstep(LIP_EDGE,LIP_EDGE+0.1,lip.along)), fallen=max(0,top-here-lip.raised);
     float rate=max(splash,edge);
     float3 from_lip=edge>splash ? float3(lip.moved.x,lip.raised,lip.moved.y) : 0;
     if(over<LEAST && rate<=0) return;
     uint n;
     n=tally[CRESTS].add(1);
-    if(n<live.cells/4) crests[n]=uint4(id.x,asuint(rate),f32tof16(over<LEAST ? 0 : over*live.cell*live.cell*FILLED/FILLS)|f32tof16(from_lip.y)<<16,f32tof16(from_lip.x)|f32tof16(from_lip.z)<<16);
+    if(n<live.cells/4) crests[n]=uint4(id.x,f32tof16(1e4*rate)|f32tof16(fallen)<<16,f32tof16(over<LEAST ? 0 : over*live.cell*live.cell*FILLED/FILLS*smoothstep(0.3,1.5,age.y))|f32tof16(from_lip.y)<<16,f32tof16(from_lip.x)|f32tof16(from_lip.z)<<16);
 }
 #else
 RWStructuredBuffer<Flying> parcels;
@@ -359,7 +364,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float much=parcelAt(surf,length(float3(at.x,here,at.y)-surf.eye.xyz));
     // Either the roll takes it in, where it still has room, or it is thrown.
     float chance=hash01(key,4)*max(idle,1)*much/(dt*many)-f16tof32(crest.z&0xffff);
-    if(chance>=asfloat(crest.y)) return;
+    if(chance>=1e-4*f16tof32(crest.y&0xffff)) return;
     if(chance<0) {
         float y=hash01(key,6);
         p.at=float4(at.x,here+y*roll.r,at.y,much);
@@ -372,7 +377,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float fast=length(flow), front=length(roll.ba);
     flow/=max(fast,1e-3);
     float3 edge=float3(f16tof32(crest.w&0xffff),f16tof32(crest.z>>16),f16tof32(crest.w>>16));
-    float phase=min(w.curl,1), thrown=any(edge!=0) ? 1 : 0;
+    float thrown=any(edge!=0) ? 1 : 0;
     float then=hash01(key,5)*dt;
     // Bursts as large as half a wave is high, and finer ones in them; of one size for all of the sea, or neighbours would read
     // other noise.
@@ -383,9 +388,9 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     if(hash01(key,7)>smoothstep(0.02,0.1,0.35*fine+0.4*small.w+0.35*large.w)+0.01) return;
     float2 across=float2(-flow.y,flow.x);
     float up=sqrt(2*9.81*high);
-    float2 ahead=flow*(front*(1+0.5*large.x+0.25*small.x)+thrown*1.4*high/throwLasts(live))+across*up*(0.7*large.y+0.4*small.y+0.4*(1-thrown)*(hash01(key,8)-0.5));
+    float2 ahead=flow*(front*(1+0.5*large.x+0.25*small.x)+thrown*LIP_OUT*high/throwLasts(live))+across*up*(0.7*large.y+0.4*small.y+0.4*(1-thrown)*(hash01(key,8)-0.5));
     // At many speeds from one place, or it would stand there as a post.
-    float rises=lerp(up*max(0,0.15+1.3*large.z+0.7*small.z)*lerp(0.3,1.1,sqrt(hash01(key,9))),-1.6*high*phase/throwLasts(live),thrown);
+    float rises=lerp(up*max(0,0.15+1.3*large.z+0.7*small.z)*lerp(0.3,1.1,sqrt(hash01(key,9))),-sqrt(2*9.81*f16tof32(crest.y>>16)),thrown);
     p.velocity=float4(ahead.x,rises,ahead.y,then+1e-4);
     p.at.xz=at+edge.xz+then*ahead;
     p.at.y=here+roll.r*(1-thrown)+edge.y+0.12*high*(hash01(key,6)-0.3)*(1-0.8*thrown)+then*rises;
