@@ -240,6 +240,15 @@ FrothSeen seeFroth(Texture2D<float4> speckle, SamplerState repeating, Froth f, f
     FrothSeen o = { 0, float3(0), 1, 1, 0, 0 };
     strewn(speckle, repeating, f);
     if (f.amount + f.wide < -3 && f.piled <= 0) return o;
+    // It stands thick along lines that join, and has drained to a film between them. New foam is thick all over, and so is the rim that a wash
+    // pushes before itself. (Here, not where it is used: there the card has so much else to keep that it takes two milliseconds more.)
+    float drains = lerp(2.4, 0.9, saturate(f.heaves / 0.05)) * smoothstep(0.05, 0.4, f.behind), veil = 0;
+    if (drains > 0) [unroll] for (uint i = 0; i < 3; i++) if (f.shows[i] > 0.01) {
+        float2 q = f.rest[i] + 1.4 * f.bent[i];
+        float2 films = float2(bubbles(speckle, mul(TURNED[2], q), 0.52, 53, 0.55), bubbles(speckle, mul(TURNED[3], q), 0.21, 71, 0.5));
+        veil += f.shows[i] * dot(lerp(films, 0.355, smoothstep(0.15, 0.5, f.size / float2(0.52, 0.21))), float2(1, 0.6));
+    }
+    float drained = exp(-drains * veil);
     float most = BLANKET * saturate(0.5 * (f.amount + f.wide) + 1.5) + 1.6 * (f.behind < 1 ? f.piled : 0);
     // Close by it stands up from what it lies on: down the ray until that runs into it.
     float2 off = 0;
@@ -311,15 +320,6 @@ FrothSeen seeFroth(Texture2D<float4> speckle, SamplerState repeating, Froth f, f
         o.open *= exp(-1.6 * sunk);
     }
     float layers = t / BUBBLE;
-    // It stands thick along lines that join, and has drained to a film between them. New foam is thick all over, and so is the rim that a wash
-    // pushes before itself.
-    float drains = lerp(2.4, 0.9, saturate(f.heaves / 0.05)) * smoothstep(0.05, 0.4, f.behind), veil = 0;
-    if (drains > 0) [unroll] for (uint i = 0; i < 3; i++) if (f.shows[i] > 0.01) {
-        float2 q = f.rest[i] + 1.4 * f.bent[i];
-        float2 films = float2(bubbles(speckle, mul(TURNED[2], q), 0.52, 53, 0.55), bubbles(speckle, mul(TURNED[3], q), 0.21, 71, 0.5));
-        veil += f.shows[i] * dot(lerp(films, 0.355, smoothstep(0.15, 0.5, f.size / float2(0.52, 0.21))), float2(1, 0.6));
-    }
-    float drained = exp(-drains * veil);
     layers *= drained;
     // Small openings travel with the sheet and close as the bubble layers build up.
     const float2 scales = float2(0.025, 0.011);
