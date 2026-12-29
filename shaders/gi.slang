@@ -59,6 +59,13 @@ bool sunken(float3 local) {
 #else
 #define NORMAL surfaceNormal
 #endif
+
+/// Whether `id` is of a splat of a far tree. Rays are shared between places on one surface and kept from frame to frame there, and
+/// splats have none in common: each would keep what its own few rays found, most of them nothing. They take the cones' light.
+bool ofSplat(uint id) {
+    return id >= VOXEL_BASE && id != TERRAIN_ID && !isGrass(id);
+}
+
 #ifdef ROOMS
 ConstantBuffer<Rooms> rooms;
 StructuredBuffer<uint> room_cells;
@@ -485,7 +492,7 @@ bool looksFrom(int2 px, out float3 local, out float3 n, out bool leaf, out bool 
     if (sunken(local)) return false;
     uint id = ids.Load(int3(px, 0));
     n = isGrass(id) ? float3(0, 1, 0) : NORMAL(depth, view, px, local);
-    leaf = id >= VOXEL_BASE && id != TERRAIN_ID && !isGrass(id);
+    leaf = ofSplat(id);
     if (id < VOXEL_BASE) {
         Material m = materials[materialIndex(clusters[draws[id >> 7].cluster & CLUSTER_MASK])];
         cloth = m.two_sided == 2;
@@ -637,8 +644,8 @@ void cs_rays(uint3 group : SV_GroupID, uint of : SV_GroupIndex) {
     }
     float3 p = view.eye.xyz + local;
     float dist = length(local);
-    if (open_air && dist > params.cell.z) {
-        // Too far off for rays: the passes after still ask which way it faces.
+    if (open_air && (dist > params.cell.z || ofSplat(ids.Load(int3(px, 0))))) {
+        // Too far off for rays, or a far tree's: the passes after still ask which way it faces.
         h.from = packWay(n);
         holding[heldAt(slot, gp)] = h;
         return;
@@ -1144,8 +1151,9 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
     uint id = ids.Load(int3(px, 0));
     // Grass takes the light of the ground it stands on: its blades are too thin for the depth's normal.
     if (isGrass(id)) n = float3(0, 1, 0);
-    // Voxel splats are lit as foliage, both sides.
-    bool foliage = id >= VOXEL_BASE && id != TERRAIN_ID && !isGrass(id);
+    // Voxel splats are lit as foliage, both sides, but wood from the side seen alone, as if the other had as much.
+    bool foliage = ofSplat(id);
+    if (isWood(id)) n = -normalize(local);
     bool cloth = false;
     if (id < VOXEL_BASE) {
         Material m = materials[materialIndex(clusters[draws[id >> 7].cluster & CLUSTER_MASK])];
@@ -1160,7 +1168,7 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
 #ifdef RAYS
     // Kept beside the light, in its signs, for `fs_smooth`.
     float open = foldless(id, foliage) ? 1 : unfolded(px, local, planeNormal(depth, view, px, local), FOLD_LINES, uint2(gp));
-    float4 near = float4(heldLight(gp, p, n, foliage), open_air ? raysFind(params, length(local)) : 1);
+    float4 near = float4(heldLight(gp, p, n, foliage), open_air ? (ofSplat(id) ? 0 : raysFind(params, length(local))) : 1);
     blend = lerp(blend, 1 / float(max(heldAge(held[heldAt(params.frame & 1, gp)]), 1)), near.w);
     const bool fine = false; // rays see a leaf as it is
 #else
@@ -1189,10 +1197,11 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
 #endif
     Cells cells;
     e = gather(cells, params, p, n, uint2(px), 11);
-    if (foliage) e += gather(cells, params, p, -n, uint2(px), 13);
+    if (foliage && !isWood(id)) e += gather(cells, params, p, -n, uint2(px), 13);
     if (params.inverse_world>0 && (id==TERRAIN_ID || isGrass(id)))
         e=lerp(e,groundTransfer(p,n),lerp(0.22,0.56,smoothstep(28,180,length(local))));
-    if (params.probe_origin.w == 1) e=volumeLight(p,n,foliage,e);
+    if (params.probe_origin.w == 1) e=volumeLight(p,n,foliage && !isWood(id),e);
+    if (isWood(id)) e *= 2;
 #ifdef ROOMS
     if (fine && !isGrass(id)) {
         float4 about = roomLightAbout(kept, rooms, p);

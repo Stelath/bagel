@@ -78,7 +78,7 @@ pub const View = extern struct {
     switch_px: f32 = 0,
     /// Where the voxel records' positions start in the voxel buffer.
     far_positions: u32 = 0,
-    /// From `Taa`: xored into the band's dither value, and the salt of the alpha test's and splats' hashes; 0 without it.
+    /// From `Taa`: xored into the band's dither value, and the salt of the alpha test's and splats' hashes; 0 without it. `lod.Far.throw` adds to the salt.
     dither: u32 = 0,
     frame: u32 = 0,
     /// Past this distance instances give way to the canopy over `handover_band` metres (`lod.Far`); 0 for none.
@@ -133,6 +133,8 @@ pub const Taa = extern struct {
     ball: [4]f32 = @splat(0),
 };
 
+pub const mesh_slices = 4;
+
 /// A baked mesh in the geometry stream.
 pub const BakedMesh = extern struct {
     bounds: [4]f32,
@@ -141,7 +143,7 @@ pub const BakedMesh = extern struct {
     /// Its voxel levels in the far levels, finest first; none without a voxel form or with the switch off.
     far_base: u32 = 0,
     far_levels: u32 = 0,
-    /// Side of its voxel form's cube and of its finest voxel, mesh units.
+    /// Side of its voxel form's cube, or without a switch of its own of 16 of its finest voxels; and of its finest voxel, mesh units.
     size: f32 = 0,
     voxel: f32 = 0,
     /// Its own switch, or 0 for the view's.
@@ -149,6 +151,8 @@ pub const BakedMesh = extern struct {
     minimum_px: f32 = 0,
     /// Over its materials' `Material.wind`: the bend's middle and half its range, the most branch and flutter.
     wind: [4]f32 = @splat(0),
+    /// The least and the most corner of its voxel form in each `mesh_slices`th of its height, the least above the most where nothing is.
+    slices: [2 * mesh_slices][4]f32 = @splat(@splat(0)),
 };
 
 /// `baked.Material` as the renderer uploads it, with its wind response.
@@ -244,6 +248,7 @@ pub const Selectable = extern struct {
     parent_sphere: [4]f32,
     self_error: f32,
     parent_error: f32,
+    /// How many, and from bit 16 the share of the wind's bound on branches that its own can go, as `wind.branchShare` packs it.
     triangles: u32,
     /// The pair list its material draws in.
     list: u32,
@@ -632,9 +637,18 @@ test "shaders repeat these constants" {
     try expectMirrored("sky.slang", .{ .{ "MAX_LAMPS", max_lamps }, .{ "MAX_DUST", max_dust } });
     // The mesh shaders written by hand for Metal.
     try expectMirrored("voxel_mesh.metal", .{.{ "FAR_SLOTS", far_slots }});
-    inline for (.{ .{ "voxel_mesh.metal", &.{ "VOXEL_BASE", "FAR_PIECE" } }, .{ "visibility_mesh.metal", &.{"CLUSTER_MASK"} }, .{ "wind.metal", &.{ "PI", "GUST_CELL", "GUST_PERIOD", "BEND", "GUST_HEIGHT", "BRANCH", "BRANCH_REACH", "FLUTTER", "TWIG", "UNREST", "BOUGH_UNREST", "LIMB_SWAY", "LIMB_STREAM", "LIMB_USUAL", "BOB_MOST", "LIMP", "BEATS" } } }) |mesh| inline for (mesh[1]) |name| {
+    inline for (.{ .{ "voxel_mesh.metal", &.{ "VOXEL_BASE", "VOXEL_WOOD", "FAR_PIECE" } }, .{ "visibility_mesh.metal", &.{"CLUSTER_MASK"} }, .{ "wind.metal", &.{ "PI", "GUST_CELL", "GUST_PERIOD", "BEND", "GUST_HEIGHT", "BRANCH", "BRANCH_REACH", "FLUTTER", "TWIG", "UNREST", "BOUGH_UNREST", "LIMB_SWAY", "LIMB_STREAM", "LIMB_USUAL", "BOB_MOST", "LIMP", "BEATS" } } }) |mesh| inline for (mesh[1]) |name| {
         try std.testing.expectEqual(try number(try written(@embedFile("shared.slang"), name)), try number(try written(@embedFile(mesh[0]), name)));
     };
+    // `wind.branchShare` works with these by hand: with old ones there, what shows would be hidden in the wind.
+    inline for (.{
+        .{ "LIMB_GIVES", "float4(0.07, 0.3, 0.8, 1)" },
+        .{ "LIMB_SWAY", "0.8" },
+        .{ "TWIG", "0.3" },
+        .{ "WANDERS", "1.3" },
+        .{ "BRANCH_REACH", "4" },
+        .{ "BRANCH_MOST", "(1.53 * (1 + LIMB_SWAY) + WANDERS * TWIG) * BRANCH" },
+    }) |c| try std.testing.expectEqualStrings(c[1], try written(@embedFile("shared.slang"), c[0]));
 }
 
 test "layouts match slangc's reflection" {

@@ -13,8 +13,8 @@ const tones = [_]plant.Tone{
 };
 
 pub const materials = .{
-    .bit = plant.Leaf(.{ .eaten = 0, .long = 0.02, .texels = 512, .wide = 0.62, .widest = 0.42, .foot = 0.35, .tip = 0.3, .stalk = 0, .teeth = 1, .bite = 0.22, .veins = 3, .curl = 0.8, .roll = -0.5, .fold = 0.15, .wave = 0.14, .stray = 3, .rows = 2, .across = 2, .roughness = 0.8, .through = plant.dead, .tones = &tones }),
-    .strip = plant.Leaf(.{ .eaten = 0, .long = 0.03, .texels = 512, .wide = 0.16, .widest = 0.6, .foot = 0.3, .tip = 0.5, .stalk = 0, .veins = 0.6, .slant = 0.05, .curl = 0.9, .roll = -0.2, .fold = 0.2, .wave = 0.05, .stray = 3, .rows = 3, .across = 1, .roughness = 0.8, .through = plant.dead, .tones = &tones }),
+    .bit = plant.Leaf(.{ .lying = true, .eaten = 0, .long = 0.02, .texels = 512, .wide = 0.62, .widest = 0.42, .foot = 0.35, .tip = 0.3, .stalk = 0, .teeth = 1, .bite = 0.22, .veins = 3, .curl = 0.8, .roll = -0.5, .fold = 0.15, .wave = 0.14, .stray = 3, .rows = 2, .across = 2, .roughness = 0.8, .through = plant.dead, .tones = &tones }),
+    .strip = plant.Leaf(.{ .lying = true, .eaten = 0, .long = 0.03, .texels = 512, .wide = 0.16, .widest = 0.6, .foot = 0.3, .tip = 0.5, .stalk = 0, .veins = 0.6, .slant = 0.05, .curl = 0.9, .roll = -0.2, .fold = 0.2, .wave = 0.05, .stray = 3, .rows = 3, .across = 1, .roughness = 0.8, .through = plant.dead, .tones = &tones }),
     .stone = plant.Bark(.{ .size = .{ 0.1, 0.1 }, .texels = 256, .ridge = .{ 0.02, 0.02 }, .deep = 0.0003, .plate = .{ 0.012, 0.012 }, .lift = 0.0002, .furrow = .{ 0.12, 0.11, 0.095 }, .side = .{ 0.20, 0.19, 0.17 }, .crest = .{ 0.30, 0.29, 0.265 }, .algae = 0, .lichen = 0 }),
 };
 

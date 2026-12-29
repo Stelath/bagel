@@ -9,9 +9,9 @@
 //! shot's own. (o2) For shots marked `reference`, every pair the CPU reference selects whose instance sphere
 //! and cluster sphere are not wholly behind the frame's own depth, read back at full resolution, was drawn:
 //! the GPU's pyramid only ever holds depth from farther away and over more pixels, so it hides less. The same for
-//! instances drawn as voxels, which are in the depth as occluders themselves; and over all the shots, culling drops
-//! at least half as many far instances as the CPU reference finds wholly behind the depth, and some of the pairs it
-//! finds there: without any behind it, nothing hid and the checks above say nothing.
+//! instances drawn as voxels, by the boxes up their height, which are in the depth as occluders themselves; and over
+//! all the shots, culling drops at least half as many far instances as the CPU reference finds wholly behind the
+//! depth, and some of the pairs it finds there: without any behind it, nothing hid and the checks above say nothing.
 
 const std = @import("std");
 const gpu = @import("../gpu.zig");
@@ -302,7 +302,7 @@ pub const OcclusionTest = struct {
             const centre = @as(math.Vec3, inst.position) + math.rotate(inst.rotation, mesh.bounds[0..3].*) * s;
             const f = lod.farClass(v.lod, mesh, r.farOf(m), inst);
             const whole = hidden(v, size, depth, centre, mesh.bounds[3] * inst.scale);
-            if (whole) {
+            if (whole or f.voxels and !f.clusters and hiddenFar(v, size, depth, inst, r.detail.items[m].slices, mesh.voxel_levels[f.level].voxel_size)) {
                 self.far_hidden += @intFromBool(f.voxels);
             } else if (f.voxels) {
                 far_visible += 1;
@@ -374,6 +374,34 @@ fn hidden(v: render.View, size: [2]u32, depth: []const f32, centre: math.Vec3, r
         lo[k] = @min((clip[k] - r[k]) / near_w, (clip[k] - r[k]) / far_w);
         hi[k] = @max((clip[k] + r[k]) / near_w, (clip[k] + r[k]) / far_w);
     }
+    return rectBehind(v, size, depth, lo, hi, near_w);
+}
+
+/// As shaders/select.slang's: whether each of the mesh's `slices` lies behind, grown by two of its voxels, `voxel` mesh units wide.
+fn hiddenFar(v: render.View, size: [2]u32, depth: []const f32, inst: shared.Instance, slices: [2 * shared.mesh_slices][4]f32, voxel: f32) bool {
+    for (0..shared.mesh_slices) |s| {
+        if (slices[2 * s][0] > slices[2 * s + 1][0]) continue;
+        var lo: [2]f32 = @splat(std.math.floatMax(f32));
+        var hi: [2]f32 = @splat(-std.math.floatMax(f32));
+        var near_w = std.math.floatMax(f32);
+        for (0..8) |c| {
+            var p: math.Vec3 = undefined;
+            inline for (0..3) |k| p[k] = (if (c >> k & 1 != 0) slices[2 * s + 1][k] + 2 * voxel else slices[2 * s][k] - 2 * voxel) * inst.scale;
+            const world = @as(math.Vec3, inst.position) + math.rotate(inst.rotation, p);
+            const clip = math.mulVec(v.view_proj, .{ world[0], world[1], world[2], 1 });
+            if (clip[3] <= v.lod.near) return false;
+            inline for (&lo, &hi, 0..) |*l, *h, k| {
+                l.* = @min(l.*, clip[k] / clip[3]);
+                h.* = @max(h.*, clip[k] / clip[3]);
+            }
+            near_w = @min(near_w, clip[3]);
+        }
+        if (!rectBehind(v, size, depth, lo, hi, near_w)) return false;
+    }
+    return true;
+}
+
+fn rectBehind(v: render.View, size: [2]u32, depth: []const f32, lo: [2]f32, hi: [2]f32, near_w: f32) bool {
     const w: f32 = @floatFromInt(size[0]);
     const h: f32 = @floatFromInt(size[1]);
     const a: [2]f32 = .{ @max((lo[0] * 0.5 + 0.5) * w, 0), @max((0.5 - hi[1] * 0.5) * h, 0) };

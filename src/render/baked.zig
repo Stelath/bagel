@@ -128,6 +128,11 @@ pub const Joints = extern struct {
         return @max(c[0] << 22 | c[1] << 12 | c[2] << 2 | class, 2);
     }
 
+    /// Where `limb` was told that it stands.
+    pub fn footOf(code: u32) [3]f32 {
+        return .{ (@as(f32, @floatFromInt(code >> 22)) - 512) / 25, (@as(f32, @floatFromInt(code >> 12 & 1023)) - 128) / 25, (@as(f32, @floatFromInt(code >> 2 & 1023)) - 512) / 25 };
+    }
+
     fn coded(foot: @Vector(3, f32), steps: @Vector(3, f32), middle: @Vector(3, f32), most: @Vector(3, f32)) [3]u32 {
         return @as(@Vector(3, u32), @intFromFloat(@max(@as(@Vector(3, f32), @splat(1)), @min(@round(foot * steps) + middle, most))));
     }
@@ -224,6 +229,8 @@ pub const Made = struct {
     /// Metres one tile covers, across and down.
     size: [2]f32,
     finish: Finish = .{},
+    /// Of leaves cut out of a texture: they lie on the ground, and so are lit as it is and not as if a crown stood about them.
+    lying: bool = false,
     /// Metres from the lowest of its height.png to the highest.
     relief: f32 = 0,
     /// Metres: a mesh shaped by height.png shows what is wider than this, and normal.png has only the rest. 0 for all of it.
@@ -258,10 +265,11 @@ pub const Material = extern struct {
     /// What a leaf lets through for each part it reflects; mirrored by `USUALLY_THROUGH` in shaders/shared.slang.
     pub const usually_through = 0.62;
 
-    /// What a leaf sends on either way of each colour, against one that lets through the usual.
+    /// What a leaf sends on either way of each colour, seen from above as often as from below, against one that lets through the
+    /// usual and has two sides alike.
     pub fn sends(m: Material) [3]f32 {
         var o: [3]f32 = undefined;
-        for (&o, m.through) |*x, t| x.* = (1 + usually_through * t) / (1 + usually_through);
+        for (&o, m.through, m.finish.under[0..3]) |*x, t, under| x.* = ((1 + if (m.finish_masked != 0) under else 1) / 2 + usually_through * t) / (1 + usually_through);
         return o;
     }
 };
@@ -519,6 +527,14 @@ pub const Mesh = struct {
             .textures = m.textures,
             .texture_data = m.texture_data,
         };
+    }
+
+    /// The part that is all of the mesh in one piece, for what need not see each: the last, if no place shows it.
+    pub fn standIn(m: Mesh) ?u32 {
+        if (m.parts.len == 0) return null;
+        const last: u32 = @intCast(m.parts.len - 1);
+        for (m.places) |p| if (p.part == last) return null;
+        return last;
     }
 
     /// The texels or blocks of one level of one texture.

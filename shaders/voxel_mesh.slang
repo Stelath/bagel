@@ -76,10 +76,11 @@ void ms_voxel(
             float2 shift = (float2(hash01(uint2(index, record), 8), hash01(uint2(index, record), 9)) - 0.5) * clamp(voxel - side + dist / view.proj_px, 0, voxel);
             float3 rx = view.ray_x.xyz * view.ray_x.w;
             float3 ry = view.ray_y.xyz * view.ray_y.w;
-            float scale_tri = side * 1.41421356;
-            float2 o0 = float2(-1.0 / 3, -1.0 / 3) * scale_tri + shift;
-            float2 o1 = float2( 2.0 / 3, -1.0 / 3) * scale_tri + shift;
-            float2 o2 = float2(-1.0 / 3,  2.0 / 3) * scale_tri + shift;
+            float2 u = float2(side, 0), v = float2(0, side);
+            layWood(r, rotate(conjugate(inst.rotation), rx), rotate(conjugate(inst.rotation), ry), voxel, u, v, shift);
+            float2 o0 = (-u - v) * (1.41421356 / 3) + shift;
+            float2 o1 = (2 * u - v) * (1.41421356 / 3) + shift;
+            float2 o2 = (2 * v - u) * (1.41421356 / 3) + shift;
             c0 = projected(view.view_proj, view.eye.xyz, world + rx * o0.x + ry * o0.y);
             c1 = projected(view.view_proj, view.eye.xyz, world + rx * o1.x + ry * o1.y);
             c2 = projected(view.view_proj, view.eye.xyz, world + rx * o2.x + ry * o2.y);
@@ -101,7 +102,7 @@ void ms_voxel(
             }
             if (in_frust) {
                 keep = true;
-                out_id = VOXEL_BASE + far_list[2 * FAR_SLOTS + slot] + iid * l.count + local;
+                out_id = splatId(far_list[2 * FAR_SLOTS + slot] + iid * l.count + local, r);
                 if ((slot & 1) != 0) {
                     float3 centre = inst.position + rotate(inst.rotation, l.bounds.xyz) * inst.scale;
                     float d = length(centre - view.eye.xyz);

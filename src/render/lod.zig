@@ -29,7 +29,7 @@ pub const View = struct {
 /// When instances of a baked mesh with a voxel form turn from clusters to voxels.
 pub const Far = struct {
     /// An instance whose voxel form's cube projects to fewer pixels than this is drawn from it, unless its mesh has a
-    /// switch of its own; 0 for clusters at every distance, whatever a mesh's own.
+    /// switch of its own; one of N times 16 voxels a side does so N times as large on the screen. 0 for clusters at every distance, whatever a mesh's own.
     switch_px: f32 = 32,
     minimum_px: f32 = 0,
     landmark: bool = false,
@@ -43,6 +43,8 @@ pub const Far = struct {
     handover: f32 = 0,
     /// The plan's trial: 100 m hid the hand-over at both sizes measured.
     handover_band: f32 = 100,
+    /// Which throw of the dice keeps or drops the splats under a pixel, for a test that averages several.
+    throw: u32 = 0,
 };
 
 /// How an instance is drawn: shaders/shared.slang's `FarClass`.

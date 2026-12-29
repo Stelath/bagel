@@ -11,13 +11,12 @@ pub fn build(b: *std.Build) void {
         .name = "ground-test",
         .root_module = b.createModule(.{ .root_source_file = b.path("tools/ground.zig"), .target = b.graph.host, .optimize = .ReleaseFast }),
     })).step);
-    // The tree first: the self-test draws the game's first mesh. Foliage at 2 pixels of error: under temporal
-    // anti-aliasing the canopy keeps its brightness and detail and draws a quarter fewer triangles (docs/plan.md).
+    // The tree first: the self-test draws the game's first mesh.
     const stand_in_meshes = [_]bagel.MeshSource{
-        standIn(b, "tree", "plants/tree.zig", 1, 100_000),
-        standIn(b, "conifer", "plants/conifer.zig", 1, 160_000),
-        standIn(b, "shrub", "plants/shrub.zig", 1, 25_000),
-        standIn(b, "rock", "../plants/plants/boulder.zig", 1, 25_000),
+        standIn(b, "tree", "plants/tree.zig", 1, null, 0.95),
+        standIn(b, "conifer", "plants/conifer.zig", 1, 160_000, 2),
+        standIn(b, "shrub", "plants/shrub.zig", 1, 25_000, 2),
+        standIn(b, "rock", "../plants/plants/boulder.zig", 1, 25_000, 2),
     };
     const assets = b.option([]const u8, "assets", "A folder of downloaded models that replace the stand-in meshes (see README.md)");
     const reference = b.option(bool, "reference", "Build the 1 km² summer reference site with the local scans") orelse false;
@@ -33,20 +32,26 @@ pub fn build(b: *std.Build) void {
     const undergrowth = [_][]const u8{ "burdock", "thicket", "strapleaf", "mugwort", "cushion", "elder" };
     // The meadow's flowers and seed heads, modelled by tools/meadow_plants.py.
     const meadow = [_][]const u8{ "meadow_foxtail", "meadow_bloom", "meadow_lily", "meadow_buttercup", "meadow_panicle" };
-    const count = base.len + 2 + @as(usize, if (assets == null) 6 else @intFromBool(mixed)) + @as(usize, if (reference) 24 else 0);
+    const count = base.len + 2 + @as(usize, if (assets == null) 8 else @intFromBool(mixed)) + @as(usize, if (reference) 24 else 0);
     const all = b.allocator.alloc(bagel.MeshSource, count + extra.len + undergrowth.len + 1 + meadow.len) catch @panic("OOM");
     var meshes = all[0..count];
     @memcpy(meshes[0..base.len], base);
     // Its needles are two texels thick at this size.
     if (assets == null) meshes[1].max_texture_size = 1024;
-    meshes[base.len] = standIn(b, "fern", "../plants/plants/fern.zig", 1, 25_000);
+    meshes[base.len] = standIn(b, "fern", "../plants/plants/fern.zig", 1, 25_000, 2);
     meshes[base.len + 1] = stand_in_meshes[3];
     meshes[base.len + 1].name = "stump";
     if (assets == null) for ([_][]const u8{ "tall_tree", "tall_tree_light", "tall_tree_dark" }, base.len + 2.., 1..) |name, i, seed| {
-        meshes[i] = standIn(b, name, b.fmt("plants/{s}.zig", .{name}), seed, 100_000);
+        meshes[i] = standIn(b, name, b.fmt("plants/{s}.zig", .{name}), seed, null, 0.95);
     };
-    if (assets == null) for ([_][]const u8{ "tree_2", "tree_3", "tree_4" }, base.len + 5.., 2..) |name, i, seed| {
-        meshes[i] = standIn(b, name, "plants/tree.zig", seed, 100_000);
+    if (assets == null) for ([_][]const u8{ "tree_2", "tree_3", "tree_4" }, [_][]const u8{ "young_tree", "oak", "tree" }, base.len + 5.., 2..) |name, recipe, i, seed| {
+        meshes[i] = standIn(b, name, b.fmt("plants/{s}.zig", .{recipe}), seed, null, 0.95);
+    };
+    // What lies on the wood's floor.
+    if (assets == null) for ([_][]const u8{ "litter", "sticks" }, base.len + 8..) |name, i| {
+        meshes[i] = standIn(b, name, b.fmt("../plants/plants/{s}.zig", .{name}), 1, null, 2);
+        // At the usual 16 a voxel would be ten sticks wide.
+        meshes[i].voxel_side = 32;
     };
     if (assets) |root| {
         if (mixed) meshes[base.len + 2] = .{ .name = "beech", .source = need(b, root, beech), .wood_error = 3, .foliage_error = 2, .max_texture_size = 2048 };
@@ -180,13 +185,17 @@ pub fn build(b: *std.Build) void {
     });
 }
 
-/// A plant from code, small enough for the browser.
-fn standIn(b: *std.Build, name: []const u8, recipe: []const u8, seed: u64, triangles: u32) bagel.MeshSource {
+/// A plant from code. Far off a leaf stands for others and grows until it is twice `foliage_error` pixels wide: at 2 one could
+/// count the leaves of a crown from any distance. Under 1 is for trees of small leaves on boughs placed many times, which also
+/// get voxels as small as their leaves and an image that holds up beside one's face.
+/// shortcut: such a tree is 32 to 52 MB, and the browser gets the same; give it its own numbers once it is measured.
+fn standIn(b: *std.Build, name: []const u8, recipe: []const u8, seed: u64, triangles: ?u32, foliage_error: f32) bagel.MeshSource {
     var mesh = bagel.makePlant(b, name, b.path(recipe), .{ .seed = seed });
-    mesh.foliage_error = 2;
+    mesh.foliage_error = foliage_error;
     mesh.wood_error = 3;
-    mesh.max_texture_size = 512;
+    mesh.max_texture_size = if (foliage_error < 1) 1024 else 512;
     mesh.triangle_budget = triangles;
+    if (foliage_error < 1) mesh.voxel_side = 128;
     return mesh;
 }
 

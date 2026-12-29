@@ -132,6 +132,8 @@ float4 projectRelative(View v, float3 p) {
     return throughLens(v.view_proj, mul(v.view_proj, float4(p, 0)) + float4(0,0,v.near,0), p);
 }
 
+/// Boxes up the height of a voxel form that tell whether all of it is hidden: a sphere around a tree is three times as wide.
+static const uint MESH_SLICES = 4;
 /// A baked mesh in the geometry stream.
 struct BakedMesh {
     float4 bounds; // bounding sphere in the mesh's own space: xyz centre, w radius
@@ -139,11 +141,12 @@ struct BakedMesh {
     uint cluster_count;
     uint far_base; // its voxel levels, finest first, are far levels far_base to far_base + far_levels - 1
     uint far_levels; // 0 without a voxel form, or with the switch off: clusters at every distance
-    float size; // side of its voxel form's cube, mesh units: the size the switch measures
+    float size; // side of its voxel form's cube, or without a switch of its own of 16 of its finest voxels, mesh units: the size the switch measures
     float voxel; // side of its finest voxel, mesh units
     float switch_px; // own switch, 0 inherits, negative keeps landmark clusters
     float minimum_px; // discard details smaller than this projected diameter
     float4 wind; // over its materials' `Material.wind`: the bend's middle and half its range, the most branch and flutter
+    float4 slices[2 * MESH_SLICES]; // of its voxel form, each a share of its height: the least and the most corner of what is in it, mesh units; the least above the most where nothing is
 };
 
 /// One voxel level of one baked mesh, with what its splats need of the mesh: three words of the voxel buffer.
@@ -319,6 +322,11 @@ static const uint GRASS_ID = 0xf8000000;
 bool isGrass(uint id) { return (id >> 26) == (GRASS_ID >> 26); }
 // From here up to GRASS_ID, a voxel splat: its index in the order of the far list's splat starts. Pair ids stay below.
 static const uint VOXEL_BASE = 1u << 29;
+/// Set in the id of a splat that is mostly wood or stone: it is lit from the side seen, those of leaves from both.
+static const uint VOXEL_WOOD = 1u << 30;
+bool isWood(uint id) { return (id >> 29) == 3; }
+/// The number of the splat with `id`.
+uint splatIn(uint id) { return (id & ~VOXEL_WOOD) - VOXEL_BASE; }
 
 
 /// Laid out as every API's indexed indirect draw arguments.
@@ -555,7 +563,7 @@ struct Selectable {
     float4 parent_sphere;
     float self_error;
     float parent_error;
-    uint triangles;
+    uint triangles; // how many, and from bit 16 the share of BRANCH_MOST that its branches can go at scale 1, as `wind.branchShare` packs it
     uint list; // the pair list its material draws in, as `listOf`
     float4 sphere; // around the cluster's own triangles, mesh space
     float4 cone; // xyz unit axis of its triangles' normals, w the sine of their spread; w >= 1 when it never faces away whole
@@ -1509,9 +1517,9 @@ float valueNoise(float2 p, uint period, uint salt) {
 }
 
 /// The light a meadow's tussocks and the hollows between them keep, about 1 on average: the blades and the ground that
-/// takes over from them agree on it.
-float tussock(float2 p) {
-    return 0.46 + 1.08 * smoothstep(0.22, 0.78, 0.65 * valueNoise(p * 0.8, 4096, 47) + 0.35 * valueNoise(p * 1.9, 4096, 48));
+/// takes over from them agree on it. A simple sward is far more even: photographs of such meadows vary by a tenth over one to two metres.
+float tussock(float2 p, bool mixed) {
+    return 1 + (mixed ? 1.08 : 0.45) * (-0.5 + smoothstep(0.22, 0.78, 0.65 * valueNoise(p * 0.8, 4096, 47) + 0.35 * valueNoise(p * 1.9, 4096, 48)));
 }
 
 /// The light a mixed sward keeps `d` metres away: deep and open near, it closes into a lit surface far off.

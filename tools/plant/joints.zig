@@ -90,8 +90,9 @@ const Limbs = struct {
 };
 
 /// The feet of the leaf, the twig and the bough of each of `m`'s corners, with 1 or the limb's length in metres after them and 0
-/// for none. `placed` for a piece that is put on something, whose first limb is a bough and no trunk. Null if nothing grew.
-pub fn of(gpa: std.mem.Allocator, m: material.Mesh, grown: []const Grown, placed: bool) !?[]([3][4]f32) {
+/// for none. `placed` for a piece that is put on something, whose first limb is a bough and no trunk; `bears` is where such pieces
+/// stand on this. Null if nothing grew.
+pub fn of(gpa: std.mem.Allocator, m: material.Mesh, grown: []const Grown, placed: bool, bears: []const V) !?[]([3][4]f32) {
     if (grown.len == 0) return null;
     var limbs: Limbs = .{ .all = &.{} };
     var all: std.ArrayList(Limb) = .empty;
@@ -119,6 +120,11 @@ pub fn of(gpa: std.mem.Allocator, m: material.Mesh, grown: []const Grown, placed
     for (limbs.all) |*l| {
         const on_stem = if (l.on) |on| limbs.all[on].stem else true;
         l.stem = on_stem and !l.cover and (l.bears and l.long > stiff or l.on == null and !placed and roots == 1);
+    }
+    // A piece turns about its own foot and knows nothing of the limb it is on: did that swing by itself, the two would part.
+    for (bears) |q| {
+        var next = limbs.at(q, limbs.all.len);
+        while (next) |i| : (next = limbs.all[i].on) limbs.all[i].stem = true;
     }
 
     const joints = try gpa.alloc([3][4]f32, m.positions.items.len);
@@ -173,7 +179,7 @@ test "a leaf hangs on its twig, that on its bough, and the bough on a trunk that
     _ = try Draw.limbOf(&p, @splat(0), plant.up, 0.5, 0.11);
     const at: V = .{ 0, 2, 0 };
     const first = try Draw.bough(&p, at);
-    const j = (try of(gpa, p.mesh, p.grown.items, false)).?;
+    const j = (try of(gpa, p.mesh, p.grown.items, false, &.{})).?;
     try std.testing.expectEqual(p.mesh.positions.items.len, j.len);
     try std.testing.expectEqual([3][4]f32{ none, none, none }, j[0]);
     try std.testing.expectEqual([3][4]f32{ none, none, none }, j[moss]);
@@ -189,15 +195,22 @@ test "a leaf hangs on its twig, that on its bough, and the bough on a trunk that
     // The same bough by itself, to be put on something: it is its first limb that turns.
     var q: plant.Plant = try .init(gpa, random.random(), .{ .bark = plant.Bark(.{ .texels = 64 }), .leaf = plant.Leaf(.{ .texels = 64 }) });
     _ = try Draw.bough(&q, @splat(0));
-    try std.testing.expectApproxEqAbs(2, (try of(gpa, q.mesh, q.grown.items, true)).?[0][2][3], 1e-3);
-    try std.testing.expectEqual(null, try of(gpa, q.mesh, &.{}, false));
+    try std.testing.expectApproxEqAbs(2, (try of(gpa, q.mesh, q.grown.items, true, &.{})).?[0][2][3], 1e-3);
+    try std.testing.expectEqual(null, try of(gpa, q.mesh, &.{}, false, &.{}));
     // A limb too long to swing by itself bends with the trunk, and what grows on it are the boughs.
     var r: plant.Plant = try .init(gpa, random.random(), .{ .bark = plant.Bark(.{ .texels = 64 }), .leaf = plant.Leaf(.{ .texels = 64 }) });
     _ = try Draw.limbOf(&r, @splat(0), plant.up, 8, 0.1);
     const limb: u32 = @intCast(r.mesh.positions.items.len);
     const on = try Draw.bough(&r, (try Draw.limbOf(&r, .{ 0, 4, 0 }, .{ 0, 0, 1 }, stiff + 1, 0.05)).at(0.5));
-    const k = (try of(gpa, r.mesh, r.grown.items, false)).?;
+    const k = (try of(gpa, r.mesh, r.grown.items, false, &.{})).?;
     try std.testing.expectEqual([3][4]f32{ none, none, none }, k[limb]);
     try std.testing.expectApproxEqAbs(0.5 * (stiff + 1.0), k[on[0]][2][2], 1e-3);
     try std.testing.expectEqual(k[on[0]][2], k[on[3]][2]);
+    // Nor does wood that a piece is put on, down to the trunk: the branch on it is the bough now, and the twig hangs on that.
+    const middle: V = r.mesh.positions.items[on[1]];
+    const held = (try of(gpa, r.mesh, r.grown.items, false, &.{middle})).?;
+    try std.testing.expectEqual([3][4]f32{ none, none, none }, held[on[0]]);
+    try std.testing.expectApproxEqAbs(1, held[on[1]][2][3], 1e-3);
+    try std.testing.expectApproxEqAbs(0.4, held[on[2]][1][3], 1e-3);
+    try std.testing.expectEqual(held[on[1]][2], held[on[3]][2]);
 }

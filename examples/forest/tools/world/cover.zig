@@ -3,7 +3,7 @@
 //! the density maps are; at every texel the layers' weights add up to 255 exactly.
 //! - `litter`: the forest floor, under trees and where the ground is neither open, wet nor bare.
 //! - `meadow`: open grassland, where the grass map is.
-//! - `moss`: wet ground, in the forest and in wet meadows.
+//! - `moss`: wet ground in the forest, and with `reference` in wet meadows.
 //! - `rock`: bare rock and scree, on crags and steep rocky ground.
 //! - `pebbles`: river stones, in the stream and along its banks.
 
@@ -61,8 +61,10 @@ pub fn cover(in: density.Inputs, i: usize, grass: f32, rock: f32, conifer: f32, 
     const soil = (1 - pebbles) * (1 - bare);
     out[@backingInt(Layer.pebbles)] = pebbles;
     out[@backingInt(Layer.rock)] = (1 - pebbles) * bare;
-    out[@backingInt(Layer.meadow)] = soil * open * (1 - 0.6 * wet);
-    out[@backingInt(Layer.moss)] = soil * wet * (1 - 0.4 * open);
+    // In the open, wet ground grows grass and only its shade moss.
+    const mossy: f32 = if (in.reference) 0.6 else 0;
+    out[@backingInt(Layer.meadow)] = soil * open * (1 - mossy * wet);
+    out[@backingInt(Layer.moss)] = soil * wet * (1 - (1 - mossy) * open);
     out[@backingInt(Layer.litter)] = soil * (1 - open) * (1 - wet);
     const size = @as(f32, @floatFromInt(in.m)) * in.spacing;
     const wash = if (in.reference) @import("overlook.zig").gravel(wx - size / 2, wz - size / 2) else 0;

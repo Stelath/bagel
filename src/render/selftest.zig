@@ -856,12 +856,12 @@ pub const SelfTest = struct {
             },
             .pairs => {
                 const got = sum(bytes);
-                const want = lod.countPairs(v.lod, self.lod_mesh, self.lod_renderer.?.farOf(0), self.lodBounds(), self.lod_instances);
+                const want = lod.countPairs(v.lod, self.lodWalk(), self.lod_renderer.?.farOf(0), self.lodBounds(), self.lod_instances);
                 self.report(got.pairs == want and got.kept == got.pairs, "lod camera {d}: pairs: GPU {d} ({d} kept, {d} triangles), CPU {d}", .{ i, got.pairs, got.kept, got.triangles, want });
                 self.step = .detail_image;
             },
             .overflow => {
-                const want = lod.countPairs(v.lod, self.lod_mesh, self.lod_renderer.?.farOf(0), self.lodBounds(), self.lod_instances);
+                const want = lod.countPairs(v.lod, self.lodWalk(), self.lod_renderer.?.farOf(0), self.lodBounds(), self.lod_instances);
                 var exact = true;
                 var overflowed = false;
                 for (std.mem.bytesAsSlice(shared.ClusterArgs, bytes[0 .. 2 * render.list_count * @sizeOf(shared.ClusterArgs)])) |a| {
@@ -1064,8 +1064,8 @@ pub const SelfTest = struct {
                 const at = pair % render.pair_capacity;
                 if (at >= self.frozen_args[list].draw.instance_count and at < render.pair_capacity - self.frozen_args[render.list_count + list].draw.instance_count) break :ok false;
                 const p = self.frozen_pairs[pair];
-                if (p.instance >= self.lod_instances.len or p.cluster >= self.lod_mesh.clusters.len) break :ok false;
-                const c = self.lod_mesh.clusters[p.cluster & shared.cluster_mask];
+                if (p.instance >= self.lod_instances.len or p.cluster >= self.lodWalk().clusters.len) break :ok false;
+                const c = self.lodWalk().clusters[p.cluster & shared.cluster_mask];
                 const m = self.lod_mesh.materials[c.material()];
                 const want_list = @as(u32, if (m.alpha_cutoff != 0) 2 else 0) + @intFromBool(m.two_sided != 0);
                 break :ok id & 127 < c.triangleCount() and list == want_list;
@@ -1348,6 +1348,11 @@ pub const SelfTest = struct {
         });
         const albedo = try device.createBuffer(.{ .size = furnace_values * 4, .usage = .{ .storage = true, .copy_src = true } });
         return .{ .pipeline = pipeline, .group = try device.createBindGroup(pipeline, &.{.{ .buffer = albedo }}), .albedo = albedo };
+    }
+
+    /// `lod_mesh` as selection walks it: its parts' clusters at every place among its own.
+    fn lodWalk(self: *const SelfTest) baked.Mesh {
+        return self.lod_renderer.?.baked.items[0];
     }
 
     fn lodBounds(self: *const SelfTest) []const lod.Bounds {

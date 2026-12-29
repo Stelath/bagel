@@ -6,7 +6,9 @@
 //! the place its far level says. (v1) As the camera backs away from the first, doubling its distance from 12 m, every voxel draw holds the
 //! instances the CPU's rule (`lod.farClass`) gives it, and the pairs are the CPU reference's. (v2) In the band,
 //! every pixel the clusters keep and every pixel the voxels keep is on its own side of the ordered dither. (v3) At
-//! 32 pixels the voxel form covers within `max_cover` of the pixels the mesh does at up to 8 by 8 samples a pixel.
+//! 32 pixels the voxel form covers within `max_cover` of the pixels the mesh does at up to 8 by 8 samples a pixel. Splats under
+//! a pixel are kept by chance, by where the mesh's records happen to lie among the others': of a mesh that covers fewer than
+//! `few` pixels the mean of `throws` counts.
 //!
 //! Then it measures each mesh with its voxel cube `sizes` pixels tall under three suns:
 //! blurred as an eye would (Gaussian of 1.5 pixels), how far the mesh at one sample a pixel and the voxel form are
@@ -29,6 +31,8 @@ const first_distance = 12;
 // Sample both sides of the switch.
 const sizes = [_]f32{ 16, 32, 48, 64 };
 const max_cover = 0.5;
+const few = 64;
+const throws = 8;
 const spacing = 1000;
 /// The dither of the band check: the middle of its step, so the CPU and GPU agree.
 const band_dither = 8;
@@ -42,7 +46,7 @@ const suns = [_]struct { name: []const u8, hours: f32, turn: f32 }{
 
 pub const FarTest = struct {
     // Eight captures per measurement, with up to two frames in flight before readback.
-    pub const frame_allowance = files.names.len * sizes.len * suns.len * 8 * 3;
+    pub const frame_allowance = files.names.len * suns.len * (sizes.len * 8 + throws - 1) * 3;
 
     allocator: std.mem.Allocator,
     device: *gpu.Device,
@@ -67,10 +71,13 @@ pub const FarTest = struct {
     /// The mean display luminance of the covered samples.
     covered_light: f64 = 0,
     window: usize = 0,
+    /// Throws of the voxels drawn past the first, and the pixels they covered in all.
+    thrown: u32 = 0,
+    thrown_covered: f64 = 0,
     /// `srgbToLinear` of every byte: the checks take it of tens of millions of samples.
     linear: [256]f32,
 
-    const Step = enum { data, distance, band, background, mesh, mesh_light, voxels, voxels_light, zoomed_background, reference, reference_light, done };
+    const Step = enum { data, distance, band, background, mesh, mesh_light, voxels, voxels_light, zoomed_background, reference, throws, reference_light, done };
 
     /// Null when the game has no baked mesh.
     pub fn init(allocator: std.mem.Allocator, io: std.Io, device: *gpu.Device) !?FarTest {
@@ -138,6 +145,7 @@ pub const FarTest = struct {
         r.far = switch (self.step) {
             .data, .distance, .band => .{},
             .voxels, .voxels_light => .{ .switch_px = 2 * self.pixels(), .band = 0 },
+            .throws => .{ .switch_px = 2 * self.pixels(), .band = 0, .throw = self.thrown + 1 },
             else => .{ .switch_px = 0 },
         };
         r.capacity = if (self.step == .background or self.step == .zoomed_background) 0 else render.pair_capacity;
@@ -198,7 +206,7 @@ pub const FarTest = struct {
         const dist: f32 = switch (self.step) {
             .data, .distance => first_distance * std.math.pow(f32, 2, @floatFromInt(self.index)),
             .band => band: {
-                const far: lod.Far = .{};
+                const far = self.renderer.farOf(0);
                 const switch_d = self.sizeOf(0) * proj / far.switch_px;
                 break :band switch_d + far.band * (band_dither - 1 + 0.5) / 15;
             },
@@ -262,12 +270,22 @@ pub const FarTest = struct {
                 self.allocator.free(self.covered);
                 self.covered = &.{};
                 self.covered, self.covered_light = try self.coveredSamples(bytes);
-                self.step = .reference_light;
+                const samples = self.supersample() * self.supersample();
+                self.step = if (self.pixels() == 32 and std.mem.countScalar(bool, self.covered, true) < few * samples) .throws else .reference_light;
+            },
+            .throws => {
+                const image = try self.crop(bytes, 1, self.window);
+                defer self.allocator.free(image);
+                for (0..self.window * self.window) |p| self.thrown_covered += @floatFromInt(@intFromBool(self.covers(image, p)));
+                self.thrown += 1;
+                if (self.thrown == throws - 1) self.step = .reference_light;
             },
             .reference_light => {
                 const light = try self.sceneLight(bytes, self.window * self.supersample());
                 defer self.allocator.free(light);
                 self.measure(light);
+                self.thrown = 0;
+                self.thrown_covered = 0;
                 self.index += 1;
                 self.step = if (self.index == self.meshes.len * sizes.len * suns.len) .done else .background;
             },
@@ -316,7 +334,7 @@ pub const FarTest = struct {
         var want: [shared.far_slots]u32 = @splat(0);
         var want_pairs: u32 = 0;
         var base: u32 = 0;
-        for (self.meshes, self.instances, 0..) |m, inst, k| {
+        for (r.baked.items[0..self.meshes.len], self.instances, 0..) |m, inst, k| {
             const far = r.farOf(k);
             want_pairs += lod.countPairs(v.lod, m, far, r.bounds.items[k], &.{inst});
             const f = lod.farClass(v.lod, m, far, inst);
@@ -397,6 +415,13 @@ pub const FarTest = struct {
         return .{ out, light / @as(f64, @floatFromInt(@max(count, 1))) };
     }
 
+    /// Whether pixel `p` of the window `image` is 2 of 255 or more from the background's.
+    fn covers(self: *const FarTest, image: []const u8, p: usize) bool {
+        var most: u8 = 0;
+        for (image[p * 3 ..][0..3], self.images[0][p * 3 ..][0..3]) |x, y| most = @max(most, @max(x, y) - @min(x, y));
+        return most >= 2;
+    }
+
     /// The luminance of the window of `n` pixels a side around the centre of the scene-referred frame `bytes`.
     fn sceneLight(self: *FarTest, bytes: []const u8, n: usize) ![]f32 {
         const size = self.device.size();
@@ -436,9 +461,7 @@ pub const FarTest = struct {
         var light: [3]f64 = @splat(0);
         var covered: [3]f64 = @splat(0);
         for (display[0..2], light[0..2], covered[0..2], self.images[1..3], self.light) |*d, *l, *c, img, scene| for (0..n * n) |p| {
-            var most: u8 = 0;
-            for (img[p * 3 ..][0..3], self.images[0][p * 3 ..][0..3]) |x, y| most = @max(most, @max(x, y) - @min(x, y));
-            if (most < 2) continue;
+            if (!self.covers(img, p)) continue;
             c.* += 1;
             d.* += luminance(&self.linear, img[p * 3 ..][0..3].*);
             l.* += scene[p];
@@ -456,9 +479,10 @@ pub const FarTest = struct {
         covered[2] /= @floatFromInt(ss * ss);
         const fmt = "far field, {s} at {d} pixels, {s}: blurred difference from {d}x{d} samples a pixel: mesh {d:.2}, voxels {d:.2} of 255; brightness of the voxels' {d} pixels against the mesh's {d}: {d:.1}%, against the samples': {d:.1}%; in the scene's light {d:.1}% and {d:.1}%; the samples cover {d:.0} pixels";
         const args = .{ files.names[self.kind()], self.pixels(), suns[self.index % suns.len].name, ss, ss, errors[0], errors[1], covered[1], covered[0], (display[1] / display[0] - 1) * 100, (display[1] / display[2] - 1) * 100, (light[1] / light[0] - 1) * 100, (light[1] / light[2] - 1) * 100, covered[2] };
-        const cover = covered[1] / @max(covered[2], 1) - 1;
+        const drawn = (covered[1] + self.thrown_covered) / @as(f64, @floatFromInt(self.thrown + 1));
+        const cover = drawn / @max(covered[2], 1) - 1;
         if (self.pixels() == 32) {
-            self.report(covered[2] > 0 and @abs(cover) <= max_cover, fmt ++ "; cover within {d:.0}%", args ++ .{max_cover * 100});
+            self.report(covered[2] > 0 and @abs(cover) <= max_cover, fmt ++ "; cover {d:.1} over {d} throws, within {d:.0}%", args ++ .{ drawn, self.thrown + 1, max_cover * 100 });
         } else std.log.info(fmt, args);
     }
 
