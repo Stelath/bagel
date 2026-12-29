@@ -42,6 +42,17 @@ The upscaler, at 2560x1440 from two thirds of that, against 64 samples a pixel a
 
 Seen from above the wood the two were as near as each other, 23.4 dB and 23.2.
 
+On the same card with its ray tracing and mesh shaders hidden from the engine, as on an older one, at `high` in light wind (a later version and other trees than above, so compare within the table alone). Flicker is the share of pixels that jump there and back within three frames, in %; the 64 samples themselves have 0.010, 0.191 and 0.112:
+
+| standing, walking, turning by 20 degrees a second | engine | FSR |
+|---|---|---|
+| PSNR in dB, more is nearer | 24.8, 24.4, 24.3 | 26.0, 25.5, 25.1 |
+| flicker, less is calmer | 0.030, 0.244, 0.162 | 0.056, 0.310, 0.357 |
+| GPU ms of the step | 0.20 | 0.47 |
+| GPU ms of the whole frame | 2.81 | 3.08, and 3.93 with made pictures |
+
+So FSR is nearer to the truth and flickers more, twice as much in a turn.
+
 The made pictures, drawn at 30 a second with every other one made, against the same moments really drawn, while the camera walks and turns by about a fifth of a radian a second. PSNR in dB:
 
 | | 1920x1080, engine's anti-aliasing at full size | 2560x1440, FSR from two thirds |
