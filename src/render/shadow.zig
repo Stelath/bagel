@@ -398,6 +398,8 @@ pub const Cascades = struct {
             .switch_px = r.far.switch_px / voxel_texels,
             .far_positions = st.far_positions,
             .walk_threads = render.walkThreads(st.instance_count),
+            // Trial: scaled wood errors break the clusters' sort, so the walk must not stop early.
+            .trial_e = r.trial.wood_err,
         }));
         const back = radii[k] * snap;
         const planes = region(view, back);

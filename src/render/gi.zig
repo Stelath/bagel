@@ -272,12 +272,14 @@ pub const Clipmap = struct {
         pass.setBindGroup(groups.gather);
         pass.draw(3, 1);
         pass.end();
-        pass = frame.beginRenderPass(.{ .color = .{ .texture = c.history } });
-        r.label("gi history");
-        pass.setPipeline(c.copy_pipeline);
-        pass.setBindGroup(groups.copy);
-        pass.draw(3, 1);
-        pass.end();
+        if (!r.trial.no_gicopy) {
+            pass = frame.beginRenderPass(.{ .color = .{ .texture = c.history } });
+            r.label("gi history");
+            pass.setPipeline(c.copy_pipeline);
+            pass.setBindGroup(groups.copy);
+            pass.draw(3, 1);
+            pass.end();
+        }
         c.last = .{ .view_proj = unjittered.view_proj, .eye = eye, .size = size };
         c.frame +%= 1;
     }

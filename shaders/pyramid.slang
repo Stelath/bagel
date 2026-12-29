@@ -8,6 +8,13 @@ RWStructuredBuffer<float> pyramid;
 // Last, because only cs_first reads it: cs_down's pipeline binds the ones above alone.
 Texture2D<float> depth;
 
+/// The farthest of four, or with the level's trial flag (`_pad0`) the second farthest: a one-texel gap is filled.
+float farthest4(float a, float b, float c, float d) {
+    if (level._pad0 == 0) return min(min(a, b), min(c, d));
+    float lo1 = min(a, b), hi1 = max(a, b), lo2 = min(c, d), hi2 = max(c, d);
+    return min(max(lo1, lo2), min(hi1, hi2));
+}
+
 /// The four texels below texel `id` of the level being built, clamped to the level below.
 void below(uint id, out uint2 a, out uint2 b) {
     uint2 p = uint2(id % level.dst_size.x, id / level.dst_size.x) * 2;
@@ -21,7 +28,7 @@ void cs_first(uint3 id : SV_DispatchThreadID) {
     if (id.x >= level.dst_size.x * level.dst_size.y) return;
     uint2 a, b;
     below(id.x, a, b);
-    float d = min(min(depth.Load(int3(int2(a), 0)), depth.Load(int3(int(b.x), int(a.y), 0))), min(depth.Load(int3(int(a.x), int(b.y), 0)), depth.Load(int3(int2(b), 0))));
+    float d = farthest4(depth.Load(int3(int2(a), 0)), depth.Load(int3(int(b.x), int(a.y), 0)), depth.Load(int3(int(a.x), int(b.y), 0)), depth.Load(int3(int2(b), 0)));
     pyramid[level.dst_offset + id.x] = d;
 }
 
@@ -33,7 +40,7 @@ void cs_down(uint3 id : SV_DispatchThreadID) {
     below(id.x, a, b);
     uint w = level.src_size.x;
     uint s = level.src_offset;
-    pyramid[level.dst_offset + id.x] = min(min(pyramid[s + a.y * w + a.x], pyramid[s + a.y * w + b.x]), min(pyramid[s + b.y * w + a.x], pyramid[s + b.y * w + b.x]));
+    pyramid[level.dst_offset + id.x] = farthest4(pyramid[s + a.y * w + a.x], pyramid[s + a.y * w + b.x], pyramid[s + b.y * w + a.x], pyramid[s + b.y * w + b.x]);
 }
 
 /// The depth as it is, texel for pixel, for the self-test's CPU reference of the occlusion tests.

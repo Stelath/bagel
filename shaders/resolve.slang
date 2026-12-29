@@ -90,10 +90,13 @@ float4 vs_main(uint vid : SV_VertexID) : SV_Position {
 [shader("fragment")]
 float4 fs_main(float4 position : SV_Position) : SV_Target {
     uint id = ids.Load(int3(int2(position.xy), 0));
+    if (id == NO_ID && (view.trial & TRIAL_SKY_FLAT) != 0) return float4(0.5, 0.5, 0.5, 1);
     if (id == NO_ID) return float4(skyRadiance(viewRay(view, position.xy)), 1);
     if (id == TERRAIN_ID || id == CANOPY_ID || id == GRASS_ID) discard; // their own passes shade them
+    if (id >= VOXEL_BASE && (view.trial & TRIAL_VOXEL_FLAT) != 0) return float4(0.5, 0.5, 0.5, 1);
     if (id >= VOXEL_BASE) return float4(voxel(id - VOXEL_BASE), 1);
     Pair p = draws[id >> 7];
+    if ((view.trial & TRIAL_RESOLVE_FLAT) != 0) return float4(0.5, 0.5, 0.5, 1);
     Cluster cl = clusters[p.cluster & CLUSTER_MASK];
     Instance inst = instances[p.instance];
     uint first = cl.index_offset + (id & 127) * 3;
@@ -119,5 +122,6 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     bool back = dot(cross(w[1] - w[0], w[2] - w[0]), view.eye.xyz - world) < 0;
     Material m = materials[materialIndex(cl)];
     Surface s = materialSurface(m, world, normal, back, uv_at, uv_dx, uv_dy, p_dx, p_dy, b0, b1, b2, b3, n0, n1, n2, n3, r0, r1, r2, r3, material_sampler);
+    if ((view.trial & TRIAL_RESOLVE_UNLIT) != 0) return float4(s.base_color * 4, 1);
     return float4(shade(s, view.eye.xyz), 1);
 }

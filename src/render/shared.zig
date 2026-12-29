@@ -58,6 +58,15 @@ pub const View = extern struct {
     /// Past this distance instances give way to the canopy over `handover_band` metres (`lod.Far`); 0 for none.
     handover: f32 = 0,
     handover_band: f32 = 0,
+    /// Trial switches (`renderer.Trial`): bits, then their parameters.
+    trial: u32 = 0,
+    trial_a: f32 = 0,
+    trial_b: f32 = 0,
+    trial_c: f32 = 0,
+    /// Trial: a far level's voxel is coarsened while at most this many pixels; 0 for 1.
+    trial_d: f32 = 0,
+    /// Trial: wood clusters' errors divided by this when tested (0 or 1: as stored).
+    trial_e: f32 = 0,
 };
 
 /// What shaders/taa.slang gets.

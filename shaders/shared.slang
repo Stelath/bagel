@@ -43,7 +43,22 @@ struct View {
     uint frame; // salts the hashes of the alpha test's cutoff and the splats' keep
     float handover; // past it instances give way to the canopy over `handover_band` metres (see `handOver`); 0 for none
     float handover_band;
+    uint trial; // trial switches, TRIAL_*
+    float trial_a; // TRIAL_WOOD_FLOOR: least diameter in pixels of a wood cluster's sphere
+    float trial_b; // TRIAL_OCC_FINE: levels finer
+    float trial_c;
+    float trial_d; // voxels coarsened while at most this many pixels; 0 for 1
+    float trial_e; // wood clusters' errors divided by this when tested; 0 for 1
 };
+static const uint TRIAL_WOOD_FLOOR = 1;
+static const uint TRIAL_OCC_FINE = 2;
+static const uint TRIAL_RESOLVE_FLAT = 4; // resolve: constant colour after the id
+static const uint TRIAL_RESOLVE_UNLIT = 8; // resolve: material without lighting
+static const uint TRIAL_FAR_FLOOR = 16; // rocks (list bit 0x200) culled under trial_c px
+static const uint TRIAL_SKY_FLAT = 64; // resolve: the sky's pixels a constant
+static const uint TRIAL_VOXEL_FLAT = 128; // resolve: the splats' pixels a constant
+static const uint WOOD_BIT = 0x100;
+static const uint ROCK_BIT = 0x200;
 
 /// A baked mesh in the geometry stream.
 struct BakedMesh {
@@ -130,7 +145,8 @@ FarClass farClass(View view, BakedMesh m, float scale, float d) {
     if (view.band > 0 && into < view.band) f.dither = ditherOf(view, into);
     else f.clusters = false;
     float voxel_px = m.voxel * scale * view.proj_px / d;
-    while (f.level + 1 < m.far_levels && voxel_px <= 1) {
+    float floor_px = view.trial_d > 0 ? view.trial_d : 1;
+    while (f.level + 1 < m.far_levels && voxel_px <= floor_px) {
         voxel_px *= 2;
         f.level++;
     }

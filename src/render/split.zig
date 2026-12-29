@@ -125,6 +125,8 @@ pub fn print(app: anytype, device: *gpu.Device) !void {
     // Pairs none of whose triangles won a pixel, and their triangles: all that culling whole clusters could save.
     var empty_pairs: [2]u64 = @splat(0);
     var empty_triangles: [2]u64 = @splat(0);
+    // Trial: pairs by triangle count, 8 a bin.
+    var per_count: [16]u64 = @splat(0);
     for (0..2) |pass| for (0..render.list_count) |l| {
         const n = counts.lists[pass * render.list_count + l].draw.instance_count;
         for (0..n) |k| {
@@ -139,6 +141,7 @@ pub fn print(app: anytype, device: *gpu.Device) !void {
             const foliage = foliageOf(material);
             const pixels = won.get(index) orelse @as([128]u16, @splat(0));
             pair_count[pass] += 1;
+            per_count[@min(15, (cl.triangleCount() - 1) / 8)] += 1;
             if (!won.contains(index)) {
                 empty_pairs[pass] += 1;
                 empty_triangles[pass] += cl.triangleCount();
@@ -184,6 +187,9 @@ pub fn print(app: anytype, device: *gpu.Device) !void {
         }
     }
     for (passes, 0..) |t, i| t.print(try std.fmt.bufPrint(&name, "pass {d}", .{i + 1}));
+    std.debug.print("  trial: pairs by triangles, 1-8, 9-16 .. 121-128:", .{});
+    for (per_count) |n| std.debug.print(" {d}", .{n});
+    std.debug.print("\n", .{});
 }
 
 /// The mesh whose clusters `global` of the stream is among.

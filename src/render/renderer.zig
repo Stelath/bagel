@@ -99,8 +99,9 @@ const max_level_records = 1 << 18;
 pub const Far = lod.Far;
 
 /// Every pair draws this many indices, counting from 0; the visibility shader collapses those past its triangles.
+/// Trial: twice as many, so `Trial.tail` 2 can draw a dead tail as long again.
 const cluster_indices = blk: {
-    var indices: [baked.max_triangles * 3]u32 = undefined;
+    var indices: [2 * baked.max_triangles * 3]u32 = undefined;
     for (&indices, 0..) |*index, i| index.* = i;
     break :blk indices;
 };
@@ -137,6 +138,69 @@ pub const View = struct {
             },
             .ray = .{ right * splat(t * aspect), up * splat(t), forward },
         };
+    }
+};
+
+/// Trial switches from the environment (TRIAL_*), read once at `Renderer.init`; all off by default.
+pub const Trial = struct {
+    /// Non-foliage materials of meshes with foliage (wood): stored errors divided by this.
+    wood_err: f32 = 1,
+    /// Wood clusters whose sphere is under this many pixels across are not drawn (camera only).
+    wood_px: f32 = 0,
+    /// Clusters of meshes with no foliage (rocks) under this many pixels across are not drawn (camera only).
+    rock_px: f32 = 0,
+    /// Occlusion tests this many pyramid levels finer, over up to (2^(f+1)+1)^2 texels.
+    occ_fine: u32 = 0,
+    /// The pyramid's first this many levels keep the second farthest of four, not the farthest (not conservative).
+    occ_fill: u32 = 0,
+    /// Indices drawn per pair, as a share of `baked.max_triangles * 3` (at most 2; under 1 drops triangles).
+    tail: f32 = 1,
+    no_tone: bool = false,
+    no_taa: bool = false,
+    no_gicopy: bool = false,
+    /// 1: the resolve returns a constant once it has the id; 2: the material without lighting; 3: the sky a
+    /// constant; 4: the splats a constant.
+    resolve: u32 = 0,
+    /// Voxels coarsened while at most this many pixels (0: the default 1, so drawn 1 to 2 pixels).
+    voxel_px: f32 = 0,
+    /// Instances give way to the canopy from here (0: the game's).
+    handover: f32 = 0,
+    /// The terrain's level ranges scaled by this.
+    terrain_range: f32 = 1,
+
+    fn env(name: [*:0]const u8) ?[]const u8 {
+        return std.mem.span(std.c.getenv(name) orelse return null);
+    }
+    fn float(name: [*:0]const u8, default: f32) f32 {
+        return std.fmt.parseFloat(f32, env(name) orelse return default) catch default;
+    }
+    fn int(name: [*:0]const u8, default: u32) u32 {
+        return std.fmt.parseInt(u32, env(name) orelse return default, 10) catch default;
+    }
+    pub fn read() Trial {
+        const t: Trial = .{
+            .wood_err = float("TRIAL_WOOD_ERR", 1),
+            .wood_px = float("TRIAL_WOOD_PX", 0),
+            .rock_px = float("TRIAL_ROCK_PX", 0),
+            .occ_fine = int("TRIAL_OCC_FINE", 0),
+            .occ_fill = int("TRIAL_OCC_FILL", 0),
+            .tail = std.math.clamp(float("TRIAL_TAIL", 1), 0.25, 2),
+            .no_tone = int("TRIAL_NO_TONE", 0) != 0,
+            .no_taa = int("TRIAL_NO_TAA", 0) != 0,
+            .no_gicopy = int("TRIAL_NO_GICOPY", 0) != 0,
+            .resolve = int("TRIAL_RESOLVE", 0),
+            .voxel_px = float("TRIAL_VOXEL_PX", 0),
+            .handover = float("TRIAL_HANDOVER", 0),
+            .terrain_range = float("TRIAL_TERRAIN_RANGE", 1),
+        };
+        terrain.trial_range = t.terrain_range;
+        if (!std.meta.eql(t, Trial{})) std.debug.print("trial: {any}\n", .{t});
+        return t;
+    }
+    fn bits(t: Trial) u32 {
+        return @as(u32, @intFromBool(t.wood_px > 0)) | @as(u32, @intFromBool(t.occ_fine > 0)) << 1 |
+            @as(u32, @intFromBool(t.resolve == 1)) << 2 | @as(u32, @intFromBool(t.resolve == 2)) << 3 | @as(u32, @intFromBool(t.rock_px > 0)) << 4 |
+            @as(u32, @intFromBool(t.resolve == 3)) << 6 | @as(u32, @intFromBool(t.resolve == 4)) << 7;
     }
 };
 
@@ -252,6 +316,7 @@ pub const Renderer = struct {
     taa: Taa,
     /// The world's water, from `drawWater` on: `water.on`, `water.ripples`.
     water: ?water.Water = null,
+    trial: Trial = .{},
 
     const GpuMesh = union(enum) {
         plain: struct { vertices: gpu.Buffer, indices: gpu.Buffer, index_count: u32, bounds: math.Vec4 },
@@ -421,6 +486,7 @@ pub const Renderer = struct {
             .clipmap = try .init(d),
             .meter = try .init(d),
             .taa = try .init(d),
+            .trial = Trial.read(),
         };
         const select_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .storage, .storage, .storage, .storage, .storage, .storage, .storage };
         for (&self.select_pipelines, [_][:0]const u8{ "cs_first", "cs_walk", "cs_second" }, 0..) |*pipeline, entry, i| pipeline.* = try d.createComputePipeline(.{
@@ -624,6 +690,7 @@ pub const Renderer = struct {
     pub fn render(self: *Renderer, allocator: std.mem.Allocator, frame: *gpu.Frame, unjittered: View, environment: Environment) !void {
         const d = self.device;
         if (!self.taa.on) self.taa.cut();
+        if (self.trial.handover > 0 and self.far.handover > 0) self.far.handover = self.trial.handover;
         const size = self.taa.sceneSize(d.size());
         const view = self.taa.frameView(unjittered, d.size());
         const dither, const salt = self.taa.noise();
@@ -662,6 +729,12 @@ pub const Renderer = struct {
             .frame = salt,
             .handover = self.far.handover,
             .handover_band = self.far.handover_band,
+            .trial = self.trial.bits(),
+            .trial_a = self.trial.wood_px,
+            .trial_b = @floatFromInt(self.trial.occ_fine),
+            .trial_c = self.trial.rock_px,
+            .trial_d = self.trial.voxel_px,
+            .trial_e = self.trial.wood_err,
         }));
         d.writeBuffer(self.tone_buffer, 0, std.mem.asBytes(&shared.Tone{
             .exposure = environment.exposureScale() * light_unit,
@@ -698,7 +771,7 @@ pub const Renderer = struct {
         d.writeBuffer(self.occlusion_buffers[0], 0, std.mem.asBytes(&last));
         d.writeBuffer(self.occlusion_buffers[1], 0, std.mem.asBytes(&current));
         if (select) {
-            var args: shared.Counts = .{ .lists = @splat(.{ .draw = .{ .index_count = cluster_indices.len, .instance_count = 0 } }), .far = undefined };
+            var args: shared.Counts = .{ .lists = @splat(.{ .draw = .{ .index_count = 3 * @as(u32, @intFromFloat(@round(baked.max_triangles * self.trial.tail))), .instance_count = 0 } }), .far = undefined };
             for (&args.far, 0..) |*a, slot| a.* = .{ .draw = .{
                 .index_count = 3 * stream.far_records[slot % shared.far_slots / 2],
                 .instance_count = 0,
@@ -833,15 +906,17 @@ pub const Renderer = struct {
         };
         self.label("meter");
         self.meter.draw(frame, meter_group);
-        if (self.taa.on) {
+        if (self.taa.on and !self.trial.no_taa) {
             self.label("taa");
             tone_group = try self.taa.draw(d, frame, unjittered, scene, targets.depth, environment.exposureScale() * light_unit, self.tone_pipeline, self.tone_buffer, self.meter.adapted);
         }
         pass = frame.beginRenderPass(.{});
         self.label("tone");
-        pass.setPipeline(self.tone_pipeline);
-        pass.setBindGroup(tone_group);
-        pass.draw(3, 1);
+        if (!self.trial.no_tone) {
+            pass.setPipeline(self.tone_pipeline);
+            pass.setBindGroup(tone_group);
+            pass.draw(3, 1);
+        }
         pass.end();
     }
 
@@ -927,7 +1002,7 @@ pub const Renderer = struct {
         while (true) {
             if (count == max_levels) return error.SurfaceTooLarge;
             const dst: [2]u32 = .{ (src[0] + 1) / 2, (src[1] + 1) / 2 };
-            levels[count] = .{ .src_size = src, .dst_size = dst, .src_offset = if (count > 0) levels[count - 1].dst_offset else 0, .dst_offset = texels };
+            levels[count] = .{ .src_size = src, .dst_size = dst, .src_offset = if (count > 0) levels[count - 1].dst_offset else 0, .dst_offset = texels, ._pad = .{ @intFromBool(count < self.trial.occ_fill), 0 } };
             texels += dst[0] * dst[1];
             count += 1;
             if (dst[0] == 1 and dst[1] == 1) break;
@@ -1028,16 +1103,21 @@ pub const Renderer = struct {
             if (m.clusters.len > 0) d.writeBuffer(clusters, base[2] * @sizeOf(baked.Cluster), std.mem.sliceAsBytes(moved_clusters));
             const select = try allocator.alloc(shared.Selectable, m.clusters.len);
             defer allocator.free(select);
+            // Trial: wood is the non-foliage of a mesh with foliage, rock a mesh without any.
+            var has_foliage = false;
+            for (m.materials) |mat| has_foliage = has_foliage or (mat.two_sided != 0 and mat.alpha_cutoff != 0);
             for (select, m.clusters, bounds) |*to, c, b| {
                 const material = m.materials[c.material()];
+                const foliage = material.two_sided != 0 and material.alpha_cutoff != 0;
+                const wood = has_foliage and !foliage;
                 to.* = .{
                     .self_sphere = c.self_sphere,
                     .parent_sphere = c.parent_sphere,
                     .self_error = c.self_error,
                     .parent_error = c.parent_error,
                     .triangles = c.triangleCount(),
-                    // shaders/shared.slang's `listOf`.
-                    .list = @as(u32, if (material.alpha_cutoff > 0) 2 else 0) + @intFromBool(material.two_sided != 0),
+                    // shaders/shared.slang's `listOf`, and the trial's wood and rock bits.
+                    .list = (@as(u32, if (material.alpha_cutoff > 0) 2 else 0) + @intFromBool(material.two_sided != 0)) | @as(u32, if (wood) 0x100 else if (!has_foliage) 0x200 else 0),
                     .sphere = b.sphere,
                     .cone = b.cone,
                 };

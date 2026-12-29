@@ -24,6 +24,8 @@ pub const first_quad = 2;
 /// Level 0's range in metres on a surface `reference_proj_px` tall in pixels (1080 at 60 degrees); every level's
 /// is twice the one before. Ranges scale with the projection, so the error in pixels is the same at any size.
 pub const first_range = 900;
+/// Trial: scales every level's range (`Renderer.Trial.terrain_range`).
+pub var trial_range: f32 = 1;
 pub const reference_proj_px: f32 = 1080.0 / (2.0 * @tan(std.math.pi / 6.0));
 /// Of each level's range, the last share, over which its vertices morph into the next level's grid.
 pub const morph_share = 1.0 / 3.0;
@@ -201,7 +203,7 @@ pub const Selection = struct {
 
     /// This frame's ranges and morphs, from the projection, as both `select` and the vertex shader use them.
     pub fn setRanges(t: *Selection, proj_px: f32) void {
-        const first = first_range * proj_px / reference_proj_px;
+        const first = first_range * trial_range * proj_px / reference_proj_px;
         var previous: f32 = 0;
         for (0..max_levels) |l| {
             if (l + 1 >= t.levels) {

@@ -48,11 +48,15 @@ bool hidden(float3 centre, float radius) {
     uint extent = max(pb.x - pa.x, pb.y - pa.y) + 1;
     // The level whose texels are 2^(k+1) pixels wide, at least `extent`, so the rectangle meets two texels a side at most.
     uint k = min(extent <= 2 ? 0 : firstbithigh(extent - 1), occlusion.levels - 1);
+    // Trial: `trial_b` levels finer, every texel the rectangle meets.
+    uint fine = (view.trial & TRIAL_OCC_FINE) != 0 ? uint(view.trial_b) : 0u;
+    k = k >= fine ? k - fine : 0u;
     uint4 l = occlusion.level[k];
     uint2 ta = pa >> (k + 1);
     uint2 tb = pb >> (k + 1);
-    float farthest = min(min(pyramid[l.z + ta.y * l.x + ta.x], pyramid[l.z + ta.y * l.x + tb.x]),
-                         min(pyramid[l.z + tb.y * l.x + ta.x], pyramid[l.z + tb.y * l.x + tb.x]));
+    float farthest = 1;
+    for (uint y = ta.y; y <= tb.y; y++)
+        for (uint x = ta.x; x <= tb.x; x++) farthest = min(farthest, pyramid[l.z + y * l.x + x]);
     // Reversed depth: the sphere's nearest point is at near / near_w, and is hidden when farther than every texel.
     return occlusion.near / near_w < farthest;
 }
@@ -90,6 +94,7 @@ bool casts(float3 centre, float radius) {
 /// Appends a pair to its list: pass one from the start, pass two from the end, together at most `capacity`. A pair
 /// of the band goes to the alpha-tested list of its kind, whose fragment shader can discard.
 void emit(uint instance, uint c, Selectable cl, uint dither, bool first) {
+    cl.list &= 3u; // the trial's wood and rock bits
     if (dither != 0) cl.list |= ALPHA_TESTED_LIST;
     uint slot;
     if (first) {
@@ -118,11 +123,18 @@ void walk(uint index, uint lane, Instance inst, BakedMesh mesh, float3 centre, f
         Selectable cl = clusters[c];
         // Tested apart: FLT_MAX times anything overflows, and WGSL lets implementations assume no infinities.
         bool terminal = cl.parent_error >= FLT_MAX;
+        // The stored (sorted) error bounds the trial's scaled wood error from above, so the early stop holds.
         if (!terminal && cl.parent_error * inst.scale * view.proj_px / nearest <= view.threshold_px) break;
-        if (!terminal && pixels(view, inst, cl.parent_sphere, cl.parent_error) <= view.threshold_px) continue;
-        if (pixels(view, inst, cl.self_sphere, cl.self_error) > view.threshold_px) continue;
+        float k = (cl.list & WOOD_BIT) != 0 && view.trial_e > 1 ? view.trial_e : 1;
+        if (!terminal && pixels(view, inst, cl.parent_sphere, cl.parent_error / k) <= view.threshold_px) continue;
+        if (pixels(view, inst, cl.self_sphere, cl.self_error / k) > view.threshold_px) continue;
         float3 sc = inst.position + rotate(inst.rotation, cl.sphere.xyz) * inst.scale;
         float sr = cl.sphere.w * inst.scale;
+        if ((view.trial & (TRIAL_WOOD_FLOOR | TRIAL_FAR_FLOOR)) != 0) {
+            float across = 2 * sr * view.proj_px / max(length(sc - view.eye.xyz), view.near);
+            if ((view.trial & TRIAL_WOOD_FLOOR) != 0 && (cl.list & WOOD_BIT) != 0 && across < view.trial_a) continue;
+            if ((view.trial & TRIAL_FAR_FLOOR) != 0 && (cl.list & ROCK_BIT) != 0 && across < view.trial_c) continue;
+        }
         if ((occlusion.flags & CULL_FRUSTUM) != 0 && !inFrustum(sc, sr)) continue;
         if (!casts(sc, sr)) continue;
         if ((occlusion.flags & CULL_CONES) != 0 && facesAway(inst, cl.cone, sc, sr)) continue;
