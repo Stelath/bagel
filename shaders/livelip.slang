@@ -19,8 +19,11 @@ struct Lip {
 
 /// Where along the face the lip's edge is.
 static const float LIP_EDGE = 0.45;
-/// How far ahead of the crest the lip lands, in heights of the wave. What goes over without a lip slides down the face as fast.
+/// How far ahead of the crest the lip lands, in heights of the wave.
 static const float LIP_OUT = 1.4;
+/// How far what goes over without a lip slides down the face meanwhile, in heights of the swell: as far as it would fall (`throwLasts`). By
+/// the height of each place the white leapt, for that changes as the wave steepens.
+static const float LIP_SLIDES = 1.6;
 /// The face is felt out in this many places, this many metres apart; where the sea throws white water a higher swell, which
 /// breaks with a longer face, is felt out this much of its height apart.
 static const int LIP_REACH = 8;
@@ -50,13 +53,13 @@ float tornOff(Lip lip) {
     return lip.much * smoothstep(0.1, 0.9, lip.age) * lerp(0.4, 1, up) * float(up > 0);
 }
 
-/// The share of a breaking wave's own water that has turned white, which `streaks` and `lumps`, 0 to 1, leave uneven: where the lip is `torn`,
-/// and where what goes over has slid down the face from the crest (Longuet-Higgins and Turner 1974), `slid.y` of it `slid.x` throws ago. It
-/// begins in streaks, and the face behind it clears again.
-float whitened(float2 slid, float torn, float streaks, float lumps) {
+/// The share of a breaking wave's own water that has turned white, which `streaks` and `lumps`, 0 to 1, leave uneven. What goes over slides down
+/// the face from the crest (Longuet-Higgins and Turner 1974): `slid.y` of it came by `slid.x` throws ago. It begins in streaks, and the face
+/// behind it clears again.
+float whitened(float2 slid, float streaks, float lumps) {
     float since = slid.x + 0.7 * (lumps - 0.5);
-    float much = max(torn, slid.y * smoothstep(0, 0.4, since) * (1 - smoothstep(0.8, 2, since)));
-    return smoothstep(0, 0.35, 1.2 * much - 0.85 * lerp(streaks, lumps, smoothstep(0.5, 1, since)));
+    float much = slid.y * smoothstep(0, 0.4, since) * (1 - smoothstep(0.8, 2, since));
+    return smoothstep(0, 0.7, 1.2 * much - 0.85 * lerp(streaks, lumps, smoothstep(0.5, 1, since)));
 }
 
 /// The face `t` of the way from the crest, metres ahead of it and up, of a wave `high` that thrown for `phase` of its

@@ -129,7 +129,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     }
     // Its foot runs ahead in lobes.
     float2 behind_=ahead-back+high*(lumps-0.5);
-    float wide=max((behind_.x-behind_.y)/0.6,0.6*high), toe=min(0.8*wide+AHEAD*high,LIP_OUT*high*age.y);
+    float wide=max((behind_.x-behind_.y)/0.6,0.6*high), toe=min(0.8*wide+AHEAD*high,LIP_SLIDES*live.shore.z*age.y);
     float reach=max(min(AHEAD*high+FACE*wide,toe),1e-3), u=(behind_.x-0.8*wide+toe)/reach, nose=saturate(u/0.4), tail=saturate((u-0.4)/0.6);
     float holds=ROLLER*saturate(age.y*throwLasts(live)/(GROWS*sqrt(high/9.81)));
     float over=u>=1 ? 0 : age.x*high*min(holds*high/(0.8*reach),min(MOST,0.25*toe/high))*sqrt(nose*(2-nose))*(1-tail)*(1-tail)*smoothstep(0.05,0.3,age.y);
@@ -145,10 +145,11 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float face=(here-low)/high, falling=smoothstep(0.08,0.25,(here-topAt(xz+0.36*way))/0.36);
     float spill=smoothstep(0.6,0.9,face)*falling;
     rolls.Store(c,float4(over,high,front*way));
-    // What the crest let go runs down the face as far ahead as a lip would land, and is the wave's own water turned white.
+    // What the crest let go slides down the face, and is the wave's own water turned white. How far down is counted from the crest itself too: a step
+    // in the face that is nearly as high was one for some frames, and white flashed up on it.
     float below=0.8*wide-behind_.x;
     float white=age.x*smoothstep(0.4,1,ends)*smoothstep(0.03,0.08,high)*smoothstep(-0.4*high,0,below)*(1-smoothstep(0.8*wide,0.8*wide+AHEAD*high,below));
-    moves.Store(c,float4(lerp(flow,front*way,smoothstep(0,0.05,over)),age.y-max(below,0)/(LIP_OUT*high),white));
+    moves.Store(c,float4(lerp(flow,front*way,smoothstep(0,0.05,over)),age.y-max(below,peak.y)/(LIP_SLIDES*live.shore.z),white));
 
     float most=w.h<0.05 ? 0 : ROLLS*patch*sqrt(9.81*high)*smoothstep(0.05,0.35,w.air)*smoothstep(0.04,0.12,high)*live.cell*live.cell;
     // It splashes up mostly where the roll lies, for there the water goes in; a little comes off the crest.
@@ -160,7 +161,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     if(over<LEAST && rate<=0) return;
     uint n;
     n=tally[CRESTS].add(1);
-    if(n<live.cells/4) crests[n]=uint4(id.x,f32tof16(1e4*rate)|f32tof16(fallen)<<16,f32tof16(over<LEAST ? 0 : over*live.cell*live.cell*FILLED/FILLS*smoothstep(0.3,1.5,age.y))|f32tof16(from_lip.y)<<16,f32tof16(from_lip.x)|f32tof16(from_lip.z)<<16);
+    if(n<live.cells/4) crests[n]=uint4(id.x,f32tof16(1e4*rate)|f32tof16(fallen)<<16,f32tof16(over<LEAST ? 0 : over*live.cell*live.cell*FILLED/FILLS*smoothstep(0.4,1.9,age.y))|f32tof16(from_lip.y)<<16,f32tof16(from_lip.x)|f32tof16(from_lip.z)<<16);
 }
 #else
 RWStructuredBuffer<Flying> parcels;
