@@ -234,26 +234,32 @@ pub fn wingsuitRoad(s: *Stage) !void {
 
 /// The same meeting from the cyclist's side: the camera hangs before his bars, looks back at him, and turns with the one who flies past until it looks down the valley after him.
 pub fn roadPass(s: *Stage) !void {
-    // Which frame of `wingsuitRoad` it starts at. Not measured yet, as the turns and the zoom are not: read off the film by eye.
-    const from = 35.6;
-    // The way it looks, degrees, and how much it shows from bottom to top.
-    const looks = [_]stage.Key{ .{ .at = .{ 190, 125, 0 } }, .{ .frame = 8, .at = .{ 192, 125, 0 } }, .{ .frame = 14, .at = .{ 200, 122, 0 } }, .{ .frame = 17, .at = .{ 215, 116, 0 } }, .{ .frame = 20, .at = .{ 255, 110, 0 } }, .{ .frame = 22, .at = .{ 290, 105, 0 } }, .{ .frame = 24, .at = .{ 318, 100, 0 } }, .{ .frame = 29, .at = .{ 333, 96, 0 } }, .{ .frame = 34, .at = .{ 334.5, 93, 0 } }, .{ .frame = 50, .at = .{ 334.5, 93, 0 } } };
+    // Measured as `dive` was, from hills, dashes, shadows and the flier in 14 of its frames; every other point of the skyline was kept back and lies 0.7 degrees off (3.4 at worst). It runs a little slower than that shot.
+    const met = struct {
+        fn met(t: f32) f32 {
+            return 35.31 + 0.917 * t;
+        }
+    }.met;
+    // How much it shows from bottom to top, degrees; and the way it looks.
+    const zoom = [_]stage.Key{ .{ .at = .{ 135, 0, 0 } }, .{ .frame = 17, .at = .{ 135, 0, 0 } }, .{ .frame = 20, .at = .{ 133, 0, 0 } }, .{ .frame = 22, .at = .{ 118.6, 0, 0 } }, .{ .frame = 24, .at = .{ 110.1, 0, 0 } }, .{ .frame = 29, .at = .{ 101.8, 0, 0 } }, .{ .frame = 34, .at = .{ 98.8, 0, 0 } }, .{ .frame = 50, .at = .{ 98.8, 0, 0 } } };
+    const looks = [_]stage.Key{ .{ .at = .{ 197.0, 7.9, -2.1 } }, .{ .frame = 4, .at = .{ 195.9, 6.8, -1.0 } }, .{ .frame = 8, .at = .{ 197.0, 5.8, -1.1 } }, .{ .frame = 14, .at = .{ 207.8, 3.2, -2.8 } }, .{ .frame = 17, .at = .{ 232.9, 2.4, -4.5 } }, .{ .frame = 19, .at = .{ 253.2, 2.8, -4.9 } }, .{ .frame = 20, .at = .{ 264.2, 2.9, -5.2 } }, .{ .frame = 22, .at = .{ 290.4, 1.7, -5.1 } }, .{ .frame = 24, .at = .{ 307.1, 0.8, -4.8 } }, .{ .frame = 29, .at = .{ 328.5, -0.5, -3.5 } }, .{ .frame = 34, .at = .{ 332.5, -0.5, -3.4 } }, .{ .frame = 39, .at = .{ 333.4, -0.5, -3.3 } }, .{ .frame = 50, .at = .{ 333.4, -0.6, -3.3 } } };
     // A key for every frame: the camera must keep its place before the bars.
     const way = try s.a.alloc(stage.Key, 52);
     for (way, 0..) |*k, i| {
         const t: f32 = @floatFromInt(i);
-        k.* = .{ .frame = t, .at = onFly(1.13, 10.44 - ridden(from + t) - 1.75) + V{ 0, 1.2, 0 }, .yaw = camera.eye(&looks, &.{}, t).at[0], .pitch = 2 };
+        const look = camera.eye(&looks, &.{}, t).at;
+        k.* = .{ .frame = t, .at = onFly(1.24, 10.44 - ridden(met(t)) - 0.95) + V{ 0, 0.87, 0 }, .yaw = look[0], .pitch = look[1], .roll = look[2] };
     }
     s.keys = way;
     if (!try meeting(s)) return;
     s.move = struct {
         fn move(st: *Stage, t: f32) !void {
             // It draws in as it turns.
-            st.shot.fov = camera.eye(&looks, &.{}, t).at[1];
+            st.shot.fov = camera.eye(&zoom, &.{}, t).at[0];
             const e = st.eye(t);
-            const rider = onFly(1.13, 10.44 - ridden(from + t)) + V{ 0, 1.4, 0 };
+            const rider = onFly(1.13, 10.44 - ridden(met(t))) + V{ 0, 1.4, 0 };
             fill = .{.{ .position = rider + V{ 0, 0.3, -1.7 }, .light = .{ 30_000, 27_500, 24_000 }, .radius = 0.3, .reach = 2.8, .facing = .{ 0, -0.25, 1.5 }, .spread = 0.5, .highlight = 0 }};
-            try meet(st, from + t, .{ .cells = .{ 64, 40, 320 }, .cell = 0.16, .from = .{ -8.5, -0.05, -38 }, .ground = onFly(0, e.at[2])[1], .colour = .{ 0.90, 0.89, 0.875 }, .sinks = 0.05, .thins = 0.25, .torn = 0.9 });
+            try meet(st, met(t), .{ .cells = .{ 64, 40, 320 }, .cell = 0.16, .from = .{ -8.5, -0.05, -38 }, .ground = onFly(0, e.at[2])[1], .colour = .{ 0.90, 0.89, 0.875 }, .sinks = 0.05, .thins = 0.25, .torn = 0.9 });
         }
     }.move;
 }
