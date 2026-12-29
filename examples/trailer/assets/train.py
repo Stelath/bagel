@@ -165,8 +165,8 @@ def track(s, r=0.95):
 
 def garden():
     """What stands about the line, in the garden's own metres: rails on their sleepers, a plaster house, a water tower, a board fence."""
-    p = lot.Parts(); r = np.random.default_rng(4); brass, tie = lot.plain((0.32, 0.22, 0.10), 0.38, 1.0, dust=0.10), {'name': 'rotten_wood'}
-    WOOD = {'name': 'rotten_wood'}; box = lambda m, at, size, k=np.eye(3), edge=0.0, tile=0.6: p.add(m, lot.box(at, size, k, edge), tile)
+    p = lot.Parts(); r = np.random.default_rng(4); brass, tie = lot.plain((0.32, 0.22, 0.10), 0.38, 1.0, dust=0.10), lot.plain((0.050, 0.038, 0.028), 0.85, dust=0.15)
+    WOOD = {'name': 'weathered_board'}; box = lambda m, at, size, k=np.eye(3), edge=0.0, tile=0.6: p.add(m, lot.box(at, size, k, edge), tile)
     s = np.linspace(-3.6, 2.4, 420); at, way = track(s); side = np.stack([way[:, 2], 0 * s, -way[:, 0]], -1)
     for k in (-1, 1):
         # A foot, a web and a head, 8 mm high, the head's top at 0.
@@ -176,11 +176,11 @@ def garden():
     for q in np.arange(-3.6, 2.4, 0.036):
         m, w = track(q); box(tie, m + (0, -0.0125, 0), (0.092 + r.normal(0, 0.001), 0.0085, 0.0135), lot.turn(-np.degrees(np.arctan2(w[0], w[2])) + r.normal(0, 0.6)), 0.0012, 0.35)
     # The house: plaster walls with round-headed windows and a door set back in them, dark frames, eaves on brackets, rows of tiles.
-    b = Block((-0.20, -0.02, -0.13), (0.20, 0.36, 0.13), 0.0016); x, y, z = b.x, b.y, b.z; gable = 0.235 + 0.62 * (0.115 - np.abs(z)); body = np.minimum(np.minimum(np.minimum(0.18 - np.abs(x), 0.105 - np.abs(z)), y), gable - y - 0.0).astype(F) * np.ones(b.shape, F); body += 0.0005 * b.noise(0.012, 2) + 0.0008 * b.noise(0.05, 3)
+    b = Block((-0.20, -0.02, -0.13), (0.20, 0.36, 0.13), 0.0016); x, y, z = b.x, b.y, b.z; EAVE = 0.165; gable = EAVE + 0.003 + 0.62 * (0.115 - np.abs(z)); body = np.minimum(np.minimum(np.minimum(0.18 - np.abs(x), 0.105 - np.abs(z)), y), gable - y).astype(F) * np.ones(b.shape, F); body += 0.0005 * b.noise(0.012, 2) + 0.0008 * b.noise(0.05, 3)
     lips, panes = np.full(b.shape, -1, F), lot.plain((0.02, 0.022, 0.028), 0.08, dust=0.02); frame = lot.plain((0.045, 0.025, 0.014), 0.55, dust=0.05); trim = lot.plain((0.42, 0.40, 0.34), 0.7, dust=0.12)
     line, p.of = p.of, {}
     for face in (-1, 1):
-        for i, (u, low, w, h, round_) in enumerate([(-0.115, 0.045, 0.020, 0.062, 1), (0.0, 0.0, 0.026, 0.105, 1), (0.115, 0.045, 0.020, 0.062, 1)] + [(q, 0.155, 0.017, 0.045, 0) for q in (-0.13, -0.065, 0.0, 0.065, 0.13)]):
+        for i, (u, low, w, h, round_) in enumerate([(-0.115, 0.045, 0.020, 0.062, 1), (0.0, 0.0, 0.026, 0.105, 1), (0.115, 0.045, 0.020, 0.062, 1)]):
             d = np.minimum(np.minimum(w - np.abs(x - u), y - low), np.where(y > low + h - w, w - np.hypot(x - u, y - low - h + w), 1) if round_ else low + h - y); deep = face * z - 0.093; body = np.minimum(body, -np.minimum(d, deep)); lips = np.maximum(lips, np.minimum(np.minimum(d + 0.007, -d), np.minimum(face * z - 0.095, 0.1072 - face * z)))
             m = np.array([u, low + h / 2, 0.0945 * face]); box(panes, m, (2 * w, h, 0.001)); 
             for q in (-0.5, 0.5): box(frame, m + (q * 2 * w * 0.94, 0, 0.0012 * face), (0.003, h, 0.003))
@@ -188,25 +188,26 @@ def garden():
             box(frame, m + (0, 0, 0.0012 * face), (0.0028, h, 0.003))
     # Its gables: a door and a round-headed window, three square ones over them.
     for k in (-1, 1):
-        for u, low, w, h, round_ in [(-0.043, 0.0, 0.021, 0.088, 1), (0.043, 0.022, 0.021, 0.066, 1)] + [(q, 0.142, 0.020, 0.046, 0) for q in (-0.062, 0.0, 0.062)]:
+        for u, low, w, h, round_ in [(-0.043, 0.0, 0.021, 0.088, 1), (0.043, 0.022, 0.021, 0.066, 1)] + [(q, 0.112, 0.020, 0.040, 0) for q in (-0.060, 0.0, 0.060)]:
             d = np.minimum(np.minimum(w - np.abs(z - u), y - low), np.where(y > low + h - w, w - np.hypot(z - u, y - low - h + w), 1) if round_ else low + h - y); body = np.minimum(body, -np.minimum(d, k * x - 0.168)); lips = np.maximum(lips, np.minimum(np.minimum(d + 0.007, -d), np.minimum(k * x - 0.170, 0.1822 - k * x)))
             m = np.array([0.1695 * k, low + h / 2, u]); box(panes, m, (0.001, h, 2 * w)); door = low == 0
             for q in (-0.94, 0.94): box(frame, m + (0.0012 * k, 0, q * w), (0.003, h, 0.003))
             for q in np.linspace(-0.5, 0.5, 4): box(frame, m + (0.0012 * k, q * h * 0.97, 0), (0.003, 0.0025, 2 * w))
             box(frame, m + (0.0012 * k, 0, 0), (0.003, h, 0.0028))
             if door: box(frame, m + (0.0006 * k, -0.2 * h, 0), (0.002, 0.6 * h, 2 * w))
-        for face in (-1, 1): box(trim, (0.1735 * k, 0.117, 0.0985 * face), (0.0165, 0.232, 0.0165), edge=0.001); box(trim, (0.0, 0.004, 0.1055 * face), (0.36, 0.016, 0.004), edge=0.001)
+        for face in (-1, 1): box(trim, (0.1735 * k, EAVE / 2 - 0.001, 0.0985 * face), (0.0165, EAVE - 0.002, 0.0165), edge=0.001); box(trim, (0.0, 0.004, 0.1055 * face), (0.36, 0.016, 0.004), edge=0.001)
     for k in range(3): i = [slice(None)] * 3; i[k] = [0, -1]; body[tuple(i)] = lips[tuple(i)] = -1
     turn, place = 1.25 * lot.turn(93), np.array([0.345, -0.045, -0.30]); n = 1024; g = lot.lumps(n, 3, (3, 0.25), (14, 0.4), (60, 0.6), (180, 0.5)); c = F((0.52, 0.31, 0.055)) * (1 + 0.10 * g[..., None]); c = c * (1 - 0.25 * smooth(0.6, 2.0, lot.lumps(n, 5, (9, 0.6), (120, 0.8)))[..., None]); plaster = lot.painted(np.clip(c, 0.01, 1), 0.86 + 0.03 * g)
     p.add(plaster, nets(body, b.low, b.d), 0.25); p.add(trim, nets(lips, b.low, b.d), 0.2); walls, p.of = p.of, line
     tiles = lot.plain((0.035, 0.032, 0.032), 0.55, dust=0.10); roof = []
     for face in (-1, 1):
-        lean = np.degrees(np.arctan(0.62)) * face; e = np.array([0, -np.sin(np.radians(abs(lean))), np.cos(np.radians(lean)) * face]); top = np.array([0, 0.312, 0.0])
-        for row in range(13):
+        lean = np.degrees(np.arctan(0.62)) * face; e = np.array([0, -np.sin(np.radians(abs(lean))), np.cos(np.radians(lean)) * face]); top = np.array([0, EAVE + 0.0795, 0.0])
+        for row in range(16):
             for col in np.arange(-0.215, 0.216, 0.0155): roof.append((tiles, lot.box(top + e * (0.008 + 0.0125 * row) + np.array([col + 0.0078 * (row % 2) + r.normal(0, 0.0003), 0.0030 + r.normal(0, 0.0003), 0]), (0.0148, 0.0026, 0.0165), lot.turn(0, lean + 7 * face + r.normal(0, 1.2), r.normal(0, 1.0)), 0.0007)))
-        for q in np.linspace(-0.19, 0.19, 9): roof.append((frame, lot.box(np.array([q, 0.232, 0.128 * face]), (0.007, 0.008, 0.06), lot.turn(0, lean), 0.001)))
-        roof.append((frame, lot.box(top + e * 0.170 + np.array([0, -0.004, 0]), (0.44, 0.009, 0.004), lot.turn(0, lean), 0.001)))
-    roof.append((tiles, lot.pipe([(-0.222, 0.317, 0), (0.222, 0.317, 0)], 0.006))); roof.append((plaster, lot.box((0.09, 0.33, 0.03), (0.035, 0.09, 0.03), edge=0.002))); roof.append((trim, lot.box((0, -0.004, 0), (0.375, 0.02, 0.225), edge=0.003)))
+        for q in np.linspace(-0.19, 0.19, 9): roof.append((frame, lot.box(np.array([q, EAVE - 0.012, 0.142 * face]), (0.007, 0.008, 0.088), lot.turn(0, lean), 0.001)))
+        for q in (-0.165, 0.0, 0.165): roof.append((frame, lot.box(np.array([q, EAVE - 0.050, 0.132 * face]), (0.008, 0.008, 0.075), lot.turn(0, -44 * face), 0.001)))
+        roof.append((frame, lot.box(top + e * 0.207 + np.array([0, -0.004, 0]), (0.44, 0.009, 0.004), lot.turn(0, lean), 0.001)))
+    roof.append((tiles, lot.pipe([(-0.222, EAVE + 0.0845, 0), (0.222, EAVE + 0.0845, 0)], 0.006))); roof.append((plaster, lot.box((0.09, EAVE + 0.098, 0.03), (0.035, 0.09, 0.03), edge=0.002))); roof.append((trim, lot.box((0, -0.004, 0), (0.375, 0.02, 0.225), edge=0.003)))
     stands = lambda v: v @ turn.T + place
     for k, parts in walls.items(): p.of.setdefault(k, []).extend([(stands(q[0]), q[1] @ turn.T / 1.25, *q[2:]) for q in parts])
     for m, q in roof: p.add(m, (stands(q[0]), q[1] @ turn.T / 1.25, q[2]), 0.2)
@@ -221,29 +222,30 @@ def garden():
         for q in np.linspace(-0.044, 0.044, 8): box(red, o + k @ np.array([q, 0.455, 0.050]), (0.0115, 0.09, 0.003), k, 0.0008)
         box(panes, o + k @ np.array([0, 0.468, 0.0525]), (0.030, 0.030, 0.001), k); a, c, d = (o + k @ np.array(v) for v in ((-0.072, 0.497, 0.072), (0.072, 0.497, 0.072), (0, 0.555, 0))); m = np.cross(c - a, d - a); m /= np.linalg.norm(m); p.add(red, (np.array([a, c, d]), np.tile(m, (3, 1)), np.array([[0, 1, 2]])), 0.2)
     # The fence: grey boards, none quite upright, two rails and a brace on this side of it.
-    for i in range(46): q = -3.4 + 0.146 * i; h = 1.72 + r.normal(0, 0.012); box(WOOD, (q, -1.16 + h / 2, -2.55 + r.normal(0, 0.004)), (0.139 + r.normal(0, 0.002), h, 0.017), lot.turn(r.normal(0, 0.7), r.normal(0, 0.3), r.normal(0, 0.45)), 0.002, 0.9)
-    for y in (-0.73, 0.24): box(WOOD, (0, y, -2.51), (7.0, 0.088, 0.038), edge=0.004, tile=0.9)
-    p.add(WOOD, lot.box((1.05, -0.16, -2.50), (0.085, 1.25, 0.034), lot.turn(0, 0, 47), 0.004), 0.9); p.write('train_garden')
+    for i in range(46): q = -3.4 + 0.146 * i; h = 1.72 + r.normal(0, 0.012); box(WOOD, (q, -1.16 + h / 2, -2.55 + r.normal(0, 0.004)), (0.139 + r.normal(0, 0.002), h, 0.017), lot.turn(r.normal(0, 0.7), r.normal(0, 0.3), r.normal(0, 0.45)), 0.002, 0.6)
+    for y in (-0.73, 0.24): box(WOOD, (0, y, -2.51), (7.0, 0.088, 0.038), edge=0.004, tile=0.6)
+    p.add(WOOD, lot.box((1.05, -0.16, -2.50), (0.085, 1.25, 0.034), lot.turn(0, 0, 47), 0.004), 0.6); p.write('train_garden')
 
 
 def ground():
-    """The bed the line lies in, and banks on both sides of it under bark; and what grows there, as rows of place, size, turn (x, y, z, w) and kind (`garden.bin`): 0 round leaves in mats, 1 fern, 2 grass, 3 dwarf trees, 4 oaks behind the fence, 5 a stone."""
+    """The bed the line lies in, and banks on both sides of it under bark; and what grows there, as rows of place, size, turn (x, y, z, w) and kind (`garden.bin`): 0 round leaves in mats, 1 fern, 2 grass, 3 dwarf trees, 4 old oaks behind the fence, 5 a stone, 6 trees further off."""
     x0, z0, d = -3.4, -2.7, 0.012; x, z = np.meshgrid(np.arange(x0, 3.4, d), np.arange(z0, 1.6, d)); line = track(np.linspace(-3.6, 2.4, 240))[0]; near = np.min([np.hypot(x - q[0], z - q[2]) for q in line], 0); r = np.random.default_rng(6)
     lump = lambda size, seed: (lambda a: a / a.std())(cv2.GaussianBlur(np.random.default_rng(seed).normal(size=x.shape).astype(F), (0, 0), size / d)); away = smooth(0.055, 0.30, near); left = smooth(0.1, -0.4, x)
     h = -0.022 + away * (0.030 + 0.045 * left + 0.022 * lump(0.16, 1) - 0.05 * smooth(0.2, 0.9, x)) + (0.0022 + 0.004 * away) * lump(0.018, 2) + 0.0012 * lump(0.012, 3) - 0.9 * smooth(1.7, 2.4, -z); g = np.stack([x, h, z], -1)
-    p = lot.Parts(); p.add({'name': 'bark_mulch'}, lot.sheet(g, np.stack([x, z], -1) / 0.6, flip=True)); p.write('train_ground')
+    p = lot.Parts(); p.add({'name': 'bark_mulch'}, lot.sheet(g, np.stack([x, z], -1) / 0.36, flip=True)); p.write('train_ground')
     at = lambda a, u, v: a[int(np.clip((v - z0) / d, 0, len(z) - 1)), int(np.clip((u - x0) / d, 0, x.shape[1] - 1))]; rows = []
     def stand(kind, u, v, size, sunk=0.0, turn=None, y=None): t = r.uniform(0, np.pi) if turn is None else turn; rows.append((u, (at(h, u, v) if y is None else y) - sunk, v, size, 0, np.sin(t), 0, np.cos(t), kind))
-    for u in np.arange(-2.2, 1.4, 0.13):
-        for v in np.arange(-1.75, 0.95, 0.13):
-            u_, v_ = u + r.uniform(-0.06, 0.06), v + r.uniform(-0.06, 0.06); house = 0.14 < u_ < 0.56 and -0.64 < v_ < 0.03
+    for u in np.arange(-2.2, 1.4, 0.088):
+        for v in np.arange(-1.75, 0.95, 0.088):
+            u_, v_ = u + r.uniform(-0.04, 0.04), v + r.uniform(-0.04, 0.04); house = 0.14 < u_ < 0.56 and -0.64 < v_ < 0.03
             # All over the left bank; right of the line close beside it as far as the house stands, and before that a few.
             here = u_ < 0 or (v_ < -0.05 and u_ < 0.9) or r.random() < 0.10
-            if at(near, u_, v_) > (0.165 if u_ < 0 else 0.125) and here and not house: stand(0, u_, v_, r.uniform(0.65, 0.95), 0.004)
+            if at(near, u_, v_) > (0.125 if u_ < 0 else 0.105) and here and not house: stand(0, u_, v_, r.uniform(0.42, 0.64), 0.002)
     for u, v, size in ((-1.20, -1.45, 1.15), (-1.55, -1.75, 0.9), (-0.85, -2.05, 0.7), (-1.9, -1.5, 0.9), (-0.62, -0.70, 0.22)): stand(1, u, v, size)
     for u, v, size in ((0.20, -0.80, 0.36), (0.34, -0.98, 0.5), (0.52, -0.92, 0.45), (0.12, -1.35, 0.5), (0.75, -1.1, 0.5), (1.15, 0.05, 0.4), (1.3, -0.3, 0.45)): stand(2, u, v, size)
-    for u, v, size in ((0.52, -1.26, 0.105), (0.40, 0.13, 0.060), (-0.90, -0.24, 0.070), (1.6, -1.5, 0.10)): stand(3, u, v, size, 0.02)
-    for u, v, size in ((-4.5, -8.0, 0.75), (0.8, -9.5, 0.8), (-10, -10, 0.9), (6.5, -9.0, 0.8), (-2.5, -15, 1.0), (4.0, -16, 1.0), (-7.5, -3.0, 0.7), (8.0, -2.0, 0.8)): stand(4, u, v, size, y=-1.1)
+    for u, v, size in ((0.52, -1.26, 0.40), (0.44, 0.13, 0.23), (-0.90, -0.24, 0.27), (1.6, -1.5, 0.38)): stand(3, u, v, size, 0.02)
+    for u, v, size in ((-2.0, -7.5, 0.72), (3.6, -10.5, 0.8), (-9.0, -9.0, 0.85), (11.0, -7.0, 0.8)): stand(4, u, v, size, y=-1.1)
+    for u, v, size in ((-16, -27, 0.55), (-5, -31, 0.6), (6, -29, 0.5), (19, -26, 0.6)): stand(6, u, v, size, y=-1.1)
     stand(5, -0.20, -0.17, 0.055, 0.02, 0.4); stand(5, -0.33, 0.02, 0.05, 0.02, 1.9)
     np.array(rows, '<f4').tofile(f'{lot.OUT}/garden.bin'); print('plants', np.bincount([int(q[-1]) for q in rows]))
 

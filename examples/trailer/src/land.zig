@@ -487,7 +487,7 @@ pub fn gardenTrain(s: *Stage) !void {
     s.environment.exposure -= 2.6;
     s.keys = &.{ .{ .at = .{ 0.067, 0.118, 0.075 }, .pitch = -2 }, .{ .frame = 44, .at = .{ -0.015, 0.118, 0.04 + 44 * line.speed }, .pitch = -2 } };
     inline for (.{ "train_ground", "train_garden" }) |name| _ = try s.use(name, .ground, place.still);
-    try s.plant(&.{ .{ "saxifrage", "saxifrage_other" }, .{ "fern", "fern_other" }, .{ "meadow", "meadow_other" }, .{ "oak", "oak_other" }, .{ "oak", "oak_other" }, .{ "granite", "granite_other" } }, &beds);
+    try s.plant(&.{ .{ "saxifrage", "saxifrage_other" }, .{ "fern", "fern_other" }, .{ "meadow", "meadow_other" }, .{ "scrub_oak", "scrub_oak_other" }, .{ "oak_live", "oak_live_other" }, .{ "granite", "granite_other" }, .{ "oak", "oak_other" } }, &beds);
     const engine = try s.model("train_engine") orelse return;
     // The lower headlight's bowl is that model's fifth material.
     try s.app.setFinish(engine, 4, .{ .glow = .{ 9000, 5200, 1500 } });
