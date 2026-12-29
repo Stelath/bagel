@@ -59,6 +59,13 @@ bool sunken(float3 local) {
 #else
 #define NORMAL surfaceNormal
 #endif
+
+/// Whether `id` is of a splat of a far tree. Rays are shared between places on one surface and kept from frame to frame there, and
+/// splats have none in common: each would keep what its own few rays found, most of them nothing. They take the cones' light.
+bool ofSplat(uint id) {
+    return id >= VOXEL_BASE && id != TERRAIN_ID && !isGrass(id);
+}
+
 #ifdef ROOMS
 ConstantBuffer<Rooms> rooms;
 StructuredBuffer<uint> room_cells;
@@ -471,12 +478,6 @@ bool ofHair(uint id) {
 /// Whether what stands close by takes no light from the surface of triangle `id`.
 bool foldless(uint id, bool leaf) {
     return raw || (leaf && params.leaf_folds == 0) || isGrass(id) || ofHair(id);
-}
-
-/// Whether `id` is of a splat of a far tree. Rays are shared between places on one surface and kept from frame to frame there, and
-/// splats have none in common: each would keep what its own few rays found, most of them nothing. They take the cones' light.
-bool ofSplat(uint id) {
-    return id >= VOXEL_BASE && id != TERRAIN_ID && !isGrass(id);
 }
 
 /// The surface pixel `px` shows, from the eye in `local`; false for the sky and for what is `sunken`.
