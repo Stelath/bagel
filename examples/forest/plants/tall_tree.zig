@@ -17,14 +17,13 @@ pub const Among = struct {
     /// Metres across its crown, and the share of its height that has no leaves.
     wide: f32 = 5.4,
     bare: [2]f32 = .{ 0.4, 0.5 },
-    /// `plant.Crown`'s: how far apart the masses of its leaves stand, and how flat they are.
-    gap: f32 = 1.15,
+    /// `plant.Crown`'s: how far apart the masses of its leaves stand, and how flat they are. At 1.15 a middling one had 200 square
+    /// metres of leaves: at one tree on 25 of ground a wood had eight layers of them, a real one has four to seven.
+    gap: f32 = 1.3,
     flat: f32 = 0.6,
 };
 
 pub fn among(p: *plant.Plant, a: Among) !void {
-    // With branches this far apart a middling one has 200 square metres of leaves: at one tree on 25 of ground a wood has eight layers, a real
-    // one four to seven.
     const high = p.between(12.5, 16);
     // Crowns that all began at one height would be a ceiling.
     const share = p.between(a.bare[0], a.bare[1]);
