@@ -41,11 +41,29 @@ def joints(u, v, size, seed, breaks=4, whole=0.25, lean=0.25):
     return near, key
 
 
-def solid(at, d, tops, fill):
+def facets(p, size, seed, lean=0.9):
+    """How far rock stands out at places (rows of x, y, z) where it broke into pieces about `size` metres, each cut off flat its own way: about -1 to 1. The same wherever it is asked for."""
+    q = (p / np.asarray(size)).astype(F); i = np.floor(q).astype(np.int64); best, out = np.full(len(q), 9, F), np.zeros(len(q), F)
+    for o in np.ndindex(3, 3, 3):
+        c = i + np.array(o) - 1; key = scramble(((c * (73856093, 19349663, 83492791)).sum(1) + seed) & 0xffffffff); r = q - c - np.stack([0.1 + 0.8 * lot(key, k) for k in (1, 2, 3)], -1); far = (r * r).sum(1); m = far < best
+        best[m] = far[m]; out[m] = (lot(key, 4) - 0.5 + lean * sum(r[:, k] * (2 * lot(key, 5 + k) - 1) for k in range(3)))[m]
+    return out
+
+
+def solid(at, d, tops, fill, rough=None):
     """Blocks as a volume, more than 0 inside, and its mesh: `at` is the place (z, x) of the first sample, `d` the metres between them; `tops` the height of the block at each place of the plan (z, x), of the one across its nearest joint, the metres to the wall
-    between them, less than 0 within the crack, and how far the wall of either leans back in each metre up; `fill` the height of what fills the cracks."""
+    between them, less than 0 within the crack, and how far the wall of either leans back in each metre up; `fill` the height of what fills the cracks; `rough(p)` what stands out at places, metres, less than 0.3."""
     own, other, wall, back, back_other = (a[:, None] for a in tops); low, high = float(fill.min()) - 2 * d, float(max(own.max(), other.max())) + 2.5 * d; y = low + d * np.arange(int(np.ceil((high - low) / d)) + 1)[None, :, None]; fill = fill[:, None]
-    f = np.maximum(np.minimum(wall - back * (y - fill), own - y), np.maximum(np.minimum(-wall - back_other * (y - fill), other - y), fill - y)); return nets(f.astype(F), (at[1], low, at[0]), d)
+    f = np.maximum(np.minimum(wall - back * (y - fill), own - y), np.maximum(np.minimum(-wall - back_other * (y - fill), other - y), fill - y)).astype(F)
+    if rough: k = np.nonzero(np.abs(f) < 0.3); f[k] += rough(np.stack([at[1] + d * k[2], low + d * k[1], at[0] + d * k[0]], -1))
+    return nets(f, (at[1], low, at[0]), d)
+
+
+def eased(a, t, times):
+    """Values at points (rows), each made the mean of what lies about it, that many times over."""
+    many = np.maximum(np.bincount(t.ravel(), minlength=len(a)), 1)[:, None]
+    for _ in range(times): q = np.repeat(a[t].mean(1), 3, 0); a = np.stack([np.bincount(t.ravel(), c, len(a)) for c in q.T], -1) / many
+    return a
 
 
 def clad(p, n, t, block, recipes, which, turn, much=1.0, seed=8):
@@ -53,11 +71,13 @@ def clad(p, n, t, block, recipes, which, turn, much=1.0, seed=8):
     Gives (points, normals, uv, triangles, material) for each recipe."""
     c, s = np.cos(turn), np.sin(turn); out = np.array([(c, 0, s), (-c, 0, -s), (-s, 0, c), (s, 0, -c), (0, 1, 0)]); e = np.array([(-s, 0, c), (s, 0, -c), (-c, 0, -s), (c, 0, s), (c, 0, s)]); g = np.cross(out, e)
     r = np.random.default_rng(seed).uniform(size=(len(which), 5, 2)); size = recipes[0].size; place = lambda q, k, b: np.stack([(q * e[k]).sum(1) / size + r[b, k, 0], -(q * g[k]).sum(1) / size + r[b, k, 1]], 1)
-    near = np.maximum(n @ out.T, 0) ** 14 + 1e-12; near /= near.sum(1, keepdims=True); b = block(p - 0.10 * n); lift = np.zeros(len(p))
+    # Along an edge that runs aslant to the grid the normals flip from step to step, and with them where a point is lifted to: that gave the edges teeth. So the normals are evened, and the edges worn a little.
+    soft = eased(n, t, 4); soft /= np.linalg.norm(soft, axis=1, keepdims=True) + 1e-12; near = np.maximum(soft @ out.T, 0) ** 8 + 1e-12; near /= near.sum(1, keepdims=True); b = block(p - 0.10 * soft); lift = np.zeros(len(p))
     for k in range(5):
         for w, recipe in enumerate(recipes): m = (near[:, k] > 0.01) & (which[b] == w); lift[m] += near[m, k] * recipe.out(*place(p[m], np.full(m.sum(), k), b[m]).T) * (0.6 if k == 4 else 1)
-    p = p + n * (much * lift)[:, None]; face = np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]]); n = np.stack([np.bincount(t.ravel(), np.repeat(face[:, k], 3), len(p)) for k in range(3)], -1); n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-12
-    unit = face / (np.linalg.norm(face, axis=1, keepdims=True) + 1e-12); side = np.argmax(unit @ out.T, 1); b = block(p[t].mean(1) - 0.10 * unit); made = []
+    edge = np.clip((0.985 - (soft @ out.T).max(1)) / 0.07, 0, 1); edge = np.minimum(1.5 * eased(edge[:, None], t, 2)[:, 0], 1); lift += (0.6 * eased(lift[:, None], t, 6)[:, 0] - lift) * edge
+    p = p + edge[:, None] * (eased(p, t, 1) - p) + soft * (much * lift)[:, None]; face = np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]]); n = np.stack([np.bincount(t.ravel(), np.repeat(face[:, k], 3), len(p)) for k in range(3)], -1); n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-12
+    unit = soft[t].mean(1); side = np.argmax(unit @ out.T, 1); b = block(p[t].mean(1) - 0.10 * unit); made = []
     for w, recipe in enumerate(recipes):
         m = which[b] == w; key = t[m].astype(np.int64) * 5 * len(which) + (b[m] * 5 + side[m])[:, None]; one, i = np.unique(key, return_inverse=True); v, rest = np.divmod(one, 5 * len(which)); made.append((p[v], n[v], place(p[v], rest % 5, rest // 5).astype(F), i.reshape(-1, 3), recipe.material))
     return made
@@ -78,13 +98,19 @@ def normals(p, t, same=None):
     return total / np.maximum(np.linalg.norm(total, axis=1, keepdims=True), 1e-12)
 
 
+def steps(u, v, seed, size=(3.2, 2.3), high=0.45):
+    """How far blocks between joints stand out of a face, each its own way and a little aslant, metres: a recipe's own relief is too shallow for turf to fill its hollows."""
+    near, key = joints(u, v, size, seed + 40, 3, 0.3, 0.45); one = np.unique(key, return_inverse=True)[1].ravel(); many = np.bincount(one); r = np.random.default_rng(seed); mean = lambda a: (np.bincount(one, a) / many)[one]; k = r.normal(0, [[1], [0.16], [0.16]], (3, len(many)))[:, one]
+    return high * np.clip(k[0], -1.6, 1.6) + k[1] * (u - mean(u)) + k[2] * (v - mean(v)) - 0.25 * np.exp(-np.square(near / 0.05))
+
+
 class Face:
     """A piece of a recipe's surface to bend over a slope, `big` times as large, `wide` by `tall` metres, a point every `cell`: `u` metres along and `v` up it, `w` out of it, `rim` how far each point is from its ragged edge, and `share(x)`: the height over which that share of it stands."""
 
     def __init__(self, recipe, big=1.0, wide=8.0, tall=7.0, cell=0.06, seed=0):
         a, b = np.arange(-wide / 2, wide / 2 + cell, cell), np.arange(-tall / 2, tall / 2 + cell, cell); u, v = (q.astype(F) for q in np.meshgrid(a, b)); r = np.random.default_rng(seed); o = r.uniform(size=2); uv = np.stack([u / recipe.size / big + o[0], -v / recipe.size / big + o[1]], -1); rag = gaussian_filter(r.normal(size=u.shape), 0.45 / cell); rag /= rag.std()
         i = np.arange(u.size).reshape(u.shape); q = i[:-1, :-1], i[:-1, 1:], i[1:, 1:], i[1:, :-1]; self.t = np.concatenate([np.stack([q[0], q[1], q[2]], -1).reshape(-1, 3), np.stack([q[0], q[2], q[3]], -1).reshape(-1, 3)])
-        self.u, self.v, self.uv, self.w = u.ravel(), v.ravel(), uv.reshape(-1, 2).astype(F), big * recipe.out(uv[..., 0].ravel(), uv[..., 1].ravel()); self.rim = (np.minimum(wide / 2 - np.abs(u), tall / 2 - np.abs(v)) - 0.45 + 0.4 * rag).ravel(); self.same = np.arange(u.size); inner = np.sort(self.w[self.rim > 0.5]); self.share = lambda x: np.interp(1 - np.asarray(x), np.linspace(0, 1, len(inner)), inner)
+        self.u, self.v, self.uv, self.w = u.ravel(), v.ravel(), uv.reshape(-1, 2).astype(F), big * (recipe.out(uv[..., 0].ravel(), uv[..., 1].ravel()) + steps(u.ravel() / big, v.ravel() / big, seed)); self.rim = (np.minimum(wide / 2 - np.abs(u), tall / 2 - np.abs(v)) - 0.45 + 0.4 * rag).ravel(); self.same = np.arange(u.size); inner = np.sort(self.w[self.rim > 0.5]); self.share = lambda x: np.interp(1 - np.asarray(x), np.linspace(0, 1, len(inner)), inner)
         self.big, self.wide, self.tall = big, wide, tall
 
 
@@ -93,4 +119,10 @@ if __name__ == '__main__':
     z, x = np.meshgrid(np.arange(0, 12, 0.05), np.arange(0, 12, 0.05), indexing='ij'); near, key = joints(x, z, (3.0, 2.5), 5, 3)
     for a, b in ((np.s_[1:], np.s_[:-1]), (np.s_[:, 1:], np.s_[:, :-1])): assert (np.minimum(near[a], near[b])[key[a] != key[b]] < 0.12).all()
     wall = 3 - x[:120, :120]; own, other = np.where(wall > 0, 2.0, 1.0), np.where(wall > 0, 1.0, 2.0); p, n, t = solid((0, 0), 0.05, (own, other, np.abs(wall), 0 * wall, 0 * wall), np.zeros((120, 120))); q = p[np.abs(p[:, 0] - 3) < 0.02]; assert q[:, 1].max() > 1.9 and q[:, 1].min() < 1.1 and abs(p[:, 1].max() - 2) < 0.01
+    # An edge aslant to the grid has no teeth, though one picture lifts what lies above it and another lowers what lies below.
+    class Uneven:
+        size, material, calls = 4.0, 0, 0
+        def out(k, u, v): k.calls += 1; return np.full(len(u), 0.15 if k.calls % 5 == 0 else -0.15)
+    wall = (3 - x - 0.3 * z)[:120, :120]; own, other = np.where(wall > 0, 2.0, 1.0), np.where(wall > 0, 1.0, 2.0); p, n, t = solid((0, 0), 0.05, (own, other, np.abs(wall), 0 * wall, 0 * wall), np.zeros((120, 120))); q = clad(p, n, t, lambda a: np.zeros(len(a), int), [Uneven()], np.array([0]), 0.3)[0][0]
+    rim = q[(q[:, 1] > 1.75) & (np.abs(3 - q[:, 0] - 0.3 * q[:, 2]) < 0.30) & (np.abs(q[:, 2] - 3) < 2)]; line = [rim[np.abs(rim[:, 2] - a) < 0.04][:, :2] @ (1, 0.3) for a in np.arange(1.2, 4.8, 0.05)]; out = np.array([(b[:].max()) for b in line]) + 0.3 * np.arange(1.2, 4.8, 0.05); teeth = np.abs(out[1:-1] - (out[:-2] + out[2:]) / 2).max(); print('teeth %.3f m' % teeth); assert teeth < 0.02
     print('blocks', len(np.unique(key)), 'passed')
