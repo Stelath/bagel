@@ -161,7 +161,7 @@ const of_ours = [_]struct { []const u8, []const []const u8 }{
     .{ "hump", &.{ "brown_heap", "brown_bank", "brown_way", "straw_sward" } },
     .{ "edge", &.{ "red_earth", "straw_sward" } },
     .{ "trail", &.{ "stony_trail", "stony_bank", "straw_sward" } },
-    .{ "ochre", &.{ "ochre_way", "ochre_bank", "ochre_ledge" } },
+    .{ "ochre", &.{ "ochre_way", "ochre_bank", "ochre_ledge", "ochre_dug" } },
     .{ "pebble_a", &.{"stony_trail"} },
     .{ "pebble_b", &.{"stony_trail"} },
     .{ "pebble_c", &.{"stony_trail"} },

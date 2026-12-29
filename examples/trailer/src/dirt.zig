@@ -76,8 +76,8 @@ const plants = [_]struct { []const u8, f32 }{
     .{ "pebble_c", 1 },        .{ "sumac", 1.0 },           .{ "sumac_other", 0.8 },
     .{ "scrub", 1.0 },         .{ "scrub_other", 0.7 },     .{ "mustard", 0.7 },
     .{ "mustard_other", 0.7 }, .{ "oak_gambel", 1 },        .{ "oak_gambel_other", 1 },
-    .{ "sagebrush", 0.6 },     .{ "sagebrush_other", 0.5 }, .{ "straw", 1.5 },
-    .{ "straw_other", 1.2 },
+    .{ "sagebrush", 0.6 },     .{ "sagebrush_other", 0.5 }, .{ "straw", 1 },
+    .{ "straw_other", 0.8 },
 };
 const samples = 384;
 /// The heights of the piece the shot stands on.
@@ -163,7 +163,9 @@ pub fn ochreRidge(s: *Stage) !void {
     const W = struct {
         const pace = 0.26;
         fn aside(z: f32) f32 {
-            return 1.5 * @sin(z / 9);
+            // As `ridge_way` of assets/earth.py.
+            const back = @max(-10 - z, 0);
+            return 1.5 * @sin(z / 9) - if (back < 12) 0.0105 * back * back else 0.0105 * 144 + 0.252 * (back - 12);
         }
         /// Up a lip 4.2 m ahead, and from the moment its front wheel leaves that, as things fly.
         fn bike(t: f32) bagel.Instance {
@@ -185,11 +187,14 @@ pub fn ochreRidge(s: *Stage) !void {
     s.turns = &.{};
     const rolls = [_]f32{ 6, 8, 11, 19, 27, 33, 38, 42, 45, 41, 31, 19, 9, 3, 2, 7, 8, 8 };
     const pitches = [_]f32{ -10, -10, -11, -13, -16, -19, -22, -24, -25, -24, -21, -18, -15, -14, -15, -17, -17, -17 };
+    // By where the mountain's edge stands in them.
+    const yaws = [_]f32{ 0, 0, 0, 0, 0, 2, 5, 8, 10, 7, 0, -8, -14, -17, -17, -17, -17, -17 };
+    _ = try s.use("mesa", .ground, place.still);
     const keys = try s.a.alloc(stage.Key, rolls.len);
-    for (keys, rolls, pitches, 0..) |*k, roll, pitch, i| {
+    for (keys, rolls, pitches, yaws, 0..) |*k, roll, pitch, yaw, i| {
         const t = 5 * @as(f32, @floatFromInt(i));
         const b = W.bike(t);
-        k.* = .{ .frame = t, .at = b.position + math.rotate(b.rotation, V{ 0, 1.66, 0.10 }), .roll = -roll, .pitch = pitch };
+        k.* = .{ .frame = t, .at = b.position + math.rotate(b.rotation, V{ 0, 1.66, 0.10 }), .roll = -roll, .pitch = pitch, .yaw = yaw };
     }
     s.keys = keys;
     if (try cycle.add(s, "ochre_cycle", "ochre_first", 0)) s.move = W.move;

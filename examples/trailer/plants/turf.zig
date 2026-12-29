@@ -10,7 +10,11 @@ pub const materials = .{ .blade = blade(&.{
 }) };
 
 pub fn blade(comptime tones: []const plant.Tone) type {
-    return plant.Leaf(.{ .long = 0.2, .texels = 512, .wide = 0.036, .widest = 0.3, .foot = 0.25, .tip = 1.1, .stalk = 0, .veins = 0.6, .slant = 0.035, .fold = 0.35, .curl = 1.7, .roll = 0, .stray = 1.3, .wave = 0, .rows = 4, .tones = tones });
+    return plant.Leaf(shape(tones));
+}
+
+pub fn shape(tones: []const plant.Tone) plant.Shape {
+    return .{ .long = 0.2, .texels = 512, .wide = 0.036, .widest = 0.3, .foot = 0.25, .tip = 1.1, .stalk = 0, .veins = 0.6, .slant = 0.035, .fold = 0.35, .curl = 1.7, .roll = 0, .stray = 1.3, .wave = 0, .rows = 4, .tones = tones };
 }
 
 pub fn make(p: *plant.Plant) !void {
