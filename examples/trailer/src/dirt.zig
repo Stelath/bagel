@@ -160,9 +160,9 @@ pub fn ochreRidge(s: *Stage) !void {
     // Broken heaps of cloud with the sun half behind one, drifted to where the reel's stand.
     s.sun(12, 60, .{ .cloud_cover = 0.55, .cloud_depth = 30, .cloud_height = 1300, .cloud_thickness = 1500, .cloud_size = 1.4, .cirrus = 0.9, .wind_speed = 1 });
     s.environment.seconds = 26_000;
-    s.environment.exposure -= 0.9;
-    s.environment.grade.saturation = 1.12;
-    s.environment.grade.power = @splat(1.2);
+    s.environment.exposure -= 1.5;
+    s.environment.grade.saturation = 0.98;
+    s.environment.grade.power = @splat(1.06);
     if (!try earth(s, .ochre)) return;
     const W = struct {
         const pace = 0.26;
@@ -325,7 +325,7 @@ pub fn bikeRidge(s: *Stage) !void {
 pub fn dryTrail(s: *Stage) !void {
     s.sun(-6, 43, .clear);
     // The sun is in the picture, and what matters has its back to it. The place lies 2000 m up, in less air and hardly any haze.
-    s.environment.exposure -= 2.6;
+    s.environment.exposure -= 2.25;
     s.environment.atmosphere.rayleigh_scattering *= @splat(0.36);
     // A little coarse dust, which only glows about the sun.
     s.environment.atmosphere.mie_scattering = 1e-5;
@@ -333,8 +333,7 @@ pub fn dryTrail(s: *Stage) !void {
     s.environment.atmosphere.mie_absorption *= 0.15;
     // The film's sky is deep blue and its earth orange, and yet its leaves are not loud: what makes blue bluer takes red from it.
     s.environment.grade.mix = .{ .{ 1.26, 0, -0.26 }, .{ 0, 1, 0 }, .{ -0.18, 0, 1.18 } };
-    s.environment.grade.saturation = 1.2;
-    s.environment.grade.power = @splat(1.15);
+    s.environment.grade.saturation = 1.22;
     s.environment.lens.glare = 0.01;
     s.turns = &.{};
     if (!try earth(s, .trail)) return;
