@@ -1,5 +1,5 @@
 """sculpt.py TEXTURES OUT_FOLDER NAME…: rocks, dug snow and dirt as volumes, cut and heaped by hand, for what the camera
-nearly touches. TEXTURES holds a folder for each surface with color.jpg, normal.jpg and arm.jpg; for `crack`, one for each of ours."""
+nearly touches. TEXTURES holds a folder for each recipe of examples/materials that `crack` and `spruce_snow` lay, as tools/material writes it."""
 import json
 import os
 import sys
@@ -97,22 +97,6 @@ def text(image, words, at, size, colour, slant=0.0, thick=None):
     cv2.putText(m, words, (pad, h + pad), cv2.FONT_HERSHEY_DUPLEX, scale, 255, thick or max(int(size * 0.17), 1), cv2.LINE_AA)
     a = np.float32([[1, -slant, at[0] - pad + slant * (h + pad)], [0, 1, at[1] - h - pad]]); m = cv2.warpAffine(m, a, image.shape[1::-1], flags=cv2.INTER_AREA)[..., None] / 255.0
     image[:] = image * (1 - m) + np.float32(colour) * m
-
-
-def lichen(c, metres=1.5):
-    """Dark grey-green stone, with the round crusts that grow on it: most pale, some yellow and a few orange."""
-    n = len(c); r = np.random.default_rng(9); grey = c.mean(2, keepdims=True); out = (0.8 * grey + 0.2 * c) * 0.75 * np.float32((0.95, 1.02, 0.88))
-    y, x = np.mgrid[0:n, 0:n].astype(np.float32)
-    wave = sum(cv2.resize(np.pad(r.normal(size=(k, k)), ((0, 1), (0, 1)), mode='wrap').astype(np.float32), (n, n), interpolation=cv2.INTER_CUBIC) / w for k, w in ((40, 1), (110, 1.4), (300, 2.2)))
-    fine = cv2.resize(r.normal(size=(n // 4, n // 4)).astype(np.float32), (n, n), interpolation=cv2.INTER_CUBIC)
-    for i in range(1150):
-        size = np.clip(r.lognormal(np.log(0.016), 0.65), 0.005, 0.075) / metres * n; at = r.uniform(0, n, 2); m = int(size * 1.7) + 2
-        ys = np.arange(int(at[1]) - m, int(at[1]) + m) % n; xs = np.arange(int(at[0]) - m, int(at[0]) + m) % n; g = np.ix_(ys, xs)
-        v, u = np.mgrid[-m:m, -m:m]; far = np.hypot(u * r.uniform(0.8, 1.2), v) / size + 0.20 * wave[g]
-        kind = r.uniform(); tone = (0.30, 0.31, 0.25) if kind < 0.72 else (0.17, 0.19, 0.12) if kind < 0.93 else (0.27, 0.27, 0.08) if kind < 0.985 else (0.24, 0.11, 0.04)
-        tone = np.float32(tone) * r.uniform(0.35, 0.95) * (0.72 + 0.35 * np.clip(far, 0, 1) + 0.18 * fine[g])[..., None]
-        a = (np.clip((1 - far) * 7, 0, 1) * np.clip(0.75 + 0.35 * fine[g] + 0.3 * far, 0, 0.95))[..., None]; out[g] = out[g] * (1 - a) + np.maximum(tone, 0.01) * a
-    return out
 
 
 def made(folder):
@@ -474,7 +458,7 @@ def chute(textures):
     lump, grain = b.noise(0.22, 25, 3), b.noise(0.05, 26, 2)
     ground = -0.95 + 0.62 * b.z * (b.z < 0) + 0.16 * b.x ** 2 + 0.22 * np.exp(-((b.x - 0.75) / 0.3) ** 2) * np.exp(-((b.z + 1.5) / 0.6) ** 2) + 0.12 * b.z * (b.z > 0)
     snow = ground - b.y + 0.045 * lump + 0.010 * grain
-    return [b.mesh(rock, surface(textures, 'lichen_rock', 4096, (1.5, 1.6, 1.4), dye=lichen), 1.5), b.mesh(np.maximum(snow, cap).astype(np.float32), SNOW)]
+    return [b.mesh(rock, {'name': 'lichen_rock'}, 1.5), b.mesh(np.maximum(snow, cap).astype(np.float32), SNOW)]
 
 
 def chips(b, f, where, sizes, seed):
@@ -528,7 +512,7 @@ def tower(textures):
     rock = b.cut([((-1.3, 7.8, 0), (-1, 0.36, 0.15)), ((1.4, 7.0, 0), (1, 0.30, 0.1)), ((0, 8, 1.3), (0.1, 0.34, 1)), ((0, 8, -1.2), (0, 0.3, -1)), ((0.4, 8.2, 0), (0.75, 1, 0.1)), ((2.2, 3.5, 0), (0.9, 0.75, 0.4)), ((-2.3, 4.2, 0), (-0.8, 0.9, 0.3))], 0.1)
     rock += 0.55 * b.noise((1.6, 2.6, 1.6), 1, 2) + 0.30 * np.abs(b.noise((0.35, 2.4, 1.6), 2, 2, layers)) - 0.2 + 0.05 * b.noise((0.12, 0.8, 0.6), 3, 2, layers)
     top = b.top(gaussian_filter(rock, 2)); plaster = gaussian_filter(rock, 2.5) + 0.02 + 0.15 * np.clip(b.noise((0.8, 1.6, 0.8), 5, 3), -1.2, 1) + 0.10 * (0.5 - high) + 0.10 * np.clip(-b.x / 3, -1, 1)
-    return [b.mesh(rock, surface(textures, 'lichen_rock', 2048, (0.75, 0.74, 0.72)), 3.0), b.mesh(plaster.astype(np.float32), SNOW)]
+    return [b.mesh(rock, {'name': 'lichen_rock_dark'}, 1.5), b.mesh(plaster.astype(np.float32), SNOW)]
 
 
 def spruce_snow(materials):

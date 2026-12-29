@@ -140,6 +140,8 @@ pub fn build(b: *std.Build) void {
 /// The models whose materials are recipes of examples/materials, all of them that each names.
 const of_ours = [_]struct { []const u8, []const []const u8 }{
     .{ "crack", &.{ "lichen_rock", "lichen_rock_dark", "packed_snow", "settled_snow" } },
+    .{ "chute", &.{"lichen_rock"} },
+    .{ "tower", &.{"lichen_rock_dark"} },
     .{ "fly_crags", &.{ "cliff_rock", "cliff_rock_mossy", "cliff_rock_dark" } },
     .{ "fly_road", &.{ "cliff_rock", "cliff_rock_mossy", "cliff_rock_dark", "hewn_granite" } },
     .{ "gorge", &.{"heath_rust"} },
