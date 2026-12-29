@@ -30,6 +30,9 @@ pub fn main(init: std.process.Init) !u8 {
     var scale: ?f32 = null;
     var error_px: f32 = 1;
     var switch_px: ?f32 = null;
+    var gi_mode: u32 = 0;
+    var gi_cones: u32 = 6;
+    var gi_cache = false;
     var i: usize = 1;
     while (i < args.len) : (i += 1) {
         if (std.mem.eql(u8, args[i], "--window")) {
@@ -71,6 +74,16 @@ pub fn main(init: std.process.Init) !u8 {
                 .@"shadow-cache" => shadows.cache = false,
                 .taa => antialias = false,
             }
+        } else if (std.mem.eql(u8, args[i], "--gi")) {
+            gi_mode = std.fmt.parseInt(u32, value orelse return usage(), 10) catch return usage();
+        } else if (std.mem.eql(u8, args[i], "--gi-factor")) {
+            bagel.trial_gi_factor.* = std.fmt.parseInt(u32, value orelse return usage(), 10) catch return usage();
+        } else if (std.mem.eql(u8, args[i], "--ev-offset")) {
+            shot.ev_offset = std.fmt.parseFloat(f32, value orelse return usage()) catch return usage();
+        } else if (std.mem.eql(u8, args[i], "--gi-cache")) {
+            gi_cache = (std.fmt.parseInt(u32, value orelse return usage(), 10) catch return usage()) != 0;
+        } else if (std.mem.eql(u8, args[i], "--gi-cones")) {
+            gi_cones = std.fmt.parseInt(u32, value orelse return usage(), 10) catch return usage();
         } else if (std.mem.eql(u8, args[i], "--error")) {
             error_px = std.fmt.parseFloat(f32, value orelse return usage()) catch return usage();
         } else if (std.mem.eql(u8, args[i], "--scale")) {
@@ -141,6 +154,9 @@ pub fn main(init: std.process.Init) !u8 {
     app.renderer.taa.on = antialias;
     if (scale) |s| app.renderer.taa.scale = s;
     app.error_px = error_px;
+    app.renderer.gi.mode = gi_mode;
+    app.renderer.gi.cones = gi_cones;
+    app.renderer.gi.cache = gi_cache;
     if (switch_px) |px| app.renderer.far.switch_px = px;
     if (passes) device.timePasses(true);
 
@@ -222,7 +238,7 @@ const Breakdown = struct {
 /// written as FILE with its frame's number before the extension.
 /// `--reference` draws a 4x4 supersampled reference instead: 16 frames, each alone and at one point of a 4x4 grid in
 /// the pixel, averaged as displayed.
-const Shot = struct { path: ?[]const u8 = null, view: ?u32 = null, time: ?f32 = null, look: ?[6]f32 = null, sequence: u32 = 0, move: [4]f32 = @splat(0), reference: bool = false };
+const Shot = struct { path: ?[]const u8 = null, view: ?u32 = null, time: ?f32 = null, look: ?[6]f32 = null, sequence: u32 = 0, move: [4]f32 = @splat(0), reference: bool = false, ev_offset: f32 = 0 };
 
 fn usage() u8 {
     std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, --scale FRACTION, and --frame FILE.ppm with --view N, --look X,Y,Z,X,Y,Z, --time HOURS, --sequence N, --move DX,DY,DZ,TURN and --reference; for diagnostics --passes, --without occlusion|instances|clusters|frustum|cones|shadows|shadow-cache|taa, --tint-cascades, --error PIXELS and --switch PIXELS; --time HOURS also sets the benchmark's time of day\n", .{});
@@ -241,6 +257,8 @@ fn writeFrame(app: *bagel.App, device: *bagel.gpu.Device, io: std.Io, path: []co
         app.environment.time_of_day = t;
         app.environment.exposure = app.environment.meteredExposure();
     }
+    app.environment.exposure += shot.ev_offset;
+    std.debug.print("exposure {d:.2}\n", .{app.environment.exposure});
     try app.loadWorld();
     // A few frames first: the sky's tables and the world's uploads settle. Then the anti-aliasing's history starts
     // again and gathers 16 frames, the last read back.

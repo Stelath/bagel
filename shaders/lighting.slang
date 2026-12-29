@@ -113,6 +113,14 @@ float3 shade(Surface s, float3 eye) {
     }
     float3 ambient = (diffuse + specularAlbedo(f0, s.roughness, n_dot_v)) * skyIrradiance(n) / PI;
     if (s.foliage) ambient += diffuse * skyIrradiance(-n) / PI;
+    if (gi.mode != 0) {
+        // TRIAL: irradiance from shaders/gi.slang in place of the open sky; the sky's specular by the share it kept.
+        float3 open = skyIrradiance(n) + (s.foliage ? skyIrradiance(-n) : 0);
+        float3 e = giAt(s.position).rgb;
+        float kept = saturate(dot(e, float3(0.2126, 0.7152, 0.0722)) / max(dot(open, float3(0.2126, 0.7152, 0.0722)), 1e-6));
+        ambient = diffuse * e / PI + specularAlbedo(f0, s.roughness, n_dot_v) * skyIrradiance(n) / PI * kept;
+        if ((gi.mode & 4) != 0) return e * 0.15 / PI; // TRIAL debug: the irradiance alone
+    }
     return applyHaze(direct + ambient, s.position);
 }
 
@@ -238,5 +246,13 @@ float3 shadeVoxel(uint4 r, uint seed, float4 q, float3 world, float3 eye) {
     float3 sun = sky.sun_illuminance.rgb * sunVisibility(world, sky.sun_direction.xyz, cascade);
     sun *= cascadeTint(cascade);
     float3 colour = (albedo / PI * (sun * lit + sky_front + seen_thin * sky_back) + sun * fresnel * highlight + sky_specular / PI) / VOXEL_SAMPLES;
+    if (gi.mode != 0) {
+        // TRIAL: the gi pass treats a splat as foliage: its irradiance is both sides'; the open sky's share scales the specular.
+        float3 open = (sky_front + sky_back) / VOXEL_SAMPLES;
+        float3 e = giAt(world).rgb;
+        float kept = saturate(dot(e, float3(0.2126, 0.7152, 0.0722)) / max(dot(open, float3(0.2126, 0.7152, 0.0722)), 1e-6));
+        float3 sky_part = e * dot(sky_front + seen_thin * sky_back, 1) / max(dot(sky_front + sky_back, 1), 1e-6);
+        colour = (albedo / PI * (sun * lit) + sun * fresnel * highlight) / VOXEL_SAMPLES + albedo / PI * sky_part + sky_specular / PI / VOXEL_SAMPLES * kept;
+    }
     return applyHaze(colour, world);
 }

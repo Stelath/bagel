@@ -46,6 +46,10 @@ ConstantBuffer<ShadowParams> shadow;
 DepthTexture2DArray shadow_maps; // a layer per cascade, then the terrain's shadow heights
 SamplerComparisonState shadow_compare; // linear, clamped to the edges, lit where the reference is greater or equal
 
+// TRIAL (milestone 10): the indirect light shading reads, from shaders/gi.slang's pass.
+ConstantBuffer<Gi> gi;
+Texture2D<float4> gi_tex; // rgb irradiance (both sides summed for foliage), a the sample's distance from the eye
+
 /// Irradiance from the sky and the ground, not the sun, on a surface facing `normal` (unit, world space).
 float3 skyIrradiance(float3 normal) {
     float2 uv = irradianceUv(normal, sunAzimuth(sky.sun_direction.xyz));
@@ -85,4 +89,24 @@ float3 applyHaze(float3 colour, float3 world_position) {
     // Short of the first layer, haze grows linearly with distance, as in the reference.
     float4 h = s < 1 ? lerp(float4(0, 0, 0, 1), near, s * s) : lerp(near, far, saturate(s - 1 - k));
     return colour * h.a + h.rgb * sky.top_illuminance;
+}
+
+/// TRIAL: indirect irradiance at `world` from the gi texture, a depth-aware bilinear of its 4 nearest texels;
+/// w 0 where none matched.
+float4 giAt(float3 world) {
+    float4 clip = mul(sky.view_proj, float4(world, 1));
+    float2 px = float2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5) * gi.scene_size / float(gi.factor) - 0.5;
+    float d = length(world - sky.eye.xyz);
+    int2 i = int2(floor(px));
+    float2 f = px - float2(i);
+    int2 hi = int2(gi.scene_size / float(gi.factor)) - 1;
+    float4 sum = 0;
+    for (int k = 0; k < 4; k++) {
+        int2 o = int2(k & 1, k >> 1);
+        float4 t = gi_tex.Load(int3(clamp(i + o, int2(0, 0), hi), 0));
+        float w = (o.x == 1 ? f.x : 1 - f.x) * (o.y == 1 ? f.y : 1 - f.y);
+        w *= exp(-abs(t.a - d) / (0.03 * d + 0.05)) + 1e-4;
+        sum += float4(t.rgb * w, w);
+    }
+    return float4(sum.rgb / max(sum.w, 1e-6), sum.w);
 }

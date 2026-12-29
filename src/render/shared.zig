@@ -373,3 +373,20 @@ fn expectLayout(comptime T: type, reflection: std.json.Value, parameter: []const
     }
     try std.testing.expectEqual(fields.len, checked + padding);
 }
+
+/// TRIAL (milestone 10). Mirrors `Gi` in shaders/shared.slang.
+pub const gi_levels = 6;
+pub const gi_dims = .{ 64, 32, 64 };
+pub const Gi = extern struct {
+    last_view_proj: [4][4]f32,
+    level: [gi_levels][4]f32,
+    scene_size: [2]f32,
+    gi_size: [2]f32,
+    history_size: [2]f32,
+    mode: u32,
+    factor: u32,
+    frame: u32,
+    history_valid: u32,
+    ss_radius: f32,
+    cones: u32,
+};

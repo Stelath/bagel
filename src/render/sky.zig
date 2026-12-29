@@ -24,7 +24,9 @@ const shadow = @import("shadow.zig");
 /// uniform, the sky texture, the haze volume and their sampler, then the sun's shadows. A pipeline that does not
 /// shade, so reads no shadow, binds only `own_bindings`.
 pub const own_bindings = [_]gpu.Binding{ .uniform, .texture, .texture, .sampler };
-pub const bindings = own_bindings ++ shadow.bindings;
+pub const bindings = own_bindings ++ shadow.bindings ++ [_]gpu.Binding{ .uniform, .texture };
+/// TRIAL (milestone 10): scene pixels per gi texel, read when the sky is made, which sizes the gi texture.
+pub var trial_gi_factor: u32 = 2;
 
 /// As in shaders/air.slang.
 const transmittance_size = .{ 256, 64 };
@@ -55,6 +57,10 @@ pub const Sky = struct {
     sampler: gpu.Sampler,
     /// Drawn by the renderer's `shadow.Cascades`.
     shadows: shadow.Maps,
+    /// TRIAL: `shared.Gi`, and shaders/gi.slang's output, as shading reads them.
+    gi_uniform: gpu.Buffer,
+    gi_texture: gpu.Texture,
+    gi_size: [2]u32,
     pipelines: [4]gpu.RenderPipeline,
     haze_pipeline: gpu.RenderPipeline,
     /// The transmittance, multiple-scattering, sky-view, sky and haze passes'.
@@ -83,6 +89,9 @@ pub const Sky = struct {
             .haze = try d.createTexture(.{ .width = haze_atlas[0], .height = haze_atlas[1], .format = .rgba16_float, .usage = target }),
             .sampler = try d.createSampler(.{ .mip_filter = .nearest, .address_mode = .clamp_to_edge }),
             .shadows = try .init(d),
+            .gi_uniform = try d.createBuffer(.{ .size = @sizeOf(shared.Gi), .usage = .{ .uniform = true, .copy_dst = true } }),
+            .gi_texture = undefined,
+            .gi_size = undefined,
             .pipelines = undefined,
             .haze_pipeline = undefined,
             .groups = undefined,
@@ -99,6 +108,15 @@ pub const Sky = struct {
                 .bindings = if (i == 3) &.{ .uniform, .texture, .sampler } else all[0..count],
             });
         }
+        {
+            const out = d.size();
+            const big = @as(u64, out[0]) * out[1] > 4_000_000;
+            const scene: [2]u32 = if (big) .{ (out[0] * 2 + 2) / 3, (out[1] * 2 + 2) / 3 } else out;
+            const f = trial_gi_factor;
+            self.gi_size = .{ (scene[0] + f - 1) / f + 1, (scene[1] + f - 1) / f + 1 };
+            self.gi_texture = try d.createTexture(.{ .width = self.gi_size[0], .height = self.gi_size[1], .format = .rgba16_float, .usage = target });
+            d.writeBuffer(self.gi_uniform, 0, std.mem.asBytes(&std.mem.zeroes(shared.Gi)));
+        }
         self.haze_pipeline = try d.createRenderPipeline(.{ .module = module, .vertex_entry = "vs_main", .fragment_entry = "fs_haze", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &all });
         const tables = [_]gpu.Resource{ .{ .buffer = self.air }, .{ .texture = self.transmittance }, .{ .sampler = self.sampler }, .{ .texture = self.multiscattering } };
         for (self.groups[0..4], self.pipelines, [_]usize{ 1, 3, 4, 3 }, 0..) |*g, p, count, i| {
@@ -110,7 +128,7 @@ pub const Sky = struct {
 
     /// The seam's resources, in `bindings` order.
     pub fn resources(self: *const Sky) [bindings.len]gpu.Resource {
-        return [_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .texture = self.tables }, .{ .texture = self.haze }, .{ .sampler = self.sampler } } ++ self.shadows.resources();
+        return [_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .texture = self.tables }, .{ .texture = self.haze }, .{ .sampler = self.sampler } } ++ self.shadows.resources() ++ [_]gpu.Resource{ .{ .buffer = self.gi_uniform }, .{ .texture = self.gi_texture } };
     }
 
     /// Writes the seam's uniform for `e` and `view`, and draws into `frame`, before anything that shades, the

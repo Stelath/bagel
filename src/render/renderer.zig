@@ -39,6 +39,7 @@ const streamed = @import("streamed.zig");
 const shadow = @import("shadow.zig");
 const world = @import("../world/world.zig");
 const Taa = @import("taa.zig").Taa;
+const Gi = @import("gi.zig").Gi;
 
 pub const Instance = shared.Instance;
 
@@ -229,6 +230,8 @@ pub const Renderer = struct {
     cascades: shadow.Cascades,
     /// Temporal anti-aliasing and render scale, on by default: `taa.on`, `taa.scale`, and `taa.cut()` when the camera jumps.
     taa: Taa,
+    /// TRIAL (milestone 10).
+    gi: Gi,
 
     const GpuMesh = union(enum) {
         plain: struct { vertices: gpu.Buffer, indices: gpu.Buffer, index_count: u32, bounds: math.Vec4 },
@@ -386,6 +389,7 @@ pub const Renderer = struct {
             .sky = try .init(d),
             .cascades = try .init(d),
             .taa = try .init(d),
+            .gi = try .init(d),
         };
         const select_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .storage, .storage, .storage, .storage, .storage, .storage, .storage };
         for (&self.select_pipelines, [_][:0]const u8{ "cs_first", "cs_walk", "cs_second" }, 0..) |*pipeline, entry, i| pipeline.* = try d.createComputePipeline(.{
@@ -701,6 +705,21 @@ pub const Renderer = struct {
 
         // Unjittered: a cascade is kept for the region the view sees, which must not shake.
         try self.cascades.draw(self, frame, unjittered, environment);
+        // TRIAL (milestone 10): indirect light, after the shadows it injects and before everything that shades.
+        {
+            var in: ?Gi.Inputs = null;
+            if (self.terrain) |t| if (stream.instance_count > 0) {
+                const h = self.taa.history;
+                in = .{
+                    .view_buffer = self.view_buffer, .instances = stream.instances, .instance_meshes = stream.instance_meshes, .meshes = stream.meshes,
+                    .voxels = stream.voxels, .draws = stream.draws, .clusters = stream.clusters, .materials = stream.materials,
+                    .instance_count = stream.instance_count, .depth = targets.depth, .ids = targets.ids,
+                    .history = if (h) |hh| hh.textures[hh.current] else null, .history_size = if (h) |hh| hh.size else .{ 1, 1 },
+                    .last = self.taa.last, .terrain_uniform = t.uniform_buffer, .heights = t.heights, .eye = v.eye, .scene = size,
+                };
+            };
+            try self.gi.run(d, frame, &self.sky, in, self);
+        }
         pass = frame.beginRenderPass(.{
             .color = .{ .texture = targets.scene },
             .depth = .{ .texture = targets.depth, .load = .load },

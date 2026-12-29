@@ -343,3 +343,23 @@ float3 viewRay(View view, float2 pixel) {
     float2 ndc = float2(pixel.x / view.size.x * 2 - 1, 1 - pixel.y / view.size.y * 2);
     return normalize(view.ray_z.xyz + ndc.x * view.ray_x.xyz + ndc.y * view.ray_y.xyz);
 }
+
+// TRIAL (milestone 10): indirect light. Mirrored by `shared.Gi`.
+static const uint GI_LEVELS = 6;
+static const uint GI_DIM_X = 64;
+static const uint GI_DIM_Y = 32;
+static const uint GI_DIM_Z = 64;
+static const uint GI_CELLS = GI_DIM_X * GI_DIM_Y * GI_DIM_Z;
+struct Gi {
+    float4x4 last_view_proj; // last frame's, unjittered, for the history
+    float4 level[GI_LEVELS]; // xyz world corner of cell (0,0,0), w the cell's side
+    float2 scene_size;
+    float2 gi_size; // texels of the gi texture
+    float2 history_size;
+    uint mode; // 0 off, 1 screen only, 2 voxels only, 3 both
+    uint factor; // scene pixels per gi texel along each axis
+    uint frame;
+    uint history_valid;
+    float ss_radius; // metres
+    uint cones; // per hemisphere
+};
