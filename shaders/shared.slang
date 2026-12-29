@@ -662,10 +662,10 @@ static const float4 LIMB_GIVES = float4(0.09, 0.35, 0.92, 1.15);
 static const float4 LIMB_BEAT = float4(2, 1.7, 1.15, 0.75);
 /// Bounds on what `windOffset` adds, at strength 1 and a response of 1: `WindAt.lean`'s length (a push of 1.41, a sway of
 /// 0.42 by 1.22 by WANDERS), its `bob`, and at a bob of 1 the branches' (a bough's three spins together 1.6, those of
-/// the crown's sway 1.27).
+/// the crown's sway 1.26, and 1.66 with what a wide turn adds: enough for the forest's trees up to 27 m/s).
 static const float LEAN_MOST = 2.08;
 static const float BOB_MOST = 1.5;
-static const float BRANCH_MOST = (1.6 * LIMB_GIVES.w + 1.27 * LIMB_SWAY + WANDERS * TWIG) * BRANCH;
+static const float BRANCH_MOST = (1.6 * LIMB_GIVES.w + 1.66 * LIMB_SWAY + WANDERS * TWIG) * BRANCH;
 /// Radians the wind may turn a surface's normal at strength 1, its bend's and, at a bob of 1, its branches' share: for the cones.
 static const float TILT_BEND = 4 * BEND / GUST_HEIGHT * LEAN_MOST;
 static const float TILT_BRANCH = WANDERS * BRANCH * (2 * LIMB_SWAY / BRANCH_REACH + 2);
