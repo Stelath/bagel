@@ -59,11 +59,26 @@ fn under(e: V, turn: math.Quat) bagel.Instance {
 }
 const moto: Machine = .{ .ends = .{ "_steer", "_front", "_rear" }, .bars = .{ 0, 1.006, -0.353 }, .front = .{ 0, -0.661, -0.387 }, .rear = .{ 0, 0.335, 0.74 }, .radius = 0.335 };
 const cycle: Machine = .{ .ends = .{ "_steer", "_wheel", "_wheel" }, .bars = .{ 0, 0.95, -0.372 }, .front = .{ 0, -0.578, -0.283 }, .rear = .{ 0, 0.372, 0.565 }, .radius = 0.372 };
+/// The road rider's.
+pub const bicycle: Machine = .{ .ends = .{ "_steer", "_wheel", "_wheel" }, .bars = .{ 0, 0.93, -0.375 }, .front = .{ 0, -0.585, -0.231 }, .rear = .{ 0, 0.345, 0.42 }, .radius = 0.345 };
 
 /// What assets/earth.py wrote of its pieces, in this order: for each six numbers, 384 by 384 heights over 120 m and its plants.
 const Piece = enum { jump, hump, edge, trail, ochre };
 const relief align(4) = @embedFile("earth").*;
-const plants = [_][]const u8{ "karoo_l", "karoo_m", "karoo_s", "oak", "tree", "bush_a", "bush_c", "grass_large_b", "grass_mid_a", "hay_d", "hay_e", "rock_a", "rock_b", "stone", "flower_c", "van", "truck", "car_white", "car_dark", "pebble_a", "pebble_b", "pebble_c", "lucida_a", "lucida_b", "lucida_c", "lucida_e", "mustard_a", "mustard_b" };
+const plants = [_]struct { []const u8, f32 }{
+    .{ "sumac", 1.1 },         .{ "scrub", 1.2 },           .{ "scrub_other", 0.6 }, // three sizes of one dry country's bush
+    .{ "scrub_oak", 1.2 },     .{ "scrub_oak_other", 1.3 }, .{ "scrub", 0.6 },
+    .{ "scrub_other", 0.5 },   .{ "meadow", 0.9 },          .{ "meadow_other", 0.7 },
+    .{ "hay", 0.9 },           .{ "hay_other", 0.8 },       .{ "granite", 0.35 },
+    .{ "granite_other", 0.4 }, .{ "granite", 0.12 },        .{ "mustard", 0.25 },
+    .{ "van", 1 },             .{ "truck", 1 },             .{ "car_white", 1 },
+    .{ "car_dark", 1 },        .{ "pebble_a", 1 },          .{ "pebble_b", 1 },
+    .{ "pebble_c", 1 },        .{ "sumac", 1.0 },           .{ "sumac_other", 0.8 },
+    .{ "scrub", 1.0 },         .{ "scrub_other", 0.7 },     .{ "mustard", 0.7 },
+    .{ "mustard_other", 0.7 }, .{ "oak_gambel", 1 },        .{ "oak_gambel_other", 1 },
+    .{ "sagebrush", 0.6 },     .{ "sagebrush_other", 0.5 }, .{ "straw", 1 },
+    .{ "straw_other", 0.8 },   .{ "oak_low", 1 },           .{ "oak_low_other", 1 },
+};
 const samples = 384;
 /// The heights of the piece the shot stands on.
 var ground: []const f32 = &.{};
@@ -88,14 +103,18 @@ fn earth(s: *Stage, piece: Piece) !bool {
     ground = all[i + 6 ..][0 .. samples * samples];
     const soil: bagel.Finish = .{ .vary = 2.5, .specular = 0.5, .cloth_roughness = 4 };
     if (!try s.use(@tagName(piece), .ground, place.still)) return false;
-    try s.app.setFinish((try s.model(@tagName(piece))).?, 0, soil);
-    if (piece != .ochre) try s.app.setFinish((try s.model(@tagName(piece))).?, 1, .{ .vary = 1.7, .specular = 0.12 });
+    // The recipes of these two bring a finish of their own.
+    if (piece != .trail and piece != .ochre) {
+        try s.app.setFinish((try s.model(@tagName(piece))).?, 0, soil);
+        try s.app.setFinish((try s.model(@tagName(piece))).?, 1, .{ .vary = 1.7, .specular = 0.12 });
+    }
     if (piece == .edge) try s.app.setFinish((try s.model("edge")).?, 2, .{ .specular = 0.4 });
     const turn = turned(-at[5], 0, 0);
-    _ = try s.use(if (piece == .hump) "hills_dry" else "hills", .ground, .{ .position = -math.rotate(turn, V{ at[2], at[3], at[4] }), .scale = 1, .rotation = turn });
+    // Round the ridge stands its own mountain.
+    if (piece != .ochre) _ = try s.use(if (piece == .hump) "hills_dry" else "hills", .ground, .{ .position = -math.rotate(turn, V{ at[2], at[3], at[4] }), .scale = 1, .rotation = turn });
     var rest = all[i + 6 + samples * samples ..][0 .. 6 * @as(usize, @intFromFloat(at[1]))];
     while (rest.len > 0) : (rest = rest[6..]) {
-        _ = try s.use(plants[@intFromFloat(rest[0])], .ground, .{ .position = .{ rest[1], rest[2], rest[3] }, .scale = rest[4], .rotation = turned(rest[5], 0, 0) });
+        try s.stand(&plants, rest[0..6]);
     }
     return true;
 }
@@ -138,21 +157,58 @@ pub fn dirtEdge(s: *Stage) !void {
 
 /// Up an ochre ridge below a cliff on a downhill bike.
 pub fn ochreRidge(s: *Stage) !void {
-    s.sun(12, 60, .{ .cloud_cover = 0.6, .cloud_depth = 10, .cloud_height = 1300, .cloud_thickness = 500 });
-    s.environment.exposure -= 1.0;
-    s.environment.grade.saturation = 1.25;
-    s.environment.grade.power = @splat(1.2);
+    // Broken heaps of cloud with the sun half behind one, drifted to where the reel's stand.
+    s.sun(12, 60, .{ .cloud_cover = 0.52, .cloud_depth = 70, .cloud_height = 1300, .cloud_thickness = 2200, .cloud_size = 2.6, .cirrus = 0.6, .wind_speed = 1 });
+    s.environment.seconds = 29_000;
+    s.environment.lens.shutter = 1.0 / 100.0; // as the ground beside him is smeared in the reel
+    s.environment.exposure -= 0.9;
+    s.environment.grade.saturation = 1.12;
+    s.environment.grade.power = @splat(1.15);
     if (!try earth(s, .ochre)) return;
     const W = struct {
         const pace = 0.26;
         fn aside(z: f32) f32 {
-            return 1.5 * @sin(z / 9);
+            // As `ridge_way` of assets/earth.py.
+            const back = @max(-10 - z, 0);
+            return 1.5 * @sin(z / 9) - if (back < 12) 0.0105 * back * back else 0.0105 * 144 + 0.252 * (back - 12);
+        }
+        /// Up a lip 4.2 m ahead, and from the moment its front wheel leaves that, as things fly.
+        fn bike(t: f32) bagel.Instance {
+            var b = rolling(aside, height, -pace * t);
+            const left = (4.2 - 0.61) / pace;
+            // Fork, tyres and arms spread what tips him over a third of a second.
+            var way: V = @splat(0);
+            for (0..11) |k| {
+                const near = t + @as(f32, @floatFromInt(k)) - 5;
+                way += math.rotate(rolling(aside, height, -pace * if (t < left) @min(near, left) else near).rotation, V{ 0, 0, -1 });
+            }
+            b.rotation = turned(std.math.atan2(way[0], -way[2]) / std.math.rad_per_deg, std.math.atan2(way[1], @sqrt(way[0] * way[0] + way[2] * way[2])) / std.math.rad_per_deg, 0);
+            const flown = (t - left) / 30;
+            if (flown <= 0) return b;
+            const up = rolling(aside, height, -pace * left).position[1] + 5.7 * flown - 4.905 * flown * flown;
+            if (up <= b.position[1]) return b;
+            b.position[1] = up;
+            b.rotation = turned(0, 36 - 34 * flown, -15 * @sin(std.math.pi * @min(flown / 1.3, 1)));
+            return b;
         }
         fn move(st: *Stage, t: f32) !void {
-            try cycle.put(st, 0, rolling(aside, height, -pace * t), pace * t, 0);
+            try cycle.put(st, 0, bike(t), pace * t, 0);
         }
     };
-    try ride(s, W.aside, height, 18, 0, W.pace, .{ 0, 1.60, -0.02 }, .{ .pitch = -19 });
+    // Every five frames, as the reel's skyline tells: what was followed from frame to frame lost its hold in the air.
+    s.turns = &.{};
+    const rolls = [_]f32{ 6, 8, 11, 19, 27, 33, 38, 42, 45, 41, 31, 19, 9, 3, 2, 7, 8, 8 };
+    const pitches = [_]f32{ -10, -10, -11, -13, -16, -19, -22, -24, -25, -24, -21, -18, -15, -14, -15, -17, -17, -17 };
+    // By where the mountain's edge stands in them.
+    const yaws = [_]f32{ 0, 0, 0, 0, 0, 2, 5, 8, 10, 7, 0, -8, -14, -17, -17, -17, -17, -17 };
+    _ = try s.use("mesa", .ground, place.still);
+    const keys = try s.a.alloc(stage.Key, rolls.len);
+    for (keys, rolls, pitches, yaws, 0..) |*k, roll, pitch, yaw, i| {
+        const t = 5 * @as(f32, @floatFromInt(i));
+        const b = W.bike(t);
+        k.* = .{ .frame = t, .at = b.position + math.rotate(b.rotation, V{ 0, 1.66, 0.10 }), .roll = -roll, .pitch = pitch, .yaw = yaw };
+    }
+    s.keys = keys;
     if (try cycle.add(s, "ochre_cycle", "ochre_first", 0)) s.move = W.move;
 }
 
@@ -275,11 +331,18 @@ pub fn bikeRidge(s: *Stage) !void {
 
 /// Down a stony path on a bike with a child before him, seen from a pole ahead of his bars.
 pub fn dryTrail(s: *Stage) !void {
-    s.sun(4, 48, .clear);
-    // The sun is in the picture, and what matters has its back to it.
-    s.environment.exposure -= 1.9;
-    s.environment.grade.saturation = 1.5;
-    s.environment.grade.power = @splat(1.3);
+    s.sun(-6, 43, .clear);
+    // The sun is in the picture, and what matters has its back to it. The place lies 2000 m up, in less air and hardly any haze.
+    s.environment.exposure -= 2.25;
+    s.environment.atmosphere.rayleigh_scattering *= @splat(0.36);
+    // A little coarse dust, which only glows about the sun.
+    s.environment.atmosphere.mie_scattering = 1e-5;
+    s.environment.atmosphere.mie_anisotropy = 0.86;
+    s.environment.atmosphere.mie_absorption *= 0.15;
+    // The film's sky is deep blue and its earth orange, and yet its leaves are not loud: what makes blue bluer takes red from it.
+    s.environment.grade.mix = .{ .{ 1.26, 0, -0.26 }, .{ 0, 1, 0 }, .{ -0.18, 0, 1.18 } };
+    s.environment.grade.saturation = 1.22;
+    s.environment.lens.glare = 0.01;
     s.turns = &.{};
     if (!try earth(s, .trail)) return;
     const W = struct {
@@ -293,8 +356,7 @@ pub fn dryTrail(s: *Stage) !void {
             var at = rolling(aside, height, z);
             // The way he goes is the other one.
             at.rotation = stage.times(at.rotation, turned(180, 0, 4 * @sin(t / 9)));
-            try cycle.put(st, 0, at, pace * t, 0);
-            try st.put(st.movers[5], at);
+            try bicycle.put(st, 0, at, pace * t, 0);
         }
     };
     const keys = try s.a.alloc(stage.Key, 13);
@@ -305,9 +367,8 @@ pub fn dryTrail(s: *Stage) !void {
         k.yaw = std.math.atan2(W.aside(z - W.ahead) - W.aside(z), W.ahead) / std.math.rad_per_deg;
     }
     s.keys = keys;
-    if (!try cycle.add(s, "coal_cycle", "sand_ride", 0)) return;
-    s.movers[5] = try s.addAt(try s.model("child_ride") orelse return, place.still);
-    s.move = W.move;
+    // shortcut: the road's rider on the road's bike, until there is one for the hills.
+    if (try bicycle.add(s, "road_bike", "road_ride", 0)) s.move = W.move;
 }
 
 /// The lot with a take-off ramp and a landing beside it, and a pole that a crane holds between them; the ramp's foot at the

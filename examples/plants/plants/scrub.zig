@@ -30,6 +30,11 @@ pub const materials = .{
 };
 
 pub fn make(p: *plant.Plant) !void {
+    try grown(p, 13);
+}
+
+/// With so many leaves to a twig.
+pub fn grown(p: *plant.Plant, leaves: u32) !void {
     for (0..18) |i| {
         const turn = plant.golden * @as(f32, @floatFromInt(i));
         const lean = 0.18 + 0.95 * @sqrt(@as(f32, @floatFromInt(i)) / 18);
@@ -42,7 +47,7 @@ pub fn make(p: *plant.Plant) !void {
             for (try p.along(branch, .{ .count = 11, .from = 0.15 })) |t| {
                 const twig = try p.grow(.{ .at = t.at, .way = t.lean(0.7), .long = p.between(0.07, 0.15), .thick = .{ 0.0014, 0.0008 }, .pull = .{ 0, 0.5, 0 }, .steps = 2 });
                 try p.wood("bark", twig);
-                for (try p.along(twig, .{ .count = 13, .from = 0.1 })) |l|
+                for (try p.along(twig, .{ .count = leaves, .from = 0.1 })) |l|
                     try p.leaf("leaf", l.at, l.lean(0.85), l.way + plant.up + p.stray(0.3), p.between(0.020, 0.036));
             }
         }

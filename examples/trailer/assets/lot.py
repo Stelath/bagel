@@ -1,4 +1,4 @@
-"""lot.py TEXTURES OUT_FOLDER [NAME…]: a dirt lot with a take-off ramp and a landing beside it, a crane that holds a measuring pole,
+"""lot.py - OUT_FOLDER [NAME…]: a dirt lot with a take-off ramp and a landing beside it, a crane that holds a measuring pole,
 and what stands about. The ramp's foot is at 0 and it goes up along -z; x to the right, y up, metres."""
 import os
 import sys
@@ -6,9 +6,9 @@ import cv2
 import numpy as np
 from scipy.ndimage import gaussian_filter, map_coordinates
 import glb
-from sculpt import boxed, surface, text
+from sculpt import boxed, text
 
-TEXTURES, OUT = (sys.argv + ['', ''])[1:3]
+OUT = (sys.argv + ['', '', ''])[2]
 DECALS = os.environ.get('DECALS', '')
 
 
@@ -289,7 +289,6 @@ def lattice(paint=False, seed=71):
     h = 5.0 * strand + 0.8 * sand * (1 + 0.3 * fine) + 2.5 * chips - 3.0 * joint; h = h * (1 - strip) + strip * (7.0 + 0.2 * mid) + 1.5 * screws; h = cv2.GaussianBlur(h, (0, 0), 0.8); return painted(c, np.clip(0.62 + 0.25 * sand - 0.16 * bare - 0.12 * strip, 0.3, 1), relief(h, 0.85))
 
 
-SOIL = (1.25, 0.98, 0.86)
 EYE = np.array([0.741, 1.096, -0.682])
 def polar(az, el, far): a, e = np.radians([az, el]); return EYE + far * np.array([np.sin(a) * np.cos(e), np.sin(e), -np.cos(a) * np.cos(e)])
 
@@ -348,14 +347,14 @@ def unit_rows(v): return v / np.linalg.norm(v, axis=1, keepdims=True)
 def bank(p):
     """The heap of earth: its foot runs off from beside the lens; pushed up and trodden smooth, with a crust that broke into plates and clods, which lie in bands and at its foot."""
     m = turn(-109); way, out = m @ np.array([0, 0, -1.0]), m @ np.array([-1.0, 0, 0]); o = EYE * [1, 0, 1] + out * 3.09; t = np.concatenate([np.arange(-3.0, 6.5, 0.011), 6.5 * 1.0045 ** np.arange(1, 110)]); s = np.arange(-0.5, 4.6, 0.012); S, T = np.meshgrid(s, t); r = np.random.default_rng(61)
-    f = lambda size, k, a, b: field(k)(a, b, size); picture = lambda wide, a, b: cv2.remap(cv2.GaussianBlur(cv2.imread(f'{TEXTURES}/dirt_floor/disp.jpg', 0).astype(np.float32) / 255, (0, 0), 2), np.float32(np.mod(a / wide, 1) * 4095), np.float32(np.mod(-b / wide, 1) * 4095), cv2.INTER_LINEAR)
+    f = lambda size, k, a, b: field(k)(a, b, size)
     # Where the crust has come off: long patches across the slope, a hand deep at their upper edge.
     broken = lambda S, T: np.clip((f(0.6, 11, S * 1.5 + 0.35 * T, T * 0.55) + 0.35 * f(0.22, 12, S, T) + 0.12 * f(0.05, 13, S, T) + 0.05) * 5, 0, 1)
     def height(S, T):
         x = S - 0.07 * f(1.3, 1, S, T) - 0.02 * f(0.30, 2, S, T); low = 6.2 * (1 - np.cos(np.clip((T - 0.32) / 6.2, 0, 1.2))); high = 0.80 + 0.34 * np.minimum(T, 6) + 0.07 * f(2.6, 3, S, T); rise = np.clip((T + 3.0) / 3.4, 0, 1); high = np.maximum(high * rise, low + 0.3); k = np.clip(x / 1.15, 0, 5); h = low + (high - low) * (1 - np.exp(-1.6 * k - 0.6 * k * k)) + 0.05 * np.clip(x - 1.6, 0, 3); on = np.clip(x / 0.25, 0, 1)
         return h + on * (0.035 * f(0.55, 5, S, T) + 0.014 * f(0.16, 6, S, T) - broken(S, T) * (0.045 + 0.022 * f(0.09, 7, S, T) + 0.012 * f(0.035, 8, S, T))) - 0.02
-    h = height(S, T); rock = picture(2.07, S, T) - 0.5; on = np.clip((S + 0.05) / 0.25, 0, 1); g = o + way * T[..., None] + out * S[..., None] + np.array([0, 1.0, 0]) * h[..., None]; g[..., 1] += 0.030 * rock * on; uv = np.stack([S, -T], -1) / 2.07; q = sheet(g, uv, flip=True); q = q if q[1][:, 1].mean() > 0 else sheet(g, uv)
-    earth, damp = surface(TEXTURES, 'dirt_floor', 4096, SOIL), surface(TEXTURES, 'dirt_floor', 4096, tuple(0.66 * k for k in SOIL)); off = broken(S, T).reshape(-1)[q[2]].mean(1) > 0.5; many = []
+    h = height(S, T); rock = 0.16 * f(0.10, 14, S, T) + 0.09 * f(0.035, 15, S, T); on = np.clip((S + 0.05) / 0.25, 0, 1); g = o + way * T[..., None] + out * S[..., None] + np.array([0, 1.0, 0]) * h[..., None]; g[..., 1] += 0.030 * rock * on; uv = np.stack([S, -T], -1) / 4; q = sheet(g, uv, flip=True); q = q if q[1][:, 1].mean() > 0 else sheet(g, uv)
+    earth, damp = {'name': 'lot_earth'}, {'name': 'lot_earth_loose'}; off = broken(S, T).reshape(-1)[q[2]].mean(1) > 0.5; many = []
     for m_, k in ((earth, ~off), (damp, off)): used, index = np.unique(q[2][k], return_inverse=True); p.add(m_, (q[0][used], q[1][used], index.reshape(-1, 3), q[3][used]))
     kinds = [pebble(r, 3 if k < 8 else 1) for k in range(24)]
     while len(many) < 14000:

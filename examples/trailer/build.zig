@@ -23,13 +23,14 @@ pub fn build(b: *std.Build) void {
         floor.materials = if (i == 0) soils[0..1] else soils;
         meshes.append(b.allocator, floor) catch @panic("OOM");
     }
+    // assets/laden.py lays the snow on these.
+    const laden = b.step("laden", "Write the glTF of the trees that bear snow into PREFIX/laden");
     for (wood) |w| {
         meshes.append(b.allocator, bagel.makePlantWith(b, w[0], b.path(b.fmt("../plants/plants/{s}.zig", .{w[1]})), w[2], &.{
             .{ "spruce_bark", b.path("../materials/materials/spruce_bark.zig") },
             .{ "rotten_wood", b.path("../materials/materials/rotten_wood.zig") },
         })) catch @panic("OOM");
-        // assets/laden.py lays the snow on this one.
-        if (std.mem.eql(u8, w[0], "spruce_laden")) b.step("laden", "Write the bent spruces' glTF into PREFIX/laden").dependOn(&b.addInstallDirectory(.{ .source_dir = meshes.items[meshes.items.len - 1].source.dirname(), .install_dir = .prefix, .install_subdir = "laden" }).step);
+        if (std.mem.eql(u8, w[0], "spruce_laden")) ladenWith(b, laden, meshes.items[meshes.items.len - 1], "laden");
     }
 
     // Every model the scripts in assets/ have made, by its file's name.
@@ -51,7 +52,7 @@ pub fn build(b: *std.Build) void {
                     // Strands of the mat that are simplified show as dark specks long before the outline does.
                     mesh.wood_error = 0.25;
                 }
-                for ([_][]const u8{ "lot", "heap", "horizon" }) |name| if (std.mem.eql(u8, mesh.name, name)) {
+                for ([_][]const u8{ "lot", "heap", "horizon", "takeoff" }) |name| if (std.mem.eql(u8, mesh.name, name)) {
                     mesh.materials = soil;
                 };
                 if (std.mem.eql(u8, mesh.name, "night_moto_steer")) continue; // tools/bike.zig makes it
@@ -59,17 +60,12 @@ pub fn build(b: *std.Build) void {
                 meshes.append(b.allocator, mesh) catch @panic("OOM");
             };
         } else |_| std.debug.print("-Dassets: no {s}, so every shot is plain shapes\n", .{folder});
-        for (scans) |scan| {
-            const from = b.pathJoin(&.{ root, "polyhaven", scan.folder });
-            std.Io.Dir.cwd().access(io, b.pathJoin(&.{ from, scan.file }), .{}) catch continue;
-            var mesh: bagel.MeshSource = .{ .name = scan.name, .source = .{ .cwd_relative = b.pathJoin(&.{ from, scan.file }) }, .node = scan.node, .triangle_budget = scan.budget };
-            const image: std.Build.LazyPath = .{ .cwd_relative = b.fmt("{s}/textures/{s}_alpha_2k.png", .{ from, scan.mask orelse scan.leaves }) };
-            const masks = b.allocator.dupe(@typeInfo(@TypeOf(mesh.alpha_masks)).pointer.child, &.{ .{ .material = scan.leaves, .image = image }, .{ .material = scan.twigs, .image = image } }) catch @panic("OOM");
-            mesh.alpha_masks = masks[0 .. @as(usize, @intFromBool(scan.leaves.len > 0)) + @intFromBool(scan.twigs.len > 0)];
-            meshes.append(b.allocator, mesh) catch @panic("OOM");
-        }
-        for ([_][3][]const u8{ .{ "turf", "turf_other", "plants/turf.zig" }, .{ "turf_rusty", "turf_rusty_other", "plants/turf_rusty.zig" }, .{ "birch_shoot", "birch_shoot_other", "plants/birch_shoot.zig" }, .{ "saxifrage", "saxifrage_other", grown ++ "saxifrage.zig" }, .{ "fern", "fern_other", grown ++ "fern.zig" }, .{ "grass", "grass_other", grown ++ "grass.zig" }, .{ "scrub_oak", "scrub_oak_other", grown ++ "scrub_oak.zig" }, .{ "oak", "oak_other", grown ++ "oak.zig" }, .{ "boulder", "boulder_other", grown ++ "boulder.zig" } }) |two| for (two[0..2], 1..) |name, seed|
+        for ([_][3][]const u8{ .{ "turf", "turf_other", "plants/turf.zig" }, .{ "turf_rusty", "turf_rusty_other", "plants/turf_rusty.zig" }, .{ "birch_shoot", "birch_shoot_other", "plants/birch_shoot.zig" }, .{ "heather", "heather_other", "plants/heather.zig" }, .{ "straw", "straw_other", "plants/straw.zig" } }) |two| for (two[0..2], 1..) |name, seed|
             meshes.append(b.allocator, bagel.makePlant(b, name, b.path(two[2]), .{ .seed = seed })) catch @panic("OOM");
+        for (growth) |g| {
+            meshes.append(b.allocator, bagel.makePlant(b, g[0], b.path(b.fmt("{s}{s}.zig", .{ grown, g[1] })), g[2])) catch @panic("OOM");
+            if (std.mem.startsWith(u8, g[0], "spruce_young")) ladenWith(b, laden, meshes.items[meshes.items.len - 1], b.fmt("laden/{s}", .{g[0]}));
+        }
         // The front of the motocross bike, from code: tools/bike.zig says what each piece is made of. Trees for the lot.
         const bike = b.addRunArtifact(b.addExecutable(.{ .name = "bike", .root_module = b.createModule(.{
             .root_source_file = b.path("tools/bike.zig"),
@@ -147,16 +143,28 @@ pub fn build(b: *std.Build) void {
 
 /// The models whose materials are recipes of examples/materials, all of them that each names.
 const of_ours = [_]struct { []const u8, []const []const u8 }{
+    .{ "ski_wood", &.{"walnut"} },
     .{ "crack", &.{ "lichen_rock", "lichen_rock_dark", "packed_snow", "settled_snow" } },
+    .{ "chute", &.{"lichen_rock"} },
+    .{ "tower", &.{"lichen_rock_dark"} },
     .{ "fly_crags", &.{ "cliff_rock", "cliff_rock_mossy", "cliff_rock_dark" } },
-    .{ "fly_road", &.{ "cliff_rock", "cliff_rock_mossy", "cliff_rock_dark", "hewn_granite" } },
-    .{ "gorge", &.{"heath_rust"} },
-    .{ "train_garden", &.{"rotten_wood"} },
+    .{ "fly_road", &.{ "cliff_rock", "cliff_rock_mossy", "cliff_rock_dark", "split_rock", "hewn_granite" } },
+    .{ "gorge", &.{ "heath_rust", "slab_gneiss", "green_sward", "river_gravel" } },
+    .{ "train_garden", &.{"weathered_board"} },
     .{ "train_ground", &.{"bark_mulch"} },
     .{ "pass_mid", &.{ "cliff_rock", "heath_rust" } },
+    .{ "boulder", &.{"lichen_rock_dark"} },
     .{ "summit_mid", &.{ "cliff_rock", "heath_rust" } },
     .{ "pass_near", &.{ "cliff_rock", "heath_rust", "cliff_rock_mossy", "heath_green", "river_gravel" } },
     .{ "pass_road", &.{ "worn_asphalt", "hewn_granite", "cliff_rock_mossy" } },
+    .{ "jump", &.{ "dun_earth", "green_sward" } },
+    .{ "hump", &.{ "brown_heap", "brown_bank", "brown_way", "straw_sward" } },
+    .{ "edge", &.{ "red_earth", "straw_sward" } },
+    .{ "trail", &.{ "stony_trail", "stony_bank", "straw_sward" } },
+    .{ "ochre", &.{ "ochre_way", "ochre_bank", "ochre_ledge", "ochre_dug" } },
+    .{ "pebble_a", &.{"stony_trail"} },
+    .{ "pebble_b", &.{"stony_trail"} },
+    .{ "pebble_c", &.{"stony_trail"} },
     .{ "crag", &.{ "lichen_rock", "cliff_rock_mossy", "heath_green" } },
     .{ "summit", &.{ "lichen_rock", "cliff_rock_mossy", "heath_rust" } },
 };
@@ -166,6 +174,10 @@ fn ours(b: *std.Build, folder: []const u8, names: []const []const u8, texels: u3
     const all = b.allocator.alloc(bagel.MeshSource.MaterialUse, names.len) catch @panic("OOM");
     for (all, names) |*m, name| m.* = .{ .material = name, .textures = bagel.makeMaterial(b, b.path(b.fmt("{s}/{s}.zig", .{ folder, name })), texels) };
     return all;
+}
+
+fn ladenWith(b: *std.Build, step: *std.Build.Step, tree: bagel.MeshSource, folder: []const u8) void {
+    step.dependOn(&b.addInstallDirectory(.{ .source_dir = tree.source.dirname(), .install_dir = .prefix, .install_subdir = folder }).step);
 }
 
 /// What grows in the wood, and beside the rock gully: its name, its recipe and how it does.
@@ -231,44 +243,46 @@ const in_the_tube = [_]Worn{
     .{ "soles", recipes ++ "sole_rubber.zig", 1024 },
 };
 
-/// Models used as they come, where the assets' folder has them.
-const Scan = struct { name: []const u8, folder: []const u8, file: []const u8, node: ?[]const u8 = null, leaves: []const u8 = "", twigs: []const u8 = "", mask: ?[]const u8 = null, budget: ?u32 = null };
-const scans = [_]Scan{
-    .{ .name = "sapling_a", .folder = "fir_sapling_medium", .file = "fir_sapling_medium_2k.gltf", .node = "fir_sapling_medium_a_LOD0", .leaves = "fir_sapling_medium_twigs" },
-    .{ .name = "sapling_b", .folder = "fir_sapling_medium", .file = "fir_sapling_medium_2k.gltf", .node = "fir_sapling_medium_b_LOD0", .leaves = "fir_sapling_medium_twigs" },
-    .{ .name = "sapling_c", .folder = "fir_sapling_medium", .file = "fir_sapling_medium_2k.gltf", .node = "fir_sapling_medium_c_LOD0", .leaves = "fir_sapling_medium_twigs" },
-    .{ .name = "fir", .folder = "fir_tree_01", .file = "fir_tree_01_2k.gltf", .node = "fir_tree_01_a_LOD0", .leaves = "fir_tree_01_twig", .budget = 1_000_000 },
-    .{ .name = "tree", .folder = "tree_small_02", .file = "tree_small_02_2k.gltf", .node = "tree_small_02_LOD0", .leaves = "tree_small_02_leaves", .budget = 600_000 },
-    .{ .name = "oak", .folder = "island_tree_02", .file = "island_tree_02_2k.gltf", .node = "island_tree_02_LOD0", .leaves = "island_tree_02_leaves", .budget = 400_000 },
-    .{ .name = "karoo_l", .folder = "searsia_burchellii", .file = "searsia_burchellii.gltf", .node = "searsia_burchellii_large_LOD0", .leaves = "searsia_burchellii_leaves", .twigs = "searsia_burchellii_twigs", .mask = "searsia_burchellii", .budget = 150_000 },
-    .{ .name = "karoo_m", .folder = "searsia_burchellii", .file = "searsia_burchellii.gltf", .node = "searsia_burchellii_medium_LOD0", .leaves = "searsia_burchellii_leaves", .twigs = "searsia_burchellii_twigs", .mask = "searsia_burchellii", .budget = 100_000 },
-    .{ .name = "karoo_s", .folder = "searsia_burchellii", .file = "searsia_burchellii.gltf", .node = "searsia_burchellii_small_LOD0", .leaves = "searsia_burchellii_leaves", .twigs = "searsia_burchellii_twigs", .mask = "searsia_burchellii", .budget = 30_000 },
-    .{ .name = "lucida_a", .folder = "searsia_lucida", .file = "searsia_lucida.gltf", .node = "searsia_lucida_a_LOD0", .leaves = "searsia_lucida_leaves", .twigs = "searsia_lucida_twigs", .mask = "searsia_lucida", .budget = 110_000 },
-    .{ .name = "lucida_b", .folder = "searsia_lucida", .file = "searsia_lucida.gltf", .node = "searsia_lucida_b_LOD0", .leaves = "searsia_lucida_leaves", .twigs = "searsia_lucida_twigs", .mask = "searsia_lucida", .budget = 90_000 },
-    .{ .name = "lucida_c", .folder = "searsia_lucida", .file = "searsia_lucida.gltf", .node = "searsia_lucida_c_LOD0", .leaves = "searsia_lucida_leaves", .twigs = "searsia_lucida_twigs", .mask = "searsia_lucida", .budget = 70_000 },
-    .{ .name = "lucida_e", .folder = "searsia_lucida", .file = "searsia_lucida.gltf", .node = "searsia_lucida_e_LOD0", .leaves = "searsia_lucida_leaves", .twigs = "searsia_lucida_twigs", .mask = "searsia_lucida" },
-    .{ .name = "bush_a", .folder = "shrub_02", .file = "shrub_02_2k.gltf", .node = "shrub_02_a", .leaves = "shrub_02" },
-    .{ .name = "bush_b", .folder = "shrub_02", .file = "shrub_02_2k.gltf", .node = "shrub_02_b", .leaves = "shrub_02" },
-    .{ .name = "bush_c", .folder = "shrub_02", .file = "shrub_02_2k.gltf", .node = "shrub_02_c", .leaves = "shrub_02" },
-    .{ .name = "bush_d", .folder = "shrub_02", .file = "shrub_02_2k.gltf", .node = "shrub_02_d", .leaves = "shrub_02" },
-    .{ .name = "sage", .folder = "shrub_04", .file = "shrub_04_2k.gltf", .leaves = "shrub_04" },
-    .{ .name = "grass_large_b", .folder = "grass_medium_01", .file = "grass_medium_01_2k.gltf", .node = "grass_medium_01_large_b_LOD0", .leaves = "grass_medium_01" },
-    .{ .name = "grass_mid_a", .folder = "grass_medium_01", .file = "grass_medium_01_2k.gltf", .node = "grass_medium_01_mid_a_LOD0", .leaves = "grass_medium_01" },
-    .{ .name = "grass_small_a", .folder = "grass_medium_01", .file = "grass_medium_01_2k.gltf", .node = "grass_medium_01_small_a_LOD0", .leaves = "grass_medium_01" },
-    .{ .name = "grass_tall_c", .folder = "grass_medium_01", .file = "grass_medium_01_2k.gltf", .node = "grass_medium_01_tall_c_LOD0", .leaves = "grass_medium_01" },
-    .{ .name = "hay_b", .folder = "grass_medium_02", .file = "grass_medium_02_2k.gltf", .node = "grass_medium_02_b", .leaves = "grass_medium_02" },
-    .{ .name = "hay_d", .folder = "grass_medium_02", .file = "grass_medium_02_2k.gltf", .node = "grass_medium_02_d", .leaves = "grass_medium_02" },
-    .{ .name = "hay_e", .folder = "grass_medium_02", .file = "grass_medium_02_2k.gltf", .node = "grass_medium_02_e", .leaves = "grass_medium_02" },
-    .{ .name = "flower_c", .folder = "celandine_01", .file = "celandine_01_2k.gltf", .node = "celandine_01_c_LOD0", .leaves = "celandine_01" },
-    .{ .name = "flower_d", .folder = "celandine_01", .file = "celandine_01_2k.gltf", .node = "celandine_01_d_LOD0", .leaves = "celandine_01" },
-    .{ .name = "fern_b", .folder = "fern_02", .file = "fern_02_2k.gltf", .node = "fern_02_b", .leaves = "fern_02" },
-    .{ .name = "fern_c", .folder = "fern_02", .file = "fern_02_2k.gltf", .node = "fern_02_c", .leaves = "fern_02" },
-    .{ .name = "rock_a", .folder = "rock_07", .file = "rock_07_2k.gltf" },
-    .{ .name = "rock_b", .folder = "rock_09", .file = "rock_09_2k.gltf" },
-    .{ .name = "stone", .folder = "stone_01", .file = "stone_01_2k.gltf", .budget = 20_000 },
-    .{ .name = "mossy_1", .folder = "rock_moss_set_01", .file = "rock_moss_set_01_2k.gltf", .node = "rock_moss_set_01_rock01" },
-    .{ .name = "mossy_2", .folder = "rock_moss_set_01", .file = "rock_moss_set_01_2k.gltf", .node = "rock_moss_set_01_rock02" },
-    .{ .name = "mossy_5", .folder = "rock_moss_set_01", .file = "rock_moss_set_01_2k.gltf", .node = "rock_moss_set_01_rock05" },
+/// Plants and stones of examples/plants that stand in several shots, two or three of a kind.
+const Grown = struct { []const u8, []const u8, bagel.Life };
+const growth = [_]Grown{
+    .{ "spruce_young_a", "spruce_young", .{} },
+    .{ "spruce_young_b", "spruce_young", .{ .seed = 2, .age = 0.88 } },
+    .{ "spruce_young_c", "spruce_young", .{ .seed = 3, .age = 0.67 } },
+    .{ "oak", "oak", .{} },
+    .{ "oak_other", "oak", .{ .seed = 2 } },
+    .{ "oak_live", "oak_live", .{} },
+    .{ "oak_live_other", "oak_live", .{ .seed = 2 } },
+    .{ "oak_gambel", "oak_gambel", .{} },
+    .{ "oak_gambel_other", "oak_gambel", .{ .seed = 2 } },
+    .{ "oak_low", "oak_low", .{} },
+    .{ "oak_low_other", "oak_low", .{ .seed = 2 } },
+    .{ "oak_young", "oak_young", .{} },
+    .{ "oak_young_other", "oak_young", .{ .seed = 2 } },
+    .{ "scrub", "scrub", .{} },
+    .{ "scrub_other", "scrub", .{ .seed = 2 } },
+    .{ "sagebrush", "sagebrush", .{ .seed = 3 } },
+    .{ "sagebrush_other", "sagebrush", .{ .seed = 4 } },
+    .{ "sumac", "sumac", .{} },
+    .{ "sumac_other", "sumac", .{ .seed = 2 } },
+    .{ "box_tree", "box_tree", .{} },
+    .{ "box_tree_other", "box_tree", .{ .seed = 2 } },
+    .{ "scrub_oak", "scrub_oak", .{} },
+    .{ "scrub_oak_other", "scrub_oak", .{ .seed = 2 } },
+    .{ "saxifrage", "saxifrage", .{} },
+    .{ "saxifrage_other", "saxifrage", .{ .seed = 2 } },
+    .{ "sword_fern", "sword_fern", .{} },
+    .{ "sword_fern_other", "sword_fern", .{ .seed = 2 } },
+    .{ "fern", "fern", .{} },
+    .{ "fern_other", "fern", .{ .seed = 2 } },
+    .{ "granite", "boulder", .{} },
+    .{ "granite_other", "boulder", .{ .seed = 2 } },
+    .{ "meadow", "grass", .{} },
+    .{ "meadow_other", "grass", .{ .seed = 2 } },
+    .{ "hay", "grass", .{ .seed = 3, .wilt = 0.85 } },
+    .{ "hay_other", "grass", .{ .seed = 4, .wilt = 0.65 } },
+    .{ "mustard", "mustard", .{} },
+    .{ "mustard_other", "mustard", .{ .seed = 2 } },
 };
 
 /// A box a metre long and twice `half` the other ways, as an OBJ file.

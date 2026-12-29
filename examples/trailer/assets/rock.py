@@ -3,6 +3,7 @@ import json, os
 import cv2
 import numpy as np
 from scipy.ndimage import gaussian_filter, map_coordinates
+from scipy.spatial import ConvexHull, HalfspaceIntersection
 from laden import nets
 
 F = np.float32
@@ -50,6 +51,31 @@ def facets(p, size, seed, lean=0.9):
     return out
 
 
+class Blocks:
+    """Ground broken into blocks between joints. A survey, or a shape drawn by hand, rounds such ground off to a slope; here each block is near the height that `ground` has at its middle and leans with it, with a wall that leans back wherever two meet at different heights, and cracks between them.
+    `x`, `z` and `ground` are places of a plan (rows along z, `d` metres apart), `u` and `v` the same ones along and across its joints, `size` metres between those. `about(x, z)` gives the middles of the blocks anew, the height of each and whether it broke at all; `crack(x, z)` metres that a joint is open.
+    By places of the plan: `one` the block there and `next` the one across the nearest joint, `wall` metres to that (less than 0 in a crack), `own` and `other` the heights of the two, `fill` of what lies in the cracks. By block: `broke`, and `back`, how far its walls lean back in each metre up."""
+
+    def __init__(self, x, z, d, ground, u, v, size, seed, r, about, crack, breaks=3, whole=0.30, lean=0.5, keeps=(0.55, 0.95), tilt=0.07, back=(0.50, 0.20), rise=0.22):
+        near, key = joints(u, v, size, seed, breaks, whole, lean); one = np.unique(key, return_inverse=True)[1].reshape(x.shape); n = one.max() + 1; many = np.bincount(one.ravel()); middle = lambda a: np.bincount(one.ravel(), a.ravel()) / many
+        xc, zc, yc, broke = about(middle(x), middle(z)); keeps, tilt, back = r.uniform(*keeps, n), r.normal(0, tilt, (2, n)), np.clip(r.normal(*back, n), 0.08, 0.95); yc = yc + r.normal(0, rise, n); self.at, self.d = (float(z[0, 0]), float(x[0, 0])), d
+        top = lambda b: yc[b] + keeps[b] * (ground - yc[b]) + tilt[0][b] * (x - xc[b]) + tilt[1][b] * (z - zc[b]); self.broke, self.back, self.one = broke, np.where(broke, back, 0).astype(F), one; self.own = np.where(broke[one], top(one), ground).astype(F)
+        # Across the nearest joint, whose crack is a hand wide here and hardly open there.
+        gz, gx = np.gradient(near, d); far = np.hypot(gx, gz) + 1e-3; next_ = one[tuple(np.clip(np.round(i).astype(int), 0, m - 1) for i, m in zip((np.arange(x.shape[0])[:, None] - (near / d + 1.5) * gz / far, np.arange(x.shape[1])[None] - (near / d + 1.5) * gx / far), x.shape))]
+        same = ~broke[one] & ~broke[next_]; self.wall = np.where(same, 9, near - 0.5 * np.where(broke[one] & broke[next_], crack(x, z), 0)).astype(F); self.next, self.other = next_, np.where(broke[next_], top(next_), ground).astype(F); self.fill = self.filled(ground)
+
+    def filled(self, ground):
+        low = np.minimum(self.own, self.other); return np.minimum(low - 0.05, np.maximum(low - 0.7, ground - 1.2)).astype(F)
+
+    def block(self, p):
+        """The number of the block at places."""
+        return self.one[np.clip(((p[:, 2] - self.at[0]) / self.d).astype(int), 0, self.one.shape[0] - 1), np.clip(((p[:, 0] - self.at[1]) / self.d).astype(int), 0, self.one.shape[1] - 1)]
+
+    def solid(self, cut, rough, sunk=0):
+        """Their mesh over a part of the plan, two slices of one step, `sunk` metres lower there."""
+        far = cut[0].step or 1; return solid(tuple(a + self.d * c.start for a, c in zip(self.at, cut)), self.d * far, (self.own[cut] - sunk, self.other[cut] - sunk, self.wall[cut], self.back[self.one[cut]], self.back[self.next[cut]]), self.fill[cut] - sunk, rough)
+
+
 def solid(at, d, tops, fill, rough=None):
     """Blocks as a volume, more than 0 inside, and its mesh: `at` is the place (z, x) of the first sample, `d` the metres between them; `tops` the height of the block at each place of the plan (z, x), of the one across its nearest joint, the metres to the wall
     between them, less than 0 within the crack, and how far the wall of either leans back in each metre up; `fill` the height of what fills the cracks; `rough(p)` what stands out at places, metres, less than 0.3."""
@@ -59,6 +85,12 @@ def solid(at, d, tops, fill, rough=None):
     return nets(f, (at[1], low, at[0]), d)
 
 
+def welded(parts):
+    """Meshes (points, normals, triangles) cut side by side as one: they share the points along their rims, and some triangles."""
+    at = np.cumsum([0] + [len(q[0]) for q in parts[:-1]]); p, n, t = (np.concatenate(a) for a in zip(*((p, n, t + k) for (p, n, t), k in zip(parts, at)))); same, i = np.unique(np.round(p * 2000).astype(np.int64) @ np.array([1, 1 << 20, 1 << 40]), return_index=True, return_inverse=True)[1:]
+    p, n, t = p[same], n[same], i.ravel()[t]; return p, n, t[np.unique(np.sort(t, 1), axis=0, return_index=True)[1]]
+
+
 def eased(a, t, times):
     """Values at points (rows), each made the mean of what lies about it, that many times over."""
     many = np.maximum(np.bincount(t.ravel(), minlength=len(a)), 1)[:, None]
@@ -66,29 +98,45 @@ def eased(a, t, times):
     return a
 
 
-def clad(p, n, t, block, recipes, which, turn, much=1.0, seed=8):
+def clad(p, n, t, block, recipes, which, turn, much=1.0, seed=8, tops=None):
     """The mesh with a recipe's surface on it, from five sides: `block` gives the number of the block at places, `which` the recipe of each block, `turn` the way its joints run (radians, about y). Its pictures change at its corners and joints only.
+    `tops` is the recipe of all that faces up, where dust or turf lies on them.
     Gives (points, normals, uv, triangles, material) for each recipe."""
     c, s = np.cos(turn), np.sin(turn); out = np.array([(c, 0, s), (-c, 0, -s), (-s, 0, c), (s, 0, -c), (0, 1, 0)]); e = np.array([(-s, 0, c), (s, 0, -c), (-c, 0, -s), (c, 0, s), (c, 0, s)]); g = np.cross(out, e)
-    r = np.random.default_rng(seed).uniform(size=(len(which), 5, 2)); size = recipes[0].size; place = lambda q, k, b: np.stack([(q * e[k]).sum(1) / size + r[b, k, 0], -(q * g[k]).sum(1) / size + r[b, k, 1]], 1)
+    r = np.random.default_rng(seed).uniform(size=(len(which), 5, 2)); worn = lambda b, k: which[b] if tops is None else np.where(k == 4, tops, which[b]); place = lambda q, k, b, size: np.stack([(q * e[k]).sum(1) / size + r[b, k, 0], -(q * g[k]).sum(1) / size + r[b, k, 1]], 1)
     # Along an edge that runs aslant to the grid the normals flip from step to step, and with them where a point is lifted to: that gave the edges teeth. So the normals are evened, and the edges worn a little.
     soft = eased(n, t, 4); soft /= np.linalg.norm(soft, axis=1, keepdims=True) + 1e-12; near = np.maximum(soft @ out.T, 0) ** 8 + 1e-12; near /= near.sum(1, keepdims=True); b = block(p - 0.10 * soft); lift = np.zeros(len(p))
     for k in range(5):
-        for w, recipe in enumerate(recipes): m = (near[:, k] > 0.01) & (which[b] == w); lift[m] += near[m, k] * recipe.out(*place(p[m], np.full(m.sum(), k), b[m]).T) * (0.6 if k == 4 else 1)
+        for w, recipe in enumerate(recipes): m = (near[:, k] > 0.01) & (worn(b, k) == w); lift[m] += near[m, k] * recipe.out(*place(p[m], np.full(m.sum(), k), b[m], recipe.size).T) * (0.6 if k == 4 else 1)
     edge = np.clip((0.985 - (soft @ out.T).max(1)) / 0.07, 0, 1); edge = np.minimum(1.5 * eased(edge[:, None], t, 2)[:, 0], 1); lift += (0.6 * eased(lift[:, None], t, 6)[:, 0] - lift) * edge
     p = p + edge[:, None] * (eased(p, t, 1) - p) + soft * (much * lift)[:, None]; face = np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]]); n = np.stack([np.bincount(t.ravel(), np.repeat(face[:, k], 3), len(p)) for k in range(3)], -1); n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-12
     unit = soft[t].mean(1); side = np.argmax(unit @ out.T, 1); b = block(p[t].mean(1) - 0.10 * unit); made = []
     for w, recipe in enumerate(recipes):
-        m = which[b] == w; key = t[m].astype(np.int64) * 5 * len(which) + (b[m] * 5 + side[m])[:, None]; one, i = np.unique(key, return_inverse=True); v, rest = np.divmod(one, 5 * len(which)); made.append((p[v], n[v], place(p[v], rest % 5, rest // 5).astype(F), i.reshape(-1, 3), recipe.material))
+        m = worn(b, side) == w; key = t[m].astype(np.int64) * 5 * len(which) + (b[m] * 5 + side[m])[:, None]; one, i = np.unique(key, return_inverse=True); v, rest = np.divmod(one, 5 * len(which)); made.append((p[v], n[v], place(p[v], rest % 5, rest // 5, recipe.size).astype(F), i.reshape(-1, 3), recipe.material))
     return made
 
 
-def stone(recipes, which, seed, cell, flat=0.6, faces=11):
-    """A loose stone about a metre long, broken along a few planes and a little worn: (points, normals, uv, triangles, material). `flat`: how far those stand square to each other, as those of a block do."""
+def split(p, t, longest):
+    """The mesh with every edge cut in two until none is longer; triangles share their edges, so no gap opens."""
+    while True:
+        e = np.sort(t[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), 1); e, i = np.unique(e, axis=0, return_inverse=True); i = i.reshape(-1, 3); cut = np.linalg.norm(p[e[:, 0]] - p[e[:, 1]], axis=1) > longest
+        if not cut.any(): return p, t
+        new = np.where(cut, len(p) + np.cumsum(cut) - 1, -1); p = np.concatenate([p, p[e[cut]].mean(1)]); m = new[i]; many = (m >= 0).sum(1); out = [t[many == 0]]
+        # Turned so that the edge cut alone, or the one left whole, comes first.
+        for k, first in ((1, m >= 0), (2, m < 0)):
+            a = np.nonzero(many == k)[0]; o = (np.argmax(first[a], 1)[:, None] + np.arange(3)) % 3; (a0, a1, a2), (m0, m1, m2) = np.take_along_axis(t[a], o, 1).T, np.take_along_axis(m[a], o, 1).T
+            out += [np.stack(q, -1) for q in (((a0, m0, a2), (m0, a1, a2)) if k == 1 else ((a0, a1, m1), (a0, m1, m2), (m2, m1, a2)))]
+        (a0, a1, a2), (m0, m1, m2) = t[many == 3].T, m[many == 3].T; t = np.concatenate(out + [np.stack(q, -1) for q in ((a0, m0, m2), (m0, a1, m1), (m2, m1, a2), (m0, m1, m2))])
+
+
+def stone(recipes, which, seed, cell, flat=0.6, faces=11, big=1.0):
+    """A loose stone about `big` metres long, broken along a few planes, with the true edges where those meet: (points, normals, uv, triangles, material). `flat`: how far those stand square to each other, as those of a block do."""
     r = np.random.default_rng(seed); long = np.array([0.5, r.uniform(0.26, 0.42), r.uniform(0.30, 0.46)]); square = np.concatenate([np.eye(3), -np.eye(3)]); way = np.concatenate([square + r.normal(0, 0.5 * (1 - flat), (6, 3)), r.normal(size=(faces - 6, 3))]); way /= np.linalg.norm(way, axis=1, keepdims=True)
-    reach = np.linalg.norm(way * long, axis=1) * np.r_[r.uniform(0.80, 1.0, 6), r.uniform(0.92, 1.25, faces - 6)]; a = np.arange(-0.62, 0.62 + cell, cell).astype(F); z, y, x = np.meshgrid(a, a, a, indexing='ij'); f = np.full(x.shape, 9, F)
-    for w, d in zip(way, reach): f = np.minimum(f, d - (w[0] * x + w[1] * y + w[2] * z))
-    f = gaussian_filter(f, 0.012 / cell); p, n, t = nets(f, (a[0],) * 3, cell); return clad(p, n, t, lambda q: np.zeros(len(q), int), recipes, np.array([which]), r.uniform(0, 3), 0.5, seed)[which]
+    reach = np.linalg.norm(way * long, axis=1) * np.r_[r.uniform(0.80, 1.0, 6), r.uniform(0.80, 1.15, faces - 6)]; p = HalfspaceIntersection(np.c_[way, -reach], np.zeros(3)).intersections; p = p[np.unique(np.round(p, 5), axis=0, return_index=True)[1]]; hull = ConvexHull(p); t = hull.simplices
+    turned = (np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]]) * hull.equations[:, :3]).sum(1) < 0; t = np.where(turned[:, None], t[:, ::-1], t); p, t = split(big * p, t, cell); n = normals(p, t, np.arange(len(p)))
+    # The larger one is, the more it has broken besides.
+    if big > 1: n = eased(n, t, 3); p = p + n * (0.055 * big * facets(p, big * np.array((0.42, 0.26, 0.36)), seed) + 0.018 * big * facets(p, big * np.array((0.13, 0.08, 0.12)), seed + 1))[:, None]; n = normals(p, t, np.arange(len(p)))
+    return clad(p, n, t, lambda q: np.zeros(len(q), int), recipes, np.array([which]), r.uniform(0, 3), 0.5, seed)[which]
 
 
 def normals(p, t, same=None):
@@ -125,4 +173,7 @@ if __name__ == '__main__':
         def out(k, u, v): k.calls += 1; return np.full(len(u), 0.15 if k.calls % 5 == 0 else -0.15)
     wall = (3 - x - 0.3 * z)[:120, :120]; own, other = np.where(wall > 0, 2.0, 1.0), np.where(wall > 0, 1.0, 2.0); p, n, t = solid((0, 0), 0.05, (own, other, np.abs(wall), 0 * wall, 0 * wall), np.zeros((120, 120))); q = clad(p, n, t, lambda a: np.zeros(len(a), int), [Uneven()], np.array([0]), 0.3)[0][0]
     rim = q[(q[:, 1] > 1.75) & (np.abs(3 - q[:, 0] - 0.3 * q[:, 2]) < 0.30) & (np.abs(q[:, 2] - 3) < 2)]; line = [rim[np.abs(rim[:, 2] - a) < 0.04][:, :2] @ (1, 0.3) for a in np.arange(1.2, 4.8, 0.05)]; out = np.array([(b[:].max()) for b in line]) + 0.3 * np.arange(1.2, 4.8, 0.05); teeth = np.abs(out[1:-1] - (out[:-2] + out[2:]) / 2).max(); print('teeth %.3f m' % teeth); assert teeth < 0.02
+    # Cut finer, a body stays closed and as large as it was.
+    p = np.array([(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 3)], float); t = np.array([(0, 2, 1), (0, 1, 3), (0, 3, 2), (1, 2, 3)]); big = lambda p, t: np.einsum('ij,ij->', p[t[:, 0]], np.cross(p[t[:, 1]], p[t[:, 2]])) / 6; q, k = split(p, t, 0.2); e = k[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2)
+    assert abs(big(q, k) - big(p, t)) < 1e-9 and (np.unique(np.sort(e, 1), axis=0, return_counts=True)[1] == 2).all() and np.linalg.norm(q[e[:, 0]] - q[e[:, 1]], axis=1).max() <= 0.2
     print('blocks', len(np.unique(key)), 'passed')

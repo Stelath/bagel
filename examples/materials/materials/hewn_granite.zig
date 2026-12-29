@@ -19,7 +19,7 @@ pub fn make(m: material.Maker) !material.Surface {
     for (out.height, scars.out, rough, grains.id, grains.tilt) |*h, s, r, id, tilt| h.* = 0.10 * s + 0.0016 * r + 0.0005 * id + 0.0004 * tilt;
     const open = try m.openness(out.height, 0.02);
     for (out.color, out.roughness, grains.id, mica.id, mica.inside, grime, open) |*c, *q, id, mid, in, g, o| {
-        c.* = material.ramp(id, &.{ .{ 0, .{ 0.27, 0.265, 0.25 } }, .{ 0.4, .{ 0.38, 0.365, 0.335 } }, .{ 0.75, .{ 0.52, 0.49, 0.44 } }, .{ 1, .{ 0.60, 0.57, 0.52 } } });
+        c.* = material.ramp(id, &.{ .{ 0, .{ 0.18, 0.175, 0.164 } }, .{ 0.4, .{ 0.25, 0.240, 0.222 } }, .{ 0.75, .{ 0.33, 0.312, 0.283 } }, .{ 1, .{ 0.38, 0.362, 0.332 } } });
         c.* = mix(c.*, .{ 0.045, 0.043, 0.04 }, 0.85 * smooth(0.90, 0.93, mid) * smooth(0, 0.2, in));
         c.* = mix(c.*, .{ 0.11, 0.105, 0.085 }, 0.55 * smooth(0.2, 1.9, g + 2.5 * (0.8 - o)));
         q.* = 0.84 + 0.03 * g;

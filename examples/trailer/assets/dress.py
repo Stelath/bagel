@@ -4,7 +4,7 @@ import sys
 import cv2
 import numpy as np
 import glb
-from sculpt import surface, text
+from sculpt import text
 
 GEAR, OUT = sys.argv[1:3]
 load = lambda name: (lambda f: {p: {k.split('.')[1]: f[k] for k in f.files if k.startswith(p + '.')} for p in {k.split('.')[0] for k in f.files}})(np.load(f'{GEAR}/{name}.npz'))
@@ -182,7 +182,7 @@ if __name__ == '__main__':
     road_bicycle('road_bike', (0.45, 0.010, 0.012))
     ski('ski_blue', made((0.05, 0.13, 0.42), 'hard', 0.28), made(BLACK, 'hard', 0.4))
     ski('ski_dark', made((0.016, 0.017, 0.02), 'hard', 0.3), made((0.4, 0.4, 0.38), 'hard', 0.4))
-    ski('ski_wood', surface(f'{OUT}/../textures', 'walnut_veneer', tint=(0.62, 0.42, 0.32), gamma=1.5, rough=0.6), made(BLACK, 'hard', 0.4))
+    ski('ski_wood', {'name': 'walnut'}, made(BLACK, 'hard', 0.4))
     skier = load('skier')
     pine, sage, olive, teal = made((0.012, 0.040, 0.026)), made((0.36, 0.44, 0.25)), made((0.035, 0.036, 0.018)), made((0.012, 0.21, 0.25))
     alloy = made((0.5, 0.5, 0.52), 'hard', 0.35, 1.0)

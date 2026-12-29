@@ -57,9 +57,11 @@ pub const Range = struct {
     worn: [2]f32 = .{ 0.05, 0.7 },
     /// The chance, 0 to 1, that one falls where it would. Everywhere by default.
     where: ?material.Field = null,
+    /// What they are of, each as likely. By default what a river brings.
+    rocks: []const Rock = &.{},
 };
 
-const Rock = enum { granite, sandstone, limestone, slate, greenstone, quartzite, red };
+pub const Rock = enum { granite, sandstone, limestone, slate, greenstone, quartzite, red };
 /// What each has of its own: its rock, two colours and a tone, and a number to turn its grain by.
 pub const Stone = struct { rock: Rock, light: Color, dark: Color, tone: f32, way: space.V, vein: f32, stain: f32, long: f32 };
 
@@ -91,7 +93,7 @@ pub fn form(r: std.Random, s: Range) struct { material.Body, Stone } {
     // Many small ones to a large one.
     const long = s.long[0] * std.math.pow(f32, s.long[1] / s.long[0], std.math.pow(f32, r.float(f32), 1.6));
     const wide = 0.48 + 0.46 * r.float(f32);
-    const rock = pick(r);
+    const rock = if (s.rocks.len > 0) s.rocks[r.uintLessThan(usize, s.rocks.len)] else pick(r);
     const flat: f32 = if (rock == .slate) 0.28 else 0.42;
     const half = 0.5 * long;
     const round = r.float(f32);

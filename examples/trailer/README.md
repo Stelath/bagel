@@ -14,7 +14,7 @@ Space stops and starts the film; the arrows go a shot back or on. `--view N` is 
 
 ## Models
 
-`-Dassets` names a folder with `made/`, which the scripts in `assets/` fill, `polyhaven/`, and `turns.bin`: how the camera turns, four floats for each frame, if there is such a file. They need Python with numpy, scipy and opencv, and Blender 5.3 for `gear.py`, `rider.py`, `close.py` and `man.py`.
+`-Dassets` names a folder with `made/`, which the scripts in `assets/` fill, and `turns.bin`: how the camera turns, four floats for each frame, if there is such a file. They need Python with numpy, scipy and opencv, and Blender 5.3 for `gear.py`, `rider.py`, `close.py` and `man.py`.
 
 | Script | Makes |
 | --- | --- |
@@ -46,4 +46,4 @@ The range's closer pieces are 160 m across. Their middles, in metres east and so
 
 `surveyed.py`'s land is not in this repository. Its heights are © Kartverket ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), cut out, turned and carved for the road; its lines © OpenStreetMap contributors ([ODbL](https://www.openstreetmap.org/copyright)); its colours contain modified Copernicus Sentinel data 2022. What the script makes from them needs the same credits wherever it is shown.
 
-From [Poly Haven](https://polyhaven.com/license) (CC0): `fir_sapling_medium`, `fir_tree_01`, `namaqualand_boulder_03`; for dirt and ramps also the plants and rocks that `build.zig` lists, and in `textures/` the pictures `red_dirt_mud_01`, `rocky_trail_02`, `sandstone_cracks`, `lichen_rock`, `leafy_grass`, `aerial_grass_rock`, `aerial_rocks_02`, `aerial_rocks_04`, `rock_face_03`, `mossy_rock`, `asphalt_01`, `dirt_floor`, `brown_mud_dry`, `rocks_ground_02` and `walnut_veneer`. From [ambientCG](https://ambientcg.com) (CC0): Snow006, Snow009A, Snow010A. The people are the MakeHuman project's base mesh, and some of its community's skins and brows (CC0), in clothes of our own.
+The plants and stones come from the recipes of `examples/plants`. Pictures that some scripts still take from [Poly Haven](https://polyhaven.com/license) (CC0): `namaqualand_boulder_03`, and in `textures/` the pictures `red_dirt_mud_01`, `rocky_trail_02`, `sandstone_cracks`, `lichen_rock`, `leafy_grass`, `aerial_grass_rock`, `aerial_rocks_02`, `aerial_rocks_04`, `rock_face_03`, `mossy_rock`, `asphalt_01`, `dirt_floor`, `brown_mud_dry`, `rocks_ground_02` and `walnut_veneer`. From [ambientCG](https://ambientcg.com) (CC0): Snow006, Snow009A, Snow010A. The people are the MakeHuman project's base mesh, and some of its community's skins and brows (CC0), in clothes of our own.
