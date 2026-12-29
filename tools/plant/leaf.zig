@@ -878,7 +878,7 @@ const Placed = struct {
         const stem = [_]f32{ 0, 0.5, 0.98 };
         const first: u32 = @intCast(m.positions.items.len);
         for (stem) |x| for (0..3) |k| {
-            const r = 0.5 * sized * lerp(0.018, 0.010, x);
+            const r = 0.5 * sized * lerp(0.024, 0.014, x);
             const angle = material.Mesh.around(k, 3);
             const side = l.axes[1] * splat(@cos(angle)) + l.axes[2] * splat(@sin(angle));
             _ = try m.vertex(l.foot + (l.out(l.b.at(x, 0)) + side * splat(r)) * splat(l.long), side, l.uv(.{ x, 0.5 * r * @cos(angle) }));

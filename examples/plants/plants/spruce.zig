@@ -21,7 +21,7 @@ pub const materials = .{
 };
 
 /// The skin of its boughs and twigs: smooth beside the trunk's, and warmer.
-pub const young = plant.Bark(.{ .size = .{ 0.08, 0.16 }, .texels = 512, .ridge = .{ 0.005, 0.012 }, .deep = 0.0002, .plate = .{ 0.004, 0.006 }, .lift = 0.0002, .furrow = .{ 0.070, 0.042, 0.026 }, .side = .{ 0.175, 0.090, 0.046 }, .crest = .{ 0.225, 0.125, 0.068 }, .algae = 0.1, .lichen = 0.35 });
+pub const young = plant.Bark(.{ .size = .{ 0.08, 0.16 }, .texels = 512, .ridge = .{ 0.005, 0.012 }, .deep = 0.0002, .plate = .{ 0.004, 0.006 }, .lift = 0.0002, .furrow = .{ 0.070, 0.042, 0.026 }, .side = .{ 0.200, 0.095, 0.042 }, .crest = .{ 0.265, 0.140, 0.066 }, .algae = 0.1, .lichen = 0.12 });
 
 /// A shoot of so many needles on 16 cm, 15 mm long: of 320 each is a millimetre wide, as a living one's are, of fewer wider.
 pub fn Shoot(comptime needles: u32) type {
@@ -41,6 +41,8 @@ pub fn Shoot(comptime needles: u32) type {
         .fold = 0,
         .wave = 0,
         .through = .{ 1, 0.85, 0.3 },
+        // Waxed.
+        .roughness = 0.4,
         .tones = &.{
             .{ .young = .{ 0.033, 0.072, 0.021 }, .old = .{ 0.042, 0.084, 0.024 }, .vein = .{ 0.27, 0.12, 0.045 } },
             .{ .young = .{ 0.040, 0.082, 0.022 }, .old = .{ 0.052, 0.098, 0.026 }, .vein = .{ 0.31, 0.15, 0.06 } },
@@ -185,7 +187,7 @@ fn nearBough(p: *plant.Plant, shape: Shape, b: plant.Place, low: f32, long: f32,
     limb.collar = 1.7;
     try p.wood(shape.bark, limb);
     const from = 0.04 + shape.bare * low;
-    const pairs: u32 = @intFromFloat(@max(3, long * (1 - from) / (1.7 * shape.twigs)));
+    const pairs: u32 = @intFromFloat(@max(3, long * (1 - from) / (1.3 * shape.twigs)));
     for (try p.along(limb, .{ .count = 2 * pairs, .from = from, .turn = std.math.pi, .start = 0 })) |t| {
         const reach = twigLength(shape, long, t.t) * p.between(0.75, 1.15);
         var row: usize = 0;

@@ -15,15 +15,15 @@ const leaf: plant.Shape = shape: {
     l.wide = 0.66;
     l.widest = 0.58;
     l.lobes = 3.6;
-    l.roughness = 0.55;
+    l.roughness = 0.42;
     l.cut = 0.78;
     l.tones = &.{
-        .{ .young = .{ 0.044, 0.088, 0.016 }, .old = .{ 0.064, 0.112, 0.021 }, .vein = .{ 0.17, 0.21, 0.07 } },
+        .{ .young = .{ 0.038, 0.080, 0.014 }, .old = .{ 0.054, 0.100, 0.018 }, .vein = .{ 0.17, 0.21, 0.07 } },
         .{ .young = .{ 0.034, 0.072, 0.016 }, .old = .{ 0.050, 0.092, 0.020 } },
-        .{ .young = .{ 0.060, 0.098, 0.018 }, .old = .{ 0.088, 0.124, 0.025 }, .vein = .{ 0.20, 0.21, 0.08 }, .dry = 0.02, .spots = 0.25 },
+        .{ .young = .{ 0.050, 0.090, 0.016 }, .old = .{ 0.072, 0.112, 0.022 }, .vein = .{ 0.20, 0.21, 0.08 }, .dry = 0.02, .spots = 0.25 },
     };
     // Leathery: less comes through than is sent back.
-    l.through = .{ 0.8, 0.85, 0.05 };
+    l.through = .{ 0.55, 0.6, 0.04 };
     break :shape l;
 };
 
