@@ -98,6 +98,53 @@ static inline FarLevel loadFarLevel(device const uint4* voxels, uint i) {
     return l;
 }
 
+// How the wind moves far voxels, as shaders/shared.slang, whose comments say why, with what shaders/windstand.slang left.
+constant float FAR_PIECE = 1.2f;
+constant float3 FAR_BOUGH = float3(2.2, 0.2, 0.2);
+constant float3 FAR_TWIG = float3(5, 0.1, 0);
+
+static inline float4 beatIn(Wind w, device const Instance* instances, uint kind, uint seed) {
+    uint i = seed % BEATS;
+    if (w.field.w == 0) return beatOf(w, kind, i);
+    Instance beat = instances[2 * uint(w.field.w) + kind * BEATS + i];
+    return w.drift.w == 0 ? beat.pos_scale : beat.rotation;
+}
+
+static inline WindAt windStood(Wind w, device const Instance* instances, uint i, float bends) {
+    float3 base = instances[i].pos_scale.xyz;
+    Instance stood = instances[uint(w.field.w) + i];
+    if (w.field.w == 0 || (stood.pos_scale.w > 0) != (bends > LIMP)) return windAt(w, base, bends);
+    WindAt a = windSeen(w, base);
+    float3 gust = w.drift.w == 0 ? stood.pos_scale.xyz : stood.rotation.xyz;
+    a.lean = gust.xy;
+    a.bob = gust.z;
+    return a;
+}
+
+static inline float3 farStir(Wind w, device const Instance* instances, WindAt a, float gives, float3 like, uint kind, float3 piece) {
+    float far = gives * like.y;
+    far *= shown(a, far);
+    if (far <= 0) return 0;
+    uint seed = windHash(a.seed + kind);
+    float3 wave = standingWave(piece * like.x, beatIn(w, instances, kind, seed).xyz, beatIn(w, instances, kind, windHash(seed)).xyz);
+    return far * (wave + float3(w.field.x, 0, w.field.z) * (like.z / like.y));
+}
+
+static inline float3 farOffset(Wind w, device const Instance* instances, WindAt a, float4 r, float3 m, float3 piece) {
+    float strength = a.s * a.bob * smoothstep(0.0, 0.65, m.y) * saturate(length(m.xz) / 2);
+    float gives = r.y * BRANCH;
+    // `windJoint` of no feet.
+    WindJoint j = {};
+    j.limb = gives * LIMB_SWAY;
+    j.limb *= shown(a, j.limb);
+    if (j.limb > 0) {
+        uint seed = windHash(a.seed + 1);
+        j.sway = beatIn(w, instances, 4, seed).xyz;
+        j.turned = beatIn(w, instances, 5, seed).xyz;
+    }
+    return windOffsetAt(w, a, r, j, m) + strength * (farStir(w, instances, a, gives, FAR_BOUGH, 2, piece) + farStir(w, instances, a, gives, FAR_TWIG, 1, piece));
+}
+
 constant uint BAYER[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
 
 static inline uint bayer(uint2 p) {
@@ -181,7 +228,12 @@ void ms_voxel(
         uint pos_word = voxels[view.far_positions + record / 4u][record & 3u];
         float3 local_pos = l.origin.xyz + (float3(pos_word & 1023u, (pos_word >> 10) & 1023u, pos_word >> 20) + 0.5f) * l.origin.w;
         float3 world = inst.pos_scale.xyz + rotate_q(inst.rotation, local_pos) * inst.pos_scale.w;
-        if (view.wind.field.y > 0.0f) world += windBend(windAt(view.wind, inst.pos_scale.xyz, l.wind.x), l.wind.x, max(world.y - inst.pos_scale.y, 0.0f));
+        if (view.wind.field.y > 0.0f && any(l.wind > 0)) {
+            WindAt a = windStood(view.wind, instances, index, l.wind.x);
+            uint own = windHash(pos_word ^ a.seed);
+            float3 piece = floor(float3(pos_word & 1023u, (pos_word >> 10) & 1023u, pos_word >> 20) * (l.origin.w / FAR_PIECE) + 0.5f * float3(share(own, 0), share(own, 10), share(own, 20))) * FAR_PIECE;
+            world += farOffset(view.wind, instances, a, float4(l.wind.xzw, 0), world - inst.pos_scale.xyz, piece);
+        }
         float3 to_eye = view.eye.xyz - world;
         float d2 = dot(to_eye, to_eye);
         float inv_dist = rsqrt(max(d2, 1e-12f));

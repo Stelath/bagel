@@ -622,6 +622,8 @@ pub const Device = struct {
     /// Waits for `slots[slot_index]` (the frame from `max_frames` ago) to finish and collects its GPU time.
     fn ensureSlotReady(self: *Device) void {
         if (self.slot_ready) return;
+        // Timed frames all use this slot and leave it no `cmd`: the last one may still be copying from the page begun again here.
+        if (self.timing) self.waitAll();
         const slot = &self.slots[self.slot_index];
         if (slot.cmd != null) {
             msg(void, slot.cmd, "waitUntilCompleted", .{});
