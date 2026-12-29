@@ -1,7 +1,7 @@
 """earth.py HEIGHTS TEXTURES OUT_FOLDER [NAME…]: dirt that people ride on, each shot's piece of it about its own origin and looking along -z,
 in a country of hills (`hills`, and where it lies for each piece in PIECES), and earth.bin: for each piece in order its size, how many plants,
 384 x 384 heights and for each plant which one, x, y, z, size and turn. HEIGHTS is 6 km of relief as a square of numpy floats, north first.
-TEXTURES also holds the folders that `material 1024 TEXTURES/NAME` of tools/material writes for stony_trail, stony_bank and the ochre ones."""
+TEXTURES also holds the folders that `material 1024 TEXTURES/NAME` of tools/material writes for its recipes."""
 import functools
 import sys
 import cv2
@@ -12,11 +12,13 @@ import lot
 import rock
 from lot import Parts, field, lumps, painted, relief, sheet
 from rock import Recipe
-from sculpt import surface, text
+from sculpt import text
 
 HEIGHTS, TEXTURES, OUT = sys.argv[1:4]
 lot.OUT = OUT
 DEM = np.load(HEIGHTS); ACROSS = 6000.0
+# One for each name, as `Parts` tells materials apart by which object they are.
+recipe = functools.cache(lambda name: {'name': name})
 PLANTS = ['karoo_l', 'karoo_m', 'karoo_s', 'oak', 'tree', 'bush_a', 'bush_c', 'grass_large_b', 'grass_mid_a', 'hay_d', 'hay_e', 'rock_a', 'rock_b', 'stone', 'flower_c', 'van', 'truck', 'car_white', 'car_dark', 'pebble_a', 'pebble_b', 'pebble_c', 'lucida_a', 'lucida_b', 'lucida_c', 'lucida_e', 'mustard_a', 'mustard_b']
 smooth = lambda a, b, x: (lambda t: t * t * (3 - 2 * t))(np.clip((x - a) / (b - a), 0, 1))
 
@@ -132,21 +134,19 @@ def hump():
 
 
 def loose_earth(out, shape):
-    """`hump` within reach of the lens: its relief from the pictures' own heights, a hair over a centimetre apart, one stuff for what was heaped up, one for what is ridden
+    """`hump` within reach of the lens: its relief from its recipes' own heights, a hair over a centimetre apart, one stuff for what was heaped up, one for what is ridden
     on and one between, and the clods that rolled down."""
     x, z = np.meshgrid(np.arange(-17, 13.5, 0.026), np.arange(0.5, -58, -0.026)); lay = gaussian_filter(shape(x[::8, ::8], z[::8, ::8])[0], 1.5); h, bare = shape(x, z); land, a, b, _, t = shape.parts(x, z); heap = np.maximum(a, b) - land
     # As far down each slope as its foot is from its top, not as the crow flies, so that nothing is drawn out.
     along = np.gradient(lay, axis=0) / (8 * 0.026); along = np.concatenate([np.zeros((1, along.shape[1])), np.cumsum(np.hypot(1, along)[1:] * 8 * 0.026, axis=0)]); along = cv2.resize(gaussian_filter(along, (0, 3)).astype(np.float32), x.shape[::-1], interpolation=cv2.INTER_LINEAR)
-    read = lambda name: cv2.GaussianBlur(cv2.imread(f'{TEXTURES}/{name}/disp.jpg', 0).astype(np.float32) / 255, (0, 0), 6); high = lambda name, wide: cv2.remap(read(name), np.float32(np.mod(x / wide, 1) * 4095), np.float32(np.mod(along / wide, 1) * 4095), cv2.INTER_LINEAR)
-    e = 0.34 * N3(x, z * 0.5, 0.8) + 0.12 * N4(x, z * 0.5, 0.16); crumb, stony, trod = high('brown_mud_dry', 1.9), high('rocks_ground_02', 2.6), high('dirt_floor', 2.07)
+    high = lambda name, tall: 0.5 + Recipe(f'{TEXTURES}/{name}').out(x / 2, along / 2) / tall
+    e = 0.34 * N3(x, z * 0.5, 0.8) + 0.12 * N4(x, z * 0.5, 0.16); crumb, stony, trod = high('brown_heap', 0.105), high('brown_bank', 0.085), high('brown_way', 0.045)
     # Where one stuff goes over into the next, the higher crumbs of each show first.
     down = smooth(2.4, 0.6, np.abs(x - 1.0) + 1.6 * e) * smooth(-32.5, -35, z) * 0.55; ridden = np.maximum.reduce([smooth(2.1, 1.3, np.abs(t) + e) * smooth(0.25, -0.05, heap), 0.52 * smooth(1.7, 0.8, np.abs(x + 0.3) + 2 * e) * (a > b) * smooth(LIP + 0.2, LIP + 0.9, z), down])
     on_heap = np.clip(smooth(-0.25, 0.25, heap + e) + 0.7 * (crumb - stony), 0, 1); ridden = smooth(0.30, 0.70, ridden + 0.5 * (trod - np.where(on_heap > 0.5, crumb, stony)) + 0.12 * N2(x, z, 0.06) + 0.30 * N4(x, z * 0.12, 0.13) * (z > LIP))
     h = h + (0.105 * (crumb - 0.5) * on_heap + 0.085 * (stony - 0.5) * (1 - on_heap)) * (1 - ridden) + (0.045 * (trod - 0.5) + (0.020 * N4(x, z * 0.08, 0.10) + 0.035 * N3(x, z * 0.10, 0.38)) * ((z > LIP) + 0.8 * (z < -32.5) * (heap > 0.05))) * ridden; v, n, f, _ = sheet(np.stack([x, h, z], -1), np.stack([x, along], -1)); assert n[:, 1].mean() > 0
-    # Redder where another load was tipped.
-    rust = N1(x, z, 4.5) + 0.5 * N2(x, z, 1.3) + 0.5 * N3(x, z, 0.25) + 1.2 * (crumb - 0.5) > 0.55
-    stuffs = [(surface(TEXTURES, 'brown_mud_dry', 4096, (0.50, 0.56, 0.82), 1.2, 1.75), 1.9, (on_heap > 0.5) & (ridden < 0.5) & ~rust), (surface(TEXTURES, 'rocks_ground_02', 4096, (0.80, 0.78, 0.84), 1.2, 1.25, lambda c: c / (1 + c.mean(-1, keepdims=True) / 0.16), 0.8), 2.6, (on_heap <= 0.5) & (ridden < 0.5) & ~rust), (surface(TEXTURES, 'rocks_ground_02', 2048, (1.02, 0.74, 0.72), 1.2, 1.25, lambda c: c / (1 + c.mean(-1, keepdims=True) / 0.16), 0.8), 2.6, (on_heap <= 0.5) & (ridden < 0.5) & rust), (surface(TEXTURES, 'brown_mud_dry', 2048, (0.70, 0.58, 0.74), 1.2, 1.75), 1.9, (on_heap > 0.5) & (ridden < 0.5) & rust), (surface(TEXTURES, 'dirt_floor', 4096, (0.42, 0.54, 0.74), 1.5, 1.05), 2.07, ridden >= 0.5)]; place = np.stack([x, along], -1).reshape(-1, 2); c = f[:, 0]
-    for m, wide, where in stuffs: k = where.reshape(-1)[c] & (bare.reshape(-1)[c] > 0); used, index = np.unique(f[k], return_inverse=True); out.of.setdefault(id(m), []); out.add(m, (v[used], n[used], index.reshape(-1, 3), place[used] / wide))
+    stuffs = [(recipe('brown_heap'), (on_heap > 0.5) & (ridden < 0.5)), (recipe('brown_bank'), (on_heap <= 0.5) & (ridden < 0.5)), (recipe('brown_way'), ridden >= 0.5)]; place = np.stack([x, along], -1).reshape(-1, 2); c = f[:, 0]
+    for m, where in stuffs: k = where.reshape(-1)[c] & (bare.reshape(-1)[c] > 0); used, index = np.unique(f[k], return_inverse=True); out.of.setdefault(id(m), []); out.add(m, (v[used], n[used], index.reshape(-1, 3), place[used] / 2))
     r = np.random.default_rng(62); kinds = [lot.pebble(r, 2 if k < 6 else 1) for k in range(22)]; many = []; m = stuffs[0][0]
     while len(many) < 42000:
         px, pz = r.uniform(-16.8, 13.3), -57 * r.uniform() ** 1.2; i, j = int((0.5 - pz) / 0.026), int((px + 17) / 0.026)
@@ -320,10 +320,9 @@ def props():
 
 
 def write(name):
-    earth = dict(jump=('red_dirt_mud_01', (1.05, 1.42, 1.55)), hump=('rocky_trail_02', (0.62, 0.80, 1.02)), edge=('red_dirt_mud_01', (0.95, 0.82, 0.62))).get(name)
+    named = dict(jump=('dun_earth', 'green_sward'), hump=('brown_bank', 'straw_sward'), edge=('red_earth', 'straw_sward'), trail=('stony_bank', 'oak_litter'), ochre=('ochre_way', 'ochre_bank'))[name]
     p, shape, size, _ = PIECES[name](); near = {'edge': 34, 'trail': 40, 'ochre': 60}.get(name, 56); mid = {'jump': -12, 'hump': -14, 'ochre': -16, 'edge': -4}.get(name, -4)
-    grown = ('leafy_grass', 2048, (0.24, 0.36, 0.21) if name == 'jump' else (0.62, 0.63, 0.60))
-    named = {'trail': ('stony_bank', 'oak_litter'), 'ochre': ('ochre_way', 'ochre_bank')}.get(name); soil, green = ({'name': q} for q in named) if named else (surface(TEXTURES, earth[0], 4096, earth[1]), surface(TEXTURES, *grown)); field_ = arena() if name == 'edge' else None; out = Parts(); out.of = {id(m): [] for m in (soil, green, field_) if m}
+    soil, green = map(recipe, named); field_ = arena() if name == 'edge' else None; out = Parts(); out.of = {id(m): [] for m in (soil, green, field_) if m}
     # `loose_earth` or `stony_way` lies over it there.
     under = lambda x, y, z, bare: y - 0.5 * (np.abs(x + 1.75) < 15) * (np.abs(z + 28.75) < 29) * (bare > 0) * (name == 'hump') - 0.3 * (np.abs(x) < {'trail': 4.3, 'ochre': 5.9}.get(name, 0)) * (np.abs(z + 3) < 12.9)
     if name == 'hump': loose_earth(out, shape)
