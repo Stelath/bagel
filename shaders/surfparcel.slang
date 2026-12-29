@@ -137,7 +137,11 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     // Toward the ends of the stretch that breaks it grows lower, or it would stop like a cut-off log.
     float ends=0;
     [unroll] for(int k=0;k<4;k++) ends+=0.25*smoothstep(0.05,0.35,beaten.SampleLevel(linearClamp,uvAt(broken+(k<2 ? 0.6 : 1.3)*((k&1)!=0 ? high : -high)*float2(-way.y,way.x)),0).b);
-    over*=smoothstep(0.4,1,ends);
+    // It lies where the water stands steep, or just before or after that, felt over some steps, not from ripple to ripple. The long slope between two
+    // waves had a rope of it, and a wave that never broke had a roll by the age of the wash before it.
+    float steep=max(max((here-before[3])/off[3],(behind[3]-here)/off[3]),max(before[3]-before[5],behind[5]-behind[3])/(off[5]-off[3]));
+    ends=smoothstep(0.4,1,ends)*smoothstep(0.14,0.26,steep);
+    over*=ends;
     LiveCell w=cells[id.x];
     // In patches: a crest does not break alike all along.
     float patch=smoothstep(0.25,0.6,valueNoise(xz/(4*live.shore.z+0.2)+live.shore.x*0.7,4096,141));
@@ -148,7 +152,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     // What the crest let go slides down the face, and is the wave's own water turned white. How far down is counted from the crest itself too: a step
     // in the face that is nearly as high was one for some frames, and white flashed up on it.
     float below=0.8*wide-behind_.x;
-    float white=age.x*smoothstep(0.4,1,ends)*smoothstep(0.03,0.08,high)*smoothstep(-0.4*high,0,below)*(1-smoothstep(0.8*wide,0.8*wide+AHEAD*high,below));
+    float white=age.x*ends*smoothstep(0.03,0.08,high)*smoothstep(-0.4*high,0,below)*(1-smoothstep(0.8*wide,0.8*wide+AHEAD*high,below));
     moves.Store(c,float4(lerp(flow,front*way,smoothstep(0,0.05,over)),age.y-max(below,peak.y)/(LIP_SLIDES*live.shore.z),white));
 
     float most=w.h<0.05 ? 0 : ROLLS*patch*sqrt(9.81*high)*smoothstep(0.05,0.35,w.air)*smoothstep(0.04,0.12,high)*live.cell*live.cell;
