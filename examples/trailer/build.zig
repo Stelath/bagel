@@ -52,7 +52,7 @@ pub fn build(b: *std.Build) void {
                     // Strands of the mat that are simplified show as dark specks long before the outline does.
                     mesh.wood_error = 0.25;
                 }
-                for ([_][]const u8{ "lot", "heap", "horizon" }) |name| if (std.mem.eql(u8, mesh.name, name)) {
+                for ([_][]const u8{ "lot", "heap", "horizon", "takeoff" }) |name| if (std.mem.eql(u8, mesh.name, name)) {
                     mesh.materials = soil;
                 };
                 if (std.mem.eql(u8, mesh.name, "night_moto_steer")) continue; // tools/bike.zig makes it
@@ -143,6 +143,7 @@ pub fn build(b: *std.Build) void {
 
 /// The models whose materials are recipes of examples/materials, all of them that each names.
 const of_ours = [_]struct { []const u8, []const []const u8 }{
+    .{ "ski_wood", &.{"walnut"} },
     .{ "crack", &.{ "lichen_rock", "lichen_rock_dark", "packed_snow", "settled_snow" } },
     .{ "chute", &.{"lichen_rock"} },
     .{ "tower", &.{"lichen_rock_dark"} },

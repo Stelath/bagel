@@ -82,15 +82,6 @@ def boxed(v, n, t, material, tile):
     return np.concatenate(vs), np.concatenate(ns), np.concatenate(uvs), np.concatenate(ts), material
 
 
-def surface(textures, name, side=2048, tint=(1, 1, 1), gamma=1.0, rough=1.0, dye=None, matt=0.0):
-    """The material of a folder of textures, its colour times `tint`, nowhere smoother than `matt`."""
-    read = lambda f: cv2.resize(cv2.imread(f'{textures}/{name}/{f}.jpg')[..., ::-1], (side, side), interpolation=cv2.INTER_AREA)
-    c = ((read('color') / 255.0) ** 2.2).astype(np.float32); mean = c.mean((0, 1)); c = (c / mean) ** gamma * mean * np.float32(tint)
-    if dye: c = dye(c)
-    arm = read('arm').copy(); c *= (0.35 + 0.65 * arm[..., :1] / 255.0); arm[..., 1] = np.clip(arm[..., 1] * rough, 255 * matt, 255); arm[..., 2] = 0
-    return {'color': glb.png(glb.srgb(c)), 'normal': glb.png(read('normal').copy()), 'rough': glb.png(arm)}
-
-
 def text(image, words, at, size, colour, slant=0.0, thick=None):
     """Bold letters of our own on `image`, `at` the left end of their foot in pixels and `size` high."""
     scale = size / 21.0; w, h = cv2.getTextSize(words, cv2.FONT_HERSHEY_DUPLEX, scale, thick or max(int(size * 0.17), 1))[0]; pad = int(size); m = np.zeros((h + 2 * pad, w + 2 * pad), np.uint8)
