@@ -417,7 +417,9 @@ void layWood(uint4 r, float3 x, float3 y, float voxel, inout float2 u, inout flo
     u = across * (area / along);
     v = float2(-across.y, across.x) * along;
     float3 n = float3(snorm8(r.w, 0), snorm8(r.w, 8), snorm8(r.w, 16));
-    shift = across * (-0.5 * max(voxel - area / along, 0) * clamp(dot(float2(dot(n, x), dot(n, y)), across) / wood, -1, 1));
+    // What fills little of its voxel, such as a fallen leaf, may lie anywhere in it, whichever way it faces.
+    float full = saturate(2 * area / (voxel * voxel));
+    shift = across * (-0.5 * full * max(voxel - area / along, 0) * clamp(dot(float2(dot(n, x), dot(n, y)), across) / wood, -1, 1));
 }
 
 /// Loop-invariant SGGX orthonormal basis and Cholesky factors for sampling visible normals from `s` seen from `v`
