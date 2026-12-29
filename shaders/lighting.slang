@@ -413,9 +413,12 @@ void layWood(uint4 r, float3 x, float3 y, float voxel, inout float2 u, inout flo
     float2 across = float2(twice.x + most, twice.y);
     across = dot(across, across) > 1e-10 ? normalize(across) : float2(0, 1);
     float area = u.x * v.y;
-    float along = lerp(u.x, voxel, wood * most / max(both, 1e-5));
-    u = across * (area / along);
-    v = float2(-across.y, across.x) * along;
+    float limb = wood * most / max(both, 1e-5);
+    float along = lerp(u.x, voxel, limb);
+    // The triangle is twice as high as the voxel: each covers half of the next one's, which makes the teeth along a trunk's edge half
+    // as deep, and it is two thirds as wide at its foot, so that together they cover what the limb does.
+    u = across * (area / along * lerp(1, 0.943, limb));
+    v = float2(-across.y, across.x) * (along * lerp(1, 1.414, limb));
     float3 n = float3(snorm8(r.w, 0), snorm8(r.w, 8), snorm8(r.w, 16));
     shift = across * (-0.5 * max(voxel - area / along, 0) * clamp(dot(float2(dot(n, x), dot(n, y)), across) / wood, -1, 1));
 }
