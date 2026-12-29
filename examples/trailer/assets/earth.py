@@ -241,6 +241,8 @@ def ochre():
         side = 1 + 14 * smooth(-12, -3, z); e = d - 1.3 - 0.6 * N1(x, z, 2.7) - 0.25 * N2(x, z, 0.8); worn = 0.3 + 0.7 * smooth(side - 1, side + 4, d)
         drop = -0.10 * np.clip(e, 0, side) - 0.55 * np.clip(e - side, 0, 60) - (1.5 * np.abs(N2(x * 0.3, z, 3.1)) * smooth(1.4, 6, d) + 0.5 * np.abs(N4(x * 0.4, z, 1.1)) * smooth(1.6, 4, d)) * worn; knobs = 2.0 * crest(x, z, d)
         h = -1.45 + 0.02 * -z * smooth(20, -10, z) + wall + drop + knobs; far = np.hypot(x, z)
+        # A lip built for jumping, 1.6 m high: 40 frames in the air at the reel's pace.
+        h = h + 1.6 * np.clip((-0.6 - z) / 3.6, 0, 1) ** 2 * smooth(-4.95, -4.25, z) * smooth(1.7, 0.9, np.abs(d) + 0.15 * N3(x, z, 0.5))
         h = h + 3 * N1(x, z, 45) * smooth(50, 120, far); away = smooth(60, 185, far); h = h * (1 - away) + p.around(x, z) * away
         return h + 0.05 * N2(x, z, 1.1) + ruts(x, z, aside(z), 0.07, 0.03) + clods(x, z, 0.02 + 0.03 * smooth(0.6, 1.5, np.abs(d))), 1 - 2 * smooth(0.6, 1.2, np.abs(d) + 0.3 * N2(x, z, 0.9))
     r = np.random.default_rng(5); h = lambda x, z: shape(x, z)[0]; off = lambda x, z: np.abs(x - aside(z))

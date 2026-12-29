@@ -165,11 +165,32 @@ pub fn ochreRidge(s: *Stage) !void {
         fn aside(z: f32) f32 {
             return 1.5 * @sin(z / 9);
         }
+        /// Up a lip 4.2 m ahead, and from the moment its front wheel leaves that, as things fly.
+        fn bike(t: f32) bagel.Instance {
+            var b = rolling(aside, height, -pace * t);
+            const left = (4.2 - 0.61) / pace;
+            const flown = (t - left) / 30;
+            if (flown <= 0) return b;
+            const up = rolling(aside, height, -pace * left).position[1] + 5.7 * flown - 4.905 * flown * flown;
+            if (up <= b.position[1]) return b;
+            b.position[1] = up;
+            b.rotation = turned(0, 36 - 34 * flown, -24 * @sin(std.math.pi * @min(flown / 1.3, 1)));
+            return b;
+        }
         fn move(st: *Stage, t: f32) !void {
-            try cycle.put(st, 0, rolling(aside, height, -pace * t), pace * t, 0);
+            try cycle.put(st, 0, bike(t), pace * t, 0);
         }
     };
-    try ride(s, W.aside, height, 18, 0, W.pace, .{ 0, 1.60, -0.02 }, .{ .pitch = -19 });
+    // Every five frames, as the reel's skyline tells.
+    const rolls = [_]f32{ 6, 8, 11, 19, 27, 33, 38, 42, 45, 41, 31, 19, 9, 3, 2, 7, 8, 8 };
+    const pitches = [_]f32{ -10, -10, -11, -13, -16, -19, -22, -24, -25, -24, -21, -18, -15, -14, -15, -17, -17, -17 };
+    const keys = try s.a.alloc(stage.Key, rolls.len);
+    for (keys, rolls, pitches, 0..) |*k, roll, pitch, i| {
+        const t = 5 * @as(f32, @floatFromInt(i));
+        const b = W.bike(t);
+        k.* = .{ .frame = t, .at = b.position + V{ 0, 1.60, -0.02 }, .roll = roll, .pitch = pitch };
+    }
+    s.keys = keys;
     if (try cycle.add(s, "ochre_cycle", "ochre_first", 0)) s.move = W.move;
 }
 
