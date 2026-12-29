@@ -282,6 +282,12 @@ pub const World = struct {
         return bytes;
     }
 
+    /// TRIAL: any file of the world folder, or null where the world is embedded.
+    pub fn readFile(w: *const World, gpa: std.mem.Allocator, name: []const u8) !?[]u8 {
+        if (w.memory != null) return null;
+        return try w.worker.?.dir.readFileAlloc(w.io, name, gpa, .unlimited);
+    }
+
     /// Blocks until the worker has read every region asked for so far, so the next `update` shows them.
     /// For tests and loading screens.
     pub fn wait(w: *World) void {

@@ -129,6 +129,8 @@ pub const App = struct {
     /// height inside the scene, looking through as many layers of it as the game can, 2 for a hilltop looking
     /// across the world. `update` places the camera for it.
     bench_view: ?u32 = null,
+    /// TRIAL: a camera from eye towards target that the benchmark uses for every view instead.
+    bench_look: ?[6]f32 = null,
     /// Set to have the next `render` read its finished frame back, for `Device.readback`.
     capture: bool = false,
     /// Most error a drawn cluster may show, in pixels.

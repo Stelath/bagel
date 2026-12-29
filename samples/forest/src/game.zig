@@ -87,6 +87,11 @@ pub fn init(app: *bagel.App) !void {
 pub fn update(app: *bagel.App, dt: f32) !void {
     const in = &app.input;
     // The benchmark keeps the engine's fixed environment.
+    if (app.bench_look) |l| {
+        app.camera.position = l[0..3].*;
+        app.camera.target = l[3..6].*;
+        return;
+    }
     if (app.bench_view) |v| return place(app, if (v == 2) hilltop else views.bench[v]);
     const e = &app.environment;
     if (in.held(.right)) e.time_of_day = @mod(e.time_of_day + hours_per_second * dt, 24);

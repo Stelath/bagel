@@ -39,6 +39,7 @@ const streamed = @import("streamed.zig");
 const shadow = @import("shadow.zig");
 const world = @import("../world/world.zig");
 const Taa = @import("taa.zig").Taa;
+const Water = @import("water.zig").Water;
 
 pub const Instance = shared.Instance;
 
@@ -229,6 +230,8 @@ pub const Renderer = struct {
     cascades: shadow.Cascades,
     /// Temporal anti-aliasing and render scale, on by default: `taa.on`, `taa.scale`, and `taa.cut()` when the camera jumps.
     taa: Taa,
+    /// TRIAL: the stream's water.
+    water: ?Water = null,
 
     const GpuMesh = union(enum) {
         plain: struct { vertices: gpu.Buffer, indices: gpu.Buffer, index_count: u32, bounds: math.Vec4 },
@@ -463,6 +466,10 @@ pub const Renderer = struct {
         self.terrain = try .init(self.device, allocator, w.index, w.ground, layers, self.texture_size, sky_bindings, self.sky.resources());
         self.streamed = try .init(allocator, w, world_kinds);
         self.stale = true;
+        if (try w.readFile(allocator, "stream.bin")) |bytes| {
+            defer allocator.free(bytes);
+            self.water = try Water.init(self.device, allocator, bytes, w.ground, sky_bindings);
+        }
     }
 
     /// Uploads what one `World.update` changed, before the frame that should show it.
@@ -604,6 +611,7 @@ pub const Renderer = struct {
         }));
         d.writeBuffer(self.tone_buffer, 0, std.mem.asBytes(&shared.Tone{ .exposure = environment.exposureScale() * light_unit, .curve = @backingInt(environment.tone_curve) }));
         if (self.terrain) |*t| t.prepare(d, view.view_proj, v, view.ray, size);
+        const water_visible = if (self.water) |*wt| try wt.prepare(allocator, d, v) else false;
         for (self.sets.items) |set| {
             const plain = self.meshes.items[set.mesh].plain;
             d.writeBuffer(set.camera, 0, std.mem.asBytes(&shared.Camera{
@@ -728,10 +736,16 @@ pub const Renderer = struct {
         if (self.terrain) |*t| t.draw(&pass, t.pipeline, t.group);
         pass.end();
 
+        var scene = targets.scene;
         var tone_group = targets.tone_group;
+        if (water_visible) {
+            self.label("water");
+            scene = try self.water.?.draw(d, frame, targets.scene, targets.depth, size, self.view_buffer, self.sky.resources());
+            if (!self.taa.on) tone_group = try d.createBindGroup(self.tone_pipeline, &.{ .{ .buffer = self.tone_buffer }, .{ .texture = scene } });
+        }
         if (self.taa.on) {
             self.label("taa");
-            tone_group = try self.taa.draw(d, frame, unjittered, targets.scene, targets.depth, environment.exposureScale() * light_unit, self.tone_pipeline, self.tone_buffer);
+            tone_group = try self.taa.draw(d, frame, unjittered, scene, targets.depth, environment.exposureScale() * light_unit, self.tone_pipeline, self.tone_buffer);
         }
         pass = frame.beginRenderPass(.{});
         self.label("tone");

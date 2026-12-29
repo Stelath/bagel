@@ -30,6 +30,9 @@ pub fn main(init: std.process.Init) !u8 {
     var scale: ?f32 = null;
     var error_px: f32 = 1;
     var switch_px: ?f32 = null;
+    var no_water = false;
+    var water_flags: u32 = 0;
+    var water_steps: u32 = 32;
     var i: usize = 1;
     while (i < args.len) : (i += 1) {
         if (std.mem.eql(u8, args[i], "--window")) {
@@ -58,7 +61,7 @@ pub fn main(init: std.process.Init) !u8 {
         } else if (std.mem.eql(u8, args[i], "--view")) {
             shot.view = std.fmt.parseInt(u32, value orelse return usage(), 10) catch return usage();
         } else if (std.mem.eql(u8, args[i], "--without")) {
-            switch (std.meta.stringToEnum(enum { occlusion, instances, clusters, frustum, cones, shadows, @"shadow-cache", taa }, value orelse return usage()) orelse return usage()) {
+            switch (std.meta.stringToEnum(enum { occlusion, instances, clusters, frustum, cones, shadows, @"shadow-cache", taa, water }, value orelse return usage()) orelse return usage()) {
                 .occlusion => {
                     culling.instances = false;
                     culling.clusters = false;
@@ -70,7 +73,12 @@ pub fn main(init: std.process.Init) !u8 {
                 .shadows => shadows.enabled = false,
                 .@"shadow-cache" => shadows.cache = false,
                 .taa => antialias = false,
+                .water => no_water = true,
             }
+        } else if (std.mem.eql(u8, args[i], "--water-flags")) {
+            water_flags = std.fmt.parseInt(u32, value orelse return usage(), 10) catch return usage();
+        } else if (std.mem.eql(u8, args[i], "--water-steps")) {
+            water_steps = std.fmt.parseInt(u32, value orelse return usage(), 10) catch return usage();
         } else if (std.mem.eql(u8, args[i], "--error")) {
             error_px = std.fmt.parseFloat(f32, value orelse return usage()) catch return usage();
         } else if (std.mem.eql(u8, args[i], "--scale")) {
@@ -143,6 +151,12 @@ pub fn main(init: std.process.Init) !u8 {
     app.error_px = error_px;
     if (switch_px) |px| app.renderer.far.switch_px = px;
     if (passes) device.timePasses(true);
+    if (app.renderer.water) |*w| {
+        w.on = !no_water;
+        w.uniform.flags = water_flags;
+        w.uniform.steps = water_steps;
+    }
+    if (bench) app.bench_look = shot.look;
 
     if (shot.path) |path| return writeFrame(&app, &device, init.io, path, shot);
     // The benchmark measures each of `App.bench_view`'s views, one after the other, each once its world is loaded.
