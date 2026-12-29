@@ -8,16 +8,16 @@ pub const materials = .{ .blade = plant.Leaf(blade) };
 
 const blade: plant.Shape = shape: {
     var l = turf.shape(&.{
-        .{ .young = .{ 0.160, 0.130, 0.085 }, .old = .{ 0.228, 0.190, 0.130 }, .dry = 0 },
-        .{ .young = .{ 0.140, 0.102, 0.060 }, .old = .{ 0.205, 0.153, 0.094 }, .dry = 0 },
-        .{ .young = .{ 0.100, 0.068, 0.041 }, .old = .{ 0.145, 0.102, 0.063 }, .dry = 0 },
-        .{ .young = .{ 0.098, 0.100, 0.052 }, .old = .{ 0.150, 0.142, 0.078 }, .dry = 0 },
+        .{ .young = .{ 0.128, 0.104, 0.068 }, .old = .{ 0.182, 0.152, 0.104 }, .dry = 0 },
+        .{ .young = .{ 0.112, 0.082, 0.048 }, .old = .{ 0.164, 0.122, 0.075 }, .dry = 0 },
+        .{ .young = .{ 0.080, 0.054, 0.033 }, .old = .{ 0.116, 0.082, 0.050 }, .dry = 0 },
+        .{ .young = .{ 0.078, 0.080, 0.042 }, .old = .{ 0.120, 0.114, 0.062 }, .dry = 0 },
     });
     l.texels = 1024;
     l.wide = 0.014;
     l.curl = 1.0;
-    // Without this it sends light on as green leaves do, next to no blue in it, and is brass yellow against the sun.
-    l.through = plant.dead;
+    // A dry blade is rolled up, so light crosses several layers of it: far less comes through than through one flat dead leaf, whose share turns a whole tuft to brass against the sun. A guess, not a measurement.
+    l.through = .{ 0.25, 0.19, 0.13 };
     break :shape l;
 };
 
