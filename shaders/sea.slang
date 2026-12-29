@@ -251,17 +251,6 @@ Froth frothLaid(float2 p, float2 to, float pixel, float along) {
     // Keep the entire 1.5-cell stencil in the advancing wash. Blend back to the old pattern on the sand.
     float2 offset = o.inward * max(4 * live.cell - o.behind, 0) * smoothstep(-0.3, -0.1, o.behind);
     float2 inside = uv + offset / LIVE_WINDOW;
-    // The rim lies where the water ends. One depth over one slope puts that now here, now there as the front takes in cell after cell; how much of
-    // the way across it is wet goes evenly. Only the rim goes by it: the pattern is read as before, or its stencil would run onto dry sand.
-    float edge = saturate(dot(o.inward, o.inward)) * (1 - smoothstep(0.025, 0.08, abs(deep)));
-    if (edge > 0) {
-        float wet = 0;
-        [unroll] for (int k = 0; k < 8; k++) {
-            float2 q = p + o.inward * ((float(k) - 3.5) * live.cell);
-            wet += smoothstep(-0.012, 0.024, live_shape.SampleLevel(sky_sampler, liveUv(live, q), 0).r - shore_map.SampleLevel(sky_sampler, mapUv(sea, q), 0).g);
-        }
-        o.behind = lerp(o.behind, (wet - 4) * live.cell, edge);
-    }
     float4 ways = live_nets.SampleLevel(sky_sampler, inside, 0);
     float first = frothShare(live.shore.x, noises(p / 1.7).x);
     // Foam is drawn out along the way it drifts.
@@ -302,7 +291,6 @@ Froth frothLaid(float2 p, float2 to, float pixel, float along) {
     o.drawn[2] = float2x2(1, 0, 0, 1);
     o.size = sqrt(pixel * along);
     o.heaves = 0;
-    o.veil = 0;
     return o;
 }
 

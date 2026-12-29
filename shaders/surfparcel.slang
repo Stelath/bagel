@@ -130,7 +130,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float reach=AHEAD*high+FACE*max((behind_.x-behind_.y)/0.6,0.6*high), u=(behind_.x+AHEAD*high)/reach, nose=saturate(u/0.4), tail=saturate((u-0.4)/0.6);
     float holds=ROLLER*saturate(age.y*throwLasts(live)/(GROWS*sqrt(high/9.81)));
     float over=u>=1 ? 0 : age.x*high*min(holds*high/(0.8*reach),MOST)*sqrt(nose*(2-nose))*(1-tail)*(1-tail)*lerp(1,rolledOver(age.y),lip.much);
-    over*=smoothstep(0.06,0.15,high)*lerp(0.15,1.85,smoothstep(0.25,0.75,lumps));
+    over*=smoothstep(0.06,0.15,high)*lerp(0.55,1.4,smoothstep(0.2,0.8,lumps));
     // Toward the ends of the stretch that breaks it grows lower, or it would stop like a cut-off log.
     float ends=0;
     [unroll] for(int k=0;k<4;k++) ends+=0.25*smoothstep(0.05,0.35,beaten.SampleLevel(linearClamp,uvAt(crest+(k<2 ? 0.6 : 1.3)*((k&1)!=0 ? high : -high)*float2(-way.y,way.x)),0).b);
@@ -211,7 +211,7 @@ float heaped(float2 xz,float2 runs,float now) {
     [unroll] for(int k=0;k<2;k++) {
         float turn=now/0.6+0.5*k, f=frac(turn);
         float2 q=(xz-runs*0.6*(f-0.5))/size+17*fmod(floor(turn),200);
-        o+=(1-abs(2*f-1))*(1.1*rough(q).x+0.7*rough(2.3*q+31).y+0.45*rough(5.1*q+7).z);
+        o+=(1-abs(2*f-1))*(0.9*rough(q).x+0.8*rough(3*q+31).y);
     }
     return max(0.2,1+1.3*o);
 }
@@ -324,9 +324,10 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
                 float wide=1.3*live.shore.z+0.15;
                 float4 plume=eddy(float3(at.xz/wide,now*1.5)), burst=eddy(float3(at.xz/(0.3*wide)+41,now*4));
                 // Never much higher than the wave, and what comes down a second time has lost its force.
-                float throws=min(hits*max(0,1.1+1.2*plume.w+0.7*burst.w),sqrt(2.6*9.81*roll.g))*exp(-max(p.velocity.w-0.5,0)/0.3);
+                // Water at one place goes up at many speeds, or it would stand as a column: a heap is dense at its foot and thins out upward.
+                float throws=min(hits*max(0,1.2+1.3*plume.w+0.8*burst.w),sqrt(2.6*9.81*roll.g))*lerp(0.3,1.1,sqrt(hash01(key,17)))*exp(-max(p.velocity.w-0.5,0)/0.3);
                 float2 way=normalize(roll.ba+1e-5), across=float2(-way.y,way.x);
-                float2 out_=way*(0.45*throws*(1+2*burst.x)+0.3*hits*plume.x)+across*throws*(0.9*plume.y+0.8*burst.y);
+                float2 out_=way*(throws*(0.45+0.9*burst.x+0.5*(hash01(key,19)-0.5))+0.3*hits*plume.x)+across*throws*(0.9*plume.y+0.8*burst.y+1.0*(hash01(key,18)-0.5));
                 v=float3(roll.b+out_.x,throws,roll.a+out_.y);
                 at.y=max(at.y,top);
             }
@@ -382,8 +383,9 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     if(hash01(key,7)>smoothstep(0.02,0.1,0.35*fine+0.4*small.w+0.35*large.w)+0.01) return;
     float2 across=float2(-flow.y,flow.x);
     float up=sqrt(2*9.81*high);
-    float2 ahead=flow*(front*(1+0.5*large.x+0.25*small.x)+thrown*1.4*high/throwLasts(live))+across*up*(0.7*large.y+0.4*small.y);
-    float rises=lerp(up*max(0,1.9*large.z+0.7*small.z),-1.6*high*phase/throwLasts(live),thrown);
+    float2 ahead=flow*(front*(1+0.5*large.x+0.25*small.x)+thrown*1.4*high/throwLasts(live))+across*up*(0.7*large.y+0.4*small.y+0.4*(1-thrown)*(hash01(key,8)-0.5));
+    // At many speeds from one place, or it would stand there as a post.
+    float rises=lerp(up*max(0,0.15+1.3*large.z+0.7*small.z)*lerp(0.3,1.1,sqrt(hash01(key,9))),-1.6*high*phase/throwLasts(live),thrown);
     p.velocity=float4(ahead.x,rises,ahead.y,then+1e-4);
     p.at.xz=at+edge.xz+then*ahead;
     p.at.y=here+roll.r*(1-thrown)+edge.y+0.12*high*(hash01(key,6)-0.3)*(1-0.8*thrown)+then*rises;

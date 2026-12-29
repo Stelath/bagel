@@ -300,7 +300,14 @@ void cs_step(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint loca
     o.net_b = since.y < live.step ? 0 : clamp(nets.zw + live.step * u, -16, 16);
     o.qx = q.x;
     o.qz = q.y;
-    float covered = coveredBy(min(was.h, o.h));
+    // Not before its edge as it is drawn has come over the middle of the cell (fs_shape in shaders/liveshape.slang).
+    float full = o.h, least = o.h;
+    [unroll] for (uint n = 1; n < 5; n++) {
+        if (s[n].h > LIVE_THIN) full = max(full, s[n].h + s[n].z - s[0].z);
+        if (s[n].z < LIVE_POST) least = min(least, s[n].h);
+    }
+    float behind = (1 - smoothstep(0, 0.5, least / max(o.h, LIVE_THIN))) * (full - o.h);
+    float covered = coveredBy(max(min(was.h, o.h) - behind, 0));
     o.film = max(was.film * exp(-live.step / LIVE_DRAIN), covered);
     o.damp = max(was.damp * exp(-live.step / LIVE_DRY), covered);
     to[own] = o;

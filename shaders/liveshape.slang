@@ -42,11 +42,17 @@ float4 fs_shape(float4 position : SV_Position) : SV_Target {
     int2 c = int2(position.xy);
     uint i = liveAt(c, live.side);
     float h = cells[i].h;
-    float about = h;
-    if (h < LIVE_THIN) {
-        for (int k = 0; k < 9; k++) about = max(about, cells[liveAt(clamp(c + int2(k % 3, k / 3) - 1, 0, int(live.side) - 1), live.side)].h);
+    float about = h, least = h, full = h;
+    for (int k = 0; k < 9; k++) {
+        uint n = liveAt(clamp(c + int2(k % 3, k / 3) - 1, 0, int(live.side) - 1), live.side);
+        about = max(about, cells[n].h);
+        if (bed[n] < LIVE_POST) least = min(least, cells[n].h);
+        if (cells[n].h > LIVE_THIN) full = max(full, cells[n].h + bed[n] - bed[i]);
     }
-    float here = bed[i] + drawnDepth(h, about);
+    // A front fills one cell after another. By their depths alone its edge would leap nearly all of a cell as the first water came in, and then
+    // wait: it goes on evenly by how full they are, of what fills them level with the water behind.
+    float front = 1 - smoothstep(0, 0.5, least / max(h, LIVE_THIN));
+    float here = bed[i] + drawnDepth(h, about) - front * (full - h);
     float4 s = still.Load(int3(c, 0));
     float level = s.w > 0 ? s.x + live.level : live.map.z;
     if (bed[i] >= LIVE_POST) here = beside(c, level);
