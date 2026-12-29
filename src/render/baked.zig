@@ -128,6 +128,11 @@ pub const Joints = extern struct {
         return @max(c[0] << 22 | c[1] << 12 | c[2] << 2 | class, 2);
     }
 
+    /// Where `limb` was told that it stands.
+    pub fn footOf(code: u32) [3]f32 {
+        return .{ (@as(f32, @floatFromInt(code >> 22)) - 512) / 25, (@as(f32, @floatFromInt(code >> 12 & 1023)) - 128) / 25, (@as(f32, @floatFromInt(code >> 2 & 1023)) - 512) / 25 };
+    }
+
     fn coded(foot: @Vector(3, f32), steps: @Vector(3, f32), middle: @Vector(3, f32), most: @Vector(3, f32)) [3]u32 {
         return @as(@Vector(3, u32), @intFromFloat(@max(@as(@Vector(3, f32), @splat(1)), @min(@round(foot * steps) + middle, most))));
     }

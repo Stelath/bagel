@@ -247,6 +247,7 @@ pub const Selectable = extern struct {
     parent_sphere: [4]f32,
     self_error: f32,
     parent_error: f32,
+    /// How many, and from bit 16 the share of the wind's bound on branches that its own can go, of 65535 (`wind.branchShare`).
     triangles: u32,
     /// The pair list its material draws in.
     list: u32,

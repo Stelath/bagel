@@ -114,6 +114,64 @@ pub fn meshWind(responses: []const Response) [4]f32 {
     return .{ (lo + hi) / 2, (hi - lo) / 2, branch, flutter };
 }
 
+/// The most that the wind can move the branches of cluster `c`, at scale 1 on an upright mesh, as a share of shaders/shared.slang's
+/// BRANCH_MOST in 65535ths, rounded up. That one gives every point the longest limb there is at the edge of a wide crown, some
+/// metres in a gale; here each goes by the length its own limbs have and by how far out they stand. `vertices` are
+/// `attachments`'; a part's cluster stands at `place`.
+/// shortcut: every index of every placed cluster is read, once a parts' cluster would do if loading shows it.
+pub fn branchShare(m: baked.Mesh, vertices: []const shared.FoliageVertex, c: baked.Cluster, place: ?baked.Place) u16 {
+    // As in BRANCH_MOST: a bough's spins together, a limb's sway in place of a bough's, a twig's beat times its share.
+    const spins = 1.53;
+    const limb_sway = 0.8;
+    const twig_share = 0.3;
+    const wanders = 1.3;
+    const gives: [4]f32 = .{ 0.07, 0.3, 0.8, 1 }; // LIMB_GIVES
+    var most: f32 = 0;
+    var last: ?baked.Joints = null;
+    for (m.indices[c.index_offset..][0 .. 3 * c.triangleCount()]) |i| {
+        const j = vertices[i].joints;
+        const known = j.bough > baked.Joints.none;
+        if (known) if (last) |l| if (l.bough == j.bough and l.twig == j.twig) continue;
+        last = j;
+        const guessed = j.bough == baked.Joints.unknown;
+        var goes: f32 = if (known) spins * gives[j.bough & 3] else 0;
+        if (j.twig > baked.Joints.none) goes += wanders * @min(if (guessed) 0.4 * twig_share else twig_share, 1.5 * gives[j.twig & 3]);
+        // The crown's sway takes a bough by its foot, and what is on none by where it is itself.
+        var foot: math.Vec3 = if (known) baked.Joints.footOf(j.bough) else vertices[i].position;
+        if (place) |p| foot = @as(math.Vec3, p.position) + math.rotate(p.rotation, foot) * @as(math.Vec3, @splat(p.scale));
+        const reach = std.math.hypot(foot[0], foot[2]);
+        const arm = std.math.hypot(reach, @max(0.35 * reach, -foot[1]));
+        // 1.15 for the turn's second order, which adds to what is moved at right angles: enough up to a turn of 1.1.
+        goes += 1.15 * spins * @as(f32, if (guessed) 1 else limb_sway) * @min(arm / 3.5, 1) * @min(reach / 4, 1);
+        most = @max(most, goes);
+    }
+    return @intFromFloat(@ceil(@min(most / (spins * (1 + limb_sway) + wanders * twig_share), 1) * 65535));
+}
+
+test "a cluster's branches go by the length of its limbs and by how far out they stand" {
+    var verts: [3]shared.FoliageVertex = undefined;
+    var c = std.mem.zeroes(baked.Cluster);
+    c.triangle_count_material = baked.Cluster.pack(1, 0);
+    var m = std.mem.zeroes(baked.Mesh);
+    m.clusters = &.{c};
+    m.indices = &.{ 0, 1, 2 };
+    const of_bough = struct {
+        fn share(mesh: baked.Mesh, v: *[3]shared.FoliageVertex, foot: [3]f32, long: f32, place: ?baked.Place) u16 {
+            v.* = @splat(.{ .position = @splat(0), .u = 0, .normal = .{ 0, 1, 0 }, .v = 0, .joints = .{ .twig = baked.Joints.none, .bough = baked.Joints.limb(foot, long) } });
+            return branchShare(mesh, v, mesh.clusters[0], place);
+        }
+    }.share;
+    // On the trunk itself nothing but the bough's own length counts, 0.8 of 1.53 out of 3.144.
+    const inner = of_bough(m, &verts, .{ 0, 2, 0 }, 1.6, null);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.8 * 1.53 / 3.144), @as(f32, @floatFromInt(inner)) / 65535, 1e-3);
+    try std.testing.expect(of_bough(m, &verts, .{ 0, 2, 0 }, 1, null) < inner);
+    const outer = of_bough(m, &verts, .{ 5, 2, 0 }, 1.6, null);
+    try std.testing.expect(outer > inner);
+    try std.testing.expect(of_bough(m, &verts, .{ 5, 2, 0 }, 6, null) > outer);
+    // A part counts from where it is put.
+    try std.testing.expectEqual(outer, of_bough(m, &verts, .{ 0, 0, 0 }, 1.6, .{ .position = .{ 5, 2, 0 }, .scale = 1, .rotation = .{ 0, 0, 0, 1 } }));
+}
+
 test "still air is no wind, and phases stay exact far into a run" {
     try std.testing.expect(!on(of(.{}, @splat(0), 935)));
     var e: Environment = .{ .weather = .{ .wind_speed = 10 } };

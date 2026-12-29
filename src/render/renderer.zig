@@ -1871,10 +1871,17 @@ pub const Renderer = struct {
         // Where each mesh starts in the vertices, indices, clusters and materials.
         var base: @Vector(4, u32) = @splat(0);
         for (self.baked.items, self.bounds.items, self.places.items, self.wind.items, meshes[0..self.baked.items.len], 0..) |m, bounds, places, responses, *gpu_mesh, number| {
+            const mesh_wind = wind.meshWind(responses);
+            const shares = try allocator.alloc(u16, m.clusters.len);
+            defer allocator.free(shares);
+            @memset(shares, std.math.maxInt(u16));
             if (m.vertices.len > 0) {
                 const uploaded = try wind.attachments(allocator, m, responses);
                 defer allocator.free(uploaded);
                 try hairs.shade(allocator, m, uploaded);
+                if (mesh_wind[2] > 0 and m.follows.len == 0) for (shares, m.clusters, 0..) |*to, c, k| {
+                    to.* = wind.branchShare(m, uploaded, c, if (places.len > 0) places[k] else null);
+                };
                 d.writeBuffer(vertices, base[0] * @sizeOf(shared.FoliageVertex), std.mem.sliceAsBytes(uploaded));
                 if (self.bender) |*b| try b.lay(d, number, m, uploaded, vertices, base[0]);
             }
@@ -1894,14 +1901,14 @@ pub const Renderer = struct {
             if (m.clusters.len > 0) d.writeBuffer(clusters, base[2] * @sizeOf(shared.Cluster), std.mem.sliceAsBytes(moved_clusters));
             const select = try allocator.alloc(shared.Selectable, m.clusters.len);
             defer allocator.free(select);
-            for (select, m.clusters, bounds) |*to, c, b| {
+            for (select, m.clusters, bounds, shares) |*to, c, b, share| {
                 const material = m.materials[c.material()];
                 to.* = .{
                     .self_sphere = c.self_sphere,
                     .parent_sphere = c.parent_sphere,
                     .self_error = c.self_error,
                     .parent_error = c.parent_error,
-                    .triangles = c.triangleCount(),
+                    .triangles = c.triangleCount() | @as(u32, share) << 16,
                     // shaders/shared.slang's `listOf`.
                     // A negative cutoff still denotes leaves for wind and motion vectors.
                     .list = @as(u32, if (material.alpha_cutoff != 0) 2 else 0) + @intFromBool(material.two_sided != 0),
@@ -1910,7 +1917,7 @@ pub const Renderer = struct {
                 };
             }
             if (m.clusters.len > 0) d.writeBuffer(selectables, base[2] * @sizeOf(shared.Selectable), std.mem.sliceAsBytes(select));
-            gpu_mesh.* = .{ .bounds = m.bounds, .cluster_base = base[2], .cluster_count = @intCast(m.clusters.len), .wind = wind.meshWind(responses) };
+            gpu_mesh.* = .{ .bounds = m.bounds, .cluster_base = base[2], .cluster_count = @intCast(m.clusters.len), .wind = mesh_wind };
             base += @Vector(4, u32){ @intCast(m.vertices.len), @intCast(m.indices.len), @intCast(m.clusters.len), @intCast(m.materials.len) };
         }
         // Every voxel level of the meshes drawn as voxels, their records, and each record's voxel.

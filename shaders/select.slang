@@ -44,7 +44,11 @@ WindAt windOf(uint index, BakedMesh mesh) {
 /// The sphere `cl.sphere` of `inst` under the wind `a`.
 float4 movedSphere(WindAt a, BakedMesh mesh, Instance inst, Selectable cl, float3 world, float radius) {
     if (a.s <= 0) return float4(world, radius);
-    return windSphere(a, mesh.wind, cl.sphere.xyz * inst.scale, radius, world);
+    float4 moved = windSphere(a, mesh.wind, cl.sphere.xyz * inst.scale, radius, world);
+    // Of the branches' part only what its own can go. A larger tree's stand farther out, and a leaning one's anywhere.
+    float share = any(inst.rotation.xz != 0) ? 1 : min((cl.triangles >> 16) / 65535.0 * max(inst.scale * inst.scale, 1), 1);
+    moved.w -= a.s * a.bob * mesh.wind.z * BRANCH_MOST * (1 - share);
+    return moved;
 }
 
 /// `radius` of `inst`'s sphere grown by the most its top moves under the wind.
@@ -95,6 +99,13 @@ bool behind(float2 lo, float2 hi, float near_w) {
     return true;
 }
 
+#ifdef WIND
+/// The most of BRANCH that a far voxel goes by its boughs and twigs (`farStir`), whose waves reach 1.4 along each axis, and by the
+/// crown's sway at the edge of a wide crown: `windOffsetAt`'s as BRANCH_MOST has it, and 0.15 for its turn's second order.
+static const float FAR_STIRS = (FAR_BOUGH.y + FAR_TWIG.y) * 2.42 + FAR_BOUGH.z + FAR_TWIG.z;
+static const float FAR_SWAY = 1.15 * 1.53 * LIMB_SWAY;
+#endif
+
 /// Whether the voxels of instance `index`, `inst`, at `level` lie behind it: each slice of the mesh's height for itself, where
 /// the wind has it now. In a closed wood it drops a third of the trees that `hidden` lets through.
 bool hiddenFar(uint index, Instance inst, BakedMesh mesh, uint level) {
@@ -114,7 +125,11 @@ bool hiddenFar(uint index, Instance inst, BakedMesh mesh, uint level) {
             float tall = 0.5 * (b.y - a.y) * inst.scale + grow;
             float4 moved = windSphere(wind, mesh.wind, 0.5 * (a + b) * inst.scale, tall, base);
             base = moved.xyz;
-            grow += moved.w - tall;
+            // For its branches that allows the longest limb far out. A far voxel goes less, the less the nearer it is to the trunk,
+            // and does not flutter.
+            float reach = length(max(abs(a.xz), abs(b.xz))) * inst.scale + grow;
+            float sway = any(inst.rotation.xz != 0) ? FAR_SWAY : FAR_SWAY * saturate(reach / BRANCH_REACH) * saturate(1.06 * reach / 3.5);
+            grow += moved.w - tall - wind.s * wind.bob * (mesh.wind.z * (BRANCH_MOST - BRANCH * (sway + FAR_STIRS)) + mesh.wind.w * FLUTTER);
         }
 #endif
         float2 lo = FLT_MAX;
@@ -187,7 +202,7 @@ void emit(uint instance, uint c, Selectable cl, uint dither, bool first) {
     draws[cl.list * view.stride + slot].instance = instance;
     draws[cl.list * view.stride + slot].cluster = c | dither << 28;
     counts[0].lists[args].draw.instance_count.add(1);
-    counts[0].lists[args].triangles.add(cl.triangles);
+    counts[0].lists[args].triangles.add(cl.triangles & 0xffff);
 }
 
 uint walkList() {
