@@ -702,7 +702,8 @@ Out fs_main(float4 position : SV_Position) {
     colour *= lerp(1, min(1, dot(foam, SEEN) / max(dot(colour, SEEN), 1e-6)), face.under);
     float bubbles = specks(face.mark, face.lies, pixel) * smoothstep(0.5, 0, face.torn) * (1 - face.film) * (1 - f);
     if (bubbles > 0) colour = lerp(colour, 0.5 / PI * skyIrradiance(normalize(face.still + float3(0, 0.7, 0))) + 1.6 * inScattered(water, 100, sky.sun_illuminance.rgb), bubbles);
-    if (face.beaten_air > 0) colour = lerp(colour, (0.5 / PI * skyIrradiance(float3(0, 1, 0)) + 0.8 * inScattered(water, 100, sky.sun_illuminance.rgb)) * exp(-0.6 * water.absorption.rgb), face.beaten_air * (1 - f));
+    float3 beaten = (0.5 / PI * skyIrradiance(float3(0, 1, 0)) + 0.8 * inScattered(water, 100, sky.sun_illuminance.rgb)) * exp(-0.6 * water.absorption.rgb);
+    colour = lerp(colour, beaten, face.beaten_air * (1 - f));
     if (face.old > -3.2) {
         // In the ways of the surface it lies on, up out of the water.
         float3 crest = float3(crestWay(w).x, 0, crestWay(w).y);
@@ -715,6 +716,11 @@ Out fs_main(float4 position : SV_Position) {
         FrothSeen seen = seeFroth(speckle, repeating, froth, float2(0), float3(0, 1, 0), mul(own, -ray), pixel, mul(own, sky.sun_direction.xyz), sunAt(p + 0.05 * n), around);
         colour = lerp(colour, seen.light, seen.cover);
     }
+    // The line at which the sheet goes under lies in water full of air, here wider and there less.
+    float3 at = inWave(w, p);
+    float2 to_line = fromLanding(w, at);
+    float wide = lerp(0.15, 0.28, smoothstep(0.3, 0.7, noises(speckle, repeating, float2(dot(p.xz, crestWay(w)), to_line.x + to_line.y) / 0.55 + 2.3).x));
+    colour = lerp(colour, beaten, exp(-dot(to_line, to_line) / (wide * wide)) * smoothstep(-1, 3, at.z - w.way.w));
     float met;
     float4 mist = sprayed(eye, ray, s, 1 / view.proj_px, frac(speckle.Load(int3(int2(position.xy) & (int(NOISE_SIDE) - 1), 0)).x + 0.618034 * float(view.frame & 63u)), met);
     colour = colour * mist.a + mist.rgb;
