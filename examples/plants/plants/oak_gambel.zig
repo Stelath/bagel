@@ -6,9 +6,9 @@ const oak = @import("oak.zig");
 const leaf = blk: {
     var l = oak.leaf;
     l.tones = &.{
-        .{ .young = .{ 0.050, 0.082, 0.020 }, .old = .{ 0.078, 0.112, 0.027 } },
-        .{ .young = .{ 0.036, 0.064, 0.018 }, .old = .{ 0.058, 0.090, 0.024 } },
-        .{ .young = .{ 0.078, 0.100, 0.024 }, .old = .{ 0.115, 0.130, 0.032 }, .spots = 0.2 },
+        .{ .young = .{ 0.029, 0.061, 0.018 }, .old = .{ 0.045, 0.083, 0.024 } },
+        .{ .young = .{ 0.021, 0.047, 0.016 }, .old = .{ 0.034, 0.067, 0.022 } },
+        .{ .young = .{ 0.045, 0.074, 0.022 }, .old = .{ 0.067, 0.096, 0.029 }, .spots = 0.2 },
     };
     break :blk l;
 };
@@ -18,5 +18,5 @@ pub const materials = .{
 };
 
 pub fn make(p: *plant.Plant) !void {
-    try oak.grown(p, .{ .high = 3.4, .wide = 2.9, .clear = 0.9, .leafy = 1.35, .trunk = 0.055, .limbs = 6, .leader = 0.15, .wander = 0.2, .spread = .{ 0.95, 0.3 }, .mass = 0.42, .gap = 1.35, .apart = 0.28, .branch = 0.42, .gnarl = 0.1, .form = .open }, 7);
+    try oak.grown(p, .{ .high = 4.0, .wide = 2.9, .clear = 1.45, .leafy = 1.9, .trunk = 0.055, .limbs = 6, .leader = 0.15, .wander = 0.2, .spread = .{ 0.95, 0.3 }, .mass = 0.42, .gap = 1.35, .apart = 0.28, .branch = 0.42, .gnarl = 0.1, .form = .open }, 7);
 }

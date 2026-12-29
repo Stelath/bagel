@@ -207,7 +207,7 @@ def trail():
         h = up + np.where(x > mid, -0.32 * np.clip(d - 0.3, 0, 5), 0.42 * np.clip(d - 0.1, 0, 5)) - 0.10 * smooth(0.5, -0.5, d); away = smooth(14, 45, np.hypot(x, z)); h = h * (1 - away) + base * away
         return h + 0.09 * N1(x, z, 1.4) * smooth(-0.2, 0.8, d) + clods(x, z, 0.004 + 0.035 * smooth(-0.1, 0.8, d)), 1.0 - 1.4 * smooth(1.2, 3.5, d + N2(x, z, 1.5))
     r = np.random.default_rng(4); h = lambda x, z: shape(x, z)[0]; off = lambda x, z: np.abs(x - way(z))
-    return p, shape, 90, [scattered(r, 1100, (-24, 24, -34, 24), h, lambda x, z: smooth(2.2, 3.4, off(x, z)) * 0.30, ['gambel_a', 'gambel_b'], (0.75, 1.25)), scattered(r, 2600, (-8, 8, -26, 20), h, lambda x, z: smooth(1.0, 1.7, off(x, z)) * 0.8, ['hay_e', 'hay_d', 'grass_mid_a', 'bush_c'], (0.4, 1.0)), scattered(r, 2600, (-4, 4, -24, 18), h, lambda x, z: 0.28 + 0.70 * smooth(0.35, 0.9, off(x, z)), ['pebble_a', 'pebble_b', 'pebble_c'], (0.25, 1.3), 0.02)]
+    return p, shape, 90, [scattered(r, 1100, (-24, 24, -34, 24), h, lambda x, z: smooth(2.2, 3.4, off(x, z)) * 0.30, ['gambel_a', 'gambel_b'], (0.75, 1.25)), scattered(r, 2600, (-8, 8, -26, 20), h, lambda x, z: smooth(1.0, 1.7, off(x, z)) * 0.8, ['hay_e', 'hay_d', 'dry_a', 'hay_e', 'bush_c'], (0.4, 1.0)), scattered(r, 2600, (-4, 4, -24, 18), h, lambda x, z: 0.28 + 0.70 * smooth(0.35, 0.9, off(x, z)), ['pebble_a', 'pebble_b', 'pebble_c'], (0.25, 1.3), 0.02)]
 
 
 def crest(x, z, d):
@@ -222,7 +222,7 @@ def ledges(shape, aside, d=0.05):
     def about(xc, zc):
         # A block's top is the top of a bed, and which beds are hard goes by their height.
         far = aside(zc) - xc; at = (read(ground, xc, zc) + 0.12 - dip(xc, zc)) / thick; bed = np.ceil(at); hard = N2(bed * 3.7, 0 * bed, 1.0) + 0.9 * N3(xc, zc, 5.5) + 0.35 * N4(xc, zc, 1.9); edge = (np.abs(xc + 7) < 14.5) & (np.abs(zc + 23) < 26.5)
-        return xc, zc, bed * thick + dip(xc, zc), edge & ((far > 2.2) & (hard > 0.25) | (crest(xc, zc, -far) > 0.35))
+        return xc, zc, bed * thick + dip(xc, zc), edge & ((far > 2.0) & (hard > -0.25) | (crest(xc, zc, -far) > 0.35))
     b = rock.Blocks(x, z, d, ground, z + 0.3 * N1(x, z, 3.0) + 0.05 * N2(x, z, 0.6), x + 0.25 * N3(x, z, 2.6) + 0.04 * N4(x, z, 0.5), (2.3, 1.2), 4, np.random.default_rng(9), about, lambda x, z: 0.01 + 0.07 * np.clip(N1(x, z, 2.0), 0, 2), keeps=(0.0, 0.10), tilt=0.02, back=(0.25, 0.12), rise=0.03)
     rough = lambda p: 0.10 * rock.facets(p, (1.1, 0.42, 1.0), 1) + 0.035 * rock.facets(p, (0.32, 0.13, 0.30), 2); cut = lambda i, j: tuple(np.s_[max(k * n - 1, 0):(k + 1) * n + 1] for k in (i, j)); p, m, t = rock.welded([b.solid(cut(i, j), rough) for i in range(9) for j in range(6) if b.broke[b.one[cut(i, j)]].any()])
     t = t[b.broke[b.block(p[t].mean(1) - 0.10 * m[t].mean(1))]]; used, t = np.unique(t, return_inverse=True); p, m, t = p[used], m[used], t.reshape(-1, 3); print('ledges', int(b.broke.sum()), 'of', len(b.broke), 'blocks', len(t), 'triangles')
@@ -237,7 +237,7 @@ def ochre():
     def shape(x, z):
         d = x - aside(z); u = -d - 1.0 - 0.5 * N1(x, z, 6); gully = np.abs(N2(x * 0.25, z, 3.4)); w = np.clip(u, 0, 60)
         # Slopes of earth: what stands out of them in ledges is `ledges`'.
-        high = 4 + 15 * smooth(-60, -8, z); wall = high * np.tanh((0.62 * w + 0.030 * w ** 1.6) / high) + (0.9 * N3(x, z, 13) + 0.45 * N4(x, z, 4.5)) * smooth(1, 9, w) + 0.8 * gully * smooth(1.5, 6, w) - 0.25 * np.abs(N1(x * 0.35, z, 1.3)) * smooth(1, 3, w)
+        high = 3 + 15 * smooth(-32, -2, z); wall = high * np.tanh((0.62 * w + 0.030 * w ** 1.6) / high) + (0.9 * N3(x, z, 13) + 0.45 * N4(x, z, 4.5)) * smooth(1, 9, w) + 1.4 * gully * smooth(1.5, 6, w) - 0.25 * np.abs(N1(x * 0.35, z, 1.3)) * smooth(1, 3, w)
         side = 1 + 14 * smooth(-12, -3, z); e = d - 1.3 - 0.6 * N1(x, z, 2.7) - 0.25 * N2(x, z, 0.8); worn = 0.3 + 0.7 * smooth(side - 1, side + 4, d)
         drop = -0.10 * np.clip(e, 0, side) - 0.55 * np.clip(e - side, 0, 14) - (1.5 * np.abs(N2(x * 0.3, z, 3.1)) * smooth(1.4, 6, d) + 0.5 * np.abs(N4(x * 0.4, z, 1.1)) * smooth(1.6, 4, d)) * worn; knobs = 2.0 * crest(x, z, d)
         h = -1.45 + 0.02 * -z * smooth(20, -10, z) + wall + drop + knobs; far = np.hypot(x, z)
@@ -246,7 +246,7 @@ def ochre():
         h = h + 3 * N1(x, z, 45) * smooth(50, 120, far); away = smooth(45, 130, far); h = h * (1 - away) + p.around(x, z) * away
         return h + 0.05 * N2(x, z, 1.1) + ruts(x, z, aside(z), 0.07, 0.03) + clods(x, z, 0.02 + 0.03 * smooth(0.6, 1.5, np.abs(d))), 1 - 2 * smooth(0.6, 1.2, np.abs(d) + 0.3 * N2(x, z, 0.9))
     r = np.random.default_rng(5); h = lambda x, z: shape(x, z)[0]; off = lambda x, z: np.abs(x - aside(z))
-    return p, shape, 420, [scattered(r, 1500, (-26, 22, -80, 12), h, lambda x, z: 0.4 * (x - aside(z) > 1.5) + 0.25 * (x - aside(z) < -1.6), ['dry_a', 'dry_b', 'hay_e', 'dry_a', 'hay_d'], (0.35, 1.0)), beyond(r, p, 12000, 420, 900), scattered(r, 2600, (-14, 14, -60, 10), h, lambda x, z: 0.15 + 0.8 * (off(x, z) > 0.8), ['pebble_a', 'pebble_b', 'pebble_c'], (0.3, 2.2), 0.03)]
+    return p, shape, 420, [scattered(r, 1500, (-26, 22, -80, 12), h, lambda x, z: 0.4 * (x - aside(z) > 1.5) + 0.25 * (x - aside(z) < -1.6), ['dry_a', 'dry_b', 'hay_e', 'dry_a', 'hay_d'], (0.35, 1.0)), beyond(r, p, 12000, 420, 900, kinds=('dry_a', 'dry_b')), scattered(r, 2600, (-14, 14, -60, 10), h, lambda x, z: 0.15 + 0.8 * (off(x, z) > 0.8), ['pebble_a', 'pebble_b', 'pebble_c'], (0.3, 2.2), 0.03)]
 
 
 PIECES = dict(jump=jump, hump=hump, edge=edge, trail=trail, ochre=ochre)
@@ -260,11 +260,11 @@ def growth():
     want = 0.9 * np.clip(hollow / 6, -1, 1.6) + 1.4 * np.clip(-gy, -0.6, 0.6) + 0.55 * broad - 0.25 - 1.5 * (steep < 0.06); brush = np.clip((0.5 * spots + 1.3 * want) * 0.75 + 0.05, 0, 1); bare = np.clip((steep - 0.70) * 2 + 0.35 * broad + 0.15 * spots - 0.2, 0, 1) * (1 - brush); return brush, bare, broad, spots
 
 
-def beyond(rng, p, n, size, far, wide=62):
+def beyond(rng, p, n, size, far, wide=62, kinds=('karoo_l', 'oak', 'karoo_m', 'oak')):
     """Up to `n` bushes where the country about a piece has brush, `far` metres out before the camera; the hills' own picture of them does for the rest."""
     r, a = np.sqrt(rng.uniform((size * 0.46) ** 2, far ** 2, n)), np.radians(rng.uniform(-wide, wide, n)); x, z = r * np.sin(a), -r * np.cos(a); c, q = np.cos(p.a), np.sin(p.a); d = ACROSS / 4096
     k = rng.uniform(size=n) < 0.9 * map_coordinates(growth()[0], [(p.at[1] + x * q + z * c + ACROSS / 2) / d - 0.5, (p.at[0] + x * c - z * q + ACROSS / 2) / d - 0.5], order=1, mode='nearest') + 0.03; x, z = x[k], z[k]; m = len(x)
-    return np.stack([rng.choice([PLANTS.index(q) for q in ('karoo_l', 'oak', 'karoo_m', 'oak')], m).astype(float), x, p.around(x, z) - 0.3, z, rng.uniform(1.0, 2.4, m), rng.uniform(0, 360, m)], 1)
+    return np.stack([rng.choice([PLANTS.index(q) for q in kinds], m).astype(float), x, p.around(x, z) - 0.3, z, rng.uniform(1.0, 2.4, m), rng.uniform(0, 360, m)], 1)
 
 
 def stony_way(out, shape, way, names, soils, wide=4.4):

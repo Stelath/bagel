@@ -17,8 +17,8 @@ pub const materials = .{
         // Its sides hang down past the stalk.
         .heart = 0.09,
         .stalk = 0.09,
-        .lobes = 4,
-        .cut = 0.17,
+        .lobes = 6,
+        .cut = 0.08,
         .veins = 4,
         .slant = 0.70,
         .fold = -0.10,

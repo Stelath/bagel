@@ -580,8 +580,8 @@ def road():
         p.add(paint, (v, rock.normals(v, i), i, t))
     z = 6.0
     while z > -300:
-        big = float(np.clip(r.lognormal(-0.28, 0.32), 0.40, 1.35)); block('guard', big, half(z) + 0.42 + 0.30 * big + abs(r.normal(0, 0.15)), z, 0.22, False, float(level(z)) + 0.02); z -= big * 0.8 + (r.gamma(2.0, 0.55) if z < -42 else 1.0 + r.gamma(2.0, 1.1))
-    for many, low, high, spread, (m, e), z0, z1, what in ((6500, 2.75, 6.8, 1.8, (-1.45, 0.5), -40, 96, 'rubble'), (1100, 2.9, 6.2, 1.2, (-0.55, 0.35), -20, 70, 'rubble'), (900, 2.75, 12, 3.0, (-1.2, 0.55), -120, 96, 'rubble'), (700, -16, -3.0, 3.5, (-1.95, 0.5), -60, 92, 'clean'), (900, -34, -4.0, 14.0, (-1.55, 0.5), -60, 92, 'clean'), (110, 3.6, 16, 5.0, (-0.45, 0.4), -60, 92, 'old'), (220, -46, -5, 13.0, (-0.75, 0.5), -120, 90, 'old'), (60, -30, -4, 9.0, (-0.55, 0.45), -60, 80, 'clean')):
+        big = float(np.clip(r.lognormal(-0.28, 0.32), 0.40, 1.35)); block('guard', big, half(z) + 0.42 + 0.30 * big + abs(r.normal(0, 0.15)), z, 0.22, False, float(level(z)) + 0.02); z -= big * 0.8 + 0.8 + r.gamma(2.0, 0.75 if z < -42 else 1.2)
+    for many, low, high, spread, (m, e), z0, z1, what in ((5200, 2.75, 5.0, 0.55, (-2.0, 0.45), -40, 96, 'rubble'), (160, 2.9, 6.2, 1.2, (-0.75, 0.35), -20, 70, 'old'), (420, 2.75, 12, 3.0, (-1.3, 0.55), -120, 96, 'rubble'), (700, -16, -3.0, 3.5, (-1.95, 0.5), -60, 92, 'clean'), (900, -34, -4.0, 14.0, (-1.55, 0.5), -60, 92, 'clean'), (110, 3.6, 16, 5.0, (-0.45, 0.4), -60, 92, 'old'), (220, -46, -5, 13.0, (-0.75, 0.5), -120, 90, 'old'), (60, -30, -4, 9.0, (-0.55, 0.45), -60, 80, 'clean')):
         for _ in range(many):
             s = low + r.exponential(spread) if low > 0 else high - r.exponential(spread)
             if low <= s <= high: big = float(np.clip(r.lognormal(m, e), 0.07, 1.5)); z = r.uniform(z0, z1); block(what, big, s + np.sign(low) * (half(z) - HALF), z, 0.25, True)
@@ -589,7 +589,7 @@ def road():
     s, z, big, lot = -26 - r.exponential(48, 9000), r.uniform(-240, 70, 9000), np.clip(r.lognormal(-0.75, 0.5, 9000), 0.22, 2.2), r.uniform(size=9000); keep = (lot < 0.06 + 0.5 * smooth(0.5, 1.5, N1(0.45 * s, z, 15) + 0.5 * N2(s, z, 5.5))) & (s > S0 + 4)
     for a_, b_, c_ in zip(s[keep], z[keep], big[keep]): block('rubble', float(c_), float(a_), float(b_), 0.25, True, far=1)
     # And the bank right of the road is what its builders broke out and threw over, with little that grows between.
-    s, z, big, lot = r.uniform(5, 24, 5200), r.uniform(-34, 84, 5200), np.clip(r.lognormal(-0.95, 0.55, 5200), 0.16, 1.5), r.uniform(size=5200); keep = lot < (0.10 + 0.75 * smooth(-0.5, 0.9, N1(s, 0.5 * z, 7) + 0.6 * N2(s, z, 2.6))) * (0.12 + 0.88 * smooth(12, 7, s)) * smooth(-34, -14, z)
+    s, z, big, lot = r.uniform(5, 24, 5200), r.uniform(-34, 84, 5200), np.clip(r.lognormal(-0.95, 0.55, 5200), 0.16, 1.5), r.uniform(size=5200); keep = lot < (0.10 + 0.75 * smooth(-0.5, 0.9, N1(s, 0.5 * z, 7) + 0.6 * N2(s, z, 2.6))) * (0.12 + 0.88 * smooth(12, 7, s)) * smooth(-34, -14, z) * 0.6
     for a_, b_, c_ in zip(s[keep], z[keep], big[keep]): block('rubble', float(c_), float(a_), float(b_), 0.3, True, far=int(a_ > 9))
     p.write('fly_road'); print(count, 'stones')
 

@@ -155,10 +155,10 @@ pub fn dirtEdge(s: *Stage) !void {
 
 /// Up an ochre ridge below a cliff on a downhill bike.
 pub fn ochreRidge(s: *Stage) !void {
-    s.sun(12, 60, .{ .cloud_cover = 0.8, .cloud_depth = 10, .cloud_height = 1300, .cloud_thickness = 500 });
+    s.sun(12, 60, .{ .cloud_cover = 0.65, .cloud_depth = 10, .cloud_height = 1300, .cloud_thickness = 500 });
     s.environment.exposure -= 1.0;
-    s.environment.grade.saturation = 1.05;
-    s.environment.grade.power = @splat(1.2);
+    s.environment.grade.saturation = 1.25;
+    s.environment.grade.power = @splat(1.5);
     if (!try earth(s, .ochre)) return;
     const W = struct {
         const pace = 0.26;
@@ -189,7 +189,7 @@ pub fn ochreRidge(s: *Stage) !void {
     for (keys, rolls, pitches, 0..) |*k, roll, pitch, i| {
         const t = 5 * @as(f32, @floatFromInt(i));
         const b = W.bike(t);
-        k.* = .{ .frame = t, .at = b.position + V{ 0, 1.56, 0.15 }, .roll = -roll, .pitch = pitch };
+        k.* = .{ .frame = t, .at = b.position + math.rotate(b.rotation, V{ 0, 1.56, 0.15 }), .roll = -roll, .pitch = pitch };
     }
     s.keys = keys;
     if (try cycle.add(s, "ochre_cycle", "ochre_first", 0)) s.move = W.move;
@@ -318,9 +318,10 @@ pub fn dryTrail(s: *Stage) !void {
     // The sun is in the picture, and what matters has its back to it. The place lies 2000 m up, in less air and hardly any haze.
     s.environment.exposure -= 2.6;
     s.environment.atmosphere.rayleigh_scattering *= @splat(0.55);
-    s.environment.atmosphere.mie_scattering *= 0.3;
-    s.environment.atmosphere.mie_absorption *= 0.3;
-    s.environment.grade.saturation = 1.5;
+    s.environment.atmosphere.mie_scattering *= 0.15;
+    s.environment.atmosphere.mie_absorption *= 0.15;
+    s.environment.grade.saturation = 1.6;
+    s.environment.grade.power = @splat(1.2);
     s.turns = &.{};
     if (!try earth(s, .trail)) return;
     const W = struct {
