@@ -1151,8 +1151,9 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
     uint id = ids.Load(int3(px, 0));
     // Grass takes the light of the ground it stands on: its blades are too thin for the depth's normal.
     if (isGrass(id)) n = float3(0, 1, 0);
-    // Voxel splats are lit as foliage, both sides.
+    // Voxel splats are lit as foliage, both sides, but wood from the side seen alone, as if the other had as much.
     bool foliage = ofSplat(id);
+    if (isWood(id)) n = -normalize(local);
     bool cloth = false;
     if (id < VOXEL_BASE) {
         Material m = materials[materialIndex(clusters[draws[id >> 7].cluster & CLUSTER_MASK])];
@@ -1196,10 +1197,11 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
 #endif
     Cells cells;
     e = gather(cells, params, p, n, uint2(px), 11);
-    if (foliage) e += gather(cells, params, p, -n, uint2(px), 13);
+    if (foliage && !isWood(id)) e += gather(cells, params, p, -n, uint2(px), 13);
     if (params.inverse_world>0 && (id==TERRAIN_ID || isGrass(id)))
         e=lerp(e,groundTransfer(p,n),lerp(0.22,0.56,smoothstep(28,180,length(local))));
-    if (params.probe_origin.w == 1) e=volumeLight(p,n,foliage,e);
+    if (params.probe_origin.w == 1) e=volumeLight(p,n,foliage && !isWood(id),e);
+    if (isWood(id)) e *= 2;
 #ifdef ROOMS
     if (fine && !isGrass(id)) {
         float4 about = roomLightAbout(kept, rooms, p);

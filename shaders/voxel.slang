@@ -3,7 +3,7 @@
 // surfaces block towards the eye, so a splat covers a pixel centre about as often as what it replaces; one under a
 // pixel grows to a pixel and is kept with probability its area, by a hash fixed per instance and voxel, since rows of
 // smaller ones fall between pixel centres in step, and each sits somewhere in its voxel's square. The visibility passes draw them, writing depth
-// and the splat's id (VOXEL_BASE on), from which the resolve shades them. The draw's slot comes in through its own
+// and the splat's id (`splatId`), from which the resolve shades them. The draw's slot comes in through its own
 // indices (slot << 20).
 import shared;
 import lighting;
@@ -24,15 +24,17 @@ struct VsOut {
     nointerpolation uint dither : DITHER;
 };
 
-float4 splatClip(uint vid, uint iid, out uint slot, out FarLevel l, out uint local, out Instance inst) {
+float4 splatClip(uint vid, uint iid, out uint slot, out FarLevel l, out uint id, out Instance inst) {
     slot = vid >> 20;
     l = farLevel(voxels, (slot % FAR_SLOTS) / 2);
-    local = (vid & 0xfffff) >> 2;
+    uint local = (vid & 0xfffff) >> 2;
     uint record = l.first + local;
     uint corner = vid & 3;
     uint index = far_list[FAR_HEADER + far_list[slot] + iid];
     inst = instances[index];
     uint4 r = voxels[FAR_RECORDS + record];
+    // shortcut: numbers run into the bit for wood past half a billion splats a frame, 18 times the most measured; widen ids if that nears.
+    id = splatId(far_list[2 * FAR_SLOTS + slot] + iid * l.count + local, r);
     float3 world = voxelIn(view.wind, instances, index, l, inst, voxels[view.far_positions + record / 4][record % 4]);
     float3 to_eye = view.eye.xyz - world;
     float d2 = dot(to_eye, to_eye);
@@ -60,32 +62,31 @@ float4 splatClip(uint vid, uint iid, out uint slot, out FarLevel l, out uint loc
 
 [shader("vertex")]
 VsOutSolid vs_solid(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
-    uint slot, local;
+    uint slot, id;
     FarLevel l;
     Instance inst;
     VsOutSolid o;
-    o.position = splatClip(vid, iid, slot, l, local, inst);
-    // shortcut: ids wrap past 3.7 billion splats a frame, about a hundred times the most measured; widen ids if that nears.
-    o.id = VOXEL_BASE + far_list[2 * FAR_SLOTS + slot] + iid * l.count + local;
+    o.position = splatClip(vid, iid, slot, l, id, inst);
+    o.id = id;
     return o;
 }
 
 [shader("vertex")]
 float4 vs_shadow(uint vid : SV_VertexID, uint iid : SV_InstanceID) : SV_Position {
-    uint slot, local;
+    uint slot, id;
     FarLevel l;
     Instance inst;
-    return splatClip(vid, iid, slot, l, local, inst);
+    return splatClip(vid, iid, slot, l, id, inst);
 }
 
 [shader("vertex")]
 VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
-    uint slot, local;
+    uint slot, id;
     FarLevel l;
     Instance inst;
     VsOut o;
-    o.position = splatClip(vid, iid, slot, l, local, inst);
-    o.id = VOXEL_BASE + far_list[2 * FAR_SLOTS + slot] + iid * l.count + local;
+    o.position = splatClip(vid, iid, slot, l, id, inst);
+    o.id = id;
     float3 centre = inst.position + rotate(inst.rotation, l.bounds.xyz) * inst.scale;
     float d = length(centre - view.eye.xyz);
     // The switch's share in the low byte (16 or more past its band), the hand-over's (`handOver`) above.

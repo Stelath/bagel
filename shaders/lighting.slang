@@ -395,14 +395,23 @@ float blockedArea(uint4 r, float3 v) {
     return shadow * (1 - exp(-length(tau * v) / shadow));
 }
 
+/// How much of what lies in voxel record `r` is solid, such as wood, which weighs half as much as leaves in the second moment.
+float solidShare(uint4 r) {
+    return saturate(2 - 2 * (unorm8(r.y, 16) + unorm8(r.y, 24) + unorm8(r.z, 0)));
+}
+
+/// The id of splat number `splat`, of voxel record `r`.
+uint splatId(uint splat, uint4 r) {
+    return (VOXEL_BASE + splat) | (solidShare(r) < 0.5 ? 0 : VOXEL_WOOD);
+}
+
 /// Lays the splat of voxel record `r` where its limb is, if it is mostly wood: as long as the voxel along the limb, as thin as its area
 /// then leaves, and to the side of the voxel that the limb is on. `u` and `v` are the sides of its square and `shift` its middle on
 /// the screen, whose axes in mesh space are `x` and `y`. A splat anywhere in its voxel, as leaves have it, breaks a trunk two or
 /// three voxels wide up into dots. A limb's normals spread across it, never along it, and their mean points out of it.
 void layWood(uint4 r, float3 x, float3 y, float voxel, inout float2 u, inout float2 v, inout float2 shift) {
     float3 md = float3(unorm8(r.y, 16), unorm8(r.y, 24), unorm8(r.z, 0));
-    // Solid surfaces have half the weight of leaves in the second moment.
-    float wood = saturate(2 - 2 * dot(md, 1));
+    float wood = solidShare(r);
     if (wood < 0.5) return;
     float3 mo = 0.5 * float3(snorm8(r.z, 8), snorm8(r.z, 16), snorm8(r.z, 24)); // xy, xz, yz
     float3x3 m = float3x3(md.x, mo.x, mo.y, mo.x, md.y, mo.z, mo.y, mo.z, md.z);

@@ -322,6 +322,11 @@ static const uint GRASS_ID = 0xf8000000;
 bool isGrass(uint id) { return (id >> 26) == (GRASS_ID >> 26); }
 // From here up to GRASS_ID, a voxel splat: its index in the order of the far list's splat starts. Pair ids stay below.
 static const uint VOXEL_BASE = 1u << 29;
+/// Set in the id of a splat that is mostly wood or stone: it is lit from the side seen, those of leaves from both.
+static const uint VOXEL_WOOD = 1u << 30;
+bool isWood(uint id) { return (id >> 29) == 3; }
+/// The number of the splat with `id`.
+uint splatIn(uint id) { return (id & ~VOXEL_WOOD) - VOXEL_BASE; }
 
 
 /// Laid out as every API's indexed indirect draw arguments.

@@ -62,6 +62,7 @@ constant uint FAR_SLOTS = 512u;
 constant uint FAR_HEADER = 4u * FAR_SLOTS;
 constant uint FAR_RECORDS = 4u * (FAR_SLOTS / 2u);
 constant uint VOXEL_BASE = 1u << 29;
+constant uint VOXEL_WOOD = 1u << 30;
 
 struct Counts {
     ClusterArgs lists[8];
@@ -168,10 +169,14 @@ static inline float snorm8(uint x, uint shift) {
     return max(float(v) / 127.0f, -1.0f);
 }
 
+static inline float solidShare(uint4 r) {
+    return saturate(2.0f - 2.0f * (unorm8(r.y, 16u) + unorm8(r.y, 24u) + unorm8(r.z, 0u)));
+}
+
 // Lays a splat of wood along its limb, as shaders/lighting.slang, whose comments say why.
 static inline void layWood(uint4 r, float3 x, float3 y, float voxel, thread float2& u, thread float2& v, thread float2& shift) {
     float3 md = float3(unorm8(r.y, 16u), unorm8(r.y, 24u), unorm8(r.z, 0u));
-    float wood = saturate(2.0f - 2.0f * dot(md, float3(1.0f)));
+    float wood = solidShare(r);
     if (wood < 0.5f) return;
     float3 mo = 0.5f * float3(snorm8(r.z, 8u), snorm8(r.z, 16u), snorm8(r.z, 24u));
     float3x3 m = float3x3(float3(md.x, mo.x, mo.y), float3(mo.x, md.y, mo.z), float3(mo.y, mo.z, md.z));
@@ -308,7 +313,7 @@ void ms_voxel(
             }
             if (in_frust) {
                 keep = true;
-                out_id = VOXEL_BASE + far_list[2u * FAR_SLOTS + slot] + iid * l.count + local;
+                out_id = (VOXEL_BASE + far_list[2u * FAR_SLOTS + slot] + iid * l.count + local) | (solidShare(r) < 0.5f ? 0u : VOXEL_WOOD);
                 if ((slot & 1u) != 0u) {
                     float3 centre = inst.pos_scale.xyz + rotate_q(inst.rotation, l.bounds.xyz) * inst.pos_scale.w;
                     float d = length(centre - view.eye.xyz);

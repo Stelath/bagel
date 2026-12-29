@@ -102,7 +102,7 @@ void ms_voxel(
             }
             if (in_frust) {
                 keep = true;
-                out_id = VOXEL_BASE + far_list[2 * FAR_SLOTS + slot] + iid * l.count + local;
+                out_id = splatId(far_list[2 * FAR_SLOTS + slot] + iid * l.count + local, r);
                 if ((slot & 1) != 0) {
                     float3 centre = inst.position + rotate(inst.rotation, l.bounds.xyz) * inst.scale;
                     float d = length(centre - view.eye.xyz);
