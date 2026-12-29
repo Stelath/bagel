@@ -99,6 +99,7 @@ pub fn main(init: std.process.Init) !void {
     var rest = try all.only(gpa, limbs, onBody);
     // They share their points with `all`.
     try person.folds.fold(gpa, face, look.age, look.sex, character, look.seed +% 0xf01d, known);
+    try person.mouth.seal(gpa, face);
     var rims: [2][]V = undefined;
     for (&rims, along_lids, opened, body.eyes) |*r, i, before, e| {
         r.* = try all.placed(gpa, i);
@@ -133,9 +134,6 @@ pub fn main(init: std.process.Init) !void {
             try person.eye.build(&mesh, "eyes", e, 0, side);
             const from_lids = mesh.positions.items.len;
             try person.eye.tears(gpa, &mesh, "eyes", rim, side);
-            // Pale, and as wet as the eye.
-            const pocket = person.folds.on(face, .{ 0.5 + side * person.skin.pocket[0], person.skin.pocket[1] }) orelse return error.OffTheFace;
-            try person.eye.corner(&mesh, "eyes", pocket.p + V{ 0, 0, 0.0003 }, .{ 0.5 - side * 0.42, 0.5 });
             for (mesh.positions.items[from_lids..], mesh.follows.items[from_lids..]) |p, *f| {
                 grower.onLid(p, along_lids[which]);
                 f.* = mesh.follow.?;
@@ -144,7 +142,7 @@ pub fn main(init: std.process.Init) !void {
         try grower.head();
         if (look.hair.groom) |bytes| {
             const groom: person.groom.Groom = try .read(bytes);
-            try groom.grow(grower);
+            try groom.grow(grower, bare);
         } else if (look.hair.length >= person.tresses.least) {
             var net = bare;
             try net.findNormals(gpa);
@@ -212,7 +210,7 @@ pub fn main(init: std.process.Init) !void {
     const Painter = person.skin.Painter;
     try write(gpa, io, to, "face", try person.surface.paint(gpa, face, if (look.shows == .body) 8 else texels, Painter{ .look = look, .limbs = limbs, .head = true, .brows = try person.skin.brows(gpa, known), .lips = try person.folds.lips(face, known), .lids = &.{ rims[0], rims[1] } }), skin);
     try write(gpa, io, to, "body", try person.surface.paint(gpa, rest, if (look.shows == .head) 8 else if (limbs.sleeves != null) texels else texels / 2, Painter{ .look = look, .limbs = limbs, .hands = &detailed, .feet = &feet, .head = false }), skin);
-    try write(gpa, io, to, "eyes", try person.eye.paint(gpa, body.eyes[0], rims[0], look, 1024), .{ .coat = 1, .coat_roughness = 0.04 });
+    try write(gpa, io, to, "eyes", try person.eye.paint(gpa, body.eyes[0], look, 1024), .{ .coat = 1, .coat_roughness = 0.04, .skin_depth = person.eye.irisRadius(body.eyes[0]) });
     if (look.shows != .body) try write(gpa, io, to, "teeth", try person.surface.paint(gpa, teeth, 1024, person.mouth.Painter.of(teeth, look)), .{ .skin = .{ 0.3, 0.22, 0.15 }, .specular = 1 });
     const hairs = try person.hair.paint(gpa, look, 1024);
     try write(gpa, io, to, "hair", hairs, .{ .hair = 1, .specular = 0.6 });
@@ -265,8 +263,10 @@ fn write(gpa: std.mem.Allocator, io: std.Io, to: std.Io.Dir, name: []const u8, i
     var dir = try to.createDirPathOpen(io, name, .{});
     defer dir.close(io);
     inline for (.{ "color", "normal", "roughness" }) |image| try dir.writeFile(io, .{ .sub_path = image ++ ".png", .data = try material.png(gpa, @field(images, image)) });
-    if (@reduce(.Max, @as(@Vector(3, f32), finish.skin)) > 0) {
+    const is_skin = @reduce(.Max, @as(@Vector(3, f32), finish.skin)) > 0;
+    if (is_skin or (finish.hair == 1 and look.hair.roots > 0))
         try dir.writeFile(io, .{ .sub_path = "finish.png", .data = try material.png(gpa, images.mask) });
+    if (is_skin) {
         // Skin is no metal: `bagel.people` reads there how much of the light about it a fold shuts out.
         try dir.writeFile(io, .{ .sub_path = "metal.png", .data = try material.png(gpa, images.shut) });
     }

@@ -26,6 +26,7 @@ Surface surfaceOf(Material m, float3 place, float3 position, float3 normal, bool
                   Texture2DArray<float4> n0, Texture2DArray<float4> n1, Texture2DArray<float4> n2, Texture2DArray<float4> n3,
                   Texture2DArray<float4> r0, Texture2DArray<float4> r1, Texture2DArray<float4> r2, Texture2DArray<float4> r3, SamplerState sampler) {
     float mask;
+    uv = SurfacePart.underneath(m, uv, normalize(normal), normalize(sky.eye.xyz - position), uv_dx, uv_dy, p_dx, p_dy);
     Surface s = materialSurface<TexturesPart>(m, place, mask, position, normal, back, uv, uv_dx, uv_dy, p_dx, p_dy, b0, b1, b2, b3, n0, n1, n2, n3, r0, r1, r2, r3, sampler);
     SurfacePart.prepare(s, m, mask, normalize(normal) * (back ? -1.0 : 1.0));
     return s;

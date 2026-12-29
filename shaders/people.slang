@@ -21,17 +21,44 @@ static float4 about = 0;
 /// How much of a coat as smooth as an eye's, and its normal.
 static float damp = 0;
 static float3 film = 0;
+static float iris = 0;
+static float3 eye_axis = 0;
+static bool eye_surface = false;
 /// How much further the shine spreads, squared, for what lies finer than a pixel: the plates and beads that sparkle close up.
 static float unseen = 0;
 /// How far a hair is finer than a pixel, 0 to 1.
 static float lost = 0;
+static float root_cover = 0;
 /// What of the light sent was mirrored, before anything went under the skin.
 static float mirrored = 0;
 
 /// Of the oil on it, whose index is 1.46.
 static const float SKIN_F0 = 0.035;
+static const float CORNEA_IOR = 1.376;
 
 struct People<Base : ISurface> : ISurface {
+    override static float2 underneath(Material m, float2 uv, float3 n, float3 v, float2 dx, float2 dy, float3 px, float3 py) {
+        // eye.zig maps the cap to a disk of radius .20, and stores the iris radius in skin_depth.
+        eye_surface = m.coat.w > 0 && m.skin.w < 0.05 && m.vary.y > 0 && m.vary.y < 0.012;
+        float2 off = uv - 0.5;
+        float r = length(off);
+        if (!eye_surface || r >= 0.20) return uv;
+        float det = dx.x * dy.y - dy.x * dx.y;
+        float3 radial = (px * (off.x * dy.y - off.y * dy.x) + py * (off.y * dx.x - off.x * dx.y)) * sign(det);
+        float sine = r / 0.29, cosine = sqrt(1 - sine * sine);
+        eye_axis = normalize(n * cosine - radial * (sine / max(length(radial), 1e-20)));
+        float area = dot(cross(px, py), eye_axis);
+        if (abs(area) < 1e-18) return uv;
+        float3 ray = refract(-v, n, 1.0 / CORNEA_IOR);
+        float depth = m.vary.y * (1.45 * cosine - 1.05);
+        float3 travel = ray * (depth / max(-dot(ray, eye_axis), 0.25));
+        float2 shift = float2(dot(cross(travel, py), eye_axis), dot(cross(px, travel), eye_axis)) / area;
+        iris = 1 - smoothstep(0.17, 0.20, r);
+        return uv + (dx * shift.x + dy * shift.y) * iris;
+    }
+
+    override static float2 rimReach() { return eye_surface ? float2(0.0042, 0.0018) : 0; }
+
     override static void prepare(inout Surface s, Material m, float mask, float3 smooth) {
         is_hair = isHair(m);
         is_skin = m.vary.z == 0 && any(m.skin.rgb > 0);
@@ -47,6 +74,7 @@ struct People<Base : ISurface> : ISurface {
         else if (is_hair) {
             // A hair's normals point along it. It faces whoever looks at it.
             strand = smooth;
+            root_cover = m.glow.w > 0 ? mask : 0;
             free = 1 - m.vary.w;
             lost = smoothstep(0.00012, 0.0005, pixel);
             float3 v = normalize(sky.eye.xyz - s.position);
@@ -85,7 +113,7 @@ struct People<Base : ISurface> : ISurface {
     override static float sunReach(Surface s) {
         // Past the hairs about it, which `among` has counted, to what else is in the way.
         if (is_hair) return HAIR_DEEP;
-        // An eye's lids and lashes are painted on it as shade: the sun they would hide glints in it.
+        // Skip the lid margin for the wet glint.
         if (!is_skin && damp > 0) return 0.006;
         return is_skin ? 0.014 * thin * smoothstep(0.2, -0.1, dot(s.normal, sky.sun_direction.xyz)) : Base.sunReach(s);
     }
@@ -95,7 +123,10 @@ struct People<Base : ISurface> : ISurface {
             float past = max(0, about.w + dot(about.xyz, light.to));
             return (hairShines(s.base_color, s.roughness, strand, light.to, v) + hairPasses(s.base_color, strand, light.to, v, light.seen * exp(-past), saturate(about.w))) * light.colour * getsPast(past, s.base_color);
         }
-        if (!is_skin) return Base.respond(s, light, v, gloss);
+        if (!is_skin) {
+            s.base_color *= 1 - iris * 0.75 * dot(film - eye_axis, light.to);
+            return Base.respond(s, light, v, gloss);
+        }
         float n_dot_l = dot(s.normal, light.to);
         // A fold is a cone open to the sky as far as `kept` says, and light from outside it stays out (Chan 2018).
         float in_reach = saturate(dot(s.round, light.to) + 2 * kept * kept);
@@ -173,8 +204,14 @@ struct People<Base : ISurface> : ISurface {
             // Off its outside, and once more through it from its far side, in its own colour; lashes and brows, rough as an image has them
             // since they lie too many ways to glint, would turn grey with it.
             // Of light from all sides a mass of hair sends back as much as its colour says, which is what that means (Chiang et al.
-            // 2016), and half of what is in the way of one side is not in the way of another.
-            return glossy + (s.base_color * around.light * getsPast(0.5 * past, s.base_color) + (0.07 + 0.10 * pow(s.base_color, 0.6)) * free * (1 - smoothstep(0.5, 0.75, s.roughness)) * shine * exp(-past)) / PI;
+            // 2016). Inside a lock, light passing between neighbouring strands fills the shadow.
+            float opening = saturate(length(about.xyz) / max(about.w, 1e-5));
+            float fill = (1 - opening) * smoothstep(0.09, 0.40, s.base_color.g);
+            // Near the scalp indirect reflections cross the surrounding fibres on entry and exit.
+            float3 through = getsPast(2 * root_cover, s.base_color);
+            glossy *= through;
+            shine *= through;
+            return glossy + (s.base_color * around.light * getsPast((0.5 - 0.22 * fill) * past, s.base_color) + (0.07 + 0.10 * pow(s.base_color, 0.6)) * free * (1 - smoothstep(0.5, 0.75, s.roughness)) * shine * exp(-past)) / PI;
         }
         if (!is_skin && damp > 0) {
             // The sky out of doors, of which brows leave an eye half, else the room about it: as a coat it would mirror the sky
@@ -188,8 +225,13 @@ struct People<Base : ISurface> : ISurface {
                 mirrored = found.rgb;
                 known = found.w;
             }
-            if (known < 1) mirrored = lerp(lerp(around.open / PI + glint(s, v), skyDiffuse(reflect(-v, film), false), smoothstep(0.08, 0.3, seen)), mirrored, known);
-            return Base.respondAround(s, around, v, 0) + damp * fresnelSchlick(saturate(dot(film, v)), 0.04) * mirrored;
+            float3 way;
+            float3 window = glint(s, v, way);
+            s.base_color *= 1 - iris * 0.75 * dot(film - eye_axis, way);
+            if (known < 1) mirrored = lerp(lerp(around.open / PI + window, skyDiffuse(reflect(-v, film), false), smoothstep(0.08, 0.3, seen)), mirrored, known);
+            // Use the same interface for the reflection as for the view through the cornea.
+            float r = (CORNEA_IOR - 1) / (CORNEA_IOR + 1);
+            return Base.respondAround(s, around, v, 0) + damp * fresnelSchlick(saturate(dot(film, v)), eye_surface ? r * r : 0.04) * mirrored;
         }
         if (!is_skin) return Base.respondAround(s, around, v, gloss);
         // What gets in under them goes to and fro between them and the skin, and reddens.
@@ -221,13 +263,13 @@ struct People<Base : ISurface> : ISurface {
 /// The light a wet eye mirrors indoors besides the room's as a whole: as much as comes from one side more than
 /// from the other, as if from a lamp there. Without it eyes look dead.
 /// shortcut: one soft round light nearer to the viewer than the real one, until such small things get rays of their own.
-float3 glint(Surface s, float3 v) {
+float3 glint(Surface s, float3 v, out float3 way) {
+    way = 0;
     if (gi.on < 2) return 0;
     // At the middle of the cornea's sphere, so that all of the eye agrees where the window is.
     float3 at = s.position - 0.0078 * film;
     float2 uv = screenUv(at);
     float4 found = giOn(at, uv, false, 0);
-    float3 way = 0;
     // From several lookouts, which stand on lids and lashes that turn all ways.
     float2 apart = float(lookTile(gi)) / gi.scene;
     for (uint i = 0; i < 12; i++) {
@@ -239,8 +281,9 @@ float3 glint(Surface s, float3 v) {
     }
     float much = length(way);
     if (much < 0.05) return 0;
+    way /= much;
     // On the cornea alone, whose iris is painted rough: the white is too flat to show the light as small.
-    float inside = smoothstep(0.5, 0.6, s.roughness) * smoothstep(0.95, 0.985, dot(reflect(-v, film), normalize(way / much + 1.8 * v)));
+    float inside = smoothstep(0.5, 0.6, s.roughness) * smoothstep(0.978, 0.994, dot(reflect(-v, film), normalize(way + 2.25 * v)));
     // The light spread over that part of the sphere.
     return found.rgb * much * inside / 0.2;
 }

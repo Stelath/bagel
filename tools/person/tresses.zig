@@ -68,7 +68,7 @@ const Tresses = struct {
         // From the temples forward it comes to lie on the breast, and what grows further back stays there.
         const ahead = std.math.lerp(-1.1, 0.5, smooth(-0.108, -0.100, from[2] - eyes[2] + 0.012 * (id - 0.5)));
         // What does not stay behind an ear hangs before it, a lock at a time.
-        const tucked = ahead > 0 and t.g.look.hair.tucked > 0.5 + 0.5 * vec.noise((from - eyes) * splat(30), t.seed() + 17);
+        const tucked = ahead > 0 and t.g.look.hair.tucks(side, vec.noise((from - eyes) * splat(30), t.seed() + 17));
         var out: Led = .{ .points = undefined, .long = long, .tone = undefined, .low = 0 };
         var p = from;
         // At the forehead it grows up and back before it falls.
@@ -253,12 +253,7 @@ fn normal(luck: std.Random) V {
 
 /// On all of the scalp; `body` is the model's own net with its normals.
 pub fn grow(g: hair.Grower, body: surface.Surface) !void {
-    const used = try g.mesh.gpa.alloc(bool, body.points.len);
-    @memset(used, false);
-    for (body.quads) |q| for (q) |i| {
-        used[i] = true;
-    };
-    var t: Tresses = .{ .g = g, .body = try .init(g.mesh.gpa, body, used, 0.014) };
+    var t: Tresses = .{ .g = g, .body = try .of(g.mesh.gpa, body, 0.014) };
     const much = struct {
         fn f(x: skin.Growth) f32 {
             // Unlike short hair it is as thick a few millimetres in as anywhere.

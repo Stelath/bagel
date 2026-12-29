@@ -39,6 +39,30 @@ fn askew(q: V) V {
 /// The sides of the face are alike: `a` from its middle, half the image's width out, and `v` down from the top.
 pub const Spot = [2]f32;
 
+const grid: usize = 256;
+pub const Zones = [grid * grid * 3]u8;
+
+fn pigments(zones: *const Zones, uv: Spot) V {
+    const x = std.math.clamp(uv[0], 0, 1) * (grid - 1);
+    const y = std.math.clamp(uv[1], 0, 1) * (grid - 1);
+    const i: usize = @intFromFloat(x);
+    const j: usize = @intFromFloat(y);
+    var sum = splat(0);
+    for (0..2) |dy| for (0..2) |dx| {
+        const at = 3 * (@min(j + dy, grid - 1) * grid + @min(i + dx, grid - 1));
+        const w = (1 - @abs(x - @as(f32, @floatFromInt(i + dx)))) * (1 - @abs(y - @as(f32, @floatFromInt(j + dy))));
+        inline for (0..3) |k| sum[k] += w * @as(f32, @floatFromInt(@as(i8, @bitCast(zones[at + k])))) / 255;
+    };
+    return sum;
+}
+
+test "fitted pigments are signed and interpolate at the edge of the map" {
+    var z: Zones = @splat(0);
+    z[z.len - 1] = @bitCast(@as(i8, -51));
+    try std.testing.expectApproxEqAbs(-0.1, pigments(&z, .{ 254.5 / 255.0, 1 })[2], 1e-5);
+    try std.testing.expectEqual(splat(0), pigments(&z, .{ 0, 0 }));
+}
+
 /// The middle of the pocket between an eye and the corner of its lids by the nose.
 pub const pocket = Spot{ 0.0500, 0.3795 };
 
@@ -87,9 +111,8 @@ pub fn inBrow(brow: []const [3]f32, p: Spot) ?InBrow {
     return null;
 }
 
-/// How far `p` is from the upper lid's edge, metres, and how far out along it, from 0 at the inner corner to 1 at the outer; `rim` is
-/// the lids' in order round the eye, and `middle` the face's.
-fn fromLid(rim: []const V, middle: f32, p: V) ?struct { far: f32, outward: f32 } {
+/// Distance to each lid in metres, and position from the inner to the outer corner.
+fn fromLid(rim: []const V, middle: f32, p: V) ?struct { far: f32, lower: f32, outward: f32 } {
     if (vec.length(p - rim[0]) > 0.05) return null;
     var in: V = rim[0];
     var out: V = in;
@@ -98,14 +121,17 @@ fn fromLid(rim: []const V, middle: f32, p: V) ?struct { far: f32, outward: f32 }
         if (@abs(r[0] - middle) > @abs(out[0] - middle)) out = r;
     }
     var far: f32 = 9;
+    var lower: f32 = 9;
     for (rim, 0..) |a, i| {
         const b = rim[(i + 1) % rim.len];
         const t = (a[0] - in[0]) / (out[0] - in[0]);
-        if (a[1] < std.math.lerp(in[1], out[1], t) + 0.0002) continue;
         const e = b - a;
-        far = @min(far, vec.length(p - a - e * splat(std.math.clamp(vec.dot(p - a, e) / @max(vec.dot(e, e), 1e-12), 0, 1))));
+        const d = vec.length(p - a - e * splat(std.math.clamp(vec.dot(p - a, e) / @max(vec.dot(e, e), 1e-12), 0, 1)));
+        const up = a[1] - std.math.lerp(in[1], out[1], t);
+        if (up >= 0.0002) far = @min(far, d);
+        if (up <= -0.0002) lower = @min(lower, d);
     }
-    return .{ .far = far, .outward = (p[0] - in[0]) / (out[0] - in[0]) };
+    return .{ .far = far, .lower = lower, .outward = (p[0] - in[0]) / (out[0] - in[0]) };
 }
 
 test "the edge of the upper lid is found, and not the lower's" {
@@ -113,7 +139,8 @@ test "the edge of the upper lid is found, and not the lower's" {
     const over = fromLid(&rim, 0, .{ 0.035, 0.006, 0 }).?;
     try std.testing.expectApproxEqAbs(0.001, over.far, 1e-6);
     try std.testing.expectApproxEqAbs(0.5, over.outward, 1e-6);
-    try std.testing.expect(fromLid(&rim, 0, .{ 0.035, -0.005, 0 }).?.far > 0.008 and fromLid(&rim, 0, .{ 0.2, 0, 0 }) == null);
+    const under = fromLid(&rim, 0, .{ 0.035, -0.005, 0 }).?;
+    try std.testing.expect(under.far > 0.008 and under.lower < 1e-6 and fromLid(&rim, 0, .{ 0.2, 0, 0 }) == null);
 }
 
 /// How far inside `outline` the point is, below 0 outside, in shares of the image.
@@ -409,6 +436,12 @@ pub const Painter = struct {
         const within = @max(inner, smooth(0.60, 0.35, x.open) * holes);
         blood = std.math.lerp(blood, 1.0, 0.7 * rim);
         blood = std.math.lerp(blood, 2.2, within);
+        if (s.head) if (s.look.skin.zones) |z| {
+            const offset = pigments(z, x.uv);
+            melanin += offset[0];
+            blood += offset[1];
+            yellow = @max(0, yellow + offset[2]);
+        };
 
         var color = tint(melanin, blood) * V{ 1, @exp(-0.05 * yellow), @exp(-0.60 * yellow) };
         if (s.head) {
@@ -435,7 +468,7 @@ pub const Painter = struct {
         color = vec.mix(color, color * V{ 0.58, 0.64, 0.70 }, 0.45 * hair.shade * (1 - lip) * s.look.hair.beard);
         color = vec.mix(color, of_hair * splat(0.8) + color * splat(0.12), 0.85 * shaved * dots);
         // Between hairs, which are finer than shadows are, little light reaches it.
-        const falls = s.look.hair.length >= tresses.least;
+        const falls = s.look.hair.groom != null or s.look.hair.length >= tresses.least;
         const kept = if (falls) 0.70 + 0.30 * smooth(0.0002, 0.0014, @abs(tresses.parted(flat, s.look) + 0.0006 * noise(q * splat(800), seed + 71)) + 0.01 * (1 - tresses.onTop(flat))) else faded(flat, s.look);
         const clipped = if (falls) 0 else hair.scalp * (1 - kept);
         color = vec.mix(color, color * V{ 0.70, 0.74, 0.78 }, 0.6 * clipped);
@@ -447,19 +480,26 @@ pub const Painter = struct {
             roots.melanin *= 1 + 0.7 * noise(.{ flat[0] * 150, flat[1] * 150, flat[2] * 2600 }, seed + 72);
             roots.red *= 0.5;
         }
-        // A groom has each hair itself: the skin between them keeps its colour but for their shade, and at its edge all of it.
-        const under = if (roots.groom != null) 0.35 * smooth(0.60, 1, hair.scalp) else 0.95 * (if (falls) smooth(0.25, 0.70, hair.scalp) else hair.scalp * hair.scalp);
+        const under = if (roots.groom != null) 0 else 0.95 * (if (falls) smooth(0.25, 0.70, hair.scalp) else hair.scalp * hair.scalp);
         color = vec.mix(color, roots.tint() * splat(0.7) + color * splat(0.06), under * kept);
         // Where the head's hair begins, hairs hide it, and keep as much light again from what lies between them.
-        color = vec.mix(color, color * splat(0.12) + of_hair * splat(0.3), 1 - @exp(-2.1 * x.hairs));
+        const cover = if (roots.groom != null and s.head) roots.tint() else of_hair;
+        color = vec.mix(color, color * splat(0.12) + cover * splat(0.3), 1 - @exp(-2.1 * x.hairs));
+        // Brows shade the skin between strands. Their mean projected area includes taper and tilt.
+        color *= splat(@exp(-0.72 * s.look.hair.brows * hair.brow));
         // The corner's edges lie in each other's shade.
         color *= splat(1 - 0.4 * @exp(-square((by_nose - 1.05) / 0.22)));
         // Lashes stand close along the upper lid's edge, a dark line from any further off, and shade the lid over it.
         for (s.lids) |rim_| if (fromLid(rim_, s.limbs.eyes[0], x.p)) |l| {
             const lined = s.look.eyes.lined;
-            const rooted = smooth(-0.02, 0.15, l.outward) * std.math.lerp(std.math.lerp(1, 0.6, s.look.sex), 1, lined);
-            color *= vec.mix(splat(1), .{ 0.36, 0.31, 0.29 }, (0.6 + 0.3 * lined) * rooted * @exp(-square(l.far / 0.0040)));
-            color = vec.mix(color, .{ 0.014, 0.009, 0.007 }, @min(1.6 * rooted * @exp(-square(l.far / (0.00045 + 0.0004 * lined * smooth(0.1, 0.8, l.outward)))), 0.95));
+            // Fade both rows and their painted shadow where the lids meet.
+            const taper = smooth(1, 0.72, l.outward);
+            const below = (0.14 + 0.55 * lined) * smooth(0, 0.28, l.outward) * taper * @exp(-square((l.lower - 0.0008) / 0.0037));
+            color = vec.mix(color, color * V{ 0.48, 0.34, 0.33 }, below);
+            const rooted = smooth(-0.02, 0.15, l.outward) * taper * std.math.lerp(std.math.lerp(1, 0.6, s.look.sex), 1, lined);
+            color *= vec.mix(splat(1), .{ 0.36, 0.31, 0.29 }, (0.6 + 0.4 * lined) * rooted * @exp(-square(l.far / 0.0048)));
+            const width = 0.00045 + 0.00095 * lined * smooth(0.05, 0.52, l.outward) * smooth(0.88, 0.56, l.outward);
+            color = vec.mix(color, .{ 0.014, 0.009, 0.007 }, @min(1.6 * rooted * @exp(-square(l.far / width)), 0.95));
         };
         height += 0.00002 * shaved * dots;
 
@@ -467,9 +507,10 @@ pub const Painter = struct {
         const oil = s.look.skin.oil * std.math.clamp(0.15 + 0.75 * nose + 0.55 * forehead * smooth(0.14, 0.02, face[0]) + 0.3 * chin + 0.2 * wing, 0, 1);
         const patch = noise(q * splat(130), seed + 57);
         var roughness = 0.40 - 0.14 * oil + 0.05 * patch + 0.045 * fleck + 0.05 * mottle + 0.10 * furrow + 0.16 * hole * open + 0.03 * cheek * (1 - oil);
-        roughness += 0.16 * (@mod(net.id * 17.3, 1) - 0.5);
-        roughness = std.math.lerp(roughness, 0.18, 0.8 * bead);
-        roughness = std.math.lerp(roughness, 0.30 + 0.07 * fine_pleat + 0.14 * crack, lip);
+        roughness += 0.10 * (@mod(net.id * 17.3, 1) - 0.5);
+        roughness = std.math.lerp(roughness, 0.23, 0.65 * bead);
+        roughness = dryRoughness(roughness);
+        roughness = std.math.lerp(roughness, 0.415 + 0.07 * fine_pleat + 0.14 * crack, lip);
         roughness = std.math.lerp(roughness, 0.25, @max(inner, rim));
         roughness = std.math.lerp(roughness, 0.9, hair.scalp * kept);
         roughness = std.math.lerp(roughness, 0.27, marks.nail);
@@ -488,6 +529,19 @@ pub const Painter = struct {
         return .{ .color = color, .height = height, .roughness = roughness, .mask = std.math.clamp(ear * (0.75 + 0.35 * noise(q * splat(110), seed + 65)) + 0.55 * wings, 0, 1), .shut = shut };
     }
 };
+
+// Account for scattering within a pore in GGX alpha, before the wet surfaces override it.
+fn dryRoughness(roughness: f32) f32 {
+    return @sqrt(square(@max(roughness, 0)) + square(0.27));
+}
+
+test "dry skin keeps a broad reflection even where oily" {
+    const nose = dryRoughness(0.32);
+    const cheek = dryRoughness(0.42);
+    try std.testing.expect(nose < cheek and dryRoughness(-0.1) == dryRoughness(0));
+    try std.testing.expectApproxEqAbs(0.175, square(nose), 0.001);
+    try std.testing.expectApproxEqAbs(0.25, square(cheek), 0.001);
+}
 
 /// Water on skin at `q`: how much of what lies under it a film fills, how `high` drops stand on that, metres, and how `rough` its
 /// top is where there is any, `much`.

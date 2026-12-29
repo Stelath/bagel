@@ -146,6 +146,50 @@ class Pictures:
         v, q = s.views[n], np.asarray(xy, float) + 0.5
         return unit(v.w + ((q[:, :1] - s.size[0] / 2) * v.r - (q[:, 1:] - s.size[1] / 2) * v.u) / v.f)
 
+    def conform(s, points, skin, rendered=None):
+        """Fit the outside of the locks without sliding the roots. For a second pass, rendered maps view names to foreground masks."""
+        w, h = s.size
+
+        def field(mask):
+            return ndimage.gaussian_filter(ndimage.distance_transform_edt(mask) - ndimage.distance_transform_edt(~mask), 4)
+
+        arc = np.linalg.norm(points - points[:, :1], axis=2)
+        free = soft(arc / 0.032)
+        # All rendered masks measure the same groom. Changing it between cameras biases the last correction.
+        correction = np.zeros_like(points) if rendered is not None else None
+        for name, view in s.views.items():
+            target = field(~s.lines[name + "_wall"])
+            x, y, z = view.put(points.reshape(-1, 3)).T
+            i = np.clip(y.astype(int), 0, h - 1), np.clip(x.astype(int), 0, w - 1)
+            if rendered is None:
+                inside = (x >= 0) & (x < w) & (y >= 0) & (y < h)
+                mass = np.zeros((h, w))
+                np.add.at(mass, i, inside.astype(float))
+                # The face can form the silhouette itself, especially in profile.
+                a, b = view.put(skin)[:, :2].astype(int).T
+                seen = (a >= 0) & (a < w) & (b >= 0) & (b < h)
+                np.add.at(mass, (b[seen], a[seen]), 1)
+                current = field(ndimage.binary_fill_holes(ndimage.gaussian_filter(mass, 6) > 0.28))
+            else:
+                mask = np.asarray(rendered[name], bool)
+                if mask.shape != (h, w) or not mask.any() or mask.all():
+                    raise ValueError(f"{name}: expected foreground and background at the camera resolution")
+                current = field(mask)
+            gy, gx = np.gradient(current)
+            edge = np.minimum(np.minimum(x, w - x), np.minimum(y, h - y))
+            gap = current[i] - target[i]
+            if rendered is None:
+                move = 0.80 * np.clip(gap, -32, 32) * soft((85 - current[i]) / 75) * soft((edge + 20) / 22)
+            else:
+                move = 0.62 * np.clip(gap, -26, 26) * soft((68 - current[i]) / 59) * soft(edge / 16)
+            shift = (move * z / view.f)[:, None] * (gx[i][:, None] * view.r - gy[i][:, None] * view.u)
+            if rendered is None:
+                points += ndimage.gaussian_filter1d(shift.reshape(points.shape), 1.1, axis=1) * free[..., None]
+            else:
+                correction += shift.reshape(points.shape)
+        if correction is not None:
+            points += ndimage.gaussian_filter1d(correction, 1, axis=1) * free[..., None]
+
     def outline(s):
         """The edge of the hair against the wall: of each ray along it the point nearest to the skull's upright line."""
         out, (w, h) = [], s.size
@@ -319,6 +363,24 @@ def shoulders(p, went, layer, bust, neck, front, lean=0.8):
     return p
 
 
+def attach(p, roots, went):
+    """Keep the sampled skin contact while blending into the smoothed shell."""
+    p += (roots - p[:, 0])[:, None] * (1 - soft(went / 0.012))[:, None]
+
+
+def crown(p, parting, lift):
+    """Roll over the part before falling away from it, so the two sides meet at the crest."""
+    root = p[:, :1]
+    height = soft((root[..., 1] - 0.070) / 0.028)
+    near = np.exp(-((root[..., 0] - parting) / 0.010) ** 2)
+    arc = np.linalg.norm(p - root, axis=2)
+    bend = height * near * soft(arc / 0.012) * np.exp(-(arc / 0.046) ** 2)
+    p[..., 0] -= (p[..., 0] - parting) * 0.48 * bend
+    # Short side-to-side variation at the crest breaks up a ruler-straight slot.
+    p[..., 0] += lift * np.sin(260 * root[..., 2]) * bend
+    p[..., 1] += 1.6 * lift * bend
+
+
 def grow(head, style, pictures=None):
     """Points from the root out for each hair, its width, and how dark it is against the others, as a factor of its pigment."""
     o = {**usual, **style}
@@ -486,14 +548,20 @@ def grow(head, style, pictures=None):
     sway = np.sin(went[None, :, None] / long * 2 * np.pi + phase) - np.sin(phase)
     p += (sway * (np.where(fly, 0.0022, 0.0005) * random.uniform(0.4, 1.3, count))[:, None, None] + up * np.where(fly, random.exponential(0.004, count), 0)[:, None, None]) * np.clip(went / 0.045, 0, 1)[None, :, None]
     p = shoulders(p, went, height.mean(1), head.bust, head.neck, o["front"] + random.normal(0, 0.02, locks)[lock])
+    attach(p, root, went)
 
     far = np.c_[np.zeros(count), np.cumsum(np.linalg.norm(np.diff(p, axis=1), axis=2), 1)]
     long = o["length"] * np.clip(1 - o["uneven"] * np.abs(random.normal(0, 1, count)), 0.15, 1)
     # The hairline begins with single hairs, finer than the rest and shorter: from half a centimetre to all of it, by the same share over each part of the way.
     full = np.clip((head.bald.query(root)[0] - 0.004 + random.normal(0, 0.0012, count)) / o["line"], 0, 1)
     long = 0.005 * (long / 0.005) ** full
-    share = np.linspace(0, 1, 32) ** 1.2
+    # More samples in the first centimetre without leaving long straight segments at the tips.
+    t = np.linspace(0, 1, 32)
+    share = t * (1 - 0.94 * (1 - t) ** 4)
     out = np.stack([[np.interp(share * min(long[i], far[i, -1]), far[i], p[i, :, a]) for a in range(3)] for i in range(count)]).transpose(0, 2, 1)
+    if pictures:
+        pictures.conform(out, head.skin)
+    crown(out, o["parting"], o["lift"])
     dark = np.exp(random.normal(0, o["locks"], locks)[lock] + random.normal(0, o["hairs"], count))
     wide = random.choice(head.wide, count) * (o["wide"] / np.median(head.wide))
     return out, wide * (0.45 + 0.55 * np.clip(1.6 * full, 0, 1)), dark
@@ -524,10 +592,33 @@ def check():
     old = np.round(random.random((1300, 3)) * [0.04, 0.04, 0], 3)
     a, b, c, d = np.array([[0, 0, 0], [0.04, 0, 0], [0, 0.04, 0], [0.04, 0.04, 0]])
     new = strew(SimpleNamespace(roots=old, scalp=cKDTree(old), faces=np.array([[a, b, c], [b, d, c]])), 170, random)
+    path = new[:, None] + np.array([[0, 0, 0.001], [0.006, 0, 0.002], [0.012, 0, 0.003]])
+    attach(path, new, np.array([0, 0.006, 0.012]))
+    assert np.allclose(path[:, 0], new) and np.allclose(path[:, :, 2], [0, 0.0015, 0.003])
     assert abs(len(new) / (170 * 16) - 1) < 0.1 and cKDTree(new).query(new, 2)[0][:, 1].min() > 0.0005
     # Of three that ask for two roots two get one each.
     got = pair(np.zeros((3, 3)), np.array([[0.001, 0, 0], [0.002, 0, 0], [0.5, 0, 0]]), 0.01)
     assert sorted(got) == [-1, 0, 1]
+    # A wider target should pull the free ends out without shifting any root.
+    view = compare.View([160, 160], 2 * np.arctan(0.08), dict(at=[0, 0, 1], way=[0, 0, -1], up=[0, 1, 0]), np.zeros(3))
+    y, x = np.mgrid[:160, :160]
+    wall = (abs(x - 80) > 55) | (abs(y - 80) > 50)
+    photo = SimpleNamespace(size=(160, 160), views={"front": view}, lines={"front_wall": wall})
+    points = np.zeros((1200, 10, 3))
+    points[:, :, 0] = np.linspace(0, 0.035, 10)
+    points[:, :, 1] = np.linspace(-0.045, 0.045, len(points))[:, None]
+    roots = points[:, 0].copy()
+    Pictures.conform(photo, points, roots)
+    assert np.array_equal(points[:, 0], roots) and np.mean(points[:, -1, 0]) > 0.036
+    original = points.copy()
+    Pictures.conform(photo, points, roots, {"front": ~wall})
+    assert np.array_equal(points, original)
+    Pictures.conform(photo, points, roots, {"front": (x < 120) & ~wall})
+    assert np.array_equal(points[:, 0], roots) and np.mean(points[:, -1, 0]) > np.mean(original[:, -1, 0])
+    points[:, :, 1] += 0.1
+    before = points.copy()
+    crown(points, 0, 0.003)
+    assert np.array_equal(points[:, 0], before[:, 0]) and points[600, 4, 1] > before[600, 4, 1]
 
 
 if __name__ == "__main__":

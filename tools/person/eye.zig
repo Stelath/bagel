@@ -1,6 +1,4 @@
-//! An eyeball and its iris. The cornea bends light so that the iris seems to lie flat at the cornea's foot, wherever one
-//! looks from. So it lies there, and its normals are the cornea's: the clear coat over it shines where a wet eye does.
-//! shortcut: from the side the cornea does not stand out, until it is a glass of its own.
+//! A wet globe with a spherical corneal cap. people.slang bends the view through it onto the iris.
 
 const std = @import("std");
 const vec = @import("material").space;
@@ -35,53 +33,39 @@ fn rim(e: model.Eye) f32 {
     return std.math.asin(@min(e.iris * 1.03 / e.outside[40], 1)) / deg;
 }
 
+pub fn irisRadius(e: model.Eye) f32 {
+    return reach(e, rim(e)) * @sin(rim(e) * deg);
+}
+
 /// Adds one to `m`, turned by `turn` radians to its left; `side` is 1 for the left eye, whose image it is, -1 for the other.
 pub fn build(m: anytype, material: []const u8, e: model.Eye, turn: f32, side: f32) !void {
     const sides = 64;
     const rings = 48;
     const edge = rim(e);
+    const iris = irisRadius(e);
+    const radius = 1.45 * iris;
     const first: u32 = @intCast(m.positions.items.len);
     for (0..rings + 1) |r| {
         // Half the rings on the iris and its rim, the rest behind.
         const share = @as(f32, @floatFromInt(r)) / rings;
-        const angle = if (r <= rings / 2) share * 2 * edge * 1.15 else std.math.lerp(edge * 1.15, 120, (share - 0.5) * 2);
-        const n = normal(e, @min(angle, 88));
+        const angle = if (r <= rings / 2) share * 2 * edge else std.math.lerp(edge, 120, (share - 0.5) * 2);
         const far = reach(e, angle);
         const out = far * @sin(angle * deg);
-        // Slightly hollow, down to the pupil; it meets the white at the rim.
-        const flat = far * @cos(edge * deg) * reach(e, edge) / far - 0.0004 * (1 - out / (reach(e, edge) * @sin(edge * deg)));
-        const along = if (angle < edge) flat else far * @cos(angle * deg);
+        const cap = @sqrt(@max(0, radius * radius - out * out));
+        const along = if (angle <= edge) reach(e, edge) * @cos(edge * deg) + cap - @sqrt(radius * radius - iris * iris) else far * @cos(angle * deg);
+        const n = if (angle <= edge) [2]f32{ out / radius, cap / radius } else normal(e, @min(angle, 88));
+        const uv = if (angle <= edge) 0.20 * out / iris else std.math.lerp(0.20, 0.49, (@sin(@min(angle, 90) * deg) - @sin(edge * deg)) / (1 - @sin(edge * deg)));
         for (0..sides + 1) |k| {
             const a = @as(f32, @floatFromInt(k % sides)) / sides * std.math.tau;
             const p = V{ out * @cos(a), out * @sin(a), along };
             const way = if (angle > 88) vec.unit(p) else V{ n[0] * @cos(a), n[0] * @sin(a), n[1] };
-            const w = @min(angle, 90) * deg;
-            _ = try m.vertex(e.middle + turned(p, turn), turned(way, turn), .{ 0.5 + side * 0.49 * @sin(w) * @cos(a), 0.5 - 0.49 * @sin(w) * @sin(a) });
+            _ = try m.vertex(e.middle + turned(p, turn), turned(way, turn), .{ 0.5 + side * uv * @cos(a), 0.5 - uv * @sin(a) });
         }
     }
     for (0..rings) |y| for (0..sides) |x| {
         const a = first + @as(u32, @intCast(y * (sides + 1) + x));
         try m.triangle(material, .{ a, a + sides + 1, a + sides + 2 });
         try m.triangle(material, .{ a, a + sides + 2, a + 1 });
-    };
-}
-
-/// The small lump of flesh in the pocket between an eye and the corner by the nose, about `at`, coloured as the image is at `uv`.
-pub fn corner(m: anytype, material: []const u8, at: V, uv: [2]f32) !void {
-    const sides = 16;
-    const rings = 10;
-    const first: u32 = @intCast(m.positions.items.len);
-    for (0..rings + 1) |r| for (0..sides + 1) |k| {
-        const down = @as(f32, @floatFromInt(r)) / rings * std.math.pi;
-        const a = @as(f32, @floatFromInt(k % sides)) / sides * std.math.tau;
-        const way = V{ @sin(down) * @cos(a), @cos(down), @sin(down) * @sin(a) };
-        const size = V{ 0.0010, 0.0008, 0.0007 };
-        _ = try m.vertex(at + way * size, vec.unit(way / size), .{ uv[0] + 0.004 * way[0], uv[1] - 0.002 * way[1] });
-    };
-    for (0..rings) |y| for (0..sides) |x| {
-        const a = first + @as(u32, @intCast(y * (sides + 1) + x));
-        try m.triangle(material, .{ a, a + 1, a + sides + 2 });
-        try m.triangle(material, .{ a, a + sides + 2, a + sides + 1 });
     };
 }
 
@@ -136,25 +120,20 @@ fn turned(p: V, by: f32) V {
     return .{ p[0] * @cos(by) + p[2] * @sin(by), p[1], p[2] * @cos(by) - p[0] * @sin(by) };
 }
 
-/// Its images. `rim` is the lids' about it, in whose shade it lies.
-/// shortcut: the shade stays where it is painted, so an eye that looks about needs it drawn from the lids instead.
-pub fn paint(gpa: std.mem.Allocator, e: model.Eye, rim_of_lids: []const V, look: Look, side: u32) !surface.Images {
+pub fn paint(gpa: std.mem.Allocator, e: model.Eye, look: Look, side: u32) !surface.Images {
     const n = @as(usize, side) * side;
     const out = try surface.blank(gpa, side);
     const seed: u32 = @truncate(look.seed *% 104729 +% 5);
     const heights = try gpa.alloc(f32, n);
     const radius = e.outside[60];
-    const edge = reach(e, rim(e)) * @sin(rim(e) * deg);
-    const step = 1 / (0.49 * @as(f32, @floatFromInt(side))) * radius;
+    const edge = irisRadius(e);
+    const step = edge / (0.20 * @as(f32, @floatFromInt(side)));
     for (0..n) |i| {
         const x = (@as(f32, @floatFromInt(i % side)) + 0.5) / @as(f32, @floatFromInt(side)) - 0.5;
         const y = 0.5 - (@as(f32, @floatFromInt(i / side)) + 0.5) / @as(f32, @floatFromInt(side));
-        const s = @min(std.math.hypot(x, y) / 0.49, 1);
-        const angle = std.math.asin(s) / deg;
-        const r = reach(e, angle) * s;
+        const t = std.math.hypot(x, y) / 0.20;
         const a = std.math.atan2(y, x);
         const at = V{ x / 0.49 * radius, y / 0.49 * radius, 0 };
-        const t = r / edge;
         const round = V{ @cos(a), @sin(a), 0 };
         // Threads from the pupil out, splitting and wandering, over a ground that shows between them.
         const wander = 0.10 * vec.noise(round * splat(5) + V{ 0, 0, t * 4 }, seed);
@@ -169,15 +148,13 @@ pub fn paint(gpa: std.mem.Allocator, e: model.Eye, rim_of_lids: []const V, look:
         const outer: V = look.eyes.outer;
         var iris = vec.mix(inner, outer, smooth(collar - 0.05, collar + 0.13, t + 0.10 * threads));
         iris *= splat(@max(0.68 + 0.62 * threads, 0.12) * (1 - 0.55 * pits));
-        // Light comes from above, and the cornea bends it to the iris's far side.
-        iris *= splat(1.15 - 0.45 * at[1] / edge);
         // A dark border, out of focus as the clear tissue over it is.
-        iris *= splat(1 - 0.72 * smooth(0.80, 0.99, t + 0.03 * thick));
+        iris *= splat(1 - 0.88 * smooth(0.79, 0.91, t + 0.03 * thick));
         iris = vec.mix(splat(0.0015), iris, smooth(pupil * 0.96, pupil * 1.06, t));
         // The white is none: yellow, pink to the corners, its veins from there in.
         const away = smooth(1.0, 2.6, t);
         var white = vec.mix(.{ 0.40, 0.37, 0.345 }, .{ 0.34, 0.25, 0.215 }, smooth(0.55, 1.0, @abs(at[0]) / radius) * 0.75 + 0.12 * away);
-        // What `corner` and `tears` take their colour from: flesh.
+        // What `tears` takes their colour from: flesh.
         white = vec.mix(white, .{ 0.42, 0.22, 0.18 }, smooth(0.80, 0.85, @abs(at[0]) / radius));
         white *= splat(1 + 0.05 * vec.layers(at * splat(500), seed + 6, 3));
         const line = V{ at[0] * 260, at[1] * 900, 1 } + splat(1.1) * V{ 0, vec.noise(at * splat(420), seed + 7), 0 };
@@ -185,15 +162,6 @@ pub fn paint(gpa: std.mem.Allocator, e: model.Eye, rim_of_lids: []const V, look:
         const fine = smooth(0.09, 0.0, @abs(vec.noise(line * splat(2.3), seed + 10))) * smooth(0.0, 0.5, vec.noise(at * splat(500), seed + 11));
         white = vec.mix(white, .{ 0.38, 0.09, 0.06 }, @min(1.0 * vein + 0.65 * fine, 1) * smooth(1.1, 1.8, t) * (0.40 + 0.60 * smooth(0.3, 0.8, @abs(at[0]) / radius)));
         var color = vec.mix(iris, white, smooth(0.955, 1.075, t));
-        // The upper lid and its lashes shade the most: an eighth of the light is left at its edge, a quarter a millimetre and a half
-        // down, all of it at four; what the brow takes the engine finds.
-        var shade: f32 = 1;
-        for (rim_of_lids) |p| {
-            const from = p - e.middle;
-            const far = vec.length(V{ at[0] - from[0], at[1] - from[1], 0 });
-            shade = @min(shade, std.math.lerp(0.35 + 0.65 * smooth(0, 0.0018, far), 0.12 + 0.88 * smooth(0.0006, 0.0042, far), smooth(-0.003, 0.001, from[1])));
-        }
-        color *= splat(shade);
         // To its corners the ball turns away under the lids.
         color *= splat(1 - 0.5 * smooth(0.35, 0.85, @abs(at[0]) / radius));
         heights[i] = if (t < 1) 0.00007 * threads - 0.00016 * pits - 0.0003 * smooth(collar, collar + 0.4, t) - 0.0002 * smooth(pupil * 1.15, pupil, t) else 0;
@@ -204,18 +172,16 @@ pub fn paint(gpa: std.mem.Allocator, e: model.Eye, rim_of_lids: []const V, look:
         const i = yi * side + xi;
         const x = (@as(f32, @floatFromInt(xi)) + 0.5) / @as(f32, @floatFromInt(side)) - 0.5;
         const y = 0.5 - (@as(f32, @floatFromInt(yi)) + 0.5) / @as(f32, @floatFromInt(side));
-        const s = std.math.hypot(x, y) / 0.49;
+        const s = std.math.hypot(x, y) / 0.20;
         var n_out: V = .{ 0, 0, 1 };
-        const angle = std.math.asin(@min(s, 1)) / deg;
-        if (angle < rim(e) and xi > 0 and yi > 0 and xi + 1 < side and yi + 1 < side) {
+        if (s < 1 and xi > 0 and yi > 0 and xi + 1 < side and yi + 1 < side) {
             // The iris's own normal, seen from the cornea's the mesh has.
             const lies = vec.unit(.{ (heights[i - 1] - heights[i + 1]) / (2 * step), (heights[i + side] - heights[i - side]) / (2 * step), 1 });
-            const c = normal(e, angle);
-            const over: V = if (s < 1e-5) .{ 0, 0, 1 } else .{ c[0] * x / 0.49 / s, c[0] * y / 0.49 / s, c[1] };
+            const over: V = .{ x / 0.29, y / 0.29, @sqrt(1 - s * s / (1.45 * 1.45)) };
             const right = vec.unit(V{ 1, 0, 0 } - over * splat(over[0]));
             const up = vec.cross(over, right);
             const own = V{ vec.dot(lies, right), vec.dot(lies, up), vec.dot(lies, over) };
-            const fade = smooth(rim(e), rim(e) * 0.85, angle);
+            const fade = smooth(1, 0.85, s);
             n_out = vec.unit(vec.mix(.{ 0, 0, 1 }, own, fade));
         }
         inline for (0..3) |c| out.normal[i * 4 + c] = surface.byte(n_out[c] * 0.5 + 0.5);
@@ -231,4 +197,11 @@ test "a round eye's normals point from its middle, and the iris ends where it do
         try std.testing.expectApproxEqAbs(@cos(angle * deg), n[1], 0.03);
     }
     try std.testing.expectApproxEqAbs(0.0053 * 1.03, reach(e, rim(e)) * @sin(rim(e) * deg), 1e-6);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var mesh: @import("material").Mesh = .{ .gpa = arena.allocator() };
+    try build(&mesh, "eyes", e, 0, 1);
+    const edge = 24 * 65;
+    try std.testing.expectApproxEqAbs(0.7, mesh.uvs.items[edge][0], 1e-6);
+    try std.testing.expectApproxEqAbs(0.4 * irisRadius(e), mesh.positions.items[0][2] - mesh.positions.items[edge][2], 1e-6);
 }

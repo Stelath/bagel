@@ -121,9 +121,9 @@ fn bunched(at: V, eye: V) V {
     const side: f32 = if (eye[0] > 0) 1 else -1;
     const q = (at - eye) * V{ side, 1, 1 };
     const x = (q[0] - 0.013) / 0.018;
-    const y = (q[1] + 0.036 - 0.25 * (q[0] - 0.013)) / 0.013;
+    const y = (q[1] + 0.036 - 0.25 * (q[0] - 0.013)) / 0.018;
     const pad = @exp(-x * x - y * y) * vec.smooth(-0.035, -0.015, q[2]);
-    return V{ side * 0.0008, 0.0022, 0.0036 } * splat(pad);
+    return V{ side * 0.0008, 0.0016, 0.0021 } * splat(pad);
 }
 
 /// The four largest of `shares`, of 255 together.

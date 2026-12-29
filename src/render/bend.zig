@@ -168,6 +168,10 @@ pub const Bender = struct {
             x.stirred = x.due > 0 and x.group != null;
             x.due -|= @intFromBool(x.stirred);
             any = any or x.stirred;
+            if (x.stirred) {
+                d.writeBuffer(x.uniform, 0, std.mem.asBytes(&Uniform{ .first = x.first, .count = x.count, .fresh = @intFromBool(x.fresh) }));
+                x.fresh = false;
+            }
         }
         if (!any) return;
         // A pass waits for the one before it.
@@ -182,10 +186,6 @@ pub const Bender = struct {
                     },
                     .bend => .{ b.pipeline, x.group orelse continue, x.count },
                 };
-                if (step == .bend) {
-                    d.writeBuffer(x.uniform, 0, std.mem.asBytes(&Uniform{ .first = x.first, .count = x.count, .fresh = @intFromBool(x.fresh) }));
-                    x.fresh = false;
-                }
                 pass.setPipeline(pipeline);
                 pass.setBindGroup(group);
                 pass.dispatch(std.math.divCeil(u32, count, width) catch unreachable);

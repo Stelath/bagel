@@ -119,6 +119,28 @@ Shaded fs_main(float4 position : SV_Position) : SV_Target {
     }
 #endif
     Surface s = surfaceOf(m, place, world, normal, back, uv_at, uv_dx, uv_dy, p_dx, p_dy, b0, b1, b2, b3, n0, n1, n2, n3, r0, r1, r2, r3, material_sampler);
+    float2 reach = SurfacePart.rimReach();
+    if (reach.x > 0) {
+        // Sample the current opening, so shadows stay with the lids when the eye rotates.
+        float2 radius = reach * (view.proj_px / max(length(local), 1e-5));
+        float shade = 0;
+        for (int k = 0; k < 6; k++) {
+            float2 dir = float2(0.6 * (k % 3 - 1), k < 3 ? -1 : 1);
+            float r = k < 3 ? radius.x : radius.y;
+            for (int j = 0; j < 6; j++) {
+                float t = (j + 0.5) / 6;
+                int2 q = clamp(int2(position.xy + dir * r * t), 0, int2(view.size) - 1);
+                uint hit = ids.Load(int3(q, 0));
+                if (hit >= VOXEL_BASE) break;
+                Pair other = draws[hit >> 7];
+                if (other.instance != p.instance || materialIndex(clusters[other.cluster & CLUSTER_MASK]) != materialIndex(cl)) {
+                    shade += (k < 3 ? 0.88 : 0.60) * (1 - smoothstep(0.08, 1, t)) / 3;
+                    break;
+                }
+            }
+        }
+        s.base_color *= 1 - min(shade, 0.90) * smoothstep(1, 4, radius.x);
+    }
     float4 hairs = b.at.x * hairsOf(v[0]) + b.at.y * hairsOf(v[1]) + b.at.z * hairsOf(v[2]);
     SurfacePart.among(float4(rotate(inst.rotation, hairs.xyz), hairs.w));
     SurfacePart.strained(s, b.at.x * drawnOut(v[0]) + b.at.y * drawnOut(v[1]) + b.at.z * drawnOut(v[2]));

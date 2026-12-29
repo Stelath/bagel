@@ -402,6 +402,11 @@ struct Far {
 /// How a surface answers light, as radiance towards unit `v`, its highlights times `gloss`. The engine finds the light and
 /// adds up the answers.
 interface ISurface {
+    /// A refractive layer can shift the point seen underneath it.
+    static float2 underneath(Material m, float2 uv, float3 n, float3 v, float2 dx, float2 dy, float3 px, float3 py) { return uv; }
+    /// Distance in metres over which the material above and below a visible edge shades the surface.
+    static float2 rimReach() { return 0; }
+
     /// Before anything is asked about a mesh's surface `s` of material `m`: `mask` is the red of its roughness texture and
     /// `smooth` its normal without the normal map. For what a package keeps of the material or changes in `s`.
     static void prepare(inout Surface s, Material m, float mask, float3 smooth) {}

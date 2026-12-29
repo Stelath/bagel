@@ -20,23 +20,29 @@ edge_curves = ("jaw", "profile", "nostril", "neck", "ear_rim", "ear_lobe", "ear_
 fine = 2  # samples to a pixel
 
 
-def read(path, skip=("hair", "brows")):
-    """The parts of a person.gltf as {name: (points, triangles)}, and the middles of the eyes."""
+def read(path, skip=("hair", "brows"), attributes=()):
+    """Read points and triangles. Append UVs and normals for fitting. Skipped ribbons need only points and UVs."""
     g = json.load(open(path))
     raw = np.memmap(path[:-4] + "bin", np.uint8)
 
     def get(i):
         a = g["accessors"][i]
         v = g["bufferViews"][a["bufferView"]]
-        w = {"SCALAR": 1, "VEC3": 3}[a["type"]]
+        w = {"SCALAR": 1, "VEC2": 2, "VEC3": 3}[a["type"]]
         return np.frombuffer(raw, {5126: "<f4", 5125: "<u4"}[a["componentType"]], a["count"] * w, v.get("byteOffset", 0) + a.get("byteOffset", 0)).reshape(-1, w)
 
     parts = {}
     for p in g["meshes"][0]["primitives"]:
         name = g["materials"][p["material"]]["name"]
-        if name not in skip:
-            used, at = np.unique(get(p["indices"]), return_inverse=True)
-            parts[name] = get(p["attributes"]["POSITION"])[used].astype(float), at.reshape(-1, 3)
+        if name in skip:
+            if name in attributes:
+                used = np.unique(get(p["indices"]))
+                parts[name] = tuple(get(p["attributes"][k])[used].astype(float) for k in ("POSITION", "TEXCOORD_0"))
+            continue
+        used, at = np.unique(get(p["indices"]), return_inverse=True)
+        parts[name] = get(p["attributes"]["POSITION"])[used].astype(float), at.reshape(-1, 3)
+        if name in attributes:
+            parts[name] += tuple(get(p["attributes"][k])[used].astype(float) for k in ("TEXCOORD_0", "NORMAL"))
     # rigged.zig: five words, 64 joints of 52 bytes, then each eye's middle and size.
     eyes = np.frombuffer(open(path[:-4] + "rig", "rb").read(20 + 64 * 52 + 32)[-32:], "<f4").reshape(2, 4)[:, :3].astype(float)
     return parts, eyes
@@ -148,14 +154,19 @@ def circle(points):
 
 
 def glint(y, at, r):
-    """From the middle of the iris to that of the window in it, as shares of its radius."""
-    x0, y0 = np.round(at - r).astype(int)
-    a = ndimage.gaussian_filter(y[y0 : y0 + int(2 * r) + 1, x0 : x0 + int(2 * r) + 1], 0.7)
+    """Offset in iris radii, peak linear brightness and area over half maximum, in pixels."""
+    x0, y0 = np.maximum(np.round(at - r).astype(int), 0)
+    x1, y1 = np.maximum(np.ceil(at + r).astype(int) + 1, 0)
+    a = ndimage.gaussian_filter(y[y0:y1, x0:x1], 0.7)
     gy, gx = np.mgrid[: a.shape[0], : a.shape[1]]
     disc = np.hypot(gx + x0 - at[0], gy + y0 - at[1]) < 0.55 * r
-    label, n = ndimage.label(disc & (a > 0.5 * a[disc].max()))
+    peak = a[disc].max(initial=0)
+    if peak < 0.25:
+        return np.nan, np.nan, peak, 0
+    label, n = ndimage.label(disc & (a > 0.5 * peak))
     k = 1 + np.argmax(ndimage.sum(a, label, range(1, n + 1)))
-    return ((np.argwhere(label == k)[:, ::-1] + [x0, y0]).mean(0) - at) / r
+    spot = np.argwhere(label == k)[:, ::-1]
+    return (*((spot.mean(0) + [x0, y0] - at) / r), peak, len(spot))
 
 
 def table(parts, eyes, views, marks, pictures):
@@ -165,13 +176,19 @@ def table(parts, eyes, views, marks, pictures):
         if name not in marks:
             continue
         view = View(size, views["fov"], v, middle)
-        rims, steps = edges(*view.draw(list(parts.values())), names.index("eyes"))
+        seen, far = view.draw(list(parts.values()))
+        rims, steps = edges(seen, far, names.index("eyes"))
+        if "teeth" in names:
+            print(f"{name:7} visible teeth material: {(seen == names.index('teeth')).sum() / fine**2:.2f} px²")
         mm = 1000 * np.linalg.norm(v["at"]) / view.f
         for curve, line in marks[name].items():
             ours = rims if curve.startswith(eye_curves) else steps if curve.startswith(edge_curves) else None
             if ours is None or curve.endswith("_hand"):
                 continue
             q = evenly(line)
+            if not len(ours):
+                print(f"{name:7} {curve:14} no visible boundary ({len(q)} unmatched)")
+                continue
             d, i = cKDTree(ours).query(q)
             all_ += list(d)
             print(f"{name:7} {curve:14} {len(q):4}   {np.median(d):6.2f}   {np.quantile(d, 0.9):6.2f}        " + "  ".join(f"{x:+.1f}" for x in np.median(ours[i] - q, 0)))
@@ -199,7 +216,8 @@ def table(parts, eyes, views, marks, pictures):
                 row["wall L"] = np.median(L[y0:y1, x0:x1])
             for e in "LR":
                 if f"iris_{e}" in m:
-                    row[f"glint {e} right"], row[f"glint {e} down"] = glint(y, *circle(m[f"iris_{e}"]))
+                    for key, value in zip(("right", "down", "peak", "area"), glint(y, *circle(m[f"iris_{e}"]))):
+                        row[f"glint {e} {key}"] = value
             both.append(row)
         print(f"\n{name:22}   ours   theirs")
         for n in both[0]:
@@ -222,6 +240,10 @@ def check():
     d, i = cKDTree(steps).query(line)
     at, r = circle([[3, 0], [0, 3], [-3, 0], [2.4, 1.8]])
     assert np.allclose(at, 0) and np.isclose(r, 3)
+    light = np.zeros((20, 20))
+    assert glint(light, np.array([10, 10]), 8)[3] == 0
+    light[8:11, 9:12] = 1
+    assert glint(light, np.array([10, 10]), 8)[3] == 9
     assert 2 < np.median(d) < 4 and np.median((steps[i] - line)[:, 0]) < -2
 
 

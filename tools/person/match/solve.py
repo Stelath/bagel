@@ -163,7 +163,7 @@ curves = {
     "lip_up": [("upper lip", "skin", 1, 0.6)], "lip_low": [("lower lip", "skin", -1, 1.0)],
     "lip_line": [("upper lip", "any", -1, 0.7), ("lower lip", "any", 1, 0.7)],
     "nostril": [(None, None, 0, 1.0)], "nose_base": [(None, None, 0, 1.0)], "jaw": [(None, None, 0, 1.0)], "profile": [(None, None, 0, 0.7)], "neck": [(None, None, 0, 3.0)],
-    "ear_rim": [(None, None, 0, 2.0)], "ear_lobe": [(None, None, 0, 2.0)],
+    "ear_rim": [(None, None, 0, 2.0)], "ear_lobe": [(None, None, 0, 2.0)], "ear_top": [(None, None, 0, 2.0)],
     # Under hair, drawn as far within its outline as hair is thick: a guess.
     "skull": [(None, None, 0, 6.0)],
 }
@@ -301,15 +301,18 @@ class Drawn:
             straight = np.c_[-d[:, 1], d[:, 0]] / np.linalg.norm(d, axis=1)[:, None]
             for a, b, side, sigma in curves.get(kind, ()):
                 if (a, b) not in found:
+                    watched.setdefault(name, []).extend([np.inf] * len(c[2::5]))
                     continue
                 where, across, hang = found[a, b]
                 n = straight * np.sign(straight[:, 1:] * side + 1e-9) if side else straight
                 t = cKDTree(where)
                 for i, (q, e) in enumerate(zip(c, n)):
-                    j = np.array(t.query_ball_point(q, 5 * reach if kind == "skull" else reach), int)
+                    j = np.array(t.query_ball_point(q, {"skull": 5, "ear_top": 2.5}.get(kind, 1) * reach), int)
                     cos = across[j] @ e
                     j = j[(cos if side else np.abs(cos)) > np.cos(np.radians(40))]
                     if not len(j):
+                        if i % 5 == 2:
+                            watched.setdefault(name, []).append(np.inf)
                         continue
                     j = j[np.argmin(((where[j] - q) ** 2).sum(1) + 2 * ((where[j] - q) @ [-e[1], e[0]]) ** 2)]
                     off = (q - where[j]) @ e
@@ -453,8 +456,13 @@ def report(p, head, places, seen, index):
     print(f"  numbers {np.sqrt(e @ p.stiff[:253, :253] @ e / 170):.2f} of the usual spread from the mean; face held by {np.sqrt((p.x[253:] ** 2).mean()):.3f}, most {np.abs(p.x[253:]).max():.2f}")
 
 
+def scores(watched):
+    return "  ".join(f"{k} {np.median(d):.1f} ({np.isfinite(d).sum()}/{len(d)} matched)" for k, d in watched.items() if d)
+
+
 def check():
     """Slopes against differences, and a made head found again through three cameras."""
+    assert scores({"rim": [0.4, np.inf, 0.6]}) == "rim 0.6 (2/3 matched)"
     rng = np.random.default_rng(3)
     h = net.Head.__new__(net.Head)
     h.rest = rng.normal(0, 0.05, (60, 3))
@@ -542,7 +550,7 @@ if __name__ == "__main__":
             if i in (0, 11):
                 print("c. curves" + (", before" if i == 0 else "") + "; points left out, median px off")
                 for n, (_, w) in zip(names, lines):
-                    print(f"  {n}: " + "  ".join(f"{k} {np.median(d):.1f}" for k, d in w.items()))
+                    print(f"  {n}: " + scores(w))
             p.round([[*t, *l[0]] for t, l in zip(terms, lines)], free)
         report(p, head, places, seen["points"], index)
         if a.step == "e":
@@ -553,7 +561,7 @@ if __name__ == "__main__":
                 skin.round(p, [[*t, *l[0]] for t, l in zip(soft, lines)])
             print("e. each point by itself; points left out, median px off")
             for v, n in enumerate(names):
-                print(f"  {n}: " + "  ".join(f"{k} {np.median(d):.1f}" for k, d in drawn.terms(p, v, marks[n])[1].items()))
+                print(f"  {n}: " + scores(drawn.terms(p, v, marks[n])[1]))
             m = 1000 * np.linalg.norm(p.off[skin.free], axis=1)
             print("  moved, mm: middle %.2f, a tenth over %.2f, most %.2f" % tuple(np.quantile(m, [0.5, 0.9, 1])))
             report(p, head, places, seen["points"], index)

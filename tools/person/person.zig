@@ -66,6 +66,8 @@ pub const Look = struct {
         uneven: f32 = 1,
         pores: f32 = 1,
         oil: f32 = 0.7,
+        /// Optional fitted changes in melanin, blood and yellow pigment over the head UVs (match/appearance.py).
+        zones: ?*const @import("skin.zig").Zones = null,
         /// 0 to 1.
         freckles: f32 = 0,
         /// Tattoos all down his arms, 0 to 1 for how dark they still are.
@@ -93,20 +95,21 @@ pub const Look = struct {
         melanin: f32 = 1.5,
         /// 0 to 1.
         red: f32 = 0.1,
+        /// Fraction of linear RGB reflected after dyeing the hair on the head.
+        dye: vec.V = @splat(1),
         /// Metres, on top; the sides are cut to `sides` of it. From 0.15 on it is parted and falls instead.
         length: f32 = 0.035,
         sides: f32 = 0.35,
-        /// The file of a head of hair grown elsewhere (groom.zig), by `@embedFile`, in place of one from these numbers; its colour is
-        /// still theirs, and `length` says what falls and what does not.
+        /// Pre-grown strands (groom.zig). Colour, regrowth, tuck and wave still apply. Set wave to 0 for the file's own wave.
         groom: ?[]const u8 = null,
-        /// Where long hair is parted, metres to their left of the middle; how it waves, 0 for straight; and how much darker it is at the
-        /// root than further out, 0 for as dark, which is a third of that `regrown` metres up.
+        /// Parting in metres to their left, wave strength, and extra pigment at the root, fading by 1/e per `regrown` metres.
         parting: f32 = 0.006,
         wave: f32 = 0.4,
         roots: f32 = 0,
         regrown: f32 = 0.05,
         /// The share of what grows before the ears that is laid behind them.
         tucked: f32 = 0,
+        tuck_side: enum { both, left, right } = .both,
         /// How thick the brows are, 1 as usual.
         brows: f32 = 1,
         /// How much of a beard shows on the shaved face, 0 to 1.
@@ -117,6 +120,14 @@ pub const Look = struct {
         arms: f32 = 0,
         /// The share of hairs gone grey.
         grey: f32 = 0,
+
+        pub fn tucks(h: Hair, side: f32, lock: f32) bool {
+            return (h.tucked == 1 or h.tucked > 0.5 + 0.5 * lock) and switch (h.tuck_side) {
+                .both => true,
+                .left => side > 0,
+                .right => side < 0,
+            };
+        }
 
         /// Its colour, by what two pigments leave of light on its way through (d'Eon et al. 2011's absorption).
         pub fn tint(h: Hair) vec.V {
@@ -130,6 +141,7 @@ pub const Look = struct {
 
     pub fn valid(l: Look) bool {
         const a = l.ancestry;
+        inline for (0..3) |i| if (!(l.hair.dye[i] >= 0 and l.hair.dye[i] <= 1)) return false;
         return l.age >= 18 and l.age <= 100 and (l.tall orelse 1.7) >= 1.4 and (l.tall orelse 1.7) <= 2.1 and @abs(l.heavy orelse 0) <= 3 and l.sex >= 0 and l.sex <= 1 and a.middle_eastern + a.asian + a.white + a.black > 0 and l.hair.length >= 0 and l.hair.length <= 0.7 and @abs(l.hair.parting) <= 0.04 and l.hair.wave >= 0 and l.hair.tucked >= 0 and l.hair.tucked <= 1 and l.hair.roots >= 0 and l.hair.regrown > 0 and l.hair.brows >= 0 and l.hair.down >= 0 and l.hair.arms >= 0 and l.skin.wet >= 0 and l.skin.wet <= 1 and (l.wears.shirt or l.wears.jacket != null or l.wears.trousers != null) and @abs(l.eyes.apart) <= 0.006 and @abs(l.eyes.iris - 1) <= 0.2 and
             for ([_]?wear.Garment{ l.wears.jacket, l.wears.trousers, l.wears.gloves, l.wears.shoes, l.wears.cap, l.wears.gaiter }) |g| {
                 if (g != null and !(g.?.tile > 0 and g.?.loose >= 0 and g.?.loose <= 2)) break false;
