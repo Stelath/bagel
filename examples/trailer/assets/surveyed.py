@@ -588,6 +588,9 @@ def road():
     # What the mountain lets fall lies in pale streams down the slope, few between them.
     s, z, big, lot = -26 - r.exponential(48, 9000), r.uniform(-240, 70, 9000), np.clip(r.lognormal(-0.75, 0.5, 9000), 0.22, 2.2), r.uniform(size=9000); keep = (lot < 0.06 + 0.5 * smooth(0.5, 1.5, N1(0.45 * s, z, 15) + 0.5 * N2(s, z, 5.5))) & (s > S0 + 4)
     for a_, b_, c_ in zip(s[keep], z[keep], big[keep]): block('rubble', float(c_), float(a_), float(b_), 0.25, True, far=1)
+    # And the bank right of the road is what its builders broke out and threw over, with little that grows between.
+    s, z, big, lot = r.uniform(5, 27, 5200), r.uniform(-34, 84, 5200), np.clip(r.lognormal(-0.95, 0.55, 5200), 0.16, 1.5), r.uniform(size=5200); keep = lot < (0.10 + 0.75 * smooth(-0.5, 0.9, N1(s, 0.5 * z, 7) + 0.6 * N2(s, z, 2.6))) * smooth(27, 14, s) * smooth(-34, -14, z)
+    for a_, b_, c_ in zip(s[keep], z[keep], big[keep]): block('rubble', float(c_), float(a_), float(b_), 0.3, True, far=int(a_ > 9))
     p.write('fly_road'); print(count, 'stones')
 
 
