@@ -56,6 +56,18 @@ pub const View = extern struct {
     dither: u32 = 0,
     frame: u32 = 0,
     _pad: [2]u32 = @splat(0),
+    /// Trial: the wind, all zero for none (the sun's cascades draw still).
+    wind: Wind = .{},
+};
+
+/// Trial: the wind as shaders/shared.slang's `windOffset` takes it.
+pub const Wind = extern struct {
+    /// x, z: unit direction it blows towards; y: strength, 1 for 10 m/s; w: metres any point may move, for culling.
+    field: [4]f32 = @splat(0),
+    /// sin and cos of the sway's phase, then of the branches'.
+    wave: [4]f32 = @splat(0),
+    /// sin and cos of the leaves' flutter, then the gust field's scroll in metres.
+    flutter: [4]f32 = @splat(0),
 };
 
 /// What shaders/taa.slang gets.
@@ -75,6 +87,11 @@ pub const Taa = extern struct {
     sharpness: f32,
     /// 0 for no history, 2 for history from the same view (the camera stood still), 1 for another.
     valid: u32,
+    /// Trial: (ndc x, ndc y, reversed depth, 1) to the world position times the depth; last frame's view; the wind now and then.
+    from_screen: [4][4]f32 = @splat(@splat(0)),
+    last_view_proj: [4][4]f32 = @splat(@splat(0)),
+    wind: Wind = .{},
+    last_wind: Wind = .{},
 };
 
 /// A baked mesh in the geometry stream.
@@ -199,7 +216,16 @@ pub const Sky = extern struct {
     ground_radius: f32,
     /// km, as the sky-view table was built for.
     camera_radius: f32,
-    _pad: u32 = 0,
+    /// Trial: 1 when any of the weather below is on.
+    weather: u32 = 0,
+    /// Trial: fog's density per metre at its base, its base's height, the height over which it falls by e, the sun's mean share through the clouds.
+    fog: [4]f32 = @splat(0),
+    /// Trial: the ground mist, as `fog`; w unused.
+    mist: [4]f32 = @splat(0),
+    /// Trial: cloud cover 0 to 1, optical depth of a full cloud, the layer's height in metres, wetness 0 to 1.
+    cloud: [4]f32 = @splat(0),
+    /// Trial: the cloud map's scroll in metres (x, z), its tile in metres, w unused.
+    cloud_offset: [4]f32 = @splat(0),
 };
 
 /// What the passes building the sky's tables get (shaders/air.slang): the atmosphere in km and per km.
@@ -222,7 +248,10 @@ pub const Air = extern struct {
     ground_radius: f32,
     top_radius: f32,
     camera_radius: f32,
-    _pad: [2]u32 = @splat(0),
+    /// Trial: the clouds' cover 0 to 1, and the light their base gives per unit of the sun outside the air (rgb).
+    cloud_cover: f32 = 0,
+    _pad: u32 = 0,
+    cloud: [4]f32 = @splat(0),
 };
 
 /// One question for the self-test's sky probe (shaders/skyprobe.slang).

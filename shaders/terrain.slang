@@ -7,6 +7,7 @@
 import shared;
 import heightfield;
 import lighting;
+import sky;
 
 /// Mirrored by `terrain.max_layers`.
 static const uint MAX_LAYERS = 8;
@@ -193,6 +194,7 @@ Surface groundSurface(float3 position, float3 normal, float3 p_dx, float3 p_dy) 
     float3 base = 0;
     float3 n = 0;
     float roughness = 0;
+    float height = 0; // trial: the blended layers' texture height, where water gathers first
     [unroll] for (uint j = 0; j < BLEND_LAYERS; j++) {
         float b = blend[j] / total;
         if (b <= 0) continue;
@@ -224,6 +226,23 @@ Surface groundSurface(float3 position, float3 normal, float3 p_dx, float3 p_dy) 
         base += b * colours[j].rgb;
         n += b * layer;
         roughness += b * lerp(rough, ground.tiling[id].y, near);
+        height += b * colours[j].a;
+    }
+    // Trial: puddles (Lagarde 2013, "Water drop 3a"): with the ground wet past a third, water fills its texture's low
+    // parts on level ground, flat and glossy; darker, as water over soil is.
+    // Trial: the ground's own wetness: soil, litter and grass darken (porous, Lagarde's 0.2 at most for bare soil;
+    // less here, since grass and litter are much of the ground) and barely gloss; shading's rule is not applied again.
+    float wet = sky.cloud.w;
+    // Second look: darker (0.45) and barely glossier (0.75): with no occlusion of the sky's specular, any gloss reads
+    // as a grey sheen under overcast; puddles only past 0.8, a few, since they reflect the sky's irradiance, not the sky.
+    base *= lerp(1.0, 0.45, wet);
+    roughness = lerp(roughness, min(roughness, 0.75), wet);
+    if (wet > 0.8) {
+        float level = (wet - 0.8) * 1.5;
+        float puddle = saturate((level - height) * 12) * smoothstep(0.97, 0.995, normal.y);
+        n = lerp(n, normal, puddle);
+        roughness = lerp(roughness, 0.03, puddle);
+        base *= lerp(1.0, 0.55, puddle);
     }
 
     Surface s;
@@ -234,6 +253,8 @@ Surface groundSurface(float3 position, float3 normal, float3 p_dx, float3 p_dy) 
     s.roughness = clamp(roughness, MIN_ROUGHNESS, 1);
     s.foliage = false;
     s.geo = normal;
+    s.rest = position;
+    s.wet = 0;
     return s;
 }
 

@@ -17,6 +17,8 @@ struct Surface {
     float roughness; // perceptual, 0 to 1
     bool foliage;
     float3 geo; // unit geometric normal, either way round, for the shadows' offset
+    float3 rest; // trial: where the shadows are looked up, the position without wind
+    float wet; // trial: how much of the weather's wetness `wetSurface` applies; 0 where the surface did its own
 };
 
 /// Below this, GGX's highlight is narrower than a pixel and flickers.
@@ -84,18 +86,34 @@ Surface materialSurface(Material m, float3 position, float3 normal, bool back, f
     // The triangle's plane, which the position's derivatives lie in; the normal where they are parallel.
     float3 g = cross(p_dx, p_dy);
     o.geo = dot(g, g) > 1e-30 ? normalize(g) : n;
+    o.rest = position;
+    o.wet = 1;
     return o;
 }
 
 /// Radiance leaving `s` towards `eye`, as the camera sees it.
+/// Trial: a surface wet by `sky.cloud.w` (Lagarde 2012-2013, "Water drop" 2b and 3a): porous (rough) surfaces darken
+/// most, every surface turns glossier; leaves, waxed, darken little. Up-facing surfaces take more rain.
+Surface wetSurface(Surface s) {
+    float wet = sky.cloud.w * s.wet * lerp(0.6, 1.0, saturate(s.geo.y * s.geo.y));
+    if (wet <= 0) return s;
+    float porosity = s.foliage ? 0.1 : saturate((s.roughness - 0.5) / 0.4);
+    float factor = lerp(1.0, 0.2, porosity);
+    s.base_color *= lerp(1.0, factor, wet);
+    // Lagarde's gloss rule in roughness: towards a water film's 0.1, less so for porous surfaces that drink it.
+    s.roughness = lerp(s.roughness, min(s.roughness, s.foliage ? 0.4 : 0.1), wet * (s.foliage ? 0.5 : lerp(1.0, 0.6, porosity)));
+    return s;
+}
+
 float3 shade(Surface s, float3 eye) {
+    if (sky.cloud.w > 0) s = wetSurface(s);
     float3 v = normalize(eye - s.position);
     float3 n = s.normal;
     float n_dot_v = max(dot(n, v), 1e-4);
     float3 l = sky.sun_direction.xyz;
     float n_dot_l = dot(n, l);
     uint cascade;
-    float3 sun = sky.sun_illuminance.rgb * sunVisibility(s.position, s.geo, cascade);
+    float3 sun = sky.sun_illuminance.rgb * sunVisibility(s.rest, s.geo, cascade);
     sun *= cascadeTint(cascade);
     float3 diffuse = s.base_color * (1 - s.metallic);
     float3 f0 = lerp(float3(0.04), s.base_color, s.metallic);
@@ -187,6 +205,14 @@ float3 shadeVoxel(uint4 r, uint seed, float4 q, float3 world, float3 eye) {
     float3 md = float3(unorm8(r.y, 16), unorm8(r.y, 24), unorm8(r.z, 0));
     float3 mo = 0.5 * float3(snorm8(r.z, 8), snorm8(r.z, 16), snorm8(r.z, 24)); // xy, xz, yz
     float roughness = max(unorm8(r.w, 24), MIN_ROUGHNESS);
+    if (sky.cloud.w > 0) {
+        // Trial: wet, as `wetSurface`, its thin share as leaves.
+        float tw = max(md.x + md.y + md.z, 1e-3);
+        float thin = saturate(2 * tw - 1) / tw;
+        float porosity = lerp(saturate((roughness - 0.5) / 0.4), 0.1, thin);
+        albedo *= lerp(1.0, lerp(1.0, 0.2, porosity), sky.cloud.w);
+        roughness = lerp(roughness, min(roughness, lerp(0.1, 0.4, thin)), sky.cloud.w * lerp(lerp(1.0, 0.6, porosity), 0.5, thin));
+    }
     float alpha = roughness * roughness;
     float4 qc = conjugate(q);
     float3 l = rotate(qc, sky.sun_direction.xyz);

@@ -40,7 +40,9 @@ VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     if (vid >= triangleCount(cl) * 3) return o;
     Instance inst = instances[p.instance];
     Vertex v = vertices[indices[cl.index_offset + vid]];
-    o.position = mul(view.view_proj, float4(inst.position + rotate(inst.rotation, v.position) * inst.scale, 1.0));
+    float3 world = inst.position + rotate(inst.rotation, v.position) * inst.scale;
+    if (view.wind.field.y > 0) world += windOffset(view.wind, inst, v.position, list.index == (ALPHA_TESTED_LIST | TWO_SIDED_LIST));
+    o.position = mul(view.view_proj, float4(world, 1.0));
     o.uv = float2(v.u, v.v);
     return o;
 }

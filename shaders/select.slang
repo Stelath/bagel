@@ -123,6 +123,9 @@ void walk(uint index, uint lane, Instance inst, BakedMesh mesh, float3 centre, f
         if (pixels(view, inst, cl.self_sphere, cl.self_error) > view.threshold_px) continue;
         float3 sc = inst.position + rotate(inst.rotation, cl.sphere.xyz) * inst.scale;
         float sr = cl.sphere.w * inst.scale;
+        float4 ws = windSphere(view.wind, inst, cl.sphere.xyz, sr, sc);
+        sc = ws.xyz;
+        sr = ws.w;
         if ((occlusion.flags & CULL_FRUSTUM) != 0 && !inFrustum(sc, sr)) continue;
         if (!casts(sc, sr)) continue;
         if ((occlusion.flags & CULL_CONES) != 0 && facesAway(inst, cl.cone, sc, sr)) continue;
@@ -157,6 +160,7 @@ void cs_first(uint3 id : SV_DispatchThreadID) {
     Instance inst = instances[index];
     float3 centre = inst.position + rotate(inst.rotation, mesh.bounds.xyz) * inst.scale;
     float radius = mesh.bounds.w * inst.scale;
+    radius += windReach(view.wind, inst, centre.y + radius - inst.position.y);
     if (!inFrustum(centre, radius) || !casts(centre, radius)) return;
     counts[0].instances.add(1);
     if ((occlusion.flags & CULL_INSTANCES) != 0 && hidden(centre, radius)) {
@@ -178,7 +182,8 @@ void cs_walk(uint3 id : SV_DispatchThreadID) {
         BakedMesh mesh = meshes[instance_meshes[index]];
         Instance inst = instances[index];
         float3 centre = inst.position + rotate(inst.rotation, mesh.bounds.xyz) * inst.scale;
-        walk(index, i % WALK_LANES, inst, mesh, centre, mesh.bounds.w * inst.scale, entry >> 28, true);
+        float radius = mesh.bounds.w * inst.scale;
+        walk(index, i % WALK_LANES, inst, mesh, centre, radius + windReach(view.wind, inst, centre.y + radius - inst.position.y), entry >> 28, true);
     }
 }
 
@@ -192,6 +197,7 @@ void cs_second(uint3 id : SV_DispatchThreadID) {
         Instance inst = instances[index];
         float3 centre = inst.position + rotate(inst.rotation, mesh.bounds.xyz) * inst.scale;
         float radius = mesh.bounds.w * inst.scale;
+        radius += windReach(view.wind, inst, centre.y + radius - inst.position.y);
         if (hidden(centre, radius)) continue;
         FarClass f = farClass(view, mesh, inst.scale, length(centre - view.eye.xyz));
         if (f.voxels && i % WALK_LANES == 0) appendFar(index, mesh, f, false);
@@ -204,6 +210,7 @@ void cs_second(uint3 id : SV_DispatchThreadID) {
         Selectable cl = clusters[c & CLUSTER_MASK];
         Instance inst = instances[instance];
         float3 sc = inst.position + rotate(inst.rotation, cl.sphere.xyz) * inst.scale;
-        if (!hidden(sc, cl.sphere.w * inst.scale)) emit(instance, c & CLUSTER_MASK, cl, c >> 28, false);
+        float4 ws = windSphere(view.wind, inst, cl.sphere.xyz, cl.sphere.w * inst.scale, sc);
+        if (!hidden(ws.xyz, ws.w)) emit(instance, c & CLUSTER_MASK, cl, c >> 28, false);
     }
 }

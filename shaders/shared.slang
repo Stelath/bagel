@@ -17,6 +17,13 @@ struct Camera {
     uint _pad0, _pad1, _pad2;
 };
 
+/// Trial: the wind, mirrored by `shared.Wind`.
+struct Wind {
+    float4 field; // xz unit direction, y strength (1 for 10 m/s), w metres any point may move
+    float4 wave; // sin, cos of the sway's phase; sin, cos of the branches'
+    float4 flutter; // sin, cos of the leaves' flutter; the gust field's scroll in metres
+};
+
 /// The frame's view, for the baked geometry stream, its passes and the resolve.
 struct View {
     float4x4 view_proj;
@@ -42,6 +49,7 @@ struct View {
     uint dither; // xored into the band's `bayer` value
     uint frame; // salts the hashes of the alpha test's cutoff and the splats' keep
     uint _pad0, _pad1;
+    Wind wind; // trial
 };
 
 /// A baked mesh in the geometry stream.
@@ -342,4 +350,94 @@ float4 fullScreen(uint vid) {
 float3 viewRay(View view, float2 pixel) {
     float2 ndc = float2(pixel.x / view.size.x * 2 - 1, 1 - pixel.y / view.size.y * 2);
     return normalize(view.ray_z.xyz + ndc.x * view.ray_x.xyz + ndc.y * view.ray_y.xyz);
+}
+
+/// Trial: value noise on a lattice of `period` cells, 0 to 1, smooth.
+float hashCell(int2 c, uint period, uint salt) {
+    uint2 p = uint2(c % int(period) + int(period)) % period;
+    uint h = p.x * 0x8da6b343u ^ p.y * 0xd8163841u ^ salt * 0xcb1ab31fu;
+    h ^= h >> 16;
+    h *= 0x7feb352du;
+    h ^= h >> 15;
+    h *= 0x846ca68bu;
+    h ^= h >> 16;
+    return float(h >> 8) / 16777216.0;
+}
+
+float valueNoise(float2 p, uint period, uint salt) {
+    float2 i = floor(p);
+    float2 f = p - i;
+    f = f * f * (3 - 2 * f);
+    int2 c = int2(i);
+    float a = hashCell(c, period, salt);
+    float b = hashCell(c + int2(1, 0), period, salt);
+    float d = hashCell(c + int2(0, 1), period, salt);
+    float e = hashCell(c + int2(1, 1), period, salt);
+    return lerp(lerp(a, b, f.x), lerp(d, e, f.x), f.y);
+}
+
+/// Trial: the gust field's lattice: cells of GUST_CELL metres, GUST_PERIOD a side, scrolled by the CPU modulo the tile.
+static const float GUST_CELL = 40;
+static const uint GUST_PERIOD = 64;
+/// Metres the top of a tree GUST_HEIGHT tall leans at strength 1; branch tips and leaves.
+static const float BEND = 0.15;
+static const float GUST_HEIGHT = 10;
+static const float BRANCH = 0.05;
+static const float FLUTTER = 0.015;
+
+/// Trial: how far the wind moves the point at `local` (mesh space, its base at y 0) of `inst`, in world space. A main
+/// bend along the wind growing as the height squared with a gust from a scrolling noise field at the instance's base and
+/// a sway at a phase per instance (Sousa 2007, GPU Gems 3 ch. 16); branches bob by distance from the trunk's axis;
+/// leaves (alpha-tested two-sided materials) flutter. No baked weights.
+float3 windOffset(Wind w, Instance inst, float3 local, bool foliage) {
+    float s = w.field.y;
+    if (s <= 0) return 0;
+    float3 m = local * inst.scale;
+    float h = max(m.y, 0);
+    uint seed = asuint(inst.position.x) * 0x9e3779b9u ^ asuint(inst.position.z) * 0x85ebca6bu;
+    seed ^= seed >> 15;
+    seed *= 0x2c1b3c6du;
+    seed ^= seed >> 12;
+    float phase = float(seed >> 8) / 16777216.0 * 2 * PI;
+    float sp = sin(phase);
+    float cp = cos(phase);
+    float gust = valueNoise((inst.position.xz - w.flutter.zw) / GUST_CELL, GUST_PERIOD, 3);
+    float sway = w.wave.x * cp + w.wave.y * sp; // sin(wt + phase)
+    float side = w.wave.y * cp - w.wave.x * sp; // cos(wt + phase)
+    float bend = s * BEND * min(h * h / (GUST_HEIGHT * GUST_HEIGHT), 4);
+    float along = bend * (0.4 + 0.8 * gust + 0.3 * sway);
+    float across = bend * 0.15 * side;
+    float2 d = w.field.xz;
+    float3 o = float3(d.x * along - d.y * across, 0, d.y * along + d.x * across);
+    o.y = -0.5 * dot(o.xz, o.xz) / max(h, 1); // the top keeps its distance from the base, roughly
+    float r = length(m.xz);
+    float reach = saturate(r / 4);
+    float bp = dot(m, float3(0.7, 0.4, 0.9)) + phase;
+    o.y += s * BRANCH * reach * reach * (0.5 + gust) * (w.wave.z * cos(bp) + w.wave.w * sin(bp));
+    if (foliage) {
+        float fp = dot(m, float3(5.1, 3.7, 4.3));
+        o += float3(d.x, 0.7, d.y) * (s * FLUTTER * (0.3 + gust) * (w.flutter.x * cos(fp) + w.flutter.y * sin(fp)));
+    }
+    return o;
+}
+
+/// Trial: a cluster's sphere (mesh space centre `c`, world radius `r`) under the wind: moved as its centre moves, grown
+/// by how much the bend can differ across it (the bend's height derivative over the sphere) plus the branches and leaves.
+float4 windSphere(Wind w, Instance inst, float3 c, float r, float3 world_centre) {
+    if (w.field.y <= 0) return float4(world_centre, r);
+    float h = max(c.y * inst.scale, 0);
+    float lo = max(h - r, 0);
+    float hi = h + r;
+    float spread = BEND * (min(hi * hi, 4 * GUST_HEIGHT * GUST_HEIGHT) - min(lo * lo, 4 * GUST_HEIGHT * GUST_HEIGHT)) / (GUST_HEIGHT * GUST_HEIGHT) * 1.53;
+    float grow = w.field.y * (spread + 2 * BRANCH * 1.5 + 2 * FLUTTER * 1.3 * 1.25);
+    return float4(world_centre + windOffset(w, inst, c, false), r + grow);
+}
+
+/// Trial: the most any point of `inst` at most `top` metres above its base moves under `windOffset`, for culling: the
+/// bend's bound at that height (0.4 + 0.8 + 0.3 along, 0.15 across, 2% for the drop), the branches' and the leaves'.
+float windReach(Wind w, Instance inst, float top) {
+    float s = w.field.y;
+    if (s <= 0) return 0;
+    float h = max(top, 0);
+    return s * (BEND * min(h * h / (GUST_HEIGHT * GUST_HEIGHT), 4) * 1.53 + BRANCH * 1.5 + FLUTTER * 1.3 * 1.25);
 }

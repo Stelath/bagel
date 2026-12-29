@@ -28,7 +28,9 @@ struct Air {
     float ground_radius; // km
     float top_radius; // km
     float camera_radius; // km
-    uint _pad0, _pad1;
+    float cloud_cover; // trial
+    uint _pad1;
+    float4 cloud; // trial: rgb the cloud base's light per unit of the sun outside the air; w the clouds' mean optical depth
 };
 
 /// Table sizes, as the reference implementation's; mirrored in src/render/sky.zig.
@@ -37,7 +39,11 @@ static const uint MULTISCATTERING_SIZE = 32;
 static const uint2 SKY_VIEW_SIZE = uint2(192, 108);
 static const uint IRRADIANCE_SIZE = 32;
 /// The seam's texture: the sky-view table, with the irradiance table below it at the left.
-static const uint2 SKY_SIZE = uint2(SKY_VIEW_SIZE.x, SKY_VIEW_SIZE.y + IRRADIANCE_SIZE);
+/// Trial: below them the cloud map, a tile of CLOUD_TEXELS a side with a texel of the tile's far side around it, so
+/// bilinear filtering wraps; rgba: cloud shape, detail, unused, unused.
+static const uint CLOUD_TEXELS = 138; // so the texture is twice the old height and every old coordinate halves exactly
+static const uint CLOUD_ROW = SKY_VIEW_SIZE.y + IRRADIANCE_SIZE;
+static const uint2 SKY_SIZE = uint2(SKY_VIEW_SIZE.x, CLOUD_ROW + CLOUD_TEXELS + 2);
 /// The haze volume: layers of `HAZE_SIZE` texels square across the view, layer k holding the haze over
 /// HAZE_KM ((k + 1) / HAZE_LAYERS)^2 km, side by side in one texture `HAZE_ROW` layers across.
 static const uint HAZE_SIZE = 32;

@@ -32,6 +32,8 @@ pub fn main(init: std.process.Init) !u8 {
     var scale: ?f32 = null;
     var error_px: f32 = 1;
     var switch_px: ?f32 = null;
+    var wind_shadows = false;
+    var wind_motion = true;
     var i: usize = 1;
     while (i < args.len) : (i += 1) {
         if (std.mem.eql(u8, args[i], "--window")) {
@@ -52,6 +54,14 @@ pub fn main(init: std.process.Init) !u8 {
         }
         if (std.mem.eql(u8, args[i], "--tint-cascades")) {
             shadows.tint = true;
+            continue;
+        }
+        if (std.mem.eql(u8, args[i], "--no-wind-motion")) {
+            wind_motion = false;
+            continue;
+        }
+        if (std.mem.eql(u8, args[i], "--wind-shadows")) {
+            wind_shadows = true;
             continue;
         }
         if (std.mem.eql(u8, args[i], "--reference")) {
@@ -89,6 +99,21 @@ pub fn main(init: std.process.Init) !u8 {
             for (&shot.move) |*v| v.* = std.fmt.parseFloat(f32, parts.next() orelse return usage()) catch return usage();
         } else if (std.mem.eql(u8, args[i], "--switch")) {
             switch_px = std.fmt.parseFloat(f32, value orelse return usage()) catch return usage();
+        } else if (std.mem.eql(u8, args[i], "--weather")) {
+            // Trial: --weather name=value,... over `Weather`'s fields.
+            var parts = std.mem.splitScalar(u8, value orelse return usage(), ',');
+            var w: bagel.Weather = shot.weather orelse .{};
+            while (parts.next()) |part| {
+                const eq = std.mem.indexOfScalar(u8, part, '=') orelse return usage();
+                const v = std.fmt.parseFloat(f32, part[eq + 1 ..]) catch return usage();
+                var found = false;
+                inline for (@typeInfo(bagel.Weather).@"struct".field_names) |name| if (std.mem.eql(u8, name, part[0..eq])) {
+                    @field(w, name) = v;
+                    found = true;
+                };
+                if (!found) return usage();
+            }
+            shot.weather = w;
         } else if (std.mem.eql(u8, args[i], "--time")) {
             shot.time = std.fmt.parseFloat(f32, value orelse return usage()) catch return usage();
         } else if (std.mem.eql(u8, args[i], "--look")) {
@@ -144,6 +169,8 @@ pub fn main(init: std.process.Init) !u8 {
     try game.init(&app);
     app.renderer.culling = culling;
     app.renderer.shadows = shadows;
+    app.renderer.shadow_wind = wind_shadows;
+    app.renderer.taa_wind = wind_motion;
     app.renderer.taa.on = antialias;
     if (scale) |s| app.renderer.taa.scale = s;
     app.error_px = error_px;
@@ -152,7 +179,7 @@ pub fn main(init: std.process.Init) !u8 {
 
     if (shot.path) |path| return writeFrame(&app, &device, init.io, path, shot);
     // The benchmark measures each of `App.bench_view`'s views, one after the other, each once its world is loaded.
-    if (bench) try startBenchView(&app, 0, shot.time);
+    if (bench) try startBenchView(&app, 0, shot);
     var start = bagel.platform.now();
     var last = start;
     var frames: u32 = 0;
@@ -165,7 +192,7 @@ pub fn main(init: std.process.Init) !u8 {
             if (passes) breakdown.print();
             if (split) try bagel.split.print(&app, &device);
             if (app.bench_view == 2) break;
-            try startBenchView(&app, app.bench_view.? + 1, shot.time);
+            try startBenchView(&app, app.bench_view.? + 1, shot);
             start = bagel.platform.now();
             frames = 0;
             gpu_seconds = 0;
@@ -229,7 +256,7 @@ const Breakdown = struct {
 /// written as FILE with its frame's number before the extension.
 /// `--reference` draws a 4x4 supersampled reference instead: 16 frames, each alone and at one point of a 4x4 grid in
 /// the pixel, averaged as displayed.
-const Shot = struct { path: ?[]const u8 = null, view: ?u32 = null, time: ?f32 = null, look: ?[6]f32 = null, sequence: u32 = 0, move: [4]f32 = @splat(0), reference: bool = false };
+const Shot = struct { weather: ?bagel.Weather = null, path: ?[]const u8 = null, view: ?u32 = null, time: ?f32 = null, look: ?[6]f32 = null, sequence: u32 = 0, move: [4]f32 = @splat(0), reference: bool = false };
 
 fn usage() u8 {
     std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, --scale FRACTION, and --frame FILE.ppm with --view N, --look X,Y,Z,X,Y,Z, --time HOURS, --sequence N, --move DX,DY,DZ,TURN and --reference; for diagnostics --passes, --split, --without occlusion|instances|clusters|frustum|cones|shadows|shadow-cache|taa, --tint-cascades, --error PIXELS and --switch PIXELS; --time HOURS also sets the benchmark's time of day\n", .{});
@@ -244,10 +271,9 @@ fn writeFrame(app: *bagel.App, device: *bagel.gpu.Device, io: std.Io, path: []co
         app.camera.position = l[0..3].*;
         app.camera.target = l[3..6].*;
     }
-    if (shot.time) |t| {
-        app.environment.time_of_day = t;
-        app.environment.exposure = app.environment.meteredExposure();
-    }
+    if (shot.time) |t| app.environment.time_of_day = t;
+    if (shot.weather) |w| app.environment.weather = w;
+    if (shot.time != null or shot.weather != null) app.environment.exposure = app.environment.meteredExposure();
     try app.loadWorld();
     // A few frames first: the sky's tables and the world's uploads settle. Then the anti-aliasing's history starts
     // again and gathers 16 frames, the last read back.
@@ -319,14 +345,13 @@ fn writePpm(device: *bagel.gpu.Device, io: std.Io, path: []const u8, bytes: []co
 
 /// Places the camera for bench view `v`, at the game's time of day or `time`, and loads the world around it, so
 /// every run times the same scene.
-fn startBenchView(app: *bagel.App, v: u32, time: ?f32) !void {
+fn startBenchView(app: *bagel.App, v: u32, shot: Shot) !void {
     app.bench_view = v;
     app.renderer.taa.cut();
     try game.update(app, 0);
-    if (time) |t| {
-        app.environment.time_of_day = t;
-        app.environment.exposure = app.environment.meteredExposure();
-    }
+    if (shot.time) |t| app.environment.time_of_day = t;
+    if (shot.weather) |w| app.environment.weather = w;
+    if (shot.time != null or shot.weather != null) app.environment.exposure = app.environment.meteredExposure();
     try app.loadWorld();
     app.renderer.cascades.redraws = 0;
     app.renderer.cascades.sweeps = 0;

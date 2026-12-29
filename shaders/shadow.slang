@@ -54,6 +54,7 @@ float sunVisibility(float3 position, float3 geo, out uint cascade) {
         float reference = (p.y + shadow.ground_depth.z - shadow.ground_depth.x) * shadow.ground_depth.y;
         visible = min(visible, shadow_maps.SampleCmpLevelZero(shadow_compare, float3(uv, float(CASCADES)), reference));
     }
+    if (sky.cloud.x > 0) visible *= cloudShadow(position);
     return visible;
 }
 

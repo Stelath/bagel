@@ -70,6 +70,8 @@ pub const Taa = struct {
         /// What the textures' groups were made with.
         scene: gpu.Texture,
         depth: gpu.Texture,
+        ids: gpu.Texture,
+        draws: gpu.Buffer,
         /// The pass writing texture k reads the other; the tone pass reads texture k.
         groups: [2]gpu.BindGroup,
         tone_groups: [2]gpu.BindGroup,
@@ -83,7 +85,7 @@ pub const Taa = struct {
                 .fragment_entry = "fs_main",
                 .color_format = .rgba16_float,
                 .cull_mode = .none,
-                .bindings = &.{ .uniform, .texture, .texture, .texture, .sampler },
+                .bindings = &.{ .uniform, .texture, .texture, .texture, .sampler, .texture, .storage, .storage },
             }),
             .uniform = try d.createBuffer(.{ .size = @sizeOf(shared.Taa), .usage = .{ .uniform = true, .copy_dst = true } }),
             .sampler = try d.createSampler(.{ .mip_filter = .nearest, .address_mode = .clamp_to_edge }),
@@ -122,9 +124,12 @@ pub const Taa = struct {
     /// Blends this frame's `scene` (with its `depth`) into the history in a pass of its own, after everything that
     /// draws the scene, and returns the tone pass's group, which reads what it wrote. `view` is the frame's without
     /// jitter, `exposure` the tone pass's.
-    pub fn draw(self: *Taa, d: *gpu.Device, frame: *gpu.Frame, view: View, scene: gpu.Texture, depth: gpu.Texture, exposure: f32, tone: gpu.RenderPipeline, tone_uniform: gpu.Buffer) !gpu.BindGroup {
+    /// Trial: what the pass needs to follow the wind: the ids, the pair lists and instances, the wind now and last frame.
+    pub const Motion = struct { ids: gpu.Texture, draws: gpu.Buffer, instances: gpu.Buffer, now: shared.Wind, last: shared.Wind };
+
+    pub fn draw(self: *Taa, d: *gpu.Device, frame: *gpu.Frame, view: View, scene: gpu.Texture, depth: gpu.Texture, exposure: f32, tone: gpu.RenderPipeline, tone_uniform: gpu.Buffer, motion: Motion) !gpu.BindGroup {
         const out = d.size();
-        try self.prepare(d, out, scene, depth, tone, tone_uniform);
+        try self.prepare(d, out, scene, depth, tone, tone_uniform, motion);
         const h = &self.history.?;
         const size = self.sceneSize(out);
         const write = ~h.current;
@@ -144,6 +149,10 @@ pub const Taa = struct {
             .accumulate = 1 / @as(f32, @floatFromInt(self.index +| 1)),
             .sharpness = if (std.meta.eql(size, out)) 0 else upsample_sharpness,
             .valid = if (self.last == null or self.fixed != null) 0 else if (std.meta.eql(self.last.?, view.unjittered)) 2 else 1,
+            .from_screen = @bitCast(from_screen),
+            .last_view_proj = @bitCast(self.last orelse view.unjittered),
+            .wind = motion.now,
+            .last_wind = motion.last,
         }));
         var pass = frame.beginRenderPass(.{ .color = .{ .texture = h.textures[write] } });
         pass.setPipeline(self.pipeline);
@@ -157,9 +166,9 @@ pub const Taa = struct {
     }
 
     /// The history at the surface's size, and groups for this frame's targets; a new size drops the history.
-    fn prepare(self: *Taa, d: *gpu.Device, out: [2]u32, scene: gpu.Texture, depth: gpu.Texture, tone: gpu.RenderPipeline, tone_uniform: gpu.Buffer) !void {
+    fn prepare(self: *Taa, d: *gpu.Device, out: [2]u32, scene: gpu.Texture, depth: gpu.Texture, tone: gpu.RenderPipeline, tone_uniform: gpu.Buffer, motion: Motion) !void {
         if (self.history) |h| {
-            if (std.meta.eql(h.size, out) and std.meta.eql(h.scene, scene) and std.meta.eql(h.depth, depth)) return;
+            if (std.meta.eql(h.size, out) and std.meta.eql(h.scene, scene) and std.meta.eql(h.depth, depth) and std.meta.eql(h.ids, motion.ids) and std.meta.eql(h.draws, motion.draws)) return;
             if (!std.meta.eql(h.size, out)) {
                 for (h.textures) |t| d.destroyTexture(t);
                 self.history = null;
@@ -168,14 +177,16 @@ pub const Taa = struct {
         if (self.history == null) {
             var textures: [2]gpu.Texture = undefined;
             for (&textures) |*t| t.* = try d.createTexture(.{ .width = out[0], .height = out[1], .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true, .copy_src = true } });
-            self.history = .{ .size = out, .textures = textures, .scene = scene, .depth = depth, .groups = undefined, .tone_groups = undefined };
+            self.history = .{ .size = out, .textures = textures, .scene = scene, .depth = depth, .ids = motion.ids, .draws = motion.draws, .groups = undefined, .tone_groups = undefined };
             self.last = null;
         }
         const h = &self.history.?;
         h.scene = scene;
         h.depth = depth;
+        h.ids = motion.ids;
+        h.draws = motion.draws;
         for (0..2) |k| {
-            h.groups[k] = try d.createBindGroup(self.pipeline, &.{ .{ .buffer = self.uniform }, .{ .texture = scene }, .{ .texture = depth }, .{ .texture = h.textures[1 - k] }, .{ .sampler = self.sampler } });
+            h.groups[k] = try d.createBindGroup(self.pipeline, &.{ .{ .buffer = self.uniform }, .{ .texture = scene }, .{ .texture = depth }, .{ .texture = h.textures[1 - k] }, .{ .sampler = self.sampler }, .{ .texture = motion.ids }, .{ .buffer = motion.draws }, .{ .buffer = motion.instances } });
             h.tone_groups[k] = try d.createBindGroup(tone, &.{ .{ .buffer = tone_uniform }, .{ .texture = h.textures[k] } });
         }
     }

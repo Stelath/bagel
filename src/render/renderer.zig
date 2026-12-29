@@ -229,6 +229,13 @@ pub const Renderer = struct {
     cascades: shadow.Cascades,
     /// Temporal anti-aliasing and render scale, on by default: `taa.on`, `taa.scale`, and `taa.cut()` when the camera jumps.
     taa: Taa,
+    /// Trial: last frame's wind, for the anti-aliasing's motion.
+    last_wind: ?shared.Wind = null,
+    /// Trial: this frame's wind, and whether the sun's cascades draw it (then they must not be cached).
+    wind_now: shared.Wind = .{},
+    shadow_wind: bool = false,
+    /// Trial: whether the anti-aliasing follows the wind's motion.
+    taa_wind: bool = true,
 
     const GpuMesh = union(enum) {
         plain: struct { vertices: gpu.Buffer, indices: gpu.Buffer, index_count: u32, bounds: math.Vec4 },
@@ -581,6 +588,9 @@ pub const Renderer = struct {
         self.pass_count = 0;
 
         const v = view.lod;
+        const wind = windOf(environment);
+        defer self.last_wind = wind;
+        self.wind_now = wind;
         d.writeBuffer(self.view_buffer, 0, std.mem.asBytes(&shared.View{
             .view_proj = @bitCast(view.view_proj),
             .planes = @bitCast(v.planes),
@@ -601,6 +611,7 @@ pub const Renderer = struct {
             .walk_threads = walkThreads(stream.instance_count),
             .dither = dither,
             .frame = salt,
+            .wind = wind,
         }));
         d.writeBuffer(self.tone_buffer, 0, std.mem.asBytes(&shared.Tone{ .exposure = environment.exposureScale() * light_unit, .curve = @backingInt(environment.tone_curve) }));
         if (self.terrain) |*t| t.prepare(d, view.view_proj, v, view.ray, size);
@@ -731,7 +742,7 @@ pub const Renderer = struct {
         var tone_group = targets.tone_group;
         if (self.taa.on) {
             self.label("taa");
-            tone_group = try self.taa.draw(d, frame, unjittered, targets.scene, targets.depth, environment.exposureScale() * light_unit, self.tone_pipeline, self.tone_buffer);
+            tone_group = try self.taa.draw(d, frame, unjittered, targets.scene, targets.depth, environment.exposureScale() * light_unit, self.tone_pipeline, self.tone_buffer, .{ .ids = targets.ids, .draws = stream.draws, .instances = stream.instances, .now = if (self.taa_wind) wind else .{}, .last = if (self.taa_wind) self.last_wind orelse wind else .{} });
         }
         pass = frame.beginRenderPass(.{});
         self.label("tone");
@@ -1193,4 +1204,25 @@ fn splat(x: f32) math.Vec3 {
 
 fn vec4(v: math.Vec3) [4]f32 {
     return .{ v[0], v[1], v[2], 0 };
+}
+
+/// Trial: the wind of `e` as the shaders take it: phases and scrolls wrapped here in 64 bits, so they never lose precision.
+pub fn windOf(e: Environment) shared.Wind {
+    const w = e.weather;
+    if (w.wind_speed <= 0) return .{};
+    const strength = w.wind_speed / 10;
+    const t = e.seconds;
+    const tau = std.math.tau;
+    const sway = @mod(t * 0.25, 1) * tau;
+    const branch = @mod(t * 0.9, 1) * tau;
+    const flutter = @mod(t * 3.1, 1) * tau;
+    const period = 40.0 * 64.0; // shared.slang's GUST_CELL times GUST_PERIOD
+    const dir: [2]f32 = .{ @cos(w.wind_direction), @sin(w.wind_direction) };
+    // The most windOffset moves a point at strength 1, as shared.slang's WIND_REACH.
+    const reach = 0.15 * 4 * (0.4 + 0.8 + 0.3) * 1.02 + 0.05 * 1.5 + 0.015 * 1.3 * 1.25;
+    return .{
+        .field = .{ dir[0], strength, dir[1], strength * reach },
+        .wave = .{ @floatCast(@sin(sway)), @floatCast(@cos(sway)), @floatCast(@sin(branch)), @floatCast(@cos(branch)) },
+        .flutter = .{ @floatCast(@sin(flutter)), @floatCast(@cos(flutter)), @floatCast(@mod(@as(f64, dir[0] * w.wind_speed) * t, period)), @floatCast(@mod(@as(f64, dir[1] * w.wind_speed) * t, period)) },
+    };
 }

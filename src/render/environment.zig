@@ -63,7 +63,69 @@ pub const ToneCurve = enum(u32) {
     aces,
 };
 
+/// Trial: the weather a game sets; all zero is today's clear, still, dry air.
+pub const Weather = struct {
+    /// Share of the sky the cloud layer covers, 0 to 1.
+    cloud_cover: f32 = 0,
+    /// Optical depth straight through the thickest cloud.
+    cloud_depth: f32 = 20,
+    /// The layer's height above the world's zero, metres.
+    cloud_height: f32 = 1500,
+    /// Fog: density per metre at `fog_base` (metres), falling by e every `fog_falloff` metres up.
+    fog_density: f32 = 0,
+    fog_base: f32 = 0,
+    fog_falloff: f32 = 60,
+    /// Ground mist: a second, thinner layer, as the fog.
+    mist_density: f32 = 0,
+    mist_base: f32 = 0,
+    mist_falloff: f32 = 8,
+    /// How wet surfaces are, 0 to 1; past a third, puddles gather on level ground.
+    wetness: f32 = 0,
+    /// Metres a second, and the direction it blows towards in radians from +x towards +z.
+    wind_speed: f32 = 0,
+    wind_direction: f32 = 0,
+
+    pub fn on(w: Weather) bool {
+        return w.cloud_cover > 0 or w.fog_density > 0 or w.mist_density > 0 or w.wetness > 0;
+    }
+
+    /// What the clouds do on average over the map (shaders/sky.slang's `cloudDepth` on a shape of mean 0.5 and spread
+    /// `shape_sigma`): the share of the sky they cover, their mean optical depth there, and the sun's mean share through
+    /// them at height `mu`.
+    pub fn clouds(w: Weather, mu: f32) struct { cover: f32, depth: f32, sun: f32 } {
+        if (w.cloud_cover <= 0) return .{ .cover = 0, .depth = 0, .sun = 1 };
+        const steps = 64;
+        var cover: f32 = 0;
+        var depth: f32 = 0;
+        var sun: f32 = 0;
+        var weights: f32 = 0;
+        for (0..steps) |i| {
+            const z = -3 + 6 * (@as(f32, @floatFromInt(i)) + 0.5) / steps;
+            const g = @exp(-0.5 * z * z);
+            const n = 0.5 + shape_sigma * z;
+            const d = std.math.clamp((n + w.cloud_cover - 1) * 3, 0, 1);
+            weights += g;
+            if (d > 0) cover += g;
+            depth += g * d * d * w.cloud_depth;
+            sun += g * @exp(-d * d * w.cloud_depth / @max(mu, 0.05));
+        }
+        return .{ .cover = cover / weights, .depth = if (cover > 0) depth / cover else 0, .sun = sun / weights };
+    }
+};
+
+/// Trial: the spread of the cloud map's shape about its mean, 0.5 (shaders/skylight.slang's `cloudTexel`).
+pub const shape_sigma = 0.11;
+
+/// Trial: the share of the sun's light a cloud of optical depth `tau` passes on diffusely: two-stream, conservative,
+/// asymmetry 0.85 (1 / (1 + 3/4 (1 - g) tau)).
+pub fn cloudThrough(tau: f32) f32 {
+    return 1 / (1 + 0.75 * 0.15 * tau);
+}
+
 pub const Environment = struct {
+    /// Trial: the weather, and the seconds its wind has blown for.
+    weather: Weather = .{},
+    seconds: f64 = 0,
     /// Hours of local solar time, 0 to 24; the sun is highest at 12.
     time_of_day: f32 = 12,
     /// 1 to 365. 172 is the June solstice.
@@ -98,6 +160,13 @@ pub const Environment = struct {
         return splat(e.sun_illuminance) * e.atmosphere.transmittance(height, e.sunDirection()[1]);
     }
 
+    /// Trial: the light of the cloud base's even glow per unit of the sun outside the air, rgb, per steradian.
+    pub fn cloudBase(e: Environment) Vec3 {
+        const mu = @max(e.sunDirection()[1], 0);
+        const c = e.weather.clouds(mu);
+        return e.atmosphere.transmittance(e.weather.cloud_height, mu) * splat(mu * cloudThrough(c.depth) / std.math.pi);
+    }
+
     /// What scene values in lux-derived units are multiplied by before the tone curve.
     pub fn exposureScale(e: Environment) f32 {
         return 1 / (1.2 * @exp2(e.exposure));
@@ -108,7 +177,9 @@ pub const Environment = struct {
     /// darker than day, as eyes see them, and kept from 5 (night stays dark) to 16.
     pub fn meteredExposure(e: Environment) f32 {
         const sun = e.sunDirection()[1];
-        const lux = luminance(e.sunLight(0)) * @max(sun, 0) + e.sun_illuminance * skyIlluminance(sun);
+        const c = e.weather.clouds(sun);
+        const lux = luminance(e.sunLight(0)) * @max(sun, 0) * c.sun + e.sun_illuminance * skyIlluminance(sun) * (1 - c.cover) +
+            std.math.pi * luminance(e.cloudBase()) * e.sun_illuminance * c.cover;
         const metered = @log2(lux / 2.5);
         return std.math.clamp(15 + 0.75 * (metered - 15), 5, 16);
     }
@@ -213,4 +284,16 @@ test "the meter follows the sun from night to noon" {
         last = ev;
     }
     try std.testing.expectApproxEqAbs(15.3, last, 0.1);
+}
+
+test "trial: overcast at noon meters by the cloud's diffuse share" {
+    const clear: Environment = .{};
+    var overcast = clear;
+    overcast.weather.cloud_cover = 1;
+    overcast.weather.cloud_depth = 30;
+    const c = overcast.weather.clouds(clear.sunDirection()[1]);
+    try std.testing.expect(c.cover > 0.99 and c.sun < 0.01);
+    const drop = clear.meteredExposure() - overcast.meteredExposure();
+    std.debug.print("overcast: cover {d:.3} depth {d:.2} sun {d:.4}; meter {d:.2} -> {d:.2} EV (drop {d:.2})\n", .{ c.cover, c.depth, c.sun, clear.meteredExposure(), overcast.meteredExposure(), drop });
+    try std.testing.expect(drop > 1 and drop < 2.5);
 }

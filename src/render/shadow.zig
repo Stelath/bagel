@@ -398,6 +398,7 @@ pub const Cascades = struct {
             .switch_px = r.far.switch_px / voxel_texels,
             .far_positions = st.far_positions,
             .walk_threads = render.walkThreads(st.instance_count),
+            .wind = if (r.shadow_wind) r.wind_now else .{},
         }));
         const back = radii[k] * snap;
         const planes = region(view, back);

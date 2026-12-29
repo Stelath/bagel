@@ -39,5 +39,7 @@ float4 fs_main(VsOut input) : SV_Target {
     s.roughness = 0.7;
     s.foliage = false;
     s.geo = s.normal;
+    s.rest = s.position;
+    s.wet = 1;
     return float4(shade(s, camera.eye.xyz), 1);
 }
