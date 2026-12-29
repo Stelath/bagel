@@ -114,29 +114,20 @@ STRIKE = 0.30  # how far the joints there run aslant to the road, radians
 ROCKS = ('cliff_rock', 'cliff_rock_mossy', 'cliff_rock_dark')
 
 
-class Hewn:
-    """The hill left of the road as frost, ice and the road's builders broke it. A survey rounds that off to a slope of 30 degrees; here it is blocks between joints, each near the height the survey has for its middle and leaning with the slope, with a wall that leans back wherever two
-    meet at different heights, and cracks between them. All of it by places of a plan: `one` the block there, `wall` metres to its nearest wall (less than 0 in a crack), `own` and `other` the heights of the block and of its neighbour across that wall, `fill` of what lies in the cracks."""
+class Hewn(rock.Blocks):
+    """The hill left of the road as frost, ice and the road's builders broke it, where the survey has a slope of 30 degrees. `verge`: the level ground beside the road."""
 
     def __init__(self):
-        x0, x1, z0, z1, d = HEWN; z, x = (a.astype(F) for a in np.meshgrid(np.arange(z0, z1, d), np.arange(x0, x1, d), indexing='ij')); ground_ = on(bed(), x, z).astype(F); edge = lambda x, z: mid(z) - half(z) - x; off = edge(x, z).astype(F); r = np.random.default_rng(21)
-        c, k = np.cos(STRIKE), np.sin(STRIKE); u, v = c * z + k * x + 0.6 * N3(x, z, 6.5) + 0.05 * N4(x, z, 0.9), c * x - k * z + 0.5 * N4(x, z, 7.5) + 0.05 * N3(x, z, 0.8); near, key = rock.joints(u, v, (6.5, 4.2), 3, 3, 0.30, 0.5); one = np.unique(key, return_inverse=True)[1].reshape(x.shape); n = one.max() + 1
-        many = np.bincount(one.ravel()); middle = lambda a: np.bincount(one.ravel(), a.ravel()) / many; xc, zc = middle(x), middle(z); xc = xc - np.maximum(1.2 - edge(xc, zc), 0); offc = edge(xc, zc); yc = on(bed(), xc, zc); keeps, lean, back = r.uniform(0.55, 0.95, n), r.normal(0, 0.07, (2, n)), np.clip(r.normal(0.50, 0.20, n), 0.08, 0.95); yc = yc + r.normal(0, 0.22, n)
-        # Some of it lies under turf, unbroken, block by block; the cut itself, which ends at the bend, never.
-        broke = (N2(xc, zc, 13) + 0.45 * N1(xc, zc, 5) + 0.05 - 0.30 * smooth(8, 16, offc) + 1.5 * smooth(9, 4, offc) * smooth(-7, 7, zc) - 9 * (offc > 40) - 9 * (zc < -106) - 9 * (zc > 92)) > 0.15; self.broke = broke; self.back = np.where(broke, back, 0).astype(F)
-        lies_ = yc[one] + keeps[one] * (ground_ - yc[one]) + lean[0][one] * (x - xc[one]) + lean[1][one] * (z - zc[one]); own = np.where(broke[one], lies_, ground_).astype(F)
-        # Across the nearest joint, whose crack is a hand wide here and hardly open there.
-        gz, gx = np.gradient(near, d); far = np.hypot(gx, gz) + 1e-3; look = lambda a: a[tuple(np.clip(np.round(i).astype(int), 0, m - 1) for i, m in zip((np.arange(len(z))[:, None] - (near / d + 1.5) * gz / far, np.arange(x.shape[1])[None] - (near / d + 1.5) * gx / far), x.shape))]; next_ = look(one)
-        both = broke[one] & broke[next_]; self.wall = (near - 0.5 * np.where(both, 0.02 + 0.16 * np.clip(N1(x, z, 3.0), 0, 2), 0)).astype(F); same = ~broke[one] & ~broke[next_]; self.one, self.other = one, np.where(same, ground_, np.where(broke[next_], yc[next_] + keeps[next_] * (ground_ - yc[next_]) + lean[0][next_] * (x - xc[next_]) + lean[1][next_] * (z - zc[next_]), ground_)).astype(F)
-        self.wall = np.where(same, 9, self.wall); self.next = next_
-        # Along the road the cut's foot stands now nearer to it and now further; before it the verge is level.
-        foot = np.repeat(r.uniform(0.35, 1.25, 160), r.integers(40, 130, 160))[:len(z)][:, None]; verge = np.minimum(ground_, level(z) + 0.05 + 0.15 * np.maximum(off, 0)).astype(F); to = (off - foot).astype(F); closer = np.abs(to) < np.where(to < 0, 99, self.wall); self.other = np.where(closer, np.where(to < 0, own, verge), self.other); self.wall = np.where(closer, np.abs(to), self.wall)
-        self.next = np.where(closer, one, self.next); self.verge = to < 0; self.own = np.where(self.verge, verge, own); self.fill = np.minimum(np.minimum(self.own, self.other) - 0.05, np.maximum(np.minimum(self.own, self.other) - 0.7, ground_ - 1.2)).astype(F); self.fill = np.where(self.verge, self.own - 0.1, self.fill)
-        q = np.abs(np.where(np.abs(self.wall) < d, self.own - self.other, 0)); print('hewn', n, 'blocks,', int(broke.sum()), 'broken, walls over half a metre: %.0f m2' % (q[q > 0.5].sum() * d / 2), 'mean change of height %.2f m' % (self.own - ground_)[broke[one]].mean(), flush=True)
+        x0, x1, z0, z1, d = HEWN; z, x = (a.astype(F) for a in np.meshgrid(np.arange(z0, z1, d), np.arange(x0, x1, d), indexing='ij')); ground_ = on(bed(), x, z).astype(F); edge = lambda x, z: mid(z) - half(z) - x; off = edge(x, z).astype(F); r = np.random.default_rng(21); c, k = np.cos(STRIKE), np.sin(STRIKE)
 
-    def block(self, p):
-        """The number of the block at places."""
-        x0, _, z0, _, d = HEWN; return self.one[np.clip(((p[:, 2] - z0) / d).astype(int), 0, self.one.shape[0] - 1), np.clip(((p[:, 0] - x0) / d).astype(int), 0, self.one.shape[1] - 1)]
+        def about(xc, zc):
+            # Some of it lies under turf, unbroken, block by block; the cut itself, which ends at the bend, never.
+            xc = xc - np.maximum(1.2 - edge(xc, zc), 0); offc = edge(xc, zc); return xc, zc, on(bed(), xc, zc), (N2(xc, zc, 13) + 0.45 * N1(xc, zc, 5) + 0.05 - 0.30 * smooth(8, 16, offc) + 1.5 * smooth(9, 4, offc) * smooth(-7, 7, zc) - 9 * (offc > 40) - 9 * (zc < -106) - 9 * (zc > 92)) > 0.15
+        super().__init__(x, z, d, ground_, c * z + k * x + 0.6 * N3(x, z, 6.5) + 0.05 * N4(x, z, 0.9), c * x - k * z + 0.5 * N4(x, z, 7.5) + 0.05 * N3(x, z, 0.8), (6.5, 4.2), 3, r, about, lambda x, z: 0.02 + 0.16 * np.clip(N1(x, z, 3.0), 0, 2))
+        # Along the road the cut's foot stands now nearer to it and now further; before it the verge is level.
+        foot = np.repeat(r.uniform(0.35, 1.25, 160), r.integers(40, 130, 160))[:len(z)][:, None]; verge = np.minimum(ground_, level(z) + 0.05 + 0.15 * np.maximum(off, 0)).astype(F); to = (off - foot).astype(F); closer = np.abs(to) < np.where(to < 0, 99, self.wall); self.other = np.where(closer, np.where(to < 0, self.own, verge), self.other); self.wall = np.where(closer, np.abs(to), self.wall)
+        self.next = np.where(closer, self.one, self.next); self.verge = to < 0; self.own = np.where(self.verge, verge, self.own); self.fill = np.where(self.verge, self.own - 0.1, self.filled(ground_)); q = np.abs(np.where(np.abs(self.wall) < d, self.own - self.other, 0))
+        print('hewn', len(self.broke), 'blocks,', int(self.broke.sum()), 'broken, walls over half a metre: %.0f m2' % (q[q > 0.5].sum() * d / 2), 'mean change of height %.2f m' % (self.own - ground_)[self.broke[self.one]].mean(), flush=True)
 
 
 @lru_cache(None)
@@ -361,7 +352,7 @@ def hewn_square(at):
     """Six metres of the blocks left of the road, `at` in the plan, as a mesh: every 5 cm, further from the road every 10."""
     h, d = hewn(), HEWN[4]; n = 120; i, j = at; far = 2 if HEWN[0] + (j + 1) * n * d < -14 else 1; cut = tuple(np.s_[max(k * n - far, 0):(k + 1) * n + far:far] for k in (i, j)); turf = TURF[cut] * (h.wall[cut] > 0.3)
     if (h.verge | ~h.broke[h.one] & (TURF > 0.25))[cut].all(): return None
-    return rock.solid((HEWN[2] + cut[0].start * d, HEWN[0] + cut[1].start * d), d * far, (h.own[cut] - turf, h.other[cut] - turf, h.wall[cut], h.back[h.one[cut]], h.back[h.next[cut]]), h.fill[cut] - turf, lambda p: 0.17 * rock.facets(p, (2.6, 1.5, 2.0), 1) + (0.05 * rock.facets(p, (0.70, 0.45, 0.60), 2) if far == 1 else 0))
+    return h.solid(cut, lambda p: 0.17 * rock.facets(p, (2.6, 1.5, 2.0), 1) + (0.05 * rock.facets(p, (0.70, 0.45, 0.60), 2) if far == 1 else 0), turf)
 
 
 def hewn_rock(solid, s0, z0, size, rocks):
@@ -370,8 +361,7 @@ def hewn_rock(solid, s0, z0, size, rocks):
     h, (x0, x1, z0_, _, d) = hewn(), HEWN; walk = np.arange(S0, S1, DS); x = x0 + d * np.arange(h.one.shape[1]); z = z0_ + d * np.arange(h.one.shape[0]); s = np.stack([np.interp(x, walked(across(), walk, q), walk) for q in z[::5]]); bare_ = map_coordinates(solid, np.broadcast_arrays((z[::5, None] - z0) / size - 0.5, (s - s0) / size - 0.5), order=1, mode='nearest')
     TURF = 0.30 * (1 - cv2.resize(bare_.astype(F), (len(x), 5 * len(s)), interpolation=cv2.INTER_LINEAR)[:len(z)]); squares = [(i, j) for i in range(len(z) // 120) for j in range(len(x) // 120)]
     with ProcessPoolExecutor(10) as pool: got = [q for q in pool.map(hewn_square, squares, chunksize=8) if q is not None and len(q[2])]
-    # Squares share the points along their rims, and some triangles.
-    at = np.cumsum([0] + [len(q[0]) for q in got[:-1]]); p, n, t = (np.concatenate(a) for a in zip(*((p, n, t + k) for (p, n, t), k in zip(got, at)))); same, i = np.unique(np.round(p * 2000).astype(np.int64) @ np.array([1, 1 << 20, 1 << 40]), return_index=True, return_inverse=True)[1:]; p, n, t = p[same], n[same], i.ravel()[t]; t = t[np.unique(np.sort(t, 1), axis=0, return_index=True)[1]]
+    p, n, t = rock.welded(got)
     # What lies under turf or on the verge is not seen.
     c = p[t].mean(1); up = n[t].mean(1)[:, 1] > 0.75; i, j = ((c[:, 2] - z0_) / d).astype(int).clip(0, len(z) - 1), ((c[:, 0] - x0) / d).astype(int).clip(0, len(x) - 1); t = t[~(up & ((TURF[i, j] > 0.2) & (h.wall[i, j] > 0.5) | h.verge[i, j]))]
     r = np.random.default_rng(5); one = np.arange(len(h.broke)); many = np.bincount(h.one.ravel()); wet = N3(np.bincount(h.one.ravel(), np.repeat(x[None], len(z), 0).ravel()) / many, np.bincount(h.one.ravel(), np.repeat(z, len(x))) / many, 11.0) + r.normal(0, 0.5, len(one)); wet = np.argsort(np.argsort(wet)) / len(one)
