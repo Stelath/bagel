@@ -162,6 +162,33 @@ static inline float blockedArea(uint4 r, float3 v) {
     return shadow * (1.0f - exp(-length(tau * v) / shadow));
 }
 
+static inline float snorm8(uint x, uint shift) {
+    int v = int((x >> shift) & 0xffu);
+    if (v > 127) v -= 256;
+    return max(float(v) / 127.0f, -1.0f);
+}
+
+// Lays a splat of wood along its limb, as shaders/lighting.slang, whose comments say why.
+static inline void layWood(uint4 r, float3 x, float3 y, float voxel, thread float2& u, thread float2& v, thread float2& shift) {
+    float3 md = float3(unorm8(r.y, 16u), unorm8(r.y, 24u), unorm8(r.z, 0u));
+    float wood = saturate(2.0f - 2.0f * dot(md, float3(1.0f)));
+    if (wood < 0.5f) return;
+    float3 mo = 0.5f * float3(snorm8(r.z, 8u), snorm8(r.z, 16u), snorm8(r.z, 24u));
+    float3x3 m = float3x3(float3(md.x, mo.x, mo.y), float3(mo.x, md.y, mo.z), float3(mo.y, mo.z, md.z));
+    float3 mx = m * x, my = m * y;
+    float both = dot(x, mx) + dot(y, my);
+    float2 twice = float2(dot(x, mx) - dot(y, my), 2.0f * dot(y, mx));
+    float most = length(twice);
+    float2 across = float2(twice.x + most, twice.y);
+    across = dot(across, across) > 1e-10f ? normalize(across) : float2(0.0f, 1.0f);
+    float area = u.x * v.y;
+    float along = mix(u.x, voxel, wood * most / max(both, 1e-5f));
+    u = across * (area / along);
+    v = float2(-across.y, across.x) * along;
+    float3 n = float3(snorm8(r.w, 0u), snorm8(r.w, 8u), snorm8(r.w, 16u));
+    shift = across * (-0.5f * max(voxel - area / along, 0.0f) * clamp(dot(float2(dot(n, x), dot(n, y)), across) / wood, -1.0f, 1.0f));
+}
+
 static inline float switchOf(constant View& view, float own) {
     return own > 0.0f && view.switch_px > 0.0f ? own : view.switch_px;
 }
@@ -253,10 +280,11 @@ void ms_voxel(
             float2 shift = (float2(hash01(uint2(index, record), 8u), hash01(uint2(index, record), 9u)) - 0.5f) * clamp(voxel - side + dist / view.proj_px, 0.0f, voxel);
             float3 rx = view.ray_x.xyz * view.ray_x.w;
             float3 ry = view.ray_y.xyz * view.ray_y.w;
-            float scale_tri = side * 1.41421356f;
-            float2 o0 = float2(-1.0f / 3.0f, -1.0f / 3.0f) * scale_tri + shift;
-            float2 o1 = float2( 2.0f / 3.0f, -1.0f / 3.0f) * scale_tri + shift;
-            float2 o2 = float2(-1.0f / 3.0f,  2.0f / 3.0f) * scale_tri + shift;
+            float2 u = float2(side, 0.0f), v = float2(0.0f, side);
+            layWood(r, rotate_q(qc, rx), rotate_q(qc, ry), voxel, u, v, shift);
+            float2 o0 = (-u - v) * (1.41421356f / 3.0f) + shift;
+            float2 o1 = (2.0f * u - v) * (1.41421356f / 3.0f) + shift;
+            float2 o2 = (2.0f * v - u) * (1.41421356f / 3.0f) + shift;
             c0 = view.view_proj * float4(world + rx * o0.x + ry * o0.y, 1.0f);
             c1 = view.view_proj * float4(world + rx * o1.x + ry * o1.y, 1.0f);
             c2 = view.view_proj * float4(world + rx * o2.x + ry * o2.y, 1.0f);

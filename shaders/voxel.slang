@@ -50,9 +50,11 @@ float4 splatClip(uint vid, uint iid, out uint slot, out FarLevel l, out uint loc
     float2 shift = (float2(hash01(uint2(index, record), 8), hash01(uint2(index, record), 9)) - 0.5) * clamp(voxel - side + dist / view.proj_px, 0, voxel);
     // One triangle of the square's area about its centre: splats are about two pixels at most, where the shape
     // barely shows and a quad's second triangle cost a tenth of the frame from the air.
-    float2 c = float2(corner == 1 ? 2.0 / 3 : -1.0 / 3, corner == 2 ? 2.0 / 3 : -1.0 / 3) * (side * 1.41421356) + shift;
     float3 rx = view.ray_x.xyz * view.ray_x.w;
     float3 ry = view.ray_y.xyz * view.ray_y.w;
+    float2 u = float2(side, 0), v = float2(0, side);
+    layWood(r, rotate(conjugate(inst.rotation), rx), rotate(conjugate(inst.rotation), ry), voxel, u, v, shift);
+    float2 c = ((corner == 1 ? 2.0 / 3 : -1.0 / 3) * u + (corner == 2 ? 2.0 / 3 : -1.0 / 3) * v) * 1.41421356 + shift;
     return projected(view.view_proj, view.eye.xyz, world + rx * c.x + ry * c.y);
 }
 

@@ -395,6 +395,31 @@ float blockedArea(uint4 r, float3 v) {
     return shadow * (1 - exp(-length(tau * v) / shadow));
 }
 
+/// Lays the splat of voxel record `r` where its limb is, if it is mostly wood: as long as the voxel along the limb, as thin as its area
+/// then leaves, and to the side of the voxel that the limb is on. `u` and `v` are the sides of its square and `shift` its middle on
+/// the screen, whose axes in mesh space are `x` and `y`. A splat anywhere in its voxel, as leaves have it, breaks a trunk two or
+/// three voxels wide up into dots. A limb's normals spread across it, never along it, and their mean points out of it.
+void layWood(uint4 r, float3 x, float3 y, float voxel, inout float2 u, inout float2 v, inout float2 shift) {
+    float3 md = float3(unorm8(r.y, 16), unorm8(r.y, 24), unorm8(r.z, 0));
+    // Solid surfaces have half the weight of leaves in the second moment.
+    float wood = saturate(2 - 2 * dot(md, 1));
+    if (wood < 0.5) return;
+    float3 mo = 0.5 * float3(snorm8(r.z, 8), snorm8(r.z, 16), snorm8(r.z, 24)); // xy, xz, yz
+    float3x3 m = float3x3(md.x, mo.x, mo.y, mo.x, md.y, mo.z, mo.y, mo.z, md.z);
+    float3 mx = mul(m, x), my = mul(m, y);
+    float both = dot(x, mx) + dot(y, my);
+    float2 twice = float2(dot(x, mx) - dot(y, my), 2 * dot(y, mx));
+    float most = length(twice);
+    float2 across = float2(twice.x + most, twice.y);
+    across = dot(across, across) > 1e-10 ? normalize(across) : float2(0, 1);
+    float area = u.x * v.y;
+    float along = lerp(u.x, voxel, wood * most / max(both, 1e-5));
+    u = across * (area / along);
+    v = float2(-across.y, across.x) * along;
+    float3 n = float3(snorm8(r.w, 0), snorm8(r.w, 8), snorm8(r.w, 16));
+    shift = across * (-0.5 * max(voxel - area / along, 0) * clamp(dot(float2(dot(n, x), dot(n, y)), across) / wood, -1, 1));
+}
+
 /// Loop-invariant SGGX orthonormal basis and Cholesky factors for sampling visible normals from `s` seen from `v`
 /// (Heitz, Dupuy, Crassin and Dachsbacher 2015, "The SGGX Microflake Distribution").
 struct SggxBasis {
