@@ -255,11 +255,13 @@ def lean(a, v):
 def place(a, h): return np.stack([np.interp(a, ALONG, AT[:, k]) + h * np.interp(a, ALONG, FACES[:, k]) for k in (0, 1)], -1)
 
 
-def picture(a0, a1, v0, v1, step, n=1024):
+def picture(a0, a1, v0, v1, step, n):
     """Grey gneiss with its grain, black where water runs down it, brown in bands, flecked with pale lichen, green where plants hold; and the relief too small for the mesh."""
-    tex = lambda f: cv2.imread(f'{TEXTURES}/rock_face_03/{f}.jpg')[..., ::-1]; grain = cv2.cvtColor(tex('color'), cv2.COLOR_RGB2GRAY).astype(np.float32); grain /= cv2.GaussianBlur(grain, (0, 0), 200); cavity = tex('arm')[..., 0].astype(np.float32) / 255; rows = []
+    # The scan, 8.1 m of rock, at this picture's own samples: picked out point by point it would be specks.
+    many = max(int(round(8.1 * n / (a1 - a0))), 16); fit = lambda q: cv2.resize(q, (many, many), interpolation=cv2.INTER_AREA)
+    tex = lambda f: cv2.imread(f'{TEXTURES}/rock_face_03/{f}.jpg')[..., ::-1]; grain = cv2.cvtColor(tex('color'), cv2.COLOR_RGB2GRAY).astype(np.float32); grain = fit(grain / cv2.GaussianBlur(grain, (0, 0), 200)); cavity = fit(tex('arm')[..., 0].astype(np.float32) / 255); rows = []
     for k in range(0, n, 512):
-        v, a = np.meshgrid(np.linspace(v1, v0, n)[k:k + 512], np.linspace(a0, a1, n), indexing='ij'); h, wet, brown, grown = wall(a, v, True); i, j = (v / 8.1 % 1 * 4096).astype(int), (a / 8.1 % 1 * 4096).astype(int); g, dark = grain[i, j], cavity[i, j]
+        v, a = np.meshgrid(np.linspace(v1, v0, n)[k:k + 512], np.linspace(a0, a1, n), indexing='ij'); h, wet, brown, grown = wall(a, v, True); i, j = (v / 8.1 % 1 * many).astype(int), (a / 8.1 % 1 * many).astype(int); g, dark = grain[i, j], cavity[i, j]
         c, s = np.cos(0.45), np.sin(0.45); u, w = c * a + s * v, c * v - s * a; bands = 0.16 * N1(u, w * 0.04, 1.1) + 0.12 * N2(u, w * 0.05, 0.28) + 0.20 * N3(a, v, 6) + 0.10 * N4(a, v, 0.9); fleck = smooth(1.05, 1.25, N1(a, v, 0.11) + 0.6 * N2(a, v, 1.9) + 0.3 * N4(a, v, 0.05)) * (1 - wet)
         q = np.float32((0.165, 0.158, 0.155)) * np.exp(bands)[..., None] * g[..., None] ** 0.9 * (0.45 + 0.55 * dark)[..., None]; q = q * (1 - 0.34 * brown[..., None] * np.float32((0.10, 0.42, 0.68))); q = q * (1 - 0.80 * wet[..., None]); q = q * (1 - 0.4 * fleck[..., None]) + 0.4 * fleck[..., None] * np.float32((0.34, 0.34, 0.31)); m = grown[..., None]; q = q * (1 - 0.85 * m) + 0.85 * m * np.float32((0.060, 0.085, 0.018)) * (0.5 + 0.9 * dark)[..., None] * g[..., None]
         rows.append((np.float32(q), np.float32(h + 0.02 * (dark - 0.6) + 0.10 * m[..., 0] * N4(a, v, 0.25)), np.float32(np.where(wet > 0.5, 0.42, 0.93))))
@@ -268,12 +270,12 @@ def picture(a0, a1, v0, v1, step, n=1024):
 
 
 def gorge():
-    """The bay's wall, a picture of its own for every 65 m or so of it near the eye and a coarser one for each part beyond."""
+    """The bay's wall, a picture of its own for every 65 m or so of it near the eye, 1.6 cm a sample, which is what a wide lens tells apart 8 m off, and a coarser one for each part beyond."""
     p = Parts()
     b = BACK
-    pieces = ((b - 66, b, -18, 30, 0.10), (b, b + 66, -18, 30, 0.10), (b - 66, b, -66, -18, 0.10), (b, b + 66, -66, -18, 0.10), (b - 66, b, -114, -66, 0.12), (b, b + 66, -114, -66, 0.12), (b - 66, b + 66, -300, -114, 0.4), (b + 66, ALONG[-1] - 1, -430, 30, 0.5), (1, b - 66, -300, 30, 0.4))
+    pieces = ((b - 66, b, -18, 30, 0.10, 4096), (b, b + 66, -18, 30, 0.10, 4096), (b - 66, b, -66, -18, 0.10, 4096), (b, b + 66, -66, -18, 0.10, 4096), (b - 66, b, -114, -66, 0.12, 4096), (b, b + 66, -114, -66, 0.12, 4096), (b - 66, b + 66, -300, -114, 0.4, 2048), (b + 66, ALONG[-1] - 1, -430, 30, 0.5, 2048), (1, b - 66, -300, 30, 0.4, 2048))
     with ProcessPoolExecutor(4) as pool: pictures = list(pool.map(picture, *zip(*pieces)))
-    for (a0, a1, v0, v1, step), look in zip(pieces, pictures):
+    for (a0, a1, v0, v1, step, _), look in zip(pieces, pictures):
         a, v = np.meshgrid(np.linspace(a0, a1, int((a1 - a0) / step) + 1), np.linspace(v1, v0, int((v1 - v0) / step) + 1)); h = wall(a, v, False)[0]; h = gaussian_filter(h, 1.7) - lean(a, v); o = place(a, h); q = sheet(np.stack([o[..., 0], v, o[..., 1]], -1), np.stack([(a - a0) / (a1 - a0), (v1 - v) / (v1 - v0)], -1)); face = np.stack([np.interp(a, ALONG, FACES[:, k]) for k in (0, 1)], -1).reshape(-1, 2)
         if (q[1][:, [0, 2]] * face).sum(1).mean() < 0: q = (q[0], -q[1], q[2][:, ::-1], q[3])
         p.add(look, q)
