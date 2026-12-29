@@ -268,7 +268,7 @@ def gorge():
     """The bay's wall, a picture of its own for every 65 m or so of it near the eye, 1.6 cm a sample, which is what a wide lens tells apart 8 m off, and a coarser one for each part beyond."""
     p = Parts()
     b = BACK
-    pieces = ((b - 66, b, -18, 30, 0.10, 4096), (b, b + 66, -18, 30, 0.10, 4096), (b - 66, b, -66, -18, 0.10, 4096), (b, b + 66, -66, -18, 0.10, 4096), (b - 66, b, -114, -66, 0.12, 4096), (b, b + 66, -114, -66, 0.12, 4096), (b - 66, b + 66, -345, -114, 0.4, 4096), (b + 66, ALONG[-1] - 1, -640, 30, 0.6, 3072), (1, b - 66, -345, 30, 0.4, 2048))
+    pieces = ((b - 66, b, -18, 30, 0.10, 4096), (b, b + 66, -18, 30, 0.10, 4096), (b - 66, b, -66, -18, 0.10, 4096), (b, b + 66, -66, -18, 0.10, 4096), (b - 66, b, -114, -66, 0.12, 4096), (b, b + 66, -114, -66, 0.12, 4096), (b - 66, b + 66, -345, -114, 0.4, 4096), (b + 66, ALONG[-1] - 1, -640, 30, 0.6, 4096), (1, b - 66, -345, 30, 0.4, 2048))
     with ProcessPoolExecutor(4) as pool: pictures = list(pool.map(picture, *zip(*pieces)))
     for (a0, a1, v0, v1, step, _), look in zip(pieces, pictures):
         a, v = np.meshgrid(np.linspace(a0, a1, int((a1 - a0) / step) + 1), np.linspace(v1, v0, int((v1 - v0) / step) + 1)); h = wall(a, v, False)[0]; h = gaussian_filter(h, 1.7) - lean(a, v); o = place(a, h); q = sheet(np.stack([o[..., 0], v, o[..., 1]], -1), np.stack([(a - a0) / (a1 - a0), (v1 - v) / (v1 - v0)], -1)); face = np.stack([np.interp(a, ALONG, FACES[:, k]) for k in (0, 1)], -1).reshape(-1, 2)
