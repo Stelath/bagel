@@ -22,9 +22,9 @@ pub fn build(b: *std.Build) void {
             var files = dir.iterate();
             while (files.next(io) catch null) |file| if (std.mem.endsWith(u8, file.name, ".glb")) {
                 var mesh: bagel.MeshSource = .{ .name = b.dupe(file.name[0 .. file.name.len - 4]), .source = .{ .cwd_relative = b.pathJoin(&.{ folder, file.name }) } };
-                if (std.mem.eql(u8, mesh.name, "crack")) mesh.materials = ours(b, &.{ "lichen_rock", "lichen_rock_dark", "packed_snow", "settled_snow" }, 4096);
-                if (std.mem.eql(u8, mesh.name, "fly_crags")) mesh.materials = ours(b, &.{ "cliff_rock", "cliff_rock_mossy", "cliff_rock_dark" }, 2048);
-                if (std.mem.eql(u8, mesh.name, "fly_road")) mesh.materials = ours(b, &.{ "cliff_rock", "cliff_rock_mossy", "cliff_rock_dark", "hewn_granite" }, 2048);
+                for (of_ours) |made| if (std.mem.eql(u8, mesh.name, made[0])) {
+                    mesh.materials = ours(b, made[1], if (std.mem.eql(u8, mesh.name, "crack")) 4096 else 2048);
+                };
                 meshes.append(b.allocator, mesh) catch @panic("OOM");
             };
         } else |_| std.debug.print("-Dassets: no {s}, so every shot is plain shapes\n", .{folder});
@@ -80,6 +80,20 @@ pub fn build(b: *std.Build) void {
     const camera = b.createModule(.{ .root_source_file = b.path("src/camera.zig"), .target = b.graph.host, .imports = &.{.{ .name = "bagel", .module = vectors }} });
     b.step("test", "Test the film's camera and sun").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = camera })).step);
 }
+
+/// The models whose materials are recipes of examples/materials, all of them that each names.
+const of_ours = [_]struct { []const u8, []const []const u8 }{
+    .{ "crack", &.{ "lichen_rock", "lichen_rock_dark", "packed_snow", "settled_snow" } },
+    .{ "fly_crags", &.{ "cliff_rock", "cliff_rock_mossy", "cliff_rock_dark" } },
+    .{ "fly_road", &.{ "cliff_rock", "cliff_rock_mossy", "cliff_rock_dark", "hewn_granite" } },
+    .{ "gorge", &.{"heath_rust"} },
+    .{ "pass_mid", &.{ "cliff_rock", "heath_rust" } },
+    .{ "summit_mid", &.{ "cliff_rock", "heath_rust" } },
+    .{ "pass_near", &.{ "cliff_rock", "heath_rust", "cliff_rock_mossy", "heath_green", "river_gravel" } },
+    .{ "pass_road", &.{ "worn_asphalt", "hewn_granite", "cliff_rock_mossy" } },
+    .{ "crag", &.{ "lichen_rock", "cliff_rock_mossy", "heath_green" } },
+    .{ "summit", &.{ "lichen_rock", "cliff_rock_mossy", "heath_rust" } },
+};
 
 /// Materials made from code, by the names assets/sculpt.py gives them.
 fn ours(b: *std.Build, names: []const []const u8, texels: u32) []const bagel.MeshSource.MaterialUse {

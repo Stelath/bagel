@@ -359,7 +359,7 @@ def steeps(gap, r):
 
 def hewn_square(at):
     """Six metres of the blocks left of the road, `at` in the plan, as a mesh: every 5 cm, further from the road every 10."""
-    h, d = hewn(), HEWN[4]; n = 120; i, j = at; far = 2 if HEWN[0] + (j + 1) * n * d < -26 else 1; cut = tuple(np.s_[max(k * n - far, 0):(k + 1) * n + far:far] for k in (i, j)); turf = TURF[cut] * (h.wall[cut] > 0.3)
+    h, d = hewn(), HEWN[4]; n = 120; i, j = at; far = 2 if HEWN[0] + (j + 1) * n * d < -14 else 1; cut = tuple(np.s_[max(k * n - far, 0):(k + 1) * n + far:far] for k in (i, j)); turf = TURF[cut] * (h.wall[cut] > 0.3)
     if (h.verge | ~h.broke[h.one] & (TURF > 0.25))[cut].all(): return None
     return rock.solid((HEWN[2] + cut[0].start * d, HEWN[0] + cut[1].start * d), d * far, (h.own[cut] - turf, h.other[cut] - turf, h.wall[cut], h.back[h.one[cut]], h.back[h.next[cut]]), h.fill[cut] - turf)
 
@@ -576,7 +576,7 @@ def road():
     rocks = [rock.Recipe(f'{MADE}/{name}') for name in ROCKS]
     # No two lie there of one shape and colour: blocks to guard the road, splinters, and old ones under moss.
     for seed in range(30):
-        what, which, flat = (('clean guard', (0, 2)[seed % 2], 0.85), ('clean', (0, 1, 2)[seed // 3 % 3], 0.4), ('old', 1, 0.6))[seed % 3]; cut = [(p, uv, t) for p, _, uv, t, _ in (rock.stone(rocks, which, seed, c, flat) for c in (0.075, 0.03))]
+        what, which, flat = (('clean guard', (0, 2)[seed % 2], 0.85), ('clean', (0, 1, 2)[seed // 3 % 3], 0.4), ('old', 1, 0.6))[seed % 3]; cut = [(p, uv, t) for p, _, uv, t, _ in (rock.stone(rocks, which, seed, c, flat) for c in (0.12, 0.05))]
         for w in what.split(): kinds.setdefault(w, []).append((rocks[which].material, np.ptp(cut[1][0], axis=0), cut))
     print({k: len(a) for k, a in kinds.items()}, 'kinds of stone', [len(m[2]) for m in kinds['clean'][0][2]], 'triangles'); b = lies(); a = across(); count = 0
     def block(what, big, s, z, sunk, any_way, up=None):

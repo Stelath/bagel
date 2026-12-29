@@ -1,9 +1,11 @@
-"""fjord.py HEIGHTS_FOLDER TEXTURES OUT_FOLDER [NAME…]: a road along the side of a deep valley (`pass_near`, `pass_road`, `pass_mid` about the origin, which
+"""fjord.py HEIGHTS_FOLDER MADE OUT_FOLDER [NAME…]: a road along the side of a deep valley (`pass_near`, `pass_road`, `pass_mid` about the origin, which
 lies on the road and looks along it down -z), the valley (`pass_valley`) and the land round it (`pass_far`), a summit to stand on (`crag`, `summit`, `summit_mid`),
 a bay in a wall of rock to fall into (`gorge`) and still water (`fjord_water`); and fjord.bin: where the road runs, where plants grow beside it, and
 where the summit lies; and another road to fly along (`fly_near`, `fly_road`, `fly_hill`, `fly_far`, `fly_horn`). HEIGHTS_FOLDER has p1.npy, 6144 m of relief at 2 m, p2.npy, 65.5 km at 32 m about the same middle, and p3.npy, 768 m at 0.5 m about
-the origin: squares of numpy floats, north first. East and west are changed over in it."""
+the origin: squares of numpy floats, north first. East and west are changed over in it.
+MADE has the recipe cliff_rock of examples/materials, as `material 1024 FOLDER` of tools/material writes it; the other materials are named only, and the build puts them in."""
 import sys
+from functools import lru_cache
 from concurrent.futures import ProcessPoolExecutor
 import cv2
 import numpy as np
@@ -14,9 +16,9 @@ import lot
 from alps import maps
 from laden import nets
 from lot import Parts, box, field, lumps, relief, sheet, rock, tilted
-from sculpt import Block, surface
+from sculpt import Block
 
-HEIGHTS, TEXTURES, OUT = sys.argv[1:4]
+HEIGHTS, MADE, OUT = sys.argv[1:4]
 lot.OUT = OUT
 smooth = lambda a, b, x: (lambda t: t * t * (3 - 2 * t))(np.clip((x - a) / (b - a), 0, 1))
 WIDE, NEAR, FAR = (np.load(f'{HEIGHTS}/p{k}.npy').astype(np.float32) for k in (1, 3, 2))
@@ -76,21 +78,13 @@ def ground(x, z, fine=True):
     return y, np.where(off < 0.9, 2.0, bare), s
 
 
-def grey(level, contrast):
-    """A picture's own light and dark about `level`, all but without colour, and without what is large in it, which would show from afar how it repeats."""
-    def dye(c): g = c.mean(-1); g = (g / gaussian_filter(g, len(g) / 40, mode='wrap'))[..., None]; return level * (g / g.mean()) ** contrast * np.float32((1.0, 0.985, 0.955))
-    return dye
+# What the ground is made of: a recipe of examples/materials, which the build puts in by its name, how light it is laid, and the metres one tile covers.
+KINDS = dict(slabs=('cliff_rock', 1.3, 12.0), heath=('heath_rust', 1.3, 3.6), meadow=('heath_green', 1.5, 3.6), stone=('cliff_rock_mossy', 1.3, 4.0), turf=('heath_green', 1.5, 2.4), gravel=('river_gravel', 1.0, 2.0), tarmac=('worn_asphalt', 1.4, 3.0), concrete=('hewn_granite', 0.8, 1.7), crag=('lichen_rock', 1.2, 1.5),
+             fly_rock=('lichen_rock', 1.3, 1.5), heath_rust=('heath_rust', 1.5, 2.4), heath_green=('heath_green', 1.6, 2.4)); TILE = {k: v[2] for k, v in KINDS.items()}
 
 
-class Kinds:
-    """What the ground is made of; the first two are pictures from the air, 50 and 80 m across."""
-    def __init__(k): k.of = {}
-    def __call__(k, name):
-        if name not in k.of: k.of[name] = dict(slabs=lambda: surface(TEXTURES, 'aerial_rocks_02', 4096, (0.74, 0.79, 0.80)), meadow=lambda: surface(TEXTURES, 'aerial_rocks_04', 4096, (0.62, 1.12, 0.40)), heath=lambda: surface(TEXTURES, 'aerial_rocks_04', 4096, (0.66, 0.80, 0.42)), stone=lambda: surface(TEXTURES, 'mossy_rock', 2048, (0.78, 0.80, 0.80)), turf=lambda: surface(TEXTURES, 'leafy_grass', 2048, (0.58, 0.66, 0.30)), gravel=lambda: surface(TEXTURES, 'rocky_trail_02', 2048, (1, 1, 1), dye=grey(0.13, 1.1)), tarmac=lambda: surface(TEXTURES, 'asphalt_01', 2048, dye=grey(0.18, 2.4)), tarmac_dry=lambda: surface(TEXTURES, 'asphalt_01', 2048, dye=lambda c: grey(0.17, 2.6)(c) * np.float32((1.15, 0.98, 0.93))), concrete=lambda: surface(TEXTURES, 'asphalt_01', 2048, dye=grey(0.30, 0.9)), crag=lambda: surface(TEXTURES, 'lichen_rock', 4096, (1.0, 1.0, 0.98)),
-            # Made by examples/materials: the build puts their pictures in.
-            fly_rock=lambda: {'name': 'lichen_rock', 'factor': (1.40, 1.22, 1.30)}, heath_rust=lambda: {'name': 'heath_rust', 'factor': (1.5, 1.5, 1.5)}, heath_green=lambda: {'name': 'heath_green', 'factor': (1.6, 1.6, 1.6)})[name]()
-        return k.of[name]
-KIND = Kinds(); TILE = dict(slabs=50, heath=80, meadow=80, stone=3.0, turf=2.0, gravel=2.2, tarmac=2.08, concrete=1.6, crag=2.4, fly_rock=1.5, heath_rust=2.4, heath_green=2.4)
+@lru_cache(None)
+def KIND(name): what, light, _ = KINDS[name]; return {'name': what, 'factor': (light,) * 3}
 
 
 def cover(parts, x, y, z, kinds, keep=None):
@@ -257,11 +251,11 @@ def place(a, h): return np.stack([np.interp(a, ALONG, AT[:, k]) + h * np.interp(
 
 def picture(a0, a1, v0, v1, step, n):
     """Grey gneiss with its grain, black where water runs down it, brown in bands, flecked with pale lichen, green where plants hold; and the relief too small for the mesh."""
-    # The scan, 8.1 m of rock, at this picture's own samples: picked out point by point it would be specks.
-    many = max(int(round(8.1 * n / (a1 - a0))), 16); fit = lambda q: cv2.resize(q, (many, many), interpolation=cv2.INTER_AREA)
-    tex = lambda f: cv2.imread(f'{TEXTURES}/rock_face_03/{f}.jpg')[..., ::-1]; grain = cv2.cvtColor(tex('color'), cv2.COLOR_RGB2GRAY).astype(np.float32); grain = fit(grain / cv2.GaussianBlur(grain, (0, 0), 200)); cavity = fit(tex('arm')[..., 0].astype(np.float32) / 255); rows = []
+    # 8 m of a recipe's rock at this picture's own samples: picked out point by point it would be specks.
+    many = max(int(round(8.0 * n / (a1 - a0))), 16); fit = lambda q: cv2.resize(q, (many, many), interpolation=cv2.INTER_AREA); grain = cv2.cvtColor(cv2.imread(f'{MADE}/cliff_rock/color.png'), cv2.COLOR_BGR2GRAY).astype(np.float32); grain = fit(grain / gaussian_filter(grain, len(grain) / 10, mode='wrap'))
+    high = cv2.imread(f'{MADE}/cliff_rock/height.png', cv2.IMREAD_UNCHANGED).astype(np.float32) / 65535; high -= gaussian_filter(high, len(high) / 40, mode='wrap'); cavity = fit(np.clip(0.75 + 0.35 * high / high.std(), 0.1, 1)); rows = []
     for k in range(0, n, 512):
-        v, a = np.meshgrid(np.linspace(v1, v0, n)[k:k + 512], np.linspace(a0, a1, n), indexing='ij'); h, wet, brown, grown = wall(a, v, True); i, j = (v / 8.1 % 1 * many).astype(int), (a / 8.1 % 1 * many).astype(int); g, dark = grain[i, j], cavity[i, j]
+        v, a = np.meshgrid(np.linspace(v1, v0, n)[k:k + 512], np.linspace(a0, a1, n), indexing='ij'); h, wet, brown, grown = wall(a, v, True); i, j = (v / 8.0 % 1 * many).astype(int) % many, (a / 8.0 % 1 * many).astype(int) % many; g, dark = grain[i, j], cavity[i, j]
         c, s = np.cos(0.45), np.sin(0.45); u, w = c * a + s * v, c * v - s * a; bands = 0.16 * N1(u, w * 0.04, 1.1) + 0.12 * N2(u, w * 0.05, 0.28) + 0.20 * N3(a, v, 6) + 0.10 * N4(a, v, 0.9); fleck = smooth(1.05, 1.25, N1(a, v, 0.11) + 0.6 * N2(a, v, 1.9) + 0.3 * N4(a, v, 0.05)) * (1 - wet)
         q = np.float32((0.165, 0.158, 0.155)) * np.exp(bands)[..., None] * g[..., None] ** 0.9 * (0.45 + 0.55 * dark)[..., None]; q = q * (1 - 0.34 * brown[..., None] * np.float32((0.10, 0.42, 0.68))); q = q * (1 - 0.80 * wet[..., None]); q = q * (1 - 0.4 * fleck[..., None]) + 0.4 * fleck[..., None] * np.float32((0.34, 0.34, 0.31)); m = grown[..., None]; q = q * (1 - 0.85 * m) + 0.85 * m * np.float32((0.060, 0.085, 0.018)) * (0.5 + 0.9 * dark)[..., None] * g[..., None]
         rows.append((np.float32(q), np.float32(h + 0.02 * (dark - 0.6) + 0.10 * m[..., 0] * N4(a, v, 0.25)), np.float32(np.where(wet > 0.5, 0.42, 0.93))))
