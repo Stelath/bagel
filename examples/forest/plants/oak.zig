@@ -16,5 +16,5 @@ pub const materials = .{
 };
 
 pub fn make(p: *plant.Plant) !void {
-    _ = try tree.grown(p, .{ .high = 12.5, .wide = 11, .clear = 2.3, .leafy = 2.0, .trunk = 0.36, .leader = 0.2, .wander = 0.05, .limbs = 6, .mass = 1.25, .gap = 1.25, .apart = 1.15, .branch = 1.4, .foot = .{ .reach = 1.2 }, .form = tree.open });
+    _ = try tree.grown(p, .{ .high = 12.5, .wide = 11, .clear = 2.3, .leafy = 2.0, .trunk = 0.36, .leader = 0.2, .wander = 0.05, .limbs = 6, .mass = 1.25, .gap = 1.05, .apart = 0.8, .branch = 1.4, .foot = .{ .reach = 1.2 }, .form = tree.open });
 }

@@ -15,15 +15,15 @@ const leaf: plant.Shape = shape: {
     l.wide = 0.66;
     l.widest = 0.58;
     l.lobes = 3.6;
-    l.roughness = 0.55;
+    l.roughness = 0.42;
     l.cut = 0.78;
     l.tones = &.{
-        .{ .young = .{ 0.044, 0.088, 0.016 }, .old = .{ 0.064, 0.112, 0.021 }, .vein = .{ 0.17, 0.21, 0.07 } },
+        .{ .young = .{ 0.038, 0.080, 0.014 }, .old = .{ 0.054, 0.100, 0.018 }, .vein = .{ 0.17, 0.21, 0.07 } },
         .{ .young = .{ 0.034, 0.072, 0.016 }, .old = .{ 0.050, 0.092, 0.020 } },
-        .{ .young = .{ 0.060, 0.098, 0.018 }, .old = .{ 0.088, 0.124, 0.025 }, .vein = .{ 0.20, 0.21, 0.08 }, .dry = 0.02, .spots = 0.25 },
+        .{ .young = .{ 0.050, 0.090, 0.016 }, .old = .{ 0.072, 0.112, 0.022 }, .vein = .{ 0.20, 0.21, 0.08 }, .dry = 0.02, .spots = 0.25 },
     };
     // Leathery: less comes through than is sent back.
-    l.through = .{ 0.8, 0.85, 0.05 };
+    l.through = .{ 0.55, 0.6, 0.04 };
     break :shape l;
 };
 
@@ -34,7 +34,7 @@ const kinds = 8;
 pub fn make(p: *plant.Plant) !void {
     var drawn: [kinds]u32 = undefined;
     for (&drawn) |*d| d.* = try p.once(0, {}, bough);
-    const stems = 5 + p.random.uintLessThan(u32, 4);
+    const stems = 7 + p.random.uintLessThan(u32, 4);
     for (0..stems) |i| {
         // Round the root, each away from the others and then up to the light.
         const turn = (@as(f32, @floatFromInt(i)) + p.between(-0.3, 0.3)) / @as(f32, @floatFromInt(stems)) * std.math.tau;
@@ -42,10 +42,10 @@ pub fn make(p: *plant.Plant) !void {
         const high = p.between(2.6, 4.3);
         const stem = try p.grow(.{ .at = out * plant.splat(p.between(0.08, 0.45)), .way = plant.up + out * plant.splat(p.between(0.15, 0.6)), .long = high, .thick = .{ 0.0105 * high, 0.007 }, .wander = 0.9, .pull = .{ 0, 1, 0 }, .steps = 14 });
         try p.wood("bark", stem);
-        for (try p.along(stem, .{ .count = 9, .from = 0.36, .stray = 0.6 })) |b| {
+        for (try p.along(stem, .{ .count = 13, .from = 0.24, .stray = 0.6 })) |b| {
             const limb = try p.grow(.{ .at = b.at, .way = b.lean(if (b.t == 1) 0.1 else p.between(0.6, 1.1)), .long = p.between(0.6, 1.25) * (1.25 - 0.6 * b.t), .thick = .{ @min(0.014, 0.6 * b.thick), 0.0035 }, .wander = 1, .pull = .{ 0, 0.35, 0 }, .steps = 7 });
             try p.wood("bark", limb);
-            for (try p.along(limb, .{ .count = 5, .from = 0.3, .stray = 0.5 })) |s|
+            for (try p.along(limb, .{ .count = 8, .from = 0.25, .stray = 0.5 })) |s|
                 try p.put(drawn[p.random.uintLessThan(u32, kinds)], s.at, s.lean(if (s.t == 1) 0.1 else p.between(0.5, 1)), plant.up + p.stray(0.5), p.between(0.75, 1.15));
         }
         // What the shade killed stays on: forked, grey and bare.
