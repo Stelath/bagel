@@ -13,7 +13,7 @@ const splat = stage.splat;
 const turned = stage.turned;
 
 const broken: bagel.Weather = .{ .cloud_cover = 0.20, .cloud_depth = 9, .cloud_height = 1700, .cloud_thickness = 450, .cloud_size = 1.5, .cirrus = 0.5 };
-const bicycle: dirt.Machine = .{ .ends = .{ "_steer", "_wheel", "_wheel" }, .bars = .{ 0, 0.93, -0.375 }, .front = .{ 0, -0.585, -0.231 }, .rear = .{ 0, 0.345, 0.42 }, .radius = 0.345 };
+const bicycle = dirt.bicycle;
 
 /// What assets/fjord.py wrote: how many plants there are and where the summit is; the road's x and y for each metre of z from -370 to 370; and the plants, six numbers each.
 const written align(4) = @embedFile("fjord").*;

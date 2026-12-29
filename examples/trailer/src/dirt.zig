@@ -59,6 +59,8 @@ fn under(e: V, turn: math.Quat) bagel.Instance {
 }
 const moto: Machine = .{ .ends = .{ "_steer", "_front", "_rear" }, .bars = .{ 0, 1.006, -0.353 }, .front = .{ 0, -0.661, -0.387 }, .rear = .{ 0, 0.335, 0.74 }, .radius = 0.335 };
 const cycle: Machine = .{ .ends = .{ "_steer", "_wheel", "_wheel" }, .bars = .{ 0, 0.95, -0.372 }, .front = .{ 0, -0.578, -0.283 }, .rear = .{ 0, 0.372, 0.565 }, .radius = 0.372 };
+/// The road rider's.
+pub const bicycle: Machine = .{ .ends = .{ "_steer", "_wheel", "_wheel" }, .bars = .{ 0, 0.93, -0.375 }, .front = .{ 0, -0.585, -0.231 }, .rear = .{ 0, 0.345, 0.42 }, .radius = 0.345 };
 
 /// What assets/earth.py wrote of its pieces, in this order: for each six numbers, 384 by 384 heights over 120 m and its plants.
 const Piece = enum { jump, hump, edge, trail, ochre };
@@ -304,8 +306,7 @@ pub fn dryTrail(s: *Stage) !void {
             var at = rolling(aside, height, z);
             // The way he goes is the other one.
             at.rotation = stage.times(at.rotation, turned(180, 0, 4 * @sin(t / 9)));
-            try cycle.put(st, 0, at, pace * t, 0);
-            try st.put(st.movers[5], at);
+            try bicycle.put(st, 0, at, pace * t, 0);
         }
     };
     const keys = try s.a.alloc(stage.Key, 13);
@@ -316,9 +317,8 @@ pub fn dryTrail(s: *Stage) !void {
         k.yaw = std.math.atan2(W.aside(z - W.ahead) - W.aside(z), W.ahead) / std.math.rad_per_deg;
     }
     s.keys = keys;
-    if (!try cycle.add(s, "coal_cycle", "sand_ride", 0)) return;
-    s.movers[5] = try s.addAt(try s.model("child_ride") orelse return, place.still);
-    s.move = W.move;
+    // shortcut: the road's rider on the road's bike, until there is one for the hills.
+    if (try bicycle.add(s, "road_bike", "road_ride", 0)) s.move = W.move;
 }
 
 /// The lot with a take-off ramp and a landing beside it, and a pole that a crane holds between them; the ramp's foot at the
