@@ -558,7 +558,7 @@ struct Selectable {
     float4 parent_sphere;
     float self_error;
     float parent_error;
-    uint triangles; // how many, and from bit 16 the share of BRANCH_MOST that its branches can go, upright and at scale 1, of 65535
+    uint triangles; // how many, and from bit 16 the share of BRANCH_MOST that its branches can go at scale 1, as `wind.branchShare` packs it
     uint list; // the pair list its material draws in, as `listOf`
     float4 sphere; // around the cluster's own triangles, mesh space
     float4 cone; // xyz unit axis of its triangles' normals, w the sine of their spread; w >= 1 when it never faces away whole

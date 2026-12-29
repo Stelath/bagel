@@ -114,8 +114,8 @@ pub fn meshWind(responses: []const Response) [4]f32 {
     return .{ (lo + hi) / 2, (hi - lo) / 2, branch, flutter };
 }
 
-/// The most that the wind can move the branches of cluster `c`, at scale 1 on an upright mesh, as a share of shaders/shared.slang's
-/// BRANCH_MOST in 65535ths, rounded up. That one gives every point the longest limb there is at the edge of a wide crown, some
+/// The most that the wind can move the branches of cluster `c`, at scale 1, as a share of shaders/shared.slang's BRANCH_MOST: on an
+/// upright mesh in 255ths, and in the high byte what each radian that it leans adds, in 32nds, both rounded up. That one gives every point the longest limb there is at the edge of a wide crown, some
 /// metres in a gale; here each goes by the length its own limbs have and by how far out they stand. `vertices` are
 /// `attachments`'; a part's cluster stands at `place`.
 /// shortcut: every index of every placed cluster is read, once a parts' cluster would do if loading shows it.
@@ -128,7 +128,9 @@ pub fn branchShare(m: baked.Mesh, vertices: []const shared.FoliageVertex, c: bak
     const twig_share = 0.3;
     const wanders = 1.3;
     const gives: [4]f32 = .{ 0.07, 0.3, 0.8, 1 }; // LIMB_GIVES
+    const all = spins * (1 + limb_sway) + wanders * twig_share;
     var most: f32 = 0;
+    var leaning: f32 = 0;
     var last: ?baked.Joints = null;
     for (m.indices[c.index_offset..][0 .. 3 * c.triangleCount()]) |i| {
         const j = vertices[i].joints;
@@ -144,10 +146,12 @@ pub fn branchShare(m: baked.Mesh, vertices: []const shared.FoliageVertex, c: bak
         const reach = std.math.hypot(foot[0], foot[2]);
         const arm = std.math.hypot(reach, @max(0.35 * reach, -foot[1]));
         // 1.15 for the turn's second order, which adds to what is moved at right angles: enough up to a turn of 1.1.
-        goes += 1.15 * spins * @as(f32, if (guessed) 1 else limb_sway) * @min(arm / 3.5, 1) * @min(reach / 4, 1);
-        most = @max(most, goes);
+        const sway = 1.15 * spins * @as(f32, if (guessed) 1 else limb_sway);
+        most = @max(most, goes + sway * @min(arm / 3.5, 1) * @min(reach / 4, 1));
+        // Leaning, a foot stands farther out by its height times the lean; the two shares above grow by at most 0.54 a metre.
+        leaning = @max(leaning, sway * 0.54 * @abs(foot[1]));
     }
-    return @intFromFloat(@ceil(@min(most / (spins * (1 + limb_sway) + wanders * twig_share), 1) * 65535));
+    return @as(u16, @intFromFloat(@ceil(@min(most / all, 1) * 255))) | @as(u16, @intFromFloat(@ceil(@min(leaning / all * 32, 255)))) << 8;
 }
 
 test "a cluster's branches go by the length of its limbs and by how far out they stand" {
@@ -160,18 +164,21 @@ test "a cluster's branches go by the length of its limbs and by how far out they
     const of_bough = struct {
         fn share(mesh: baked.Mesh, v: *[3]shared.FoliageVertex, foot: [3]f32, long: f32, place: ?baked.Place) u16 {
             v.* = @splat(.{ .position = @splat(0), .u = 0, .normal = .{ 0, 1, 0 }, .v = 0, .joints = .{ .twig = baked.Joints.none, .bough = baked.Joints.limb(foot, long) } });
-            return branchShare(mesh, v, mesh.clusters[0], place);
+            return branchShare(mesh, v, mesh.clusters[0], place) & 0xff;
         }
     }.share;
     // On the trunk itself nothing but the bough's own length counts, 0.8 of 1.59 out of 3.144.
     const inner = of_bough(m, &verts, .{ 0, 2, 0 }, 1.6, null);
-    try std.testing.expectApproxEqAbs(@as(f32, 0.8 * 1.59 / 3.144), @as(f32, @floatFromInt(inner)) / 65535, 1e-3);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.8 * 1.59 / 3.144), @as(f32, @floatFromInt(inner)) / 255, 5e-3);
     try std.testing.expect(of_bough(m, &verts, .{ 0, 2, 0 }, 1, null) < inner);
     const outer = of_bough(m, &verts, .{ 5, 2, 0 }, 1.6, null);
     try std.testing.expect(outer > inner);
     try std.testing.expect(of_bough(m, &verts, .{ 5, 2, 0 }, 6, null) > outer);
     // A part counts from where it is put.
     try std.testing.expectEqual(outer, of_bough(m, &verts, .{ 0, 0, 0 }, 1.6, .{ .position = .{ 5, 2, 0 }, .scale = 1, .rotation = .{ 0, 0, 0, 1 } }));
+    // A foot 2 m up goes out by 2 m a radian: 1.15 of 1.53 of 0.8, times 0.54 a metre, out of 3.144.
+    _ = of_bough(m, &verts, .{ 0, 2, 0 }, 1.6, null);
+    try std.testing.expectApproxEqAbs(@as(f32, 1.4076 * 0.54 * 2 / 3.144), @as(f32, @floatFromInt(branchShare(m, &verts, m.clusters[0], null) >> 8)) / 32, 1.0 / 32.0);
 }
 
 test "still air is no wind, and phases stay exact far into a run" {

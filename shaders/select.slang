@@ -44,9 +44,11 @@ WindAt windOf(uint index, BakedMesh mesh) {
 /// The sphere `cl.sphere` of `inst` under the wind `a`.
 float4 movedSphere(WindAt a, BakedMesh mesh, Instance inst, Selectable cl, float3 world, float radius) {
     if (a.s <= 0) return float4(world, radius);
-    float4 moved = windSphere(a, mesh.wind, cl.sphere.xyz * inst.scale, radius, world);
-    // Of the branches' part only what its own can go. A larger tree's stand farther out, and a leaning one's anywhere.
-    float share = any(inst.rotation.xz != 0) ? 1 : min((cl.triangles >> 16) / 65535.0 * max(inst.scale * inst.scale, 1), 1);
+    float4 moved = windSphere(a, mesh.wind, world - inst.position, radius, world);
+    // Of the branches' part only what its own can go. A larger tree's stand farther out, and so do a leaning one's, a fallen one's anywhere.
+    uint own = cl.triangles >> 16;
+    float lean = 2 * length(inst.rotation.xz);
+    float share = lean > 0.3 ? 1 : min(((own & 0xff) / 255.0 + lean * (own >> 8) / 32.0) * max(inst.scale * inst.scale, 1), 1);
     moved.w -= a.s * a.bob * mesh.wind.z * BRANCH_MOST * (1 - share);
     return moved;
 }
