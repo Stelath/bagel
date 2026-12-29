@@ -15,7 +15,7 @@ pub fn make(m: material.Maker) !material.Surface {
     const out = try m.surface();
     for (out.height, out.color, out.roughness, swell, lumps, grain) |*h, *c, *r, s, l, g| {
         h.* = 0.003 * s + 0.0016 * l + 0.0003 * g;
-        c.* = shade(mix(.{ 0.008, 0.006, 0.005 }, .{ 0.024, 0.016, 0.011 }, 0.4 + 0.25 * l), 1 + 0.2 * g);
+        c.* = shade(mix(.{ 0.005, 0.004, 0.0035 }, .{ 0.015, 0.010, 0.007 }, 0.4 + 0.25 * l), 1 + 0.2 * g);
         r.* = 0.75;
     }
     // Fines first, the long strips last.
@@ -44,7 +44,7 @@ const Strip = struct {
         const h = t.bed[at.texel] + thick * (1.2 + 0.5 * (1 - off * off) + 0.13 * fibre) + at.half[1] * (0.35 * (q[1] - 0.4) * at.x + 0.30 * (q[2] - 0.5) * off);
         if (h <= t.s.height[at.texel]) return;
         t.s.height[at.texel] = h;
-        const tone = material.ramp(q[3], &.{ .{ 0, .{ 0.012, 0.009, 0.007 } }, .{ 0.6, .{ 0.038, 0.024, 0.016 } }, .{ 0.92, .{ 0.085, 0.054, 0.034 } }, .{ 1, .{ 0.200, 0.140, 0.088 } } });
+        const tone = material.ramp(q[3], &.{ .{ 0, .{ 0.007, 0.0055, 0.0045 } }, .{ 0.6, .{ 0.020, 0.013, 0.009 } }, .{ 0.92, .{ 0.050, 0.031, 0.020 } }, .{ 1, .{ 0.170, 0.110, 0.066 } } });
         t.s.color[at.texel] = shade(tone, 1 + 0.16 * fibre + 0.10 * g);
         t.s.roughness[at.texel] = 0.62 + 0.2 * q[0];
     }

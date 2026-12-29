@@ -3,7 +3,7 @@ lies on the road and looks along it down -z), the valley (`pass_valley`) and the
 a bay in a wall of rock to fall into (`gorge`) and still water (`fjord_water`); and fjord.bin: where the road runs, where plants grow beside it, and
 where the summit lies; and another road to fly along (`fly_near`, `fly_road`, `fly_hill`, `fly_far`, `fly_horn`). HEIGHTS_FOLDER has p1.npy, 6144 m of relief at 2 m, p2.npy, 65.5 km at 32 m about the same middle, and p3.npy, 768 m at 0.5 m about
 the origin: squares of numpy floats, north first. East and west are changed over in it.
-MADE has the recipe cliff_rock of examples/materials, as `material 1024 FOLDER` of tools/material writes it; the other materials are named only, and the build puts them in."""
+MADE has the recipe slab_gneiss of examples/materials, as `material 2048 FOLDER` of tools/material writes it; the other materials are named only, and the build puts them in."""
 import sys
 from functools import lru_cache
 from concurrent.futures import ProcessPoolExecutor
@@ -80,7 +80,7 @@ def ground(x, z, fine=True):
 
 # What the ground is made of: a recipe of examples/materials, which the build puts in by its name, how light it is laid, and the metres one tile covers.
 KINDS = dict(slabs=('cliff_rock', 1.3, 12.0), heath=('heath_rust', 1.3, 3.6), meadow=('heath_green', 1.5, 3.6), stone=('cliff_rock_mossy', 1.3, 4.0), turf=('heath_green', 1.5, 2.4), gravel=('river_gravel', 1.0, 2.0), tarmac=('worn_asphalt', 1.4, 3.0), concrete=('hewn_granite', 0.8, 1.7), crag=('lichen_rock', 1.2, 1.5),
-             fly_rock=('lichen_rock', 1.3, 1.5), heath_rust=('heath_rust', 1.5, 2.4), heath_green=('heath_green', 1.6, 2.4)); TILE = {k: v[2] for k, v in KINDS.items()}
+             fly_rock=('lichen_rock', 1.3, 1.5), gneiss=('slab_gneiss', 1.1, 8.0), grass=('green_sward', 2.2, 5.0), rubble=('river_gravel', 1.0, 5.0), heath_rust=('heath_rust', 1.5, 2.4), heath_green=('heath_green', 1.6, 2.4)); TILE = {k: v[2] for k, v in KINDS.items()}
 
 
 @lru_cache(None)
@@ -225,25 +225,26 @@ def plan():
     from scipy.interpolate import CubicSpline
     s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(PLAN, axis=0), axis=1))]); q = CubicSpline(s, PLAN)(np.arange(0, s[-1], 0.02)); far = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(q, axis=0), axis=1))]); a = np.arange(0, far[-1], 0.05); p = np.stack([np.interp(a, far, q[:, k]) for k in (0, 1)], 1); d = np.gradient(p, axis=0); d /= np.linalg.norm(d, axis=1, keepdims=True); return a, p, np.stack([d[:, 1], -d[:, 0]], 1)
 ALONG, AT, FACES = plan(); BACK = ALONG[np.argmax(AT[:, 1])]
+OUTLOOK = (1352.0, 649.0, -55.0, 96.2)  # where in the land it stands, how high, and turned how far (`gorgeDrop` of fjord.zig)
 
 
 def wall(a, v, fine):
     """How far the rock at `a` metres along the bay and height `v` stands out of its plan, and how wet, how brown and how grown over it is. Slabs peel off it along joints
-    that lean, in steps with sharp edges; a gully runs down its back."""
+    that lean, in steps with sharp edges; a gully runs down its back between two faces that swell towards one. What broke lies in fields, the rest is smooth."""
     c, s = np.cos(0.45), np.sin(0.45); p, q = c * a + s * v, c * v - s * a  # across the grain of the rock, and along it
-    big = 2.2 * N1(a, v * 0.6, 38) + 0.9 * N2(a, v * 0.5, 15); f1, e1 = facets(p, q, 13.0, 71, 0.42); f2, e2 = facets(p, q, 5.2, 72, 0.35, 0.1); f3, e3 = facets(p, q, 1.7, 73, 0.40, 0.2); rough = smooth(0.0, 0.7, N2(a, v, 9) + 0.6 * N3(a, v, 4))
+    big = 1.6 * N1(a, v * 0.6, 38) + 0.5 * N2(a, v * 0.4, 15) + 2.4 * np.exp(-((a - BACK + 12) / 8) ** 2) + 1.6 * np.exp(-((a - BACK - 12) / 8) ** 2); f1, e1 = facets(p, q, 13.0, 71, 0.42); f2, e2 = facets(p, q, 5.2, 72, 0.35, 0.1); f3, e3 = facets(p, q, 1.7, 73, 0.40, 0.2); rough = smooth(0.5, 1.3, N2(a, v, 9) + 0.6 * N3(a, v, 4))
     far = a - BACK - 1.6 * N3(v, 0 * v, 17) - 0.5 * N4(v, 0 * v, 4.5); wide = 1.1 + 0.7 * N2(v, 0 * v, 12); gully = np.exp(-np.abs(far / wide) ** 1.6); second = np.exp(-(np.abs(a - BACK - 13 - 0.25 * v * 0.3 - 1.2 * N4(v, 0 * v, 9)) / 0.35) ** 1.5) * smooth(-75, -30, v)
-    h = big + 1.15 * f1 + 0.42 * f2 + rough * 0.16 * f3 - 3.2 * gully - 0.5 * second; up = v + 4 * N2(a, 0 * a, 12)
+    h = big + 0.62 * f1 + (0.10 + 0.40 * rough) * f2 + rough * 0.16 * f3 - 3.2 * gully - 0.5 * second; up = v + 4 * N2(a, 0 * a, 12)
     # Ledges where a slab has gone: it juts above, and water comes out below.
     h = h + 0.8 * smooth(0.25, 0.35, N3(q * 0.35, p, 14)) - 0.35 * smooth(0.45, 0.5, N4(p, q * 0.3, 5))
-    if fine: f4, e4 = facets(p, q, 0.55, 74, 0.45, 0.3); f5, _ = facets(p, q, 0.17, 75, 0.5, 0.4); h = h + (0.04 + 0.07 * rough) * f4 + (0.008 + 0.020 * rough) * f5 + 0.022 * N1(p, q * 0.05, 0.30) + 0.010 * N2(p, q * 0.06, 0.09) + 0.012 * N3(a, v, 0.16) - 0.05 * e3 * (0.3 + rough) - 0.07 * e2 - 0.10 * smooth(0.5, 1.0, e1)
-    wet = np.clip(smooth(0.75, 1.5, N1(a, v * 0.035, 1.5) + 0.8 * N2(a, v * 0.05, 0.5) + 0.7 * N3(a, v, 21) + 1.6 * np.exp(-(far / 3.2) ** 2)), 0, 1); brown = smooth(0.4, 1.2, N4(p, q * 0.25, 7) + 0.5 * N1(a, v, 23) + 0.7 * smooth(BACK + 8, BACK + 20, a)); grown = np.clip(smooth(0.9, 1.5, N2(a, v, 2.6) + 0.6 * N3(a, v, 0.8) + 1.5 * gully * smooth(0.0, 0.6, N4(a, v, 6)) + 1.1 * smooth(BACK + 45, BACK + 75, a) * smooth(-10, -70, v)), 0, 1)
+    if fine: f4, e4 = facets(p, q, 0.55, 74, 0.45, 0.3); f5, _ = facets(p, q, 0.17, 75, 0.5, 0.4); h = h + 0.10 * rough * f4 + 0.026 * rough * f5 + 0.022 * N1(p, q * 0.05, 0.30) + 0.010 * N2(p, q * 0.06, 0.09) + 0.012 * N3(a, v, 0.16) - 0.05 * e3 * rough - 0.07 * e2 * (0.1 + rough) - 0.10 * smooth(0.5, 1.0, e1)
+    wet = np.clip(smooth(0.75, 1.5, N1(a, v * 0.035, 1.5) + 0.8 * N2(a, v * 0.05, 0.5) + 0.7 * N3(a, v, 21) + 1.6 * np.exp(-(far / 3.2) ** 2)), 0, 1); brown = smooth(0.4, 1.2, N4(p, q * 0.25, 7) + 0.5 * N1(a, v, 23) + 0.7 * smooth(BACK + 8, BACK + 20, a)); grown = np.clip(smooth(1.3, 1.9, N2(a, v, 2.6) + 0.6 * N3(a, v, 0.8) + 0.7 * rough + 1.6 * np.exp(-(far / 5) ** 2) * smooth(-20, -60, v) + 1.1 * smooth(BACK + 45, BACK + 75, a) * smooth(-10, -70, v)), 0, 1)
     return h, wet, brown, grown
 
 
 def lean(a, v):
-    """How far the bay's wall stands back from its plan at that height: less and less further down, on its right most of all, and where it is deep it runs out under the eye."""
-    return (0.03 + 0.06 * smooth(BACK - 30, BACK - 5, a) * smooth(BACK + 30, BACK + 5, a)) * v + 0.42 * np.minimum(v + 12, 0) * smooth(BACK + 14, BACK + 45, a) + 1.2 * np.minimum(v + 95, 0)
+    """How far the bay's wall stands back from its plan at that height: a little less further down."""
+    return (0.01 + 0.035 * smooth(BACK - 30, BACK - 5, a) * smooth(BACK + 30, BACK + 5, a)) * v + 0.05 * np.minimum(v + 12, 0) * smooth(BACK + 14, BACK + 45, a)
 
 
 def place(a, h): return np.stack([np.interp(a, ALONG, AT[:, k]) + h * np.interp(a, ALONG, FACES[:, k]) for k in (0, 1)], -1)
@@ -251,13 +252,13 @@ def place(a, h): return np.stack([np.interp(a, ALONG, AT[:, k]) + h * np.interp(
 
 def picture(a0, a1, v0, v1, step, n):
     """Grey gneiss with its grain, black where water runs down it, brown in bands, flecked with pale lichen, green where plants hold; and the relief too small for the mesh."""
-    # 8 m of a recipe's rock at this picture's own samples: picked out point by point it would be specks.
-    many = max(int(round(8.0 * n / (a1 - a0))), 16); fit = lambda q: cv2.resize(q, (many, many), interpolation=cv2.INTER_AREA); grain = cv2.cvtColor(cv2.imread(f'{MADE}/cliff_rock/color.png'), cv2.COLOR_BGR2GRAY).astype(np.float32); grain = fit(grain / gaussian_filter(grain, len(grain) / 10, mode='wrap'))
-    high = cv2.imread(f'{MADE}/cliff_rock/height.png', cv2.IMREAD_UNCHANGED).astype(np.float32) / 65535; high -= gaussian_filter(high, len(high) / 40, mode='wrap'); cavity = fit(np.clip(0.75 + 0.35 * high / high.std(), 0.1, 1)); rows = []
+    # A recipe's 4 m of rock at this picture's own samples: picked out point by point it would be specks.
+    many = max(int(round(4.0 * n / (a1 - a0))), 16); fit = lambda q: cv2.resize(q, (many, many), interpolation=cv2.INTER_AREA); read = lambda f, how: cv2.imread(f'{MADE}/slab_gneiss/{f}.png', how); stone = fit((cv2.cvtColor(read('color', 1), cv2.COLOR_BGR2RGB).astype(np.float32) / 255) ** 2.2)
+    high = read('height', cv2.IMREAD_UNCHANGED).astype(np.float32) / 65535; high -= gaussian_filter(high, len(high) / 40, mode='wrap'); cavity = fit(np.clip(0.75 + 0.35 * high / high.std(), 0.1, 1)); rows = []
     for k in range(0, n, 512):
-        v, a = np.meshgrid(np.linspace(v1, v0, n)[k:k + 512], np.linspace(a0, a1, n), indexing='ij'); h, wet, brown, grown = wall(a, v, True); i, j = (v / 8.0 % 1 * many).astype(int) % many, (a / 8.0 % 1 * many).astype(int) % many; g, dark = grain[i, j], cavity[i, j]
-        c, s = np.cos(0.45), np.sin(0.45); u, w = c * a + s * v, c * v - s * a; bands = 0.16 * N1(u, w * 0.04, 1.1) + 0.12 * N2(u, w * 0.05, 0.28) + 0.20 * N3(a, v, 6) + 0.10 * N4(a, v, 0.9); fleck = smooth(1.05, 1.25, N1(a, v, 0.11) + 0.6 * N2(a, v, 1.9) + 0.3 * N4(a, v, 0.05)) * (1 - wet)
-        q = np.float32((0.165, 0.158, 0.155)) * np.exp(bands)[..., None] * g[..., None] ** 0.9 * (0.45 + 0.55 * dark)[..., None]; q = q * (1 - 0.34 * brown[..., None] * np.float32((0.10, 0.42, 0.68))); q = q * (1 - 0.80 * wet[..., None]); q = q * (1 - 0.4 * fleck[..., None]) + 0.4 * fleck[..., None] * np.float32((0.34, 0.34, 0.31)); m = grown[..., None]; q = q * (1 - 0.85 * m) + 0.85 * m * np.float32((0.060, 0.085, 0.018)) * (0.5 + 0.9 * dark)[..., None] * g[..., None]
+        v, a = np.meshgrid(np.linspace(v1, v0, n)[k:k + 512], np.linspace(a0, a1, n), indexing='ij'); h, wet, brown, grown = wall(a, v, True); c, s = np.cos(0.45), np.sin(0.45); u, w = c * a + s * v, c * v - s * a; at = lambda q, k: q[((w / 4.0 + 0.37 * k) % 1 * many).astype(int) % many, ((u / 4.0 + 0.61 * k) % 1 * many).astype(int) % many]; one = smooth(-0.3, 0.3, N3(a, v, 2.7) + 0.4 * N4(a, v, 0.6)); rocky = at(stone, 0) * one[..., None] + at(stone, 1) * (1 - one[..., None]); dark = at(cavity, 0) * one + at(cavity, 1) * (1 - one)
+        bands = 0.16 * N1(u, w * 0.04, 1.1) + 0.12 * N2(u, w * 0.05, 0.28) + 0.20 * N3(a, v, 6) + 0.10 * N4(a, v, 0.9); fleck = smooth(1.05, 1.25, N1(a, v, 0.11) + 0.6 * N2(a, v, 1.9) + 0.3 * N4(a, v, 0.05)) * (1 - wet)
+        q = rocky * np.exp(bands)[..., None] * (0.6 + 0.4 * dark)[..., None]; q = q * (1 - 0.34 * brown[..., None] * np.float32((0.10, 0.42, 0.68))); q = q * (1 - 0.80 * wet[..., None]); q = q * (1 - 0.4 * fleck[..., None]) + 0.4 * fleck[..., None] * np.float32((0.34, 0.34, 0.31)); m = grown[..., None]; q = q * (1 - 0.85 * m) + 0.85 * m * np.float32((0.060, 0.085, 0.018)) * (0.5 + 0.9 * dark)[..., None]
         rows.append((np.float32(q), np.float32(h + 0.02 * (dark - 0.6) + 0.10 * m[..., 0] * N4(a, v, 0.25)), np.float32(np.where(wet > 0.5, 0.42, 0.93))))
     q, h, r = (np.concatenate(z) for z in zip(*rows)); texel = (a1 - a0) / n; h = gaussian_filter(h, 1.0) - gaussian_filter(h, step / texel * 1.8); rough = np.zeros((n // 4, n // 4, 3), np.uint8); rough[..., 1] = cv2.resize(r, (n // 4, n // 4), interpolation=cv2.INTER_AREA) * 255
     return {'color': glb.png(glb.srgb(np.clip(q, 0.003, 1))), 'normal': relief(0.09 * np.tanh(h / 0.09), 0.5 / texel), 'rough': glb.png(rough)}
@@ -267,7 +268,7 @@ def gorge():
     """The bay's wall, a picture of its own for every 65 m or so of it near the eye, 1.6 cm a sample, which is what a wide lens tells apart 8 m off, and a coarser one for each part beyond."""
     p = Parts()
     b = BACK
-    pieces = ((b - 66, b, -18, 30, 0.10, 4096), (b, b + 66, -18, 30, 0.10, 4096), (b - 66, b, -66, -18, 0.10, 4096), (b, b + 66, -66, -18, 0.10, 4096), (b - 66, b, -114, -66, 0.12, 4096), (b, b + 66, -114, -66, 0.12, 4096), (b - 66, b + 66, -300, -114, 0.4, 2048), (b + 66, ALONG[-1] - 1, -430, 30, 0.5, 2048), (1, b - 66, -300, 30, 0.4, 2048))
+    pieces = ((b - 66, b, -18, 30, 0.10, 4096), (b, b + 66, -18, 30, 0.10, 4096), (b - 66, b, -66, -18, 0.10, 4096), (b, b + 66, -66, -18, 0.10, 4096), (b - 66, b, -114, -66, 0.12, 4096), (b, b + 66, -114, -66, 0.12, 4096), (b - 66, b + 66, -345, -114, 0.4, 4096), (b + 66, ALONG[-1] - 1, -640, 30, 0.6, 4096), (1, b - 66, -345, 30, 0.4, 2048))
     with ProcessPoolExecutor(4) as pool: pictures = list(pool.map(picture, *zip(*pieces)))
     for (a0, a1, v0, v1, step, _), look in zip(pieces, pictures):
         a, v = np.meshgrid(np.linspace(a0, a1, int((a1 - a0) / step) + 1), np.linspace(v1, v0, int((v1 - v0) / step) + 1)); h = wall(a, v, False)[0]; h = gaussian_filter(h, 1.7) - lean(a, v); o = place(a, h); q = sheet(np.stack([o[..., 0], v, o[..., 1]], -1), np.stack([(a - a0) / (a1 - a0), (v1 - v) / (v1 - v0)], -1)); face = np.stack([np.interp(a, ALONG, FACES[:, k]) for k in (0, 1)], -1).reshape(-1, 2)
@@ -276,7 +277,13 @@ def gorge():
     # Over the brink the ground goes on, mossy and nearly level.
     a = np.linspace(1, ALONG[-1] - 1, 1400); w = np.linspace(0, 1, 60)[:, None] ** 2 * 45; o = place(a + 0 * w, wall(a, 0 * a + 30, False)[0] - lean(a, 0 * a + 30) - w); y = 30 + 0.8 * N2(o[..., 0], o[..., 1], 9) * np.minimum(w, 1) + 0.10 * w; v, n, t, _ = sheet(np.stack([o[..., 0], y, o[..., 1]], -1), o)
     if n[:, 1].mean() < 0: n, t = -n, t[:, ::-1]
-    clad(p, v, n, t, lambda m, n: (('heath',), np.zeros(len(m), int))); p.write('gorge')
+    clad(p, v, n, t, lambda m, n: (('heath',), np.zeros(len(m), int)))
+    # The slope at its foot is the survey's own, sharper: slabs where it is steep, turf, and a stream of rubble out of the bay.
+    c = np.linspace(-1, 1, 1300); x, z = np.meshgrid((0.3 * c + 0.7 * c ** 3) * 420 + 20, (0.3 * c + 0.7 * c ** 3) * 330 - 90); w = np.stack([x, 0 * x, z], -1) @ lot.turn(OUTLOOK[3]); y = relief_at(OUTLOOK[0] + w[..., 0], OUTLOOK[2] + w[..., 2], False) - OUTLOOK[1]
+    stream = np.exp(-((x - 14 - 0.16 * (z + 20) + 7 * N1(z, 0 * z, 60)) / (5 + 0.05 * np.maximum(-z, 0))) ** 4) * smooth(-330, -200, z); a_, _ = facets(x, z, 26, 81, 1.8, 0.4); b_, _ = facets(x, z, 8, 82, 1.7, 0.6); d_, _ = facets(x, z, 2.6, 83, 1.5, 0.2); bare = smooth(-0.2, 0.5, N1(x, z, 45) + 0.7 * N2(x, z, 16) + 0.6 * a_)
+    y = y + 1.2 + (1 - stream) * (bare * (5.0 * a_ + 2.2 * b_ + 0.6 * d_) + 1.5 * N3(x, z, 18) + 0.35 * N4(x, z, 4)) + stream * (0.5 * d_ - 2)
+    def kinds(m, n): f = lambda q: map_coordinates(q, [np.interp(m[:, 2], z[:, 0], np.arange(len(c))), np.interp(m[:, 0], x[0], np.arange(len(c)))], order=1); return ('gneiss', 'grass', 'rubble'), np.where(f(stream) > 0.5, 2, np.where((f(bare) > 0.45 + 0.4 * N3(m[:, 0], m[:, 2], 5)) | (n[:, 1] < 0.52), 0, 1))
+    cover(p, x, y, z, kinds); p.write('gorge')
 
 
 def water():

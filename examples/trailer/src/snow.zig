@@ -140,7 +140,7 @@ fn wears(s: *Stage, outfit: enum { pine, night, teal }, ski: ?[]const u8, down: 
 
 /// Young firs bent under snow about (`x`, `z`), or tall ones that shook most of it off, `count` tried within `reach`, where `grows` lets them.
 fn firs(s: *Stage, spot: Spot, size: enum { young, tall }, count: i32, x: f32, z: f32, reach: f32, comptime grows: fn (f32, f32) bool) !void {
-    const names = [_][2][]const u8{ .{ "sapling_a", "laden_sapling_a" }, .{ "sapling_b", "laden_sapling_b" }, .{ "sapling_c", "laden_sapling_c" } };
+    const names = [_][2][]const u8{ .{ "spruce_young_a", "laden_sapling_a" }, .{ "spruce_young_b", "laden_sapling_b" }, .{ "spruce_young_c", "laden_sapling_c" } };
     for (names) |pair| {
         for (0..3) |m| try s.app.setFinish(try s.model(pair[0]) orelse return, @intCast(m), settled(0.4));
         try s.app.setFinish(try s.model(pair[1]) orelse return, 0, all_snow);
@@ -159,7 +159,7 @@ fn firs(s: *Stage, spot: Spot, size: enum { young, tall }, count: i32, x: f32, z
     }
 }
 
-const saplings = [3][]const u8{ "sapling_a", "sapling_b", "sapling_c" };
+const saplings = [3][]const u8{ "spruce_young_a", "spruce_young_b", "spruce_young_c" };
 
 /// `count` trees tried within `reach` of `middle`, as thick as assets/lake.py has them stand there, and elsewhere in clumps as thick as `sparse`, none lower than `low`, each about `tall` times as large as its model.
 fn forest(s: *Stage, spot: Spot, middle: V, reach: f32, count: usize, trees: [3][]const u8, tall: f32, sparse: f32, low: f32) !void {

@@ -482,10 +482,14 @@ pub fn tower(s: *Stage) !void {
 
 /// A garden railway from a car that runs a hand's breadth ahead of the engine: assets/train.py has made it all, and what grows there stands as its `ground` says.
 pub fn gardenTrain(s: *Stage) !void {
-    s.sun(-28, 50, .clear);
-    s.keys = &.{ .{ .at = .{ 0, 0.118, 0.04 }, .pitch = -2 }, .{ .frame = 44, .at = .{ 0, 0.118, 0.04 + 44 * line.speed }, .pitch = -2 } };
+    // A bright, hazy day under old oaks: exposed for their shade, the sky between them is white.
+    s.sun(-28, 50, .{ .cloud_cover = 1, .cloud_depth = 1.5 });
+    s.environment.exposure -= 2.3;
+    s.environment.grade.slope = .{ 1.10, 1.16, 1.24 };
+    s.environment.grade.power = @splat(1.95);
+    s.keys = &.{ .{ .at = .{ 0.067, 0.118, 0.075 }, .pitch = -2 }, .{ .frame = 44, .at = .{ -0.015, 0.118, 0.04 + 44 * line.speed }, .pitch = -2 } };
     inline for (.{ "train_ground", "train_garden" }) |name| _ = try s.use(name, .ground, place.still);
-    try s.plant(&.{ .{ "saxifrage", "saxifrage_other" }, .{ "fern", "fern_other" }, .{ "grass", "grass_other" }, .{ "scrub_oak", "scrub_oak_other" }, .{ "oak", "oak_other" }, .{ "boulder", "boulder_other" } }, &beds);
+    try s.plant(&.{ .{ "saxifrage", "saxifrage_other" }, .{ "sword_fern", "sword_fern_other" }, .{ "meadow", "meadow_other" }, .{ "box_tree", "box_tree_other" }, .{ "oak_live", "oak_live_other" }, .{ "granite", "granite_other" }, .{ "oak", "oak_other" } }, &beds);
     const engine = try s.model("train_engine") orelse return;
     // The lower headlight's bowl is that model's fifth material.
     try s.app.setFinish(engine, 4, .{ .glow = .{ 9000, 5200, 1500 } });
