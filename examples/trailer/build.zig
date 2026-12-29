@@ -259,6 +259,8 @@ const growth = [_]Grown{
     .{ "oak_young_other", "oak_young", .{ .seed = 2 } },
     .{ "scrub", "scrub", .{} },
     .{ "scrub_other", "scrub", .{ .seed = 2 } },
+    .{ "scrub_dry", "scrub", .{ .seed = 3, .wilt = 0.75 } },
+    .{ "scrub_dry_other", "scrub", .{ .seed = 4, .wilt = 0.9 } },
     .{ "sumac", "sumac", .{} },
     .{ "sumac_other", "sumac", .{ .seed = 2 } },
     .{ "scrub_oak", "scrub_oak", .{} },

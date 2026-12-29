@@ -19,7 +19,7 @@ lot.OUT = OUT
 DEM = np.load(HEIGHTS); ACROSS = 6000.0
 # One for each name, as `Parts` tells materials apart by which object they are.
 recipe = functools.cache(lambda name: {'name': name})
-PLANTS = ['karoo_l', 'karoo_m', 'karoo_s', 'oak', 'tree', 'bush_a', 'bush_c', 'grass_large_b', 'grass_mid_a', 'hay_d', 'hay_e', 'rock_a', 'rock_b', 'stone', 'flower_c', 'van', 'truck', 'car_white', 'car_dark', 'pebble_a', 'pebble_b', 'pebble_c', 'lucida_a', 'lucida_b', 'lucida_c', 'lucida_e', 'mustard_a', 'mustard_b', 'gambel_a', 'gambel_b']
+PLANTS = ['karoo_l', 'karoo_m', 'karoo_s', 'oak', 'tree', 'bush_a', 'bush_c', 'grass_large_b', 'grass_mid_a', 'hay_d', 'hay_e', 'rock_a', 'rock_b', 'stone', 'flower_c', 'van', 'truck', 'car_white', 'car_dark', 'pebble_a', 'pebble_b', 'pebble_c', 'lucida_a', 'lucida_b', 'lucida_c', 'lucida_e', 'mustard_a', 'mustard_b', 'gambel_a', 'gambel_b', 'dry_a', 'dry_b']
 smooth = lambda a, b, x: (lambda t: t * t * (3 - 2 * t))(np.clip((x - a) / (b - a), 0, 1))
 
 
@@ -231,19 +231,20 @@ def ledges(shape, aside, d=0.05):
 
 
 def ochre():
-    """A knife of ochre earth along the foot of a hill whose hard beds stand out of it, washed out on its right."""
-    p = Piece((-2500, 60), 200, 0.0)
+    """A back of ochre earth along the foot of a hill whose hard beds stand out of it, broad on its right at first and then washed out to a knife; a mountain stands ahead on its left."""
+    p = Piece((-500, -1550), 60, 0.0)
     aside = lambda z: 1.5 * np.sin(z / 9)
     def shape(x, z):
         d = x - aside(z); u = -d - 1.0 - 0.5 * N1(x, z, 6); gully = np.abs(N2(x * 0.25, z, 3.4)); w = np.clip(u, 0, 60)
         # Slopes of earth: what stands out of them in ledges is `ledges`'.
         wall = 0.62 * w + 0.030 * w ** 1.6 + (0.9 * N3(x, z, 13) + 0.45 * N4(x, z, 4.5)) * smooth(1, 9, w) + 0.8 * gully * smooth(1.5, 6, w) - 0.25 * np.abs(N1(x * 0.35, z, 1.3)) * smooth(1, 3, w)
-        drop = -0.62 * np.clip(d - 1.3 - 0.6 * N1(x, z, 2.7) - 0.25 * N2(x, z, 0.8), 0, 60) - 1.5 * np.abs(N2(x * 0.3, z, 3.1)) * smooth(1.4, 6, d) - 0.5 * np.abs(N4(x * 0.4, z, 1.1)) * smooth(1.6, 4, d); knobs = 2.0 * crest(x, z, d)
-        h = -1.45 + 0.17 * -z * smooth(20, -10, z) + wall + drop + knobs; far = np.hypot(x, z)
-        h = h + 75 * smooth(70, 230, -x + 0.35 * -z) + 6 * N1(x, z, 45) * smooth(50, 120, far)
+        side = 1 + 14 * smooth(-12, -3, z); e = d - 1.3 - 0.6 * N1(x, z, 2.7) - 0.25 * N2(x, z, 0.8); worn = 0.3 + 0.7 * smooth(side - 1, side + 4, d)
+        drop = -0.10 * np.clip(e, 0, side) - 0.55 * np.clip(e - side, 0, 60) - (1.5 * np.abs(N2(x * 0.3, z, 3.1)) * smooth(1.4, 6, d) + 0.5 * np.abs(N4(x * 0.4, z, 1.1)) * smooth(1.6, 4, d)) * worn; knobs = 2.0 * crest(x, z, d)
+        h = -1.45 + 0.02 * -z * smooth(20, -10, z) + wall + drop + knobs; far = np.hypot(x, z)
+        h = h + 3 * N1(x, z, 45) * smooth(50, 120, far); away = smooth(60, 185, far); h = h * (1 - away) + p.around(x, z) * away
         return h + 0.05 * N2(x, z, 1.1) + ruts(x, z, aside(z), 0.07, 0.03) + clods(x, z, 0.02 + 0.03 * smooth(0.6, 1.5, np.abs(d))), 1 - 2 * smooth(0.6, 1.2, np.abs(d) + 0.3 * N2(x, z, 0.9))
     r = np.random.default_rng(5); h = lambda x, z: shape(x, z)[0]; off = lambda x, z: np.abs(x - aside(z))
-    return p, shape, 420, [scattered(r, 1500, (-26, 22, -80, 12), h, lambda x, z: 0.5 * (x - aside(z) > 1.5) + 0.12 * (x - aside(z) < -1.6), ['karoo_s', 'karoo_s', 'hay_e', 'bush_a', 'bush_c'], (0.35, 1.0)), beyond(r, p, 12000, 420, 900), scattered(r, 2600, (-14, 14, -60, 10), h, lambda x, z: 0.15 + 0.8 * (off(x, z) > 0.8), ['pebble_a', 'pebble_b', 'pebble_c'], (0.3, 2.2), 0.03)]
+    return p, shape, 420, [scattered(r, 1500, (-26, 22, -80, 12), h, lambda x, z: 0.4 * (x - aside(z) > 1.5) + 0.25 * (x - aside(z) < -1.6), ['dry_a', 'dry_b', 'hay_e', 'dry_a', 'hay_d'], (0.35, 1.0)), beyond(r, p, 12000, 420, 900), scattered(r, 2600, (-14, 14, -60, 10), h, lambda x, z: 0.15 + 0.8 * (off(x, z) > 0.8), ['pebble_a', 'pebble_b', 'pebble_c'], (0.3, 2.2), 0.03)]
 
 
 PIECES = dict(jump=jump, hump=hump, edge=edge, trail=trail, ochre=ochre)
@@ -267,7 +268,7 @@ def beyond(rng, p, n, size, far, wide=62):
 def stony_way(out, shape, way, names, soils, wide=4.4):
     """What is ridden and the broken earth beside it within reach of the lens, 18 mm apart, with the relief of their recipes (`names`); where one goes over into the other the higher crumbs of each show. `soils`: the materials of `cover`, where the third, if any, is what lies where `shape` says it is not bare."""
     x, z = np.meshgrid(np.arange(-wide, wide, 0.018), np.arange(-16, 10, 0.018)); h, bare = shape(x, z); x_ = x - way(z); rode, broke = (Recipe(f'{TEXTURES}/{k}') for k in names); a, b = (q.out(x_ / q.size, z / q.size) for q in (rode, broke))
-    k = smooth(0.38, 0.80, np.abs(x_) + 0.13 * N3(x, z, 0.8) + 0.05 * N4(x, z, 0.2)) + 14 * (b - a); k = smooth(0.35, 0.65, k); h = h + a * (1 - k) + b * k; v, n, t, uv = sheet(np.stack([x, h, z], -1), np.stack([x_, z], -1) / 2, flip=True); k = k.reshape(-1)[t].mean(1); earthy = (bare.reshape(-1)[t].mean(1) > 0) | (len(soils) < 3)
+    k = smooth(0.30, 1.05, np.abs(x_) + 0.17 * N3(x, z, 0.8) + 0.11 * N4(x, z, 0.2) + 0.08 * N2(x, z, 0.07)) + 14 * (b - a); k = smooth(0.35, 0.65, k); h = h + a * (1 - k) + b * k; v, n, t, uv = sheet(np.stack([x, h, z], -1), np.stack([x_, z], -1) / 2, flip=True); k = k.reshape(-1)[t].mean(1); earthy = (bare.reshape(-1)[t].mean(1) > 0) | (len(soils) < 3)
     for m, on in zip(soils, (earthy & (k < 0.5), earthy & (k >= 0.5), ~earthy)):
         if on.any(): used, index = np.unique(t[on], return_inverse=True); out.of.setdefault(id(m), []); out.add(m, (v[used], n[used], index.reshape(-1, 3), uv[used]))
 

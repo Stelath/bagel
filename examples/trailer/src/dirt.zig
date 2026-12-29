@@ -76,6 +76,7 @@ const plants = [_]struct { []const u8, f32 }{
     .{ "pebble_c", 1 },        .{ "sumac", 1.0 },           .{ "sumac_other", 0.8 },
     .{ "scrub", 1.0 },         .{ "scrub_other", 0.7 },     .{ "mustard", 0.7 },
     .{ "mustard_other", 0.7 }, .{ "oak_gambel", 1 },        .{ "oak_gambel_other", 1 },
+    .{ "scrub_dry", 0.6 },     .{ "scrub_dry_other", 0.5 },
 };
 const samples = 384;
 /// The heights of the piece the shot stands on.
@@ -105,7 +106,7 @@ fn earth(s: *Stage, piece: Piece) !bool {
     if (piece != .ochre) try s.app.setFinish((try s.model(@tagName(piece))).?, 1, .{ .vary = 1.7, .specular = 0.12 });
     if (piece == .edge) try s.app.setFinish((try s.model("edge")).?, 2, .{ .specular = 0.4 });
     const turn = turned(-at[5], 0, 0);
-    _ = try s.use(if (piece == .hump) "hills_dry" else "hills", .ground, .{ .position = -math.rotate(turn, V{ at[2], at[3], at[4] }), .scale = 1, .rotation = turn });
+    _ = try s.use(if (piece == .hump or piece == .ochre) "hills_dry" else "hills", .ground, .{ .position = -math.rotate(turn, V{ at[2], at[3], at[4] }), .scale = 1, .rotation = turn });
     var rest = all[i + 6 + samples * samples ..][0 .. 6 * @as(usize, @intFromFloat(at[1]))];
     while (rest.len > 0) : (rest = rest[6..]) {
         try s.stand(&plants, rest[0..6]);
@@ -153,7 +154,7 @@ pub fn dirtEdge(s: *Stage) !void {
 pub fn ochreRidge(s: *Stage) !void {
     s.sun(12, 60, .{ .cloud_cover = 0.6, .cloud_depth = 10, .cloud_height = 1300, .cloud_thickness = 500 });
     s.environment.exposure -= 1.0;
-    s.environment.grade.saturation = 1.25;
+    s.environment.grade.saturation = 1.05;
     s.environment.grade.power = @splat(1.2);
     if (!try earth(s, .ochre)) return;
     const W = struct {
