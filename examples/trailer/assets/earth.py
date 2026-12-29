@@ -242,6 +242,13 @@ def ledges(shape, aside, d=0.05):
     return rock.clad(p, m, t, b.block, [Recipe(f'{TEXTURES}/{k}') for k in ('ochre_ledge', 'ochre_bank')], np.zeros(len(b.broke), int), 0.0, 0.8, tops=1), lambda x, z, y: np.where(inside(x, z), np.minimum(y, read(under, x, z)), y)
 
 
+def beak(out, stuff):
+    """What wind has left of a bed on the crest where `ochre`'s way ends: broken blocks, and over them a slab that juts out to the right."""
+    r = np.random.default_rng(17)
+    for at, half, yaw, tilt in (((-0.3, 0.2, -27.6), (1.7, 1.0, 1.3), 10, 3), ((0.9, 0.0, -28.6), (1.5, 0.9, 1.4), 40, -4), ((-0.5, 1.25, -27.4), (1.35, 0.42, 1.05), -8, 6), ((-0.1, 1.95, -27.2), (1.45, 0.36, 0.95), 14, 12), ((0.45, 2.55, -26.9), (1.75, 0.24, 0.62), 4, 21)):
+        v, n, t = lot.pebble(r, 4, 9, (0.62, 0.92))[:3]; turn = lot.turn(yaw, 0, -tilt); half = np.array(half); n = n / half; n /= np.linalg.norm(n, axis=1, keepdims=True); out.of.setdefault(id(stuff), []); out.add(stuff, ((v * half) @ turn.T + at, n @ turn.T, t), 3.0)
+
+
 def ochre():
     """A back of ochre earth along the foot of a hill whose hard beds stand out of it, broad on its right at first and then washed out to a knife; a mountain stands ahead on its left."""
     p = Piece((-920, -1280), 60, 0.0)
@@ -250,9 +257,9 @@ def ochre():
         d = x - aside(z); u = -d - 1.0 - 0.5 * N1(x, z, 6); gully = np.abs(N2(x * 0.25, z, 3.4)); w = np.clip(u, 0, 60)
         # Slopes of earth: what stands out of them in ledges is `ledges`'.
         high = 3 + 15 * smooth(-32, -2, z); wall = high * np.tanh((0.62 * w + 0.030 * w ** 1.6) / high) + (0.9 * N3(x, z, 13) + 0.45 * N4(x, z, 4.5)) * smooth(1, 9, w) + 1.4 * gully * smooth(1.5, 6, w) - 0.25 * np.abs(N1(x * 0.35, z, 1.3)) * smooth(1, 3, w)
-        side = 1 + 14 * smooth(-12, -3, z); e = d - 1.3 - 0.6 * N1(x, z, 2.7) - 0.25 * N2(x, z, 0.8); worn = 0.3 + 0.7 * smooth(side - 1, side + 4, d)
+        side = 1 + 14 * smooth(-23, -13, z); e = d - 1.3 - 0.6 * N1(x, z, 2.7) - 0.25 * N2(x, z, 0.8); worn = 0.3 + 0.7 * smooth(side - 1, side + 4, d)
         # At first it climbs on his right too, past his eye, scraped in long bands beside the way; later it falls off there.
-        early = smooth(-15, -8, z); bands = 0.16 * N2(x * 1.0, z * 0.10, 0.85) + 0.07 * N3(x, z * 0.08, 0.30)
+        early = smooth(-22, -13, z); bands = 0.16 * N2(x * 1.0, z * 0.10, 0.85) + 0.07 * N3(x, z * 0.08, 0.30)
         drop = (0.24 * early - 0.10 * (1 - early)) * np.clip(e, 0, side) + bands * smooth(0.2, 1.2, e) * smooth(16, 9, e) * early - 0.55 * np.clip(e - side, 0, 14) - (1.5 * np.abs(N2(x * 0.3, z, 3.1)) * smooth(1.4, 6, d) + 0.5 * np.abs(N4(x * 0.4, z, 1.1)) * smooth(1.6, 4, d)) * worn; knobs = (2.0 + 1.5 * smooth(-17, -22, z)) * crest(x, z, d)
         h = -1.45 + 0.02 * -z * smooth(20, -10, z) + wall + drop + knobs; far = np.hypot(x, z)
         # A lip built for jumping, 1.6 m high: 40 frames in the air at the reel's pace.
@@ -287,9 +294,9 @@ def mesa():
     top = np.interp(a_, [-100, -75, -53, -42, -30, -16, -7, -2, 3, 6, 10, 24], [19.5, 20.5, 20, 19, 18.3, 16.2, 14.6, 13, 9.5, 6.8, 3.5, -1.5]); w = np.radians(a_); across = w * far
     top = top + 0.35 * N1(across, 0 * across, 160) + 0.15 * N2(across, 0 * across, 45); high = np.tan(np.radians(top)) * far; gully = np.abs(N3(across + 90 * N1(across, s * 700, 420), s * 160, 95)) + 0.45 * np.abs(N4(across, s * 260, 34))
     cliff = smooth(0.80, 0.86, s) * 0.5 + 0.5 * smooth(0.92, 0.97, s); y = -deep + (high + deep) * (0.80 * np.clip(s / 0.84, 0, 1) ** 1.25 + 0.20 * cliff); r = foot + (far - foot) * (0.93 * np.clip(s / 0.84, 0, 1) + 0.07 * smooth(0.84, 1, s)) + 52 * gully * smooth(0, 0.25, s) * smooth(1.02, 0.7, s) + 9 * N2(across, s * 700, 24)
-    p = np.stack([r * np.sin(w), y, -r * np.cos(w)], -1); back = p[-1:] * [1.5, 1, 1.5] - [0, 260, 0]; p = np.concatenate([p, back]); n = 4096; k = n // 4
+    p = np.stack([r * np.sin(w), y, -r * np.cos(w)], -1); back = p[-1:] * [1.5, 1, 1.5] - [0, 260, 0]; p = np.concatenate([p, back]); n = k = 2048
     u, v = np.meshgrid(np.linspace(-100, 24, n), np.linspace(0, 1, k)); x = np.radians(u) * far; q = v * 760; g = np.abs(N3(x + 90 * N1(x, q * 0.92, 420), q * 0.21, 95)) + 0.45 * np.abs(N4(x, q * 0.34, 34)); r_ = np.random.default_rng(31)
-    spots = gaussian_filter(r_.normal(size=(k, n)).astype(np.float32), (0.8, 0.9)); spots /= spots.std(); broad = N1(x, q, 150) + 0.6 * N2(x, q, 48); brush = np.clip(0.42 + 0.30 * spots + 0.34 * broad - 0.38 * (g - 0.55), 0, 1) * smooth(0.99, 0.80, v); beds = N4(x * 0.02, q + 5 * N2(x, q, 90), 9)
+    spots = gaussian_filter(r_.normal(size=(k, n)).astype(np.float32), (3.4, 0.9)); spots /= spots.std(); broad = N1(x, q, 150) + 0.6 * N2(x, q, 48); brush = np.clip(0.42 + 0.30 * spots + 0.34 * broad - 0.38 * (g - 0.55), 0, 1) * smooth(0.99, 0.80, v); beds = N4(x * 0.02, q + 5 * N2(x, q, 90), 9)
     rock = np.float32((0.150, 0.132, 0.098)) * (1 + 0.16 * beds + 0.08 * spots)[..., None]; earth = np.float32((0.158, 0.140, 0.098)) * (1 + 0.10 * spots + 0.10 * broad)[..., None]; stone = smooth(0.79, 0.84, v)[..., None]; c = earth * (1 - stone) + rock * stone; c = c * (1 - brush[..., None]) + np.float32((0.062, 0.072, 0.046)) * (1 + 0.20 * np.clip(spots, -1.5, 1.5))[..., None] * brush[..., None]
     m = {'color': glb.png(glb.srgb(np.clip(c, 0.01, 1))), 'normal': relief(0.35 * spots * (0.4 + brush) + 0.5 * beds * stone[..., 0], 0.5), 'roughness': 0.95, 'metallic': 0}; rows = np.concatenate([s_, [1.0]]); uv = np.stack([np.broadcast_to((a + 100) / 124, p.shape[:2]), np.broadcast_to(rows[:, None], p.shape[:2])], -1)
     out = Parts(); shape = sheet(p, uv); face = (shape[1] * -shape[0]).sum(-1).mean() > 0; out.add(m, shape if face else sheet(p, uv, flip=True)); out.write('mesa')
@@ -379,6 +386,7 @@ def write(name):
     if name == 'ochre':
         way_ = ridge_way; stands, low = ledges(shape, way_); all_ = shape; shape = lambda x, z: (lambda y, bare: (low(x, z, y), bare))(*all_(x, z)); stony_way(out, shape, way_, named, (soil, green), 6.0)
         for v, m, uv, t, stuff in stands: stuff = green if stuff['name'] == 'ochre_bank' else stuff; out.of.setdefault(id(stuff), []); out.add(stuff, (v, m, t, uv))
+        beak(out, next(q[4] for q in stands if q[4]['name'] == 'ochre_ledge'))
     x, z = grid(near, 900, 0, mid); y, bare = shape(x, z); y = under(x, y, z, bare); cover(out, x, y, z, bare, soil, green, field_)
     x, z = grid(size, 700, 0, 0, 1.25); y, bare = shape(x, z); inner = np.maximum(np.abs(x), np.abs(z - mid)) < near / 2 - 0.6; cover(out, x, under(x, y, z, bare) - 1.2 * inner, z, bare, soil, green, field_)
     if name == 'edge':
