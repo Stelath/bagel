@@ -177,7 +177,8 @@ fn build(app: *bagel.App, i: usize) !*Stage {
     var all = std.mem.tokenizeScalar(u8, sets, ',');
     while (all.next()) |one| {
         const is = std.mem.indexOfScalar(u8, one, '=') orelse return error.NoSuchValue;
-        try set(&s.environment, one[0..is], try std.fmt.parseFloat(f32, one[is + 1 ..]));
+        const to = try std.fmt.parseFloat(f32, one[is + 1 ..]);
+        if (std.mem.startsWith(u8, one, "tries.")) snow.tries[one[6] - '0'] = to else try set(&s.environment, one[0..is], to); // TRIAL
     }
     s.environment.lens.shutter = camera.shutter(s.environment.exposure);
     return s;
