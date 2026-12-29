@@ -413,18 +413,11 @@ void layWood(uint4 r, float3 x, float3 y, float voxel, inout float2 u, inout flo
     float2 across = float2(twice.x + most, twice.y);
     across = dot(across, across) > 1e-10 ? normalize(across) : float2(0, 1);
     float area = u.x * v.y;
-    float limb = wood * most / max(both, 1e-5);
-    float along = lerp(u.x, voxel, limb);
-    // Of a trunk the triangle is twice as high as the voxel: each covers half of the next one's, which makes the teeth along its edge
-    // half as deep, and it is two thirds as wide at its foot, so that together they cover what the limb does. A twig, whose teeth are
-    // as small as it is thin, has no next one to cover.
-    float over = limb * saturate(area / (along * voxel));
-    u = across * (area / along * lerp(1, 0.943, over));
-    v = float2(-across.y, across.x) * (along * lerp(1, 1.414, over));
+    float along = lerp(u.x, voxel, wood * most / max(both, 1e-5));
+    u = across * (area / along);
+    v = float2(-across.y, across.x) * along;
     float3 n = float3(snorm8(r.w, 0), snorm8(r.w, 8), snorm8(r.w, 16));
     shift = across * (-0.5 * max(voxel - area / along, 0) * clamp(dot(float2(dot(n, x), dot(n, y)), across) / wood, -1, 1));
-    // Its middle on the voxel's, not a third of the way up: what hides trees allows for half a voxel past their own.
-    shift -= v * (0.2357 * limb);
 }
 
 /// Loop-invariant SGGX orthonormal basis and Cholesky factors for sampling visible normals from `s` seen from `v`
