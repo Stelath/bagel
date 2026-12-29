@@ -50,6 +50,8 @@ const standing = 0.906;
 const falls_by = 0.66;
 /// Cells along, up and by age. Mirrored in shaders/plunge.slang, as are how far up they start and end.
 const cells = [3]u32{ 512, 128, breaker.ages };
+/// And of the texture that holds what the inside of its tube glows with. Mirrored likewise.
+const glows = [3]u32{ 256, 64, 128 };
 /// The ages between which its lip flies, and the slices of the shape for each of those. Mirrored likewise.
 /// shortcut: 128 MB for all of the shape, keep only the bricks near its surface before a game ships with it.
 const flies = [2]u32{ 56, 96 };
@@ -80,6 +82,10 @@ pub const Plunge = struct {
     fill: gpu.ComputePipeline,
     fill_group: gpu.BindGroup,
     filled: bool = false,
+    /// What the inside of the tube glows with, for what it mirrors of itself, and for each of `views` what works that out once a frame.
+    glow: gpu.Texture,
+    light: [2]gpu.ComputePipeline,
+    light_group: ?gpu.BindGroup = null,
     views: [2]gpu.RenderPipeline,
     /// For the scene it was made with.
     view: ?gpu.BindGroup = null,
@@ -99,23 +105,31 @@ pub const Plunge = struct {
         volume.layers = slices;
         volume.format = .rg16_float;
         const gap = try d.createTexture(volume);
+        const glow = try d.createTexture(.{ .width = glows[0], .height = glows[1], .layers = glows[2], .dimension = .@"3d", .format = .rgba16_float, .usage = .{ .sampled = true, .storage = true } });
         const fill = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/plungefill")), .entry = "cs_main", .workgroup_size = 256, .bindings = &.{ .storage, .image, .image } });
+        const sees = [_]gpu.Binding{ .uniform, .uniform, .uniform, .texture, .texture, .sampler, .texture, .sampler, .texture, .uniform };
         var views: [2]gpu.RenderPipeline = undefined;
-        inline for (&views, .{ "", "_weather" }) |*p, suffix| p.* = try d.createRenderPipeline(.{
-            .module = try d.createShaderModule(@embedFile("shaders/plungeview" ++ suffix)),
-            .vertex_entry = "vs_main",
-            .fragment_entry = "fs_main",
-            .color_format = .rgba16_float,
-            .depth = .{ .compare = .greater, .write = true },
-            .cull_mode = .none,
-            .bindings = &([_]gpu.Binding{ .uniform, .uniform, .uniform, .texture, .texture, .sampler, .texture, .sampler, .texture, .uniform } ++ sky.bindings),
-        });
+        var light: [2]gpu.ComputePipeline = undefined;
+        inline for (&views, &light, .{ "", "_weather" }) |*p, *l, suffix| {
+            l.* = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/plungeview" ++ suffix ++ "_glow")), .entry = "cs_glow", .workgroup_size = 256, .bindings = &(sees ++ [_]gpu.Binding{.image} ++ sky.bindings) });
+            p.* = try d.createRenderPipeline(.{
+                .module = try d.createShaderModule(@embedFile("shaders/plungeview" ++ suffix)),
+                .vertex_entry = "vs_main",
+                .fragment_entry = "fs_main",
+                .color_format = .rgba16_float,
+                .depth = .{ .compare = .greater, .write = true },
+                .cull_mode = .none,
+                .bindings = &(sees ++ [_]gpu.Binding{.texture} ++ sky.bindings),
+            });
+        }
         return .{
             .landed = table.landed,
             .high = table.high,
             .rows = rows,
             .gap = gap,
             .label = label,
+            .glow = glow,
+            .light = light,
             .clamp = try d.createSampler(.{ .address_mode = .clamp_to_edge }),
             .fill = fill,
             .fill_group = try d.createBindGroup(fill, &.{ .{ .buffer = rows }, .{ .texture = gap }, .{ .texture = label } }),
@@ -128,12 +142,14 @@ pub const Plunge = struct {
         d.destroyBuffer(self.rows);
         d.destroyTexture(self.gap);
         d.destroyTexture(self.label);
+        d.destroyTexture(self.glow);
         self.forget(d);
     }
 
     /// Before the scene is made anew.
     pub fn forget(self: *Plunge, d: *gpu.Device) void {
         self.view = null;
+        self.light_group = null;
         self.move_group = null;
         if (self.moves) |t| d.destroyTexture(t);
         self.moves = null;
@@ -160,7 +176,12 @@ pub const Plunge = struct {
         const sea = &r.water.?.sea.?;
         if (!self.filled) flow.run(frame, r, "wave", self.fill, self.fill_group, cells[0] * cells[1] * slices / 256);
         self.filled = true;
-        if (self.view == null) self.view = try r.device.createBindGroup(self.views[0], &([_]R{ .{ .buffer = r.view_buffer }, .{ .buffer = sea.wave_medium }, .{ .buffer = sea.uniform }, .{ .texture = self.gap }, .{ .texture = self.label }, .{ .sampler = self.clamp }, .{ .texture = sea.speckle }, .{ .sampler = sea.bands_sampler }, .{ .texture = scene_depth }, .{ .buffer = sea.medium } } ++ r.sky.resources()));
+        if (self.view == null) {
+            const sees = [_]R{ .{ .buffer = r.view_buffer }, .{ .buffer = sea.wave_medium }, .{ .buffer = sea.uniform }, .{ .texture = self.gap }, .{ .texture = self.label }, .{ .sampler = self.clamp }, .{ .texture = sea.speckle }, .{ .sampler = sea.bands_sampler }, .{ .texture = scene_depth }, .{ .buffer = sea.medium }, .{ .texture = self.glow } } ++ r.sky.resources();
+            self.view = try r.device.createBindGroup(self.views[0], &sees);
+            self.light_group = try r.device.createBindGroup(self.light[0], &sees);
+        }
+        flow.run(frame, r, "wave light", self.light[@intFromBool(weather)], self.light_group.?, glows[0] * glows[1] * glows[2] / 256);
         r.label("wave");
         var pass = frame.beginRenderPass(.{ .color = .{ .texture = colour, .load = .load }, .depth = .{ .texture = depth, .load = .load } });
         pass.setPipeline(self.views[@intFromBool(weather)]);
@@ -177,7 +198,7 @@ pub const Plunge = struct {
 };
 
 test "shaders repeat these constants" {
-    try @import("shared.zig").expectMirrored("plunge.slang", .{ .{ "CELLS", cells }, .{ "LOW", low }, .{ "TOP", top }, .{ "MARKERS", breaker.count }, .{ "FLIES", flies }, .{ "FINER", finer }, .{ "TOUCH", breaker.Table.touch }, .{ "THROWN_MARK", edge }, .{ "ROLLS", rolls }, .{ "STANDS_HIGH", standing }, .{ "FALLS_BY", falls_by }, .{ "APART", breaker.apart } });
+    try @import("shared.zig").expectMirrored("plunge.slang", .{ .{ "CELLS", cells }, .{ "GLOWS", glows }, .{ "LOW", low }, .{ "TOP", top }, .{ "MARKERS", breaker.count }, .{ "FLIES", flies }, .{ "FINER", finer }, .{ "TOUCH", breaker.Table.touch }, .{ "THROWN_MARK", edge }, .{ "ROLLS", rolls }, .{ "STANDS_HIGH", standing }, .{ "FALLS_BY", falls_by }, .{ "APART", breaker.apart } });
 }
 
 test "the wave is as high, and its lip of the water, that is said before it is made" {

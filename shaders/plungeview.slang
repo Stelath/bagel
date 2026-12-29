@@ -24,12 +24,23 @@ Texture2D<float4> speckle;
 SamplerState repeating;
 Texture2D<float> depth; // of the scene before any water, reversed
 ConstantBuffer<Water> open_water; // the sea's about it
+#ifdef GLOW
+[format("rgba16f")] WTexture3D<float4> glow; // what the water by the inside of the tube glows with towards it, a 1 where there is any
+#else
+Texture3D<float4> glow;
+#endif
 
 /// The water that is seen: the wave's, and where that ends the sea's.
 static Water water;
 
-[shader("vertex")]
-float4 vs_main(uint vid : SV_VertexID) : SV_Position { return fullScreen(vid); }
+/// It is the wave that stirs its water up: at `q` in it, towards where the sea takes over (`takesOver`), that is as clear as the sea's.
+Water waterAt(float3 q) {
+    float stirred = smoothstep(12, 60, q.z) * smoothstep(2 * PI - 0.3, 2 * PI - 3, q.x);
+    Water w = wave_water;
+    w.absorption = lerp(open_water.absorption, wave_water.absorption, stirred);
+    w.scattering = lerp(open_water.scattering, wave_water.scattering, stirred);
+    return w;
+}
 
 /// Metres from the lip's edge that the sheet it has thrown is torn at most.
 static const float TORN = 0.35;
@@ -479,6 +490,7 @@ float3 within(float3 p, float3 ray, Face face, float pixel, uint steps, uint loo
     return light;
 }
 
+#ifndef GLOW
 /// Light that comes along -`ray` to `p` in the air of the tube: off its other side, or in through its mouth. What passes the lip
 /// closely shows some of it, as the ripples too small to follow would.
 float3 inTube(float3 p, float3 ray) {
@@ -508,12 +520,15 @@ float3 inTube(float3 p, float3 ray) {
         at = s;
     }
     float3 on = p + at * ray;
-    Face face = faceAt(on, max(0.05, 0.05 * at));
-    if (dot(face.n, ray) > -0.05) face.n = normalize(face.n - (dot(face.n, ray) + 0.05) * ray);
-    float f = fresnelSchlick(saturate(dot(face.n, -ray)), float3(0.02)).x;
-    float3 there = (1 - f) * within(on, refract(ray, face.n, 1 / IOR), face, 0.1, 16, 3) + f * blurred(reflect(ray, face.n));
+    float3 n = steepest(on, max(0.05, 0.05 * at), false);
+    if (dot(n, ray) > -0.05) n = normalize(n - (dot(n, ray) + 0.05) * ray);
+    float f = fresnelSchlick(saturate(dot(n, -ray)), float3(0.02)).x;
+    // Looked up a little before the face, or the far side of a thin sheet would shine through.
+    float4 glows = glow.SampleLevel(linearClamp, cellOf(inWave(sea.plunge, on - 0.08 * ray)), 0);
+    float3 there = (1 - f) * (glows.a > 0.01 ? glows.rgb / glows.a : near) + f * blurred(reflect(ray, n));
     return lerp(there, blurred(ray), smoothstep(0, 1, clear));
 }
+#endif
 
 /// The sun's light at `p` in the air by the wave, as much of it as comes through its water, and through the haze of its spray.
 float3 sunAt(float3 p) {
@@ -592,6 +607,10 @@ float4 sprayed(float3 eye, float3 ray, float far, float pixel, float chance, out
     return float4(light, left);
 }
 
+#ifndef GLOW
+[shader("vertex")]
+float4 vs_main(uint vid : SV_VertexID) : SV_Position { return fullScreen(vid); }
+
 struct Out {
     float4 colour : SV_Target;
     float depth : SV_Depth;
@@ -621,12 +640,7 @@ Out fs_main(float4 position : SV_Position) {
     if (s >= to) discard;
     float3 p = eye + s * ray;
     float pixel = s / view.proj_px;
-    // It is the wave that stirs its water up: towards where the sea takes over (`takesOver`) that is as clear as the sea's.
-    float3 there = inWave(w, p);
-    float stirred = smoothstep(12, 60, there.z) * smoothstep(2 * PI - 0.3, 2 * PI - 3, there.x);
-    water = wave_water;
-    water.absorption = lerp(open_water.absorption, wave_water.absorption, stirred);
-    water.scattering = lerp(open_water.scattering, wave_water.scattering, stirred);
+    water = waterAt(inWave(w, p));
     Face face = faceAt(p, pixel);
     float3 n = face.n;
     if (dot(n, ray) > -0.02) n = normalize(n - (dot(n, ray) + 0.02) * ray);
@@ -680,3 +694,22 @@ Out fs_main(float4 position : SV_Position) {
     o.depth = view.near * length(way) / max(min(s, met), 1e-6);
     return o;
 }
+#else
+/// Once a frame, for what the inside of the tube mirrors of itself: light that leaves the face next to each cell of the air, straight out of it.
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void cs_glow(uint3 id : SV_DispatchThreadID) {
+    uint3 c = uint3(id.x % GLOWS.x, id.x / GLOWS.x % GLOWS.y, id.x / (GLOWS.x * GLOWS.y));
+    float3 q = float3(unitsAcross((float(c.x) + 0.5) / float(GLOWS.x)), lerp(LOW, TOP, (float(c.y) + 0.5) / float(GLOWS.y)), float(c.z) * float(CELLS.z) / float(GLOWS.z));
+    float3 p = fromWave(sea.plunge, q);
+    float4 lit = 0;
+    float d = gapAt(p);
+    if (d > 0 && d < 0.4) {
+        water = waterAt(q);
+        [unroll] for (uint k = 0; k < 2; k++) p -= gapAt(p) * steepest(p, 0.03, false);
+        Face face = faceAt(p, 0.1);
+        lit = float4(within(p, -face.n, face, 0.1, 24, 6), 1);
+    }
+    glow.Store(c, lit);
+}
+#endif

@@ -4,6 +4,8 @@ import shared;
 /// Cells along, up and by age of the textures that hold it, how far up they start and end, and the points of its surface at one
 /// age, in the wave's own units. Mirrored in src/render/plunge.zig.
 static const uint3 CELLS = uint3(512, 128, 128);
+/// And of the one that holds what its inside glows with.
+static const uint3 GLOWS = uint3(256, 64, 128);
 static const float LOW = -0.06;
 static const float TOP = 1.22;
 static const uint MARKERS = 256;
@@ -38,6 +40,15 @@ float ahead(float y) {
 float3 inWave(Plunge w, float3 p) {
     float2 to = p.xz - w.at.xz;
     return float3(dot(to, w.way.xy) / w.at.w + TOUCH, (p.y - w.at.y) / w.at.w, w.way.w - dot(to, crestWay(w)) * w.way.z + ahead(dot(p.xz, crestWay(w)) / w.at.w));
+}
+
+/// And back: where `q` in the wave is in the world.
+float3 fromWave(Plunge w, float3 q) {
+    float2 crest = crestWay(w);
+    float along = 0;
+    [unroll] for (uint i = 0; i < 8; i++) along = (w.way.w - q.z + ahead((dot(w.at.xz, crest) + along) / w.at.w)) / w.way.z;
+    float2 to = (q.x - TOUCH) * w.at.w * w.way.xy + along * crest;
+    return float3(w.at.x + to.x, w.at.y + q.y * w.at.w, w.at.z + to.y);
 }
 
 /// The same of a way, a metre of it.
