@@ -124,6 +124,7 @@ fn meeting(s: *Stage) !bool {
         .saturation = 0.983,
     };
     // One sees every ledge a mile off, even below the sun, and yet the sky is white for 40 degrees round it: what little dust there is hangs high, as thin ice does.
+    s.environment.atmosphere.rayleigh_scattering *= @splat(0.75);
     s.environment.atmosphere.mie_scattering = 3e-6;
     s.environment.atmosphere.mie_absorption = 1e-7;
     s.environment.atmosphere.mie_scale_height = 20_000;

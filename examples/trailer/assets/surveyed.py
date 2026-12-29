@@ -435,8 +435,8 @@ def lined(colour, x0, z0, d, plan=None):
                 if kind not in ('primary', 'secondary', 'tertiary', 'unclassified', 'service'): continue
                 cv2.polylines(fine, [at], False, (0.155, 0.150, 0.142), max(1, round((4.6 if kind == 'primary' else 3) / d)), cv2.LINE_AA, 4)
             else:
-                fall = np.clip(-np.gradient(gaussian_filter1d(h, 2), 2.0), 0, 3); big = 3.6 if kind == 'river' else 1.6; long = smooth(300, 900, a[-1])  # what comes a long way carries more, and fans out where it falls
-                for i in range(len(t) - 1): w = float(smooth(0.25, 1.1, fall[i])); cv2.polylines(fine, [at[i:i + 2]], False, tuple(float(q) for q in F((0.05, 0.055, 0.05)) * (1 - w) + 0.72 * w), max(1, round(big * (1 + 5 * w * long) / d)), cv2.LINE_AA, 4)
+                fall = np.clip(-np.gradient(gaussian_filter1d(h, 2), 2.0), 0, 3); big = 2.4 if kind == 'river' else 1.2; long = smooth(300, 900, a[-1])  # what comes a long way carries more, and fans out where it falls
+                for i in range(len(t) - 1): w = float(smooth(0.25, 1.1, fall[i]) * (0.35 + 0.65 * (np.sin(0.21 * t[i]) + np.sin(0.077 * t[i] + 1) > -0.4))); cv2.polylines(fine, [at[i:i + 2]], False, tuple(float(q) for q in F((0.05, 0.055, 0.05)) * (1 - w) + 0.45 * w), max(1, round(big * (1 + 5 * w * long) / d)), cv2.LINE_AA, 4)
     return fine
 
 
@@ -466,11 +466,13 @@ def picture(n, d, name, detail):
     """The colour of a square of the survey from above, `n` samples `d` metres apart, with what is finer than was measured taken from the recipes."""
     c = (np.arange(n) - n / 2 + 0.5) * d; e, s = (a.astype(F) for a in np.meshgrid(c, c)); c1 = land(name); k = len(c1); of = dict(c1=8192, c2=65536)[name] / k; at = [(s / of + k / 2 - 0.5).astype(F), (e / of + k / 2 - 0.5).astype(F)]; m = np.stack([cv2.remap(c1[..., i], at[1], at[0], cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE) for i in range(4)], -1)
     h = high(e, s); gy, gx = np.gradient(gaussian_filter(h, max(1, 2 / d)), d); steep = np.hypot(gx, gy)
+    # Snow that lay there when it was seen from above had gone by the day of the film.
+    white = smooth(0.24, 0.40, m[..., :3].mean(-1))[..., None]; m[..., :3] = m[..., :3] * (1 - white) + white * F((0.215, 0.205, 0.195))
     # Bare rock shades itself in cracks no satellite tells apart, as measured in four places of the film: steep and low rock, that is, not what lies dry and open on the tops. No wood grows up there either.
     wood = smooth(0.62, 0.74, m[..., 3]) * smooth(1.2, 0.8, steep) * smooth(820, 640, h); lit = (0.32 + 0.60 * smooth(800, 1000, h) * smooth(1.1, 0.7, steep)) * pale(h); colour = np.maximum(m[..., :3], 0.006) * (lit + (1.2 - lit) * smooth(0.42, 0.72, m[..., 3]))[..., None]
     # The satellite saw it in summer; what grows above the woods has turned since.
     turned = (smooth(420, 600, h) * smooth(0.28, 0.46, m[..., 3]) * (1 - wood))[..., None]; rust = smooth(0.1, 1.2, N1(e, s, 60) + 0.6 * N2(e, s, 19))[..., None]; colour = colour * (1 - turned) + colour.mean(-1, keepdims=True) * 0.66 * (F((1.10, 1.0, 0.52)) * (1 - rust) + F((1.24, 0.94, 0.52)) * rust) * turned
-    colour = colour * (1 - wood[..., None] * F((0.08, 0, 0.42)))
+    colour = colour * (1 - wood[..., None] * F((-0.06, 0.04, 0.42)))
     if detail:
         # The rock is laid larger than life, for blocks of a hand's width would be lost in a sample of it.
         light, up, _, open_ = laid(taken('cliff_rock', s, e, d, 0.3, (0, 0), big=70.0), taken('cliff_rock_mossy', s, e, d, 1.1, (1.9, 0.9), big=90.0), smooth(0.5, 1.1, steep)); wall = smooth(0.9, 1.6, steep); down = lumps(n, 6, (int(n * d / 22), 1), (int(n * d / 9), 0.8), (int(n * d / 5), 0.5))
@@ -497,9 +499,17 @@ def wall(axis, reach, d):
     # The pictures repeat, so they are looked up through a slow warp, and one turned upside down is laid through the other in patches of every size.
     warp = 9 * N1(a, y, 47) + 4 * N2(a, y, 17); t = 0.6 * y + 7 * N3(a, y, 53); light, up, _, open_ = laid(taken('cliff_rock', a + warp, t, d, 1.57, (1, 2), big=30.0), taken('cliff_rock_dark', 0.8 * t - warp, a, d, 0.35, (0.7, 3.1), big=47.0), 0.6 * N2(a, y, 41) + 0.5 * N4(a, y, 13)); light = light / np.maximum(gaussian_filter(light, 40), 1e-3)
     # Buttresses with gullies between them, cut the finer the smaller, and ledges across; what lies deep in them gets little of the sky.
-    b = a + 11 * N3(a, y, 90) + 4 * N4(a, y, 31) + 1.6 * N1(a, y, 9); rise = lambda N, m, k: np.clip(np.abs(N(b + 7.7 * m, k * y, m)), 0, 1.6) ** 0.8; form = 34 * rise(N1, 88, 0.30) + 14 * rise(N2, 37, 0.38) + 4.5 * rise(N3, 15, 0.45) + 1.6 * rise(N4, 6.5, 0.6) + 3.0 * N2(0.35 * a, y + 0.12 * a, 23); up = 0.12 * up + form
+    b = a + 11 * N3(a, y, 90) + 4 * N4(a, y, 31) + 1.6 * N1(a, y, 9); rise = lambda N, m, k: np.clip(np.abs(N(b + 7.7 * m, k * y, m)), 0, 1.6) ** 0.8; form = 34 * rise(N1, 88, 0.45) + 9 * rise(N2, 37, 0.7) + 3.0 * N2(0.35 * a, y + 0.12 * a, 23)
+    # Between them it broke along its joints, each piece flat and cut off its own way; gullies alone look like a curtain.
+    crack = np.zeros_like(a)
+    for seed, (wide, tall, deep, open_at) in enumerate(((58, 74, 11.0, 2.2), (21, 26, 5.0, 1.3), (8.5, 9.5, 2.2, 0.9))):
+        near, key = rock.joints(b + 0.22 * y + 0.03 * wide * N2(a, y, 0.4 * wide), y - 0.16 * a + 0.03 * tall * N3(a, y, 0.4 * tall), (wide, tall), 60 + seed, lean=0.6); one = np.unique(key, return_inverse=True)[1].reshape(a.shape); many = np.bincount(one.ravel()); du, dv = (q - (np.bincount(one.ravel(), q.ravel()) / many)[one] for q in (a, y))
+        form = form + deep * (rock.lot(key, 21) - 0.5 + 0.9 * (rock.lot(key, 22) - 0.5) * du / wide + 0.9 * (rock.lot(key, 23) - 0.35) * dv / tall).astype(F); crack = np.maximum(crack, (smooth(open_at, 0.0, near) * (rock.lot(key, 24) < 0.6)).astype(F))
+    up = 0.12 * up + form - 0.8 * crack
+    # What faces the sky keeps earth, and lower down that is green.
+    ledge = gaussian_filter(smooth(-0.1, -0.9, np.gradient(gaussian_filter(form, 1.0), d, axis=0)), 0.8) * smooth(-0.4, 0.8, N1(a, y, 70) + 0.6 * N3(a, y, 12) + 1.2 * smooth(950, 550, y) - 0.3)
     low = np.clip((form - gaussian_filter(form, 34)) / 9, -1.8, 0.9)
-    return np.clip(ROCK * 0.69 * seen / ROCK.mean() * F((0.97, 1.0, 1.0)) * (np.clip(light, 0.2, 2.5) ** 0.9 * (0.40 + 0.70 * open_) * np.exp(0.25 * N4(a, y, 60) + 0.60 * low) * pale(y, 0.3))[..., None], 0.004, 0.8).astype(F), up.astype(F)
+    return np.clip(ROCK * 1.12 * seen / ROCK.mean() * F((0.97, 1.0, 1.0)) * (np.clip(light, 0.2, 2.5) ** 0.9 * (0.40 + 0.70 * open_) * np.exp(0.25 * N4(a, y, 60) + 0.80 * low - 0.55 * crack) * pale(y, 0.3))[..., None] * (1 - 0.75 * ledge[..., None]) + 0.75 * ledge[..., None] * F((0.052, 0.060, 0.026)), 0.004, 0.8).astype(F), up.astype(F)
 
 
 def shy(n, steep):
