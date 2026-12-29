@@ -70,6 +70,12 @@ float4 rough(Texture2D<float4> noise, SamplerState wrap, float2 q) {
     float2 f = frac(q);
     return noise.SampleLevel(wrap,(floor(q)+f*f*(3-2*f)+0.5)/256,0)-0.5;
 }
+/// sky.slang's billows, from a table of their own (src/render/clouds.zig, `heaps`): four slices a texel, so that one read has the two about `p`.
+float billow(Texture2D<float4> heaps, SamplerState linearClamp, float3 p) {
+    float z=frac(p.y)*36, slice=min(floor(z),35), three=floor(slice/3), at=slice-3*three;
+    float4 v=heaps.SampleLevel(linearClamp,(float2(fmod(three,4),floor(three/4))*42+1+frac(p.xz)*40)/float2(168,126),0);
+    return lerp(at<1 ? v.x : at<2 ? v.y : v.z,at<1 ? v.y : at<2 ? v.z : v.w,z-slice);
+}
 float4 eddy(Texture2D<float4> noise, SamplerState wrap, float3 q) {
     float2 uv = q.xy + floor(q.z)*float2(37,17);
     float f = frac(q.z);
@@ -150,6 +156,8 @@ float3 weaveAt(Basin b,float4 weft,float3 q) {
         (sqrt(max(q.y,-ABOVE)+2*ABOVE)-sqrt(ABOVE))/weaveRow(b),
         BEFORE+(q.z-b.pool.y*fallen(q))/weaveDeep(q));
 }
+/// How many of the parcels' `lots` the frames before `take` of the `takes` that share a step have: src/render/weave.zig, `begun`.
+uint begun(uint lots,uint take,uint takes) { return uint(max(0,int(5*take*lots/(4*takes))-int(lots/4))); }
 uint weaveIndex(uint3 c) { return c.x+WEAVE.x*(c.y+WEAVE.y*c.z); }
 /// The lip's shelves of rock at a place along it, wide ones, steps on them and rills on those.
 void ledges(Texture2D<float4> noise,SamplerState wrap,float along,out float4 shelves,out float4 steps,out float4 rills) {

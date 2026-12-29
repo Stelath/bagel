@@ -142,7 +142,7 @@ void cs_main(uint3 lot:SV_GroupID,uint within:SV_GroupIndex) {
     GroupMemoryBarrierWithGroupSync();
     Parcel p;
     float loose;
-    if(step(256*(lot.x*uint(b.take.x)+uint(b.take.y))+within,p,loose)) {
+    if(step(256*(lot.x+begun(uint(b.weft.z)/256,uint(b.take.y),uint(b.take.x)))+within,p,loose)) {
         float3 at=weaveAt(b,b.round_,p.at.xyz);
         if(all(at>=1) && all(at<float3(WEAVE)-1)) {
             float counts=p.at.w*COUNTED;

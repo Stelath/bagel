@@ -1343,7 +1343,7 @@ pub const Renderer = struct {
         // First of all: its passes wait for each other, and here they do so beside the last frame's end.
         const cascade = if (self.water) |*w| if (w.on and w.sea != null and w.sea.?.on) w.sea.?.settings.cascade else null else null;
         if (cascade) |c| {
-            if (self.cascade == null) self.cascade = try .init(d);
+            if (self.cascade == null) self.cascade = try .init(d, allocator);
             self.water.?.live.drawn = false;
             try self.cascade.?.advance(self, frame, c, v.eye, view.ray[2], self.water.?.sea.?.settings.level, self.water.?.sea.?.settings.wind(), environment.seconds, environment.sunDirection(), targets.size, targets.scene, targets.depth, targets.water.?.sea.?);
         } else if (self.cascade) |*c| c.fresh = true;

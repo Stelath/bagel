@@ -8,6 +8,8 @@ const R = gpu.Resource;
 
 const extent = [3]u32{ 3072, 360, 80 };
 const cells = extent[0] * extent[1] * extent[2];
+/// Those that are four times as large.
+pub const wide = cells / 64;
 /// Metres across that the finest cells are, and how many from them they are half as wide again.
 const finest = 0.06;
 const widens = 860.0;
@@ -20,6 +22,20 @@ pub fn spread(along: f32, ahead: f32) [2]f32 {
     return .{ along, extent[0] * (0.5 - 0.32 * std.math.clamp(ahead, -1, 1)) };
 }
 
+/// How many of the parcels' `lots` the frames before `take` have. The first of a step has a quarter of all less than an even share's worth
+/// to do, as `fold` takes it about as long as they would.
+fn begun(lots: u32, take: u32, takes: u32) u32 {
+    return 5 * take * lots / (4 * takes) -| lots / 4;
+}
+
+test "the frames that share a step have all of the parcels between them, the first the fewest" {
+    for (1..5) |takes| {
+        try std.testing.expectEqual(0, begun(131072, 0, @intCast(takes)));
+        try std.testing.expectEqual(131072, begun(131072, @intCast(takes), @intCast(takes)));
+    }
+    try std.testing.expectEqual(131072 / 16, begun(131072, 1, 4));
+}
+
 pub const Weave = struct {
     count: u32,
     parcels: gpu.Buffer,
@@ -30,6 +46,8 @@ pub const Weave = struct {
     /// Of what the air has torn off, in cells four times as large.
     torn: gpu.Buffer,
     veil: gpu.Texture,
+    /// What dims the light some way off, in cells as large as those (shaders/cascadevolume.slang, `ways` and `rest`).
+    dims: [2]gpu.Texture,
     /// Water, push and torn taken away, the parcels' step, then they are counted into cells; and the parcels' start.
     pipelines: [8]gpu.ComputePipeline,
     groups: [8]gpu.BindGroup,
@@ -50,6 +68,12 @@ pub const Weave = struct {
         errdefer d.destroyBuffer(torn);
         const veil = try d.createTexture(.{ .width = extent[0] / 4, .height = extent[1] / 4, .layers = extent[2] / 4, .dimension = .@"3d", .format = .r32_float, .usage = .{ .sampled = true, .storage = true } });
         errdefer d.destroyTexture(veil);
+        var dims: [2]gpu.Texture = undefined;
+        for (&dims, 0..) |*x, i| {
+            errdefer for (dims[0..i]) |y| d.destroyTexture(y);
+            x.* = try d.createTexture(.{ .width = extent[0] / 4, .height = extent[1] / 4, .layers = extent[2] / 4, .dimension = .@"3d", .format = .rgba16_float, .usage = .{ .sampled = true, .storage = true } });
+        }
+        errdefer for (dims) |x| d.destroyTexture(x);
         const codes = [8][]const u8{ @embedFile("shaders/cascadeweave_clear"), @embedFile("shaders/cascadeweave_clear"), @embedFile("shaders/cascadeweave_clear"), @embedFile("shaders/cascadeparcel"), @embedFile("shaders/cascadeweave"), @embedFile("shaders/cascadeweave_veer"), @embedFile("shaders/cascadeweave_veil"), @embedFile("shaders/cascadeparcel_start") };
         const falls = [_]gpu.Binding{ .uniform, .storage, .texture, .sampler, .texture, .sampler, .storage, .storage, .storage };
         const own = [8][]const gpu.Binding{ &.{.storage}, &.{.storage}, &.{.storage}, &falls, &.{ .uniform, .storage, .image, .texture, .sampler }, &.{ .uniform, .storage, .image }, &.{ .uniform, .storage, .image }, &falls };
@@ -62,7 +86,7 @@ pub const Weave = struct {
             p.* = try d.createComputePipeline(.{ .module = try d.createShaderModule(code), .entry = "cs_main", .workgroup_size = 256, .bindings = layout });
             g.* = try d.createBindGroup(p.*, resources);
         }
-        return .{ .count = count, .parcels = parcels, .water = water, .push = push, .cloth = cloth, .veer = veer, .torn = torn, .veil = veil, .pipelines = pipelines, .groups = groups };
+        return .{ .count = count, .parcels = parcels, .water = water, .push = push, .cloth = cloth, .veer = veer, .torn = torn, .veil = veil, .dims = dims, .pipelines = pipelines, .groups = groups };
     }
 
     pub fn deinit(self: *Weave, d: *gpu.Device) void {
@@ -70,6 +94,7 @@ pub const Weave = struct {
         d.destroyTexture(self.cloth);
         d.destroyTexture(self.veer);
         d.destroyTexture(self.veil);
+        for (self.dims) |x| d.destroyTexture(x);
     }
 
     /// After a cut `run` steps are made at once, as long as the water takes to fall: placed as it falls alone, it would part along a
@@ -96,11 +121,11 @@ pub const Weave = struct {
         for (0..3) |i| self.one(r, frame, i);
     }
 
-    /// One of `takes` shares of a step of the parcels, in a pass beside what reads the cells of the last.
-    pub fn share(self: *const Weave, pass: *gpu.ComputePass, takes: u32) void {
+    /// The share that frame `take` of `takes` has in a step of the parcels, in a pass beside what reads the cells of the last.
+    pub fn share(self: *const Weave, pass: *gpu.ComputePass, take: u32, takes: u32) void {
         pass.setPipeline(self.pipelines[3]);
         pass.setBindGroup(self.groups[3]);
-        pass.dispatch((self.count / takes + 255) / 256);
+        pass.dispatch(begun(self.count / 256, take + 1, takes) - begun(self.count / 256, take, takes));
     }
 };
 
