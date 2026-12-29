@@ -246,9 +246,9 @@ const in_the_tube = [_]Worn{
 /// Plants and stones of examples/plants that stand in several shots, two or three of a kind.
 const Grown = struct { []const u8, []const u8, bagel.Life };
 const growth = [_]Grown{
-    .{ "spruce_young_a", "spruce_young", .{} },
-    .{ "spruce_young_b", "spruce_young", .{ .seed = 2, .age = 0.88 } },
-    .{ "spruce_young_c", "spruce_young", .{ .seed = 3, .age = 0.67 } },
+    .{ "spruce_young_a", "spruce_edge", .{} },
+    .{ "spruce_young_b", "spruce_edge", .{ .seed = 2, .age = 0.88 } },
+    .{ "spruce_young_c", "spruce_edge", .{ .seed = 3, .age = 0.67 } },
     .{ "oak", "oak", .{} },
     .{ "oak_other", "oak", .{ .seed = 2 } },
     .{ "oak_live", "oak_live", .{} },
