@@ -337,7 +337,7 @@ pub fn main(init: std.process.Init) !u8 {
         }
         const now = bagel.platform.now();
         // A fixed step in the benchmark so every run sees the same camera path.
-        const dt: f32 = if (bench) 1.0 / 60.0 else @floatCast(@as(f64, @floatFromInt(now - last)) / std.time.ns_per_s);
+        const dt: f32 = if (bench) @floatCast(shot.step) else @floatCast(@as(f64, @floatFromInt(now - last)) / std.time.ns_per_s);
         last = now;
         app.frame_seconds = dt;
         try game.update(&app, dt);

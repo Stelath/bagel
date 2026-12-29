@@ -1,6 +1,6 @@
 //! A film of seventy-odd short shots, each a small scene of its own, played live (README.md). Space stops and starts it,
 //! the arrows go a shot back or on; `--view N` is shot N, from 1000 on the film's frame N - 1000, `--film FRAME` starts there and steps a frame a picture,
-//! with `--run-up N` after N pictures of the way there, in which snow gets into the air. `--set NAME=VALUE,…` tries values of a shot's light (`sets`).
+//! with `--run-up N` after N frames of the way there, in which snow gets into the air, and with `--slices N` it takes N pictures for each. `--set NAME=VALUE,…` tries values of a shot's light (`sets`).
 const std = @import("std");
 const bagel = @import("bagel");
 const shots = @import("shots.zig");
@@ -13,6 +13,8 @@ var frame: f32 = 0;
 var runs = true;
 /// Set by `--film`: every update is a frame.
 var stepped = false;
+/// How many pictures a frame of the film is drawn in, `--slices`.
+var slices: f32 = 1;
 /// Frames of `--run-up` still to go.
 var early: f32 = 0;
 /// Whether the shot shown has loose snow.
@@ -79,6 +81,10 @@ pub fn option(name: []const u8, value: []const u8) !bool {
         sets = value;
         return true;
     }
+    if (std.mem.eql(u8, name, "--slices")) {
+        slices = try std.fmt.parseFloat(f32, value);
+        return true;
+    }
     if (!std.mem.eql(u8, name, "--film")) return false;
     frame = try std.fmt.parseFloat(f32, value);
     // What is drawn while the scene settles is the frame before, for the first picture to have its motion blur.
@@ -108,16 +114,16 @@ pub fn update(app: *bagel.App, dt: f32) !void {
     if (app.bench_view) |v| if (dt == 0 and !stepped) {
         if (v >= 1000 + shots.frames or v >= shots.all.len and v < 1000) return error.InvalidView;
         frame = @floatFromInt(if (v < 1000) shots.all[v].from else v - 1000);
-        app.frame_seconds = 1.0 / shots.rate;
+        app.frame_seconds = 1.0 / (shots.rate * slices);
     };
     if (once(&app.input, .space)) runs = !runs;
     const now = shots.at(frame);
     if (once(&app.input, .right)) frame = @floatFromInt(shots.end(now) % shots.frames);
     if (once(&app.input, .left)) frame = @floatFromInt(shots.all[now -| 1].from);
     if (stepped) {
-        app.frame_seconds = 1.0 / shots.rate;
+        app.frame_seconds = 1.0 / (shots.rate * slices);
         if (dt > 0 or app.input.fresh.count() > 0) {
-            if (early > 0) early -= 1 else frame += 1;
+            if (early > 0) early -= 1 / slices else frame += 1 / slices;
         }
     } else if (runs) frame += dt * shots.rate;
     // The benchmark of a shot is of that shot alone.

@@ -12,6 +12,8 @@ struct Basin {
     float4 bends[16]; // how far the rim stands out beyond its radius, metres, at 64 even steps along it
     float4 turn; // xy which of every four pixels the falling water is marched through this frame, zw how far the frame is drawn off its pixels
     float4x4 was; // the last frame's view, drawn on its pixels; all 0 for none
+    float4 round_; // a step of the parcels, which some frames share: xy the cells it is counted into, as weft; z the clock it ends at, w how long it is
+    float4 take; // x how many frames share it, y which of them this is, z how long ago the falling water stood as its cells have it
 };
 struct Parcel {
     float4 at; // xyz, diameter in mm (negative for entrained air)
@@ -127,6 +129,13 @@ static const float BEFORE=33; // how many lie behind the sheet
 static const float COUNTED=16777216;
 /// Water above the crest still has cells, up to here.
 static const float ABOVE=1.5;
+/// How many of the parcels are worked on as one stretch of the rim.
+static const uint STRETCH = 65536;
+/// What a metre of the drops dims that the air has torn off, where one of its cells were all water and has hardly begun to fall: they are small, and so many.
+static const float TORN=900;
+/// The texel that thread `within` of lot `lot` works on, eight by eight to a lot: rays side by side meet the same water, and wait less for each other. It may
+/// lie outside `size`.
+uint2 tiled(uint lot,uint within,uint2 size) { uint wide=(size.x+7)/8; return 8*uint2(lot%wide,lot/wide)+uint2(within%8,within/8); }
 float weaveRow(Basin b) { return (sqrt(b.rim.w-b.pool.x+2*ABOVE)-sqrt(ABOVE))/float(WEAVE.y); }
 /// How thick a cell is.
 float weaveDeep(float3 q) { return 0.04*(1+0.75*fallen(q)); }

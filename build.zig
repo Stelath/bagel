@@ -661,6 +661,7 @@ const variants = [_]Variant{
     .{ .name = "cascadeweave", .suffix = "_veer", .defines = &.{"VEER"} },
     .{ .name = "cascadeweave", .suffix = "_veil", .defines = &.{"VEIL"} },
     .{ .name = "cascadevolume", .suffix = "_parcels", .defines = &.{"PARCELS"} },
+    .{ .name = "cascadesettle", .suffix = "_haze", .defines = &.{"HAZE"} },
     .{ .name = "seagrid", .suffix = "_throws", .defines = &.{"THROWS"} },
     .{ .name = "sea", .suffix = "_throws", .defines = &.{"THROWS"} },
     .{ .name = "sea", .suffix = "_weather_throws", .defines = &.{ "WEATHER", "THROWS" } },

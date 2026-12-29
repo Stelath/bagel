@@ -17,6 +17,11 @@ RWStructuredBuffer<Atomic<uint>> torn; // of what flies alone, in cells four tim
 /// How often each is sent over the lip anew, in the times that water takes to fall: longer than nearly all of them take, so
 /// that as many leave in one moment as in the next.
 static const float TURN=1.3;
+/// Where in a turn each leaves the lip: neighbours in the queue at much the same place and time, so that they write to the same part of the card's
+/// memory, each up to 256 places early.
+float phased(uint i) {
+    return frac((float(i%STRETCH)+256*hash01(uint2(i,0),1))/STRETCH+hash01(uint2(i/STRETCH,0),9));
+}
 
 /// Turbulence `wide` metres across that comes down the river to the lip at `along` it, `then` seconds.
 float4 whirl(float along,float then,float wide,float row) { return rough(noise,wrap,float2(along/wide,then*b.pool.y/wide+row)); }
@@ -24,8 +29,8 @@ float4 whirl(float along,float then,float wide,float row) { return rough(noise,w
 void born(inout Parcel p,uint i,float age,float now) {
     uint2 key=uint2(i,asuint(now));
     // In order along the rim, so that those worked on together write to the same part of the card's memory.
-    float cell=(float(i)+hash01(key,2))/b.weft.z*WEAVE.x-b.weft.y;
-    float along=b.weft.x+FINEST*WIDENS*sinh(cell/WIDENS);
+    float cell=(float(i/STRETCH)+hash01(key,2))*STRETCH/b.weft.z*WEAVE.x-b.round_.y;
+    float along=b.round_.x+FINEST*WIDENS*sinh(cell/WIDENS);
     float then=now-age, deep=hash01(key,3);
     // Shelves of rock stay; what the river brings goes by, the smaller the sooner, and the sheet breaks across into waves
     // that come many times a second: drawn out by the fall, they are what is as high as wide further down.
@@ -49,24 +54,54 @@ void born(inout Parcel p,uint i,float age,float now) {
     p.velocity=float4(v+float3(0,9.81*age,0),age);
 }
 
-[shader("compute")]
-[numthreads(256,1,1)]
-void cs_main(uint3 id:SV_DispatchThreadID) {
-    float dt=b.pool.w, turn=TURN*b.grid.y, phase=b.pool.z/turn+hash01(uint2(id.x,0),1);
-    Parcel p=parcels[id.x];
-    float loose=0;
+// The parcels of a lot are close together: what they add to a cell is summed up among them first, as the card's memory takes such sums one
+// after the other. A cell whose place in the lot's list another has taken gets them straight.
+static const uint LIST=2048;
+static const uint COARSE=256;
+static const uint NONE=0xffffffff;
+groupshared uint cells[LIST];
+groupshared uint sums[LIST];
+groupshared uint coarse[COARSE];
+groupshared uint much[COARSE*4];
+/// Adds `counts` to the cell `c` of the fine ones, or with `flying` of those four times as large.
+void add(uint3 c,uint counts,bool flying) {
+    if(counts==0) return;
+    uint3 size=WEAVE/4;
+    uint i=flying ? c.x+size.x*(c.y+size.y*c.z) : weaveIndex(c);
+    uint key=flying ? 0x80000000|i : i, was;
+    uint at=((c.x&7)|((c.y&7)<<3)|((c.z&31)<<6))^(flying ? 0x5a5 : 0);
+    InterlockedCompareExchange(cells[at],NONE,key,was);
+    if(was==NONE || was==key) { InterlockedAdd(sums[at],counts); return; }
+    if(flying) torn[i].add(counts); else water[i].add(counts);
+}
+void shove(uint3 c,uint counts,int3 momentum) {
+    uint k=c.x+WEAVE.x/2*(c.y+WEAVE.y/2*c.z);
+    uint4 all=uint4(counts,asuint(momentum));
+    uint was, at=(c.x&3)|((c.y&3)<<2)|((c.z&15)<<4);
+    InterlockedCompareExchange(coarse[at],NONE,k,was);
+    if(was==NONE || was==k) { [unroll] for(uint n=0;n<4;n++) InterlockedAdd(much[4*at+n],all[n]); return; }
+    [unroll] for(uint n=0;n<4;n++) push[4*k+n].add(all[n]);
+}
+
+/// Steps parcel `i`; `p` is where it is then, `loose` how much of it flies alone. False if it is not falling.
+bool step(uint i,out Parcel p,out float loose) {
+    loose=0;
+    p=(Parcel)0;
+    if(i>=uint(b.weft.z)) return false;
+    float dt=b.round_.w, turn=TURN*b.grid.y, phase=b.round_.z/turn+phased(i);
+    p=parcels[i];
     float3 q=p.at.xyz, v=p.velocity.xyz;
 #ifdef START
     // After a cut: as they would fall without meeting, one fall ago. The steps up to now follow at once (src/render/weave.zig).
     float before=dt*ceil(1.2*b.grid.y/dt);
-    born(p,id.x,turn*frac(phase-before/turn),b.pool.z-before);
+    born(p,i,turn*frac(phase-before/turn),b.round_.z-before);
     bool falls=false;
 #else
     // Its own age is its clock, so that many steps can be made in one frame.
     float since=p.velocity.w+dt;
     bool falls=since<turn;
-    if(!falls) { since-=turn; born(p,id.x,since,b.pool.z-turn*(frac(phase-since/turn+1e-3)-1e-3)); }
-    else if(q.y>b.rim.w-b.pool.x) { parcels[id.x].velocity.w=since; return; } // waits for its turn
+    if(!falls) { since-=turn; born(p,i,since,b.round_.z-turn*(frac(phase-since/turn+1e-3)-1e-3)); }
+    else if(q.y>b.rim.w-b.pool.x) { parcels[i].velocity.w=since; return false; } // waits for its turn
 #endif
     if(falls) {
         float3 uv=weaveAt(b,b.weft_was,q)/WEAVE, e=2.0/WEAVE, size=2*weaveSize(b,b.weft_was,q);
@@ -86,35 +121,47 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         float flies=alone(there,sets);
         loose=flies*flies;
         v-=dragged(v-0.5*float3(0,9.81*p.velocity.w,b.pool.y),flies,dt);
-        v+=dt*5*flies*eddy(noise,wrap,float3(q.x,q.y-5*b.pool.z,q.z)*0.9).xyz;
+        v+=dt*5*flies*eddy(noise,wrap,float3(q.x,q.y-5*b.round_.z,q.z)*0.9).xyz;
         q+=dt*v;
         q.y+=4.905*dt*dt;
         v.y+=9.81*dt;
         p.at.xyz=q;
         p.velocity=float4(v,p.velocity.w+dt);
     }
-    parcels[id.x]=p;
-    float3 at=weaveAt(b,b.weft,p.at.xyz);
-    if(any(at<1) || any(at>=float3(WEAVE)-1)) return;
-    uint k=uint(at.x)/2+WEAVE.x/2*(uint(at.y)/2+WEAVE.y/2*(uint(at.z)/2));
-    float counts=p.at.w*COUNTED;
-    int3 momentum=int3(4*counts*p.velocity.xyz);
-    push[4*k].add(uint(4*counts));
-    push[4*k+1].add(asuint(momentum.x));
-    push[4*k+2].add(asuint(momentum.y));
-    push[4*k+3].add(asuint(momentum.z));
-    float3 centre=at-0.5, f=frac(centre);
-    [unroll] for(uint n=0;n<8;n++) {
-        uint3 delta=uint3(n&1,(n>>1)&1,n>>2);
-        float3 w=lerp(1-f,f,float3(delta));
-        water[weaveIndex(uint3(centre)+delta)].add(uint(counts*w.x*w.y*w.z+0.5));
+    parcels[i]=p;
+    return true;
+}
+
+[shader("compute")]
+[numthreads(256,1,1)]
+void cs_main(uint3 lot:SV_GroupID,uint within:SV_GroupIndex) {
+    uint n;
+    for(n=within;n<LIST;n+=256) { cells[n]=NONE; sums[n]=0; }
+    coarse[within]=NONE;
+    for(n=within;n<COARSE*4;n+=256) much[n]=0;
+    GroupMemoryBarrierWithGroupSync();
+    Parcel p;
+    float loose;
+    if(step(256*(lot.x*uint(b.take.x)+uint(b.take.y))+within,p,loose)) {
+        float3 at=weaveAt(b,b.round_,p.at.xyz);
+        if(all(at>=1) && all(at<float3(WEAVE)-1)) {
+            float counts=p.at.w*COUNTED;
+            shove(uint3(at)/2,uint(4*counts),int3(4*counts*p.velocity.xyz));
+            float3 centre=at-0.5, f=frac(centre);
+            [unroll] for(uint k=0;k<8;k++) {
+                uint3 delta=uint3(k&1,(k>>1)&1,k>>2);
+                float3 w=lerp(1-f,f,float3(delta));
+                add(uint3(centre)+delta,uint(counts*w.x*w.y*w.z+0.5),false);
+            }
+            float3 large=at/4-0.5, g=frac(large);
+            if(loose>0) [unroll] for(uint k=0;k<8;k++) {
+                uint3 delta=uint3(k&1,(k>>1)&1,k>>2);
+                float3 w=lerp(1-g,g,float3(delta));
+                add(min(uint3(max(large,0))+delta,WEAVE/4-1),uint(counts*loose*w.x*w.y*w.z+0.5),true);
+            }
+        }
     }
-    if(loose<=0) return;
-    float3 large=at/4-0.5, g=frac(large);
-    uint3 size=WEAVE/4;
-    [unroll] for(uint n=0;n<8;n++) {
-        uint3 delta=uint3(n&1,(n>>1)&1,n>>2), to=min(uint3(max(large,0))+delta,size-1);
-        float3 w=lerp(1-g,g,float3(delta));
-        torn[to.x+size.x*(to.y+size.y*to.z)].add(uint(counts*loose*w.x*w.y*w.z+0.5));
-    }
+    GroupMemoryBarrierWithGroupSync();
+    for(n=within;n<LIST;n+=256) if(sums[n]>0) { uint i=cells[n]; if(i>=0x80000000) torn[i&0x7fffffff].add(sums[n]); else water[i].add(sums[n]); }
+    if(coarse[within]!=NONE) [unroll] for(uint k=0;k<4;k++) push[4*coarse[within]+k].add(much[4*within+k]);
 }

@@ -22,7 +22,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float2 old=before.Load(int4(int3(c),0)).xy;
     if(!all(old>=0 && old<4)) old=0; // before the first frame it holds anything
     float sun=exp(-TURNS*here.y);
-    float reach=b.grid.z*(b.turn.x+b.turn.y==0 ? 2 : (b.turn.x==b.turn.y ? 11 : 5));
+    float reach=b.grid.z*(b.turn.x+b.turn.y==0 || b.take.x>1 ? 2 : (b.turn.x==b.turn.y ? 11 : 5));
     // Spray left to itself stands many times denser, and there light gets no further than about a free path between throws.
     float most=lerp(1,8,b.clear.w);
     if(b.clear.w>0) reach=min(reach,max(b.grid.z,1.5/(TURNS*max(2.6*here.x,1e-3))));

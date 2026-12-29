@@ -51,12 +51,12 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float h=p.y-b.pool.x;
     float high=b.rim.w-b.pool.x;
     bool start=b.sun.w>0;
-    float dt=b.pool.w;
+    float dt=b.round_.w; // the frames that share the parcels' step share the air's: made oftener, it would blur the spray sooner
     // Where the rim ends, so does its spray.
     float along=frac((b.arc.x-atan2(dir.y,dir.x))/6.283185)*6.283185;
     float wall=1-smoothstep(0,0.3,along>b.arc.y ? min(along-b.arc.y,6.283185-along) : 0);
     float hit=exp(-d*d/28)*wall;
-    float t=b.pool.z;
+    float t=b.round_.z;
     float3 q=p+drifting(b)*t;
     float4 n=eddy(noise,wrap,q*0.096);
     float4 m=eddy(noise,wrap,q*0.205+1.2*n.xyz);
@@ -128,8 +128,9 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             if(h<42*size && d>-6*size && d<42*size && wall>0) {
                 int at=int(alongRim(b,offset)*b.weft_was.z);
                 [loop] for(int i=max(at-2,0)*int(ALIVE);i<(min(at+2,int(b.weft_was.z)-1)+1)*int(ALIVE);i++) {
+                    if(shots[i].thick<=0) { i|=int(ALIVE)-1; continue; } // those that live come first
                     Shot s=risen(shots[i],size);
-                    if(s.thick<=0 || s.since>1.2) continue;
+                    if(s.since>1.2) continue;
                     float3 x=p-s.head, stem=s.root-s.head;
                     float low=saturate(dot(x,stem)/max(dot(stem,stem),0.001)), deep=s.wide*lerp(1,0.5,low)-length(x-low*stem);
                     float has=wall*smoothstep(-0.5*b.grid.z,0.5*b.grid.z,deep), takes=has*(1-exp(-15*dt));

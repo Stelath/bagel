@@ -16,8 +16,17 @@ Texture3D<float4> air;
 [format("rgba16f")] WTexture2D<float4> away; // x how far off the spray is that is seen, in metres
 StructuredBuffer<Shot> shots;
 
+#ifndef VAGUE
+#define VAGUE 0
+#endif
+#ifndef GLIMPSE
+#define GLIMPSE 0
+#endif
 /// What one metre of the thickest spray dims.
 static const float THICK=0.2;
+
+/// Whether the finest billows count: not for what stands between a place and the light, metres off.
+static bool fine=true;
 
 /// Seconds that a billow goes with the air before another takes over: longer, and the gusts draw it out.
 static const float LASTS=2.5;
@@ -31,7 +40,7 @@ float billows(float3 p,float3 speed,float size) {
     [unroll] for(int i=0;i<2;i++) {
         float turn=b.pool.z/LASTS+0.5*i, age=frac(turn), share=1-abs(2*age-1);
         float3 q=(p-speed*(age-0.5)*LASTS)/(1.6*size)+float3(17.3,41.9,29.1)*(floor(turn)%64)+53.7*i;
-        sum+=share*(0.68*billow(q/30)+0.28*billow(q.zxy/12)+0.04*billow(q.yzx/5)-0.5);
+        sum+=share*(0.68*billow(q/30)+0.28*billow(q.zxy/12)+0.04*(fine ? billow(q.yzx/5) : 0.5)-0.5);
         all+=share*share;
     }
     return min(0.5+sum*rsqrt(all),0.8); // or a billow would stand where there is no spray
@@ -41,7 +50,7 @@ float billows(float3 p,float3 speed,float size) {
 /// there. None begins elsewhere.
 float thrown(float3 p,float foot,float size) {
     float3 q=float3(alongRim(b,p.xz-b.rim.xy)*b.arc.y*b.rim.z/size,(p.y-b.pool.x)/size-6*(1-exp(-max(foot,0)/8)),foot-10*b.pool.z/sqrt(size))/1.6;
-    return min(0.68*billow(q/30)+0.28*billow(q.zxy/12)+0.04*billow(q.yzx/5),0.8);
+    return min(0.68*billow(q/30)+0.28*billow(q.zxy/12)+0.04*(fine ? billow(q.yzx/5) : 0.5),0.8);
 }
 
 /// What is shot up at `p`: x how deep in its body that lies, 0 outside to 1, y the billows on it, z metres to where its face may be.
@@ -52,8 +61,8 @@ float3 shotUp(float3 p,float size) {
     if(u>1 || p.y>b.pool.x+36*size) return o;
     int at=int(u*many);
     [loop] for(int i=max(at-2,0)*int(ALIVE);i<(min(at+2,int(many)-1)+1)*int(ALIVE);i++) {
+        if(shots[i].thick<=0) { i|=int(ALIVE)-1; continue; } // those that live come first
         Shot s=risen(shots[i],size);
-        if(s.thick<=0) continue;
         float3 x=p-s.head, stem=s.root-s.head;
         float low=saturate(dot(x,stem)/max(dot(stem,stem),0.001)), far=length(x-low*stem);
         // Pointed while it goes up, round once the air has it; the stem under it is what comes after it, ever less of it.
@@ -66,7 +75,7 @@ float3 shotUp(float3 p,float size) {
         // Its form stays with it from its birth and swells with it: fingers along its way at first, then ever larger round heads.
         float3 way=normalize(-stem), q=x/s.wide+s.seed*float3(1,1.7,0.6);
         float n=0.5+lerp(0.55,0.75,s.young)*(lerp(billow(q/2.2),billow((q-0.75*dot(x/s.wide,way)*way)/0.8),0.6*s.young)-0.5);
-        n+=0.4*(0.65*billow(q.zxy/0.7)+0.35*billow(q.yzx/0.3)-0.5);
+        if(fine) n+=0.4*(0.65*billow(q.zxy/0.7)+0.35*billow(q.yzx/0.3)-0.5);
         float share=held*held;
         o.x=1-(1-o.x)*(1-held);
         sum+=share*n; all+=share;
@@ -126,10 +135,12 @@ float spray(float3 p,float3 drift) { float3 shot; return spray(p,drift,shot); }
 
 [shader("compute")]
 [numthreads(64,1,1)]
-void cs_main(uint3 id:SV_DispatchThreadID) {
+void cs_main(uint3 lot:SV_GroupID,uint own:SV_GroupIndex) {
     uint2 size=(uint2(view.size)+1)/2;
-    uint2 c=uint2(id.x%size.x,id.x/size.x);
-    if(c.y>=size.y) return;
+    // Where some frames share the parcels' step they share this too, a quarter of it each, and shaders/cascadesettle.slang puts it together.
+    uint each=b.take.x>1 ? 2 : 1;
+    uint2 few=(size+each-1)/each, to=tiled(lot.x,own,few), c=min(each*to+(each>1 ? uint2(b.turn.xy) : uint2(0)),size-1);
+    if(any(to>=few)) return;
     float2 screen=float2(c)+0.5, pixel=min(2*screen,view.size-0.5);
     float3 ray=viewRay(view,pixel);
     float3 origin=view.eye.xyz;
@@ -143,10 +154,12 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     if(at>0) end=lerp(min(end,at+deep),end,open_way);
     float plane=ray.y<0 ? b.pool.x : b.rim.w+lerp(6,0.6*(b.rim.w-b.pool.x),b.clear.w);
     end=min(end,(plane-origin.y)/(ray.y<0 ? min(ray.y,-0.0001) : max(ray.y,0.0001)));
-    if(end<=0) { fog.Store(c,float4(0,0,0,1)); away.Store(c,0); return; }
+    if(end<=0) { fog.Store(to,float4(0,0,0,1)); away.Store(to,0); return; }
     float step=min(1.65,max(0.23,end/86));
     float j=0.5+0.26*(frac(52.982*frac(dot(screen,float2(0.06711,0.00584)))+frac(13*b.pool.z))-0.5);
     float tr=1, seen=0;
+    // What dims the light metres off is looked at again only once enough has been seen since to show it.
+    float since=1, behind=0, beside=0, above=0;
     float3 total=0;
     float3 drift=drifting(b)*b.pool.z;
     float3 sunlight=sky.sun_illuminance.rgb/PI, open=skyIrradiance(float3(0,1,0))/PI;
@@ -160,11 +173,18 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         float here=spray(p,drift,shot);
         goes=clamp(shot.z,least,step); // up to the face of what is shot up, or that would show the steps as bands
         here*=lerp(saturate(1-(distance-at)/deep),1,open_way);
-        if(here<0.003) continue;
+        if(here<0.003) { since=1; continue; }
         float4 data=light.SampleLevel(linearClamp,airUv(b,p),0);
         // Its own billows dim the sun first, then the bank as the grid has it.
-        float behind=spray(p+13*b.sun.xyz,drift);
-        float beside=spray(p+4*b.sun.xyz,drift);
+        float alpha=1-exp(-THICK*here*goes);
+        if(since+tr*alpha>=GLIMPSE) {
+            since=0;
+            fine=VAGUE==0;
+            behind=spray(p+13*b.sun.xyz,drift);
+            beside=spray(p+4*b.sun.xyz,drift);
+            above=spray(p+float3(0,8,0),drift);
+            fine=true;
+        }
         // Where the air is left to itself, the grid holds all of it, its own way to the sun too.
         float loose=b.clear.w;
         float shade=THICK*lerp(2*here+6*beside+11*behind+0.9*data.y+12*(1-data.z),1.3*data.y+(2*here+6*beside+11*behind),loose);
@@ -179,7 +199,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         // its light came through that.
         // A hollow gets its light from the few sides that are open, much of it off water, and so does the foot of the bank.
         // Far off, where the bank is thickest, light from everywhere fills its hollows.
-        float open_=lerp(exp(-0.8*beside-0.9*behind-0.9*spray(p+float3(0,8,0),drift)),0.85,0.65*saturate(distance/70-0.5));
+        float open_=lerp(exp(-0.8*beside-0.9*behind-0.9*above),0.85,0.65*saturate(distance/70-0.5));
         // The face of a hollow lies deep in the body, that of a bulge at its edge, and light from all round gets less far in (after
         // Schneider, "Nubis", 2017); what does comes more off water and sky than off the sun.
         float bank=within(3.4*data.x), share=shot.x/max(shot.x+bank,0.001);
@@ -196,9 +216,9 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         lit*=lerp(0.92,1.12,open_)*lerp(float3(0.8,0.98,1.03),1,saturate(2*open_))*lerp(float3(0.88,0.92,0.92),1.12,smoothstep(0.35,1,data.z))*lerp(1,b.foam.rgg,beneath*exp(-0.15*max(0,edge-b.grid.y*b.pool.y-off_)));
         // The darker, the more often its light has been through the fall's water.
         lit*=lerp(float3(0.88,1,1.05),float3(1.05,0.98,1.02),smoothstep(0.1,0.45,lit.g/sunlight.g));
-        float alpha=1-exp(-THICK*here*goes);
         total+=tr*alpha*lit;
         seen+=tr*alpha*distance;
+        since+=tr*alpha;
         tr*=1-alpha;
     }
     // Fine spray carried clear of the bank hangs over all of it, thinner upwards.
@@ -209,6 +229,6 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float over=max(min(end,mid+half_)-max(max(0,mid-half_),ray.y<0 ? (b.rim.w-origin.y)/ray.y : 0),0);
     float veil=1-exp(-lerp(0.0001,0.003,b.clear.w)*min(over,250)*exp(-9*max(ray.y,0)));
     total+=tr*veil*(0.12*sunlight*float3(0.7,1,1)+open);
-    fog.Store(c,float4(total,tr*(1-veil)));
-    away.Store(c,float4(met,0,0,0));
+    fog.Store(to,float4(total,tr*(1-veil)));
+    away.Store(to,float4(met,0,0,0));
 }
