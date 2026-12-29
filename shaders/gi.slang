@@ -324,7 +324,8 @@ float3 lightMet(float3 from, float past, float3 d, float spread, float3 u, out f
     // Behind a surface that something all but touches the ray set off within that.
     if (hit.within) return 0;
     if (spread >= SMOOTHED && any(hit.sent > 0) && lampStands(at)) return 0;
-    if (params.history == 1 && dot(hit.n, params.last_eye.xyz - at) > 0) {
+    // `history == 1`, asked in this order: put that way it cost all the rays a quarter more (RTX 5080, a close wood, 1.88 to 2.36 ms).
+    if (params.history != 0 && dot(hit.n, params.last_eye.xyz - at) > 0 && params.history < 2) {
         float4 clip = projected(params.last_view_proj, 0, at - params.last_eye.xyz);
         float2 uv = clip.xy / clip.w * float2(0.5, -0.5) + 0.5;
         if (clip.w > 0 && all(uv > 0) && all(uv < 1)) {
