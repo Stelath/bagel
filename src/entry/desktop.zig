@@ -344,7 +344,7 @@ pub fn main(init: std.process.Init) !u8 {
         }
         const now = bagel.platform.now();
         // A fixed step in the benchmark so every run sees the same camera path.
-        const dt: f32 = if (bench) 1.0 / 60.0 else @floatCast(@as(f64, @floatFromInt(now - last)) / std.time.ns_per_s);
+        const dt: f32 = if (bench) @floatCast(shot.step) else @floatCast(@as(f64, @floatFromInt(now - last)) / std.time.ns_per_s);
         last = now;
         app.frame_seconds = dt;
         try game.update(&app, dt);
@@ -360,7 +360,7 @@ pub fn main(init: std.process.Init) !u8 {
             gpu_seconds += t;
             gpu_frames += 1;
         }
-        if (passes) breakdown.add(device.passTimes(), app.renderer.passLabels());
+        if (passes) breakdown.add(device.passTimes(), app.renderer.passLabels(), app.renderer.before_sky);
         _ = finished.fetchAdd(1, .monotonic);
     }
     return 0;
@@ -368,30 +368,33 @@ pub fn main(init: std.process.Init) !u8 {
 
 /// `--passes`: GPU time per kind of pass, summed over the benchmark's frames. A frame's times arrive with a later
 /// frame, so labels wait as long: even with a still camera the frames differ, by the shadows that are drawn again. The sky's
-/// passes come first and are unlabelled.
+/// passes are unlabelled and come after the first `before` labels.
 const Breakdown = struct {
     // Every label `Renderer.pass_labels` can hold, and the sky.
     names: [129][]const u8 = undefined,
     seconds: [129]f64 = @splat(0),
     count: usize = 0,
     frames: u32 = 0,
-    /// The labels of this frame and those before it, and how many each has.
+    /// The labels of this frame and those before it, how many each has and how many of them come before the sky.
     waiting: [lag + 1][128][]const u8 = undefined,
     waits: [lag + 1]?usize = @splat(null),
+    firsts: [lag + 1]usize = @splat(0),
     begun: usize = 0,
 
     const lag = bagel.gpu.Device.pass_lag;
 
-    fn add(b: *Breakdown, times: ?[]const f64, new: []const []const u8) void {
+    fn add(b: *Breakdown, times: ?[]const f64, new: []const []const u8, first: usize) void {
         @memcpy(b.waiting[b.begun % (lag + 1)][0..new.len], new);
         b.waits[b.begun % (lag + 1)] = new.len;
+        b.firsts[b.begun % (lag + 1)] = first;
         b.begun += 1;
         const own = b.begun % (lag + 1);
         const t = times orelse return;
         const labels = b.waiting[own][0 .. b.waits[own] orelse return];
         if (t.len < labels.len) return;
         const sky = t.len - labels.len;
-        for (t, 0..) |seconds, i| b.at(if (i < sky) "sky" else labels[i - sky]).* += seconds;
+        const before = b.firsts[own];
+        for (t, 0..) |seconds, i| b.at(if (i < before) labels[i] else if (i < before + sky) "sky" else labels[i - sky]).* += seconds;
         b.frames += 1;
     }
 

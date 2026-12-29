@@ -19,15 +19,25 @@ Texture2D<float> grid;
 Texture3D<float4> light;
 [format("rgba16f")] WTexture2D<float4> body; // its light, and how much is seen through it
 [format("rgba16f")] WTexture2D<float4> far; // x how many metres away it is, yzw how far it has come since the last frame, in metres
+Texture2D<float4> heaps;
 #ifdef PARCELS
-Texture3D<float> cloth; // how much of each cell is water, from shaders/cascadeweave.slang
+Texture3D<float2> cloth; // how much of each cell is water, and what a metre of the drops in it dims that the air has torn off, from shaders/cascadeweave.slang
 Texture3D<float4> veer; // and in cells twice as large
-Texture3D<float> torn; // of it what the air has torn off, in cells four times as large
+// What dims the light more than 0.375 metres off, in cells four times as large, from this file with SHINE: on four ways to the open sky, and on
+// the fifth and to the sun.
+#ifdef SHINE
+[format("rgba16f")] WTexture3D<float4> ways;
+[format("rgba16f")] WTexture3D<float4> rest;
+#else
+Texture3D<float4> ways;
+Texture3D<float4> rest;
 #endif
+#endif
+float heap(float3 p) { return billow(heaps,linearClamp,p); }
 
 /// What one metre of water that fills its place dims.
 #ifdef PARCELS
-static const float THICK=14;
+static const float THICK=7;
 #else
 static const float THICK=6;
 #endif
@@ -44,46 +54,82 @@ float lumps(float3 q,float size,float tall,float up=0) {
     // Slow across the sheet, so that a lump stays itself while the water about it stirs.
     float2 at=float2(q.x,(b.pool.z-age)*8/tall+up);
     // Aslant, or the table's rows show as tiers along the rim.
-    return billow(float3(0.83*at.x+0.56*at.y,0.83*at.y-0.56*at.x,0.35*(q.z-b.pool.y*age))/size);
+    return heap(float3(0.83*at.x+0.56*at.y,0.83*at.y-0.56*at.x,0.35*(q.z-b.pool.y*age))/size);
 }
 
 #ifdef PARCELS
+/// Where `q` lies among the cells. They hold the water as it stood a moment ago, when the last of the frames that share a step had it whole
+/// (src/render/cascade.zig, `sharers`): it has fallen on since.
+float3 wovenAt(float3 q) {
+#ifdef SHINE
+    return weaveAt(b,b.weft,q)/WEAVE;
+#endif
+    float age=fallen(q), then=max(age-b.take.z,0);
+    return weaveAt(b,b.weft,float3(q.x,q.y>0 ? 4.905*then*then : q.y,q.z-b.pool.y*(age-then)))/WEAVE;
+}
 /// How much of a place is water, and `about` it.
 float wet(float3 q,out float about) {
-    float3 uv=weaveAt(b,b.weft,q)/WEAVE;
+    float3 uv=wovenAt(q);
     about=0;
     if(any(uv<0) || any(uv>1)) return 0;
     about=veer.SampleLevel(linearClamp,uv,0).w;
-    return cloth.SampleLevel(linearClamp,uv,0);
+    return cloth.SampleLevel(linearClamp,uv,0).x;
 }
+/// How much the small lumps count about here: beaten to froth in some places, and smooth in others, no two stretches alike.
+float beaten(float3 q) { return shown(0.4)<=0 ? 1 : 0.6+0.95*smoothstep(0.35,0.75,lumps(q,17,3)); }
+/// That where the sightline is now: it is the same a hand's breadth on.
+static float much=1;
 /// Where the water is that small lumps have pushed out to `q`: they ride down with it, finer than its cells are.
 float3 pushedBy(float3 q) {
+    // From far off, and right at the lip, none of them shows.
+    float sets=smoothstep(0.1,1,fallen(q));
+    if(sets<=0 || shown(0.4)<=0) return q;
     float out_=0.33*shown(0.4)*(lumps(q,1.3,2.6)-0.5);
     if(covers<0.1) out_+=0.16*shown(0.15)*(lumps(q,0.5,3)-0.5);
-    // Beaten to froth in some places, and smooth in others: no two stretches are alike.
-    float beaten=0.15+1.4*smoothstep(0.35,0.75,lumps(q,17,3));
-    return q-float3(0,0,beaten*smoothstep(0.1,1,fallen(q))*out_);
+    if(covers<0.05) out_+=0.09*shown(0.06)*(lumps(q,0.18,5)-0.5)+0.05*shown(0.03)*(lumps(q,0.08,6)-0.5);
+    return q-float3(0,0,much*sets*out_);
+}
+/// How much of `q` is water once its lumps are pushed out, and among the cells `lies` where it was before.
+float held(float3 q,out float3 lies) {
+    lies=wovenAt(pushedBy(q));
+    return any(lies<0) || any(lies>1) ? 0 : cloth.SampleLevel(linearClamp,lies,0).x;
+}
+float solid(float water) { return saturate(10*(water-0.008)); }
+/// How far it stands out from what is about it, 0 to 1.
+float stands(float water,float3 lies) {
+    float about=any(lies<0) || any(lies>1) ? 0 : veer.SampleLevel(linearClamp,lies,0).w;
+    return saturate(0.5+0.3*log2((water+0.004)/(about+0.004)));
 }
 float dense(float3 q,out float lump) {
-    float about, here=wet(pushedBy(q),about);
-    lump=saturate(0.5+0.3*log2((here+0.004)/(about+0.004)));
-    return saturate(10*(here-0.008));
+    float3 lies;
+    float water=held(q,lies);
+    lump=stands(water,lies);
+    return solid(water);
 }
-/// What a metre of the drops dims that the air has torn off: they are small, and so many.
+/// What a metre of those drops dims.
 float veil(float3 q) {
-    float3 uv=weaveAt(b,b.weft,q)/WEAVE;
-    return any(uv<0) || any(uv>1) ? 0 : 900*(0.4+fallen(q))*torn.SampleLevel(linearClamp,uv,0);
+    float3 uv=wovenAt(q);
+    return any(uv<0) || any(uv>1) ? 0 : (0.4+fallen(q))*cloth.SampleLevel(linearClamp,uv,0).y;
 }
-/// What lies `reach` metres along `way`, looked at closer the nearer it is.
-float before(float3 q,float3 way,float reach) {
-    float sum=0, from=0, lump;
-    [unroll] for(int k=0;k<6;k++) {
-        float to=reach*float(1<<k)/32, mid=0.5*(from+to);
-        sum+=(to-from)*(THICK*dense(q+mid*way,lump)+veil(q+mid*way));
+/// What a metre there dims, water and drops, but for the small lumps on the water.
+float dimmed(float3 q) {
+    float3 uv=wovenAt(q);
+    if(any(uv<0) || any(uv>1)) return 0;
+    float2 here=cloth.SampleLevel(linearClamp,uv,0);
+    return THICK*saturate(10*(here.x-0.008))+(0.4+fallen(q))*here.y;
+}
+/// What lies `reach` metres along `way`, looked at closer the nearer it is: the stretches from `first` to `end` of its six.
+float before(float3 q,float3 way,float reach,int first,int end) {
+    float sum=0, from=first==0 ? 0 : reach*float(1<<first)/64;
+    [unroll] for(int k=first;k<end;k++) {
+        float to=reach*float(1<<k)/32;
+        sum+=(to-from)*dimmed(q+0.5*(from+to)*way);
         from=to;
     }
     return sum;
 }
+/// The ways to the open sky.
+static const float3 OPEN[5]={normalize(float3(0,-0.2,1)),normalize(float3(0,-1,0.5)),normalize(float3(1,-0.3,0.6)),normalize(float3(-1,-0.3,0.6)),normalize(float3(0,0.8,0.8))};
 /// Whether more or less than the mean comes down about here, -0.5 to 0.5.
 float stream(float3 q) {
     float about;
@@ -161,13 +207,38 @@ float dense(float3 q,out float lump) {
 float3 toSheet(float3 v,float2 n) { return float3(dot(v.xz,float2(n.y,-n.x)),-v.y,-dot(v.xz,n)); }
 float3 fromSheet(float3 v,float2 n) { float2 xz=v.x*float2(n.y,-n.x)-v.z*n; return float3(xz.x,-v.y,xz.y); }
 
+/// The sun's way through the sheet at `q`, where the rim slants and so does the sheet.
+float3 through(float3 q,float2 n,out float slant) {
+    float3 sun=toSheet(b.sun.xyz,n);
+    float u=alongJet(b,q.x);
+    slant=(lipAt(b,u+0.01)-lipAt(b,u-0.01))/(0.02*b.arc.y*b.rim.z);
+    return sun+float3(0,0,slant*sun.x);
+}
+
+#ifdef SHINE
 [shader("compute")]
 [numthreads(64,1,1)]
-void cs_main(uint3 id:SV_DispatchThreadID) {
+void cs_main(uint3 lot:SV_GroupID,uint within:SV_GroupIndex) {
+    uint3 c=blocked(lot.x,within,uint3(8,2,4),WEAVE/4);
+    float3 at=4*(float3(c)+0.5);
+    if(at.x+4<b.sight.z || at.x-4>b.sight.w) return;
+    float row=at.y*weaveRow(b)+sqrt(ABOVE), slant;
+    float3 q=float3(b.weft.x+FINEST*WIDENS*sinh((at.x-b.weft.y)/WIDENS),row*row-2*ABOVE,0);
+    q.z=(at.z-BEFORE)*weaveDeep(q)+b.pool.y*fallen(q);
+    float3 across=through(q,normalize(fromJet(b,q).xz-b.rim.xy),slant);
+    float4 four;
+    [unroll] for(int k=0;k<4;k++) four[k]=before(q,OPEN[k],3,3,6);
+    ways.Store(c,four);
+    rest.Store(c,float4(before(q,OPEN[4],3,3,6),before(q,across,6,2,6),0,0));
+}
+#else
+[shader("compute")]
+[numthreads(64,1,1)]
+void cs_main(uint3 lot:SV_GroupID,uint within:SV_GroupIndex) {
     uint each=uint(b.weft.w);
     uint2 size=(uint2(view.size)+each-1)/each;
-    uint2 c=uint2(id.x%size.x,id.x/size.x);
-    if(c.y>=size.y) return;
+    uint2 c=tiled(lot.x,within,size);
+    if(any(c>=size)) return;
     float2 pixel=min(each*float2(c)+b.turn.xy+0.5,view.size-0.5);
     float3 ray=viewRay(view,pixel), origin=view.eye.xyz;
     float along=dot(ray,view.ray_z.xyz);
@@ -180,7 +251,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float end=min(3*b.rim.z,view.near/max(1e-6,depth.Load(px)*along));
     if(z>0) end=min(end,view.near/(z*along)+14.5);
     if(ray.y!=0) end=min(end,((ray.y>0 ? b.rim.w+1.4 : b.pool.x)-origin.y)/ray.y);
-    float seen=0, tr=1, lump, other, air=0;
+    float seen=0, tr=1, lump, other, air=0, since=0;
     float3 total=0, lit=0;
     bool anew=true;
     // The sky's half of what is about, and what the bright mist and the fall across the pool throw back, in their colour.
@@ -214,7 +285,13 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         // Little of what lies deeper in is seen: longer steps do.
         float step=max(0.07,0.004*t)*(tr>0.4 ? 1 : 2);
         covers=t/view.proj_px;
+#ifdef PARCELS
+        much=beaten(q);
+        float3 lies;
+        float water=held(q,lies), here=solid(water);
+#else
         float here=dense(q,lump);
+#endif
 #ifdef PARCELS
         float thin=veil(q);
 #else
@@ -243,16 +320,26 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             t+=0.35*step;
             p=origin+t*ray;
             q=toJet(b,p);
+#ifdef PARCELS
+            water=held(q,lies);
+            here=solid(water);
+#else
             here=dense(q,lump);
+#endif
         }
         // Deeper in, where little of it is still seen, it is lit as just before.
-        if(anew || tr>0.4) {
+        // Lit anew once what has been seen since, this step with it, counts for something.
+        float alpha=1-exp(-(THICK*here+thin)*step);
+        if(anew || (tr>0.4 && since+tr*alpha>=0.1)) {
+            since=0;
             anew=false;
+#ifdef PARCELS
+            lump=stands(water,lies);
+#endif
             float2 n=normalize(p.xz-b.rim.xy);
             float3 sun=toSheet(b.sun.xyz,n);
-            // Where the rim slants, so does the sheet: `across` is the sun's way through it.
-            float u=alongJet(b,q.x), slant=(lipAt(b,u+0.01)-lipAt(b,u-0.01))/(0.02*b.arc.y*b.rim.z);
-            float3 across=sun+float3(0,0,slant*sun.x);
+            float slant;
+            float3 across=through(q,n,slant);
             // How far the water here faces the sun: thinner and lower towards it than away from it, over what a pixel shows.
             float3 beside=(1+0.011*t)*across;
             float low, high;
@@ -284,7 +371,10 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             float3 sunny=sunlight*reached*(0.22*facing*exp(-1.1*shade)+0.16*exp(-0.15*shade));
 #ifdef PARCELS
             // Thrown on from drop to drop, light gets deeper than it came straight.
-            shade=before(q,across,6);
+            // From a little before the water: a cell holds what lies deeper in as well.
+            float3 cell=wovenAt(q)+float3(0,0,0.13/20);
+            float4 four=ways.SampleLevel(linearClamp,cell,0), last=rest.SampleLevel(linearClamp,cell,0);
+            shade=before(q,across,6,0,2)+last.y;
             if(all(dims>0) && all(dims<1)) shade+=0.06*light.SampleLevel(linearClamp,dims,0).y;
             // The more aslant it comes to the whole sheet, the less of it there is for a metre of that.
             float slanting=smoothstep(0.1,0.5,dot(normalize(out_+float3(slant,0,0)),sun));
@@ -294,10 +384,9 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             float open=exp(-1.1*dense(q+float3(0,-0.5,0.7),other)-1.3*dense(q+float3(0,-1,2),other)-dense(q+float3(0,-1.5,4.5),other));
 #ifdef PARCELS
             open=0;
-            [unroll] for(int k=0;k<5;k++) {
-                float3 way=normalize(k==0 ? float3(0,-0.2,1) : k==1 ? float3(0,-1,0.5) : k==2 ? float3(1,-0.3,0.6) : k==3 ? float3(-1,-0.3,0.6) : float3(0,0.8,0.8));
-                open+=0.2*exp(-0.3*before(q,way,3));
-            }
+            // The first hand's breadth is much the same on all of them.
+            float close=before(q,float3(0,-0.18,0.63),3,0,1);
+            [unroll] for(int k=0;k<5;k++) open+=0.2*exp(-0.3*(close+before(q,OPEN[k],3,1,3)+(k<4 ? four[k] : last.x)));
 #endif
             covers=t/view.proj_px;
             open*=lerp(0.3,1,smoothstep(0.2,0.65,lump))*saturate(1+0.7*dot(face-out_,float3(0,-0.82,0.57)));
@@ -331,9 +420,9 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             reached*=slanting;
             // Much of its light comes off the bright bank before it.
             // So does the foam of the thick streams, though they stand in their own shade.
-            float stands=max(smoothstep(0.45,0.85,open),0.6*white);
-            often=lerp(lerp(2,0.7,stands)+0.3*(1-white),often,reached);
-            open=lerp(lerp(0.45,1,stands),open,reached);
+            float juts=max(smoothstep(0.45,0.85,open),0.6*white);
+            often=lerp(lerp(2,0.7,juts)+0.3*(1-white),often,reached);
+            open=lerp(lerp(0.45,1,juts),open,reached);
             float3 about_=lerp(0.4*skylight+0.13*b.foam.rgg*sunlight,0.45*skylight+0.09*b.foam.rgg*sunlight,reached);
             // What the open sky does not reach is lit by the white water about it.
             lit=pow(keeps,often)*(sunny+about_*open+lerp(0.012,0.1,reached)*(1-open)*b.foam.rgg*sunlight);
@@ -358,9 +447,9 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
                     *(0.02+0.98*pow(1-saturate(-dot(at,half_)),5))*0.04/(PI*den*den)/(4*max(0.15,-dot(at,face))));
             }
         }
-        float alpha=1-exp(-(THICK*here+thin)*step);
         total+=tr*alpha*lit;
         seen+=tr*alpha*t;
+        since+=tr*alpha;
         tr*=1-alpha;
         t+=step;
     }
@@ -371,3 +460,4 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     // Only where it is most of what is seen.
     far.Store(c,float4(seen/(1-tr),tr<0.5 ? b.pool.w*float3(-n.x*b.pool.y,-9.81*fallen(toJet(b,p)),-n.y*b.pool.y) : 0));
 }
+#endif

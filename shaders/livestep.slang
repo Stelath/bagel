@@ -263,8 +263,9 @@ void cs_step(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint loca
         float2 part = back - float2(b);
         [unroll] for (int k = 0; k < 4; k++) curl += ((k & 1) != 0 ? part.x : 1 - part.x) * ((k >> 1) != 0 ? part.y : 1 - part.y) * from[liveAt(clamp(b + int2(k & 1, k >> 1), 0, int(live.side) - 1), live.side)].curl;
     }
-    if (curl > 0.02 || breaking > 0.3) curl += live.step / LIVE_THROW;
+    // Calm water forgets it and does not age meanwhile, or it would keep some for good and throw a lip wherever it is steep.
     if (o.air < 0.05 && breaking <= 0) curl *= exp(-live.step / 0.15);
+    else if (curl > 0.02 || breaking > 0.3) curl += live.step / LIVE_THROW;
     o.curl = min(curl, 30);
     // Thick foam falls together within a second or two, the lace it leaves lasts.
     float foam = white.x * exp(-live.step * lerp(0.15, 1.1, smoothstep(0.15, 0.6, white.x)));

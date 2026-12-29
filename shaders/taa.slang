@@ -31,7 +31,7 @@ struct Taa {
     Wind wind; // this frame's and last frame's
     Wind last_wind;
     uint4 motion_count; // y 1 where there is motion though no history, z `View.far_positions`
-    float4 water; // the live water's window: xy its corner, z 1 / its side in metres, w seconds since last frame, 0 where there is none, under 0 with a great waterfall
+    float4 water; // the live water's window: xy its corner, z 1 / its side in metres, w seconds since last frame, 0 where there is none; under 0 with a great waterfall or a plunging wave, and x how many pixels wide those are that it is marched through
     float4 went; // xyz the eye's way since last frame
     float4 ball_turn; // a planet behind the scene: turns this frame's directions from its middle to last frame's
     float4 ball; // km from its middle: x to the eye, 0 for no planet, y to what is seen of it, z to where its air ends; w how far the eye rose
@@ -129,7 +129,7 @@ Texture2D<float4> live_flow; // shaders/liveshape.slang's, or shaders/cascadevol
 
 /// What the falling water of a great waterfall at pixel `p` and depth `d` adds to where the scene there was last frame.
 float4 fellFrom(int2 p, float d) {
-    return besides(-live_flow.Load(int3(p / 2, 0)).yzw * d);
+    return besides(-live_flow.Load(int3(p / int(taa.water.x), 0)).yzw * d);
 }
 
 #endif

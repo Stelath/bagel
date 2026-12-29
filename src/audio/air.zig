@@ -152,7 +152,7 @@ pub fn smooth(a: f32, b: f32, x: f32) f32 {
 }
 
 /// `hash01` of shaders/shared.slang.
-fn hash(x: u32, y: u32, salt: u32) f32 {
+pub fn hash(x: u32, y: u32, salt: u32) f32 {
     var h = x *% 0x8da6b343 ^ y *% 0xd8163841 ^ salt *% 0xcb1ab31f;
     h ^= h >> 16;
     h *%= 0x7feb352d;

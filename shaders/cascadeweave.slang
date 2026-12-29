@@ -26,22 +26,31 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
 #else
 #ifdef VEIL
 static const uint WIDE=4;
+[format("r32f")] RWTexture3D<float> cloth;
 #else
 static const uint WIDE=1;
+[format("rg16f")] WTexture3D<float2> cloth; // and what the air has torn off, as VEIL has it, for both to be read at once
+Texture3D<float> torn;
+SamplerState linearClamp;
 #endif
 static const uint3 SIZE=WEAVE/WIDE;
-[format("r32f")] RWTexture3D<float> cloth;
 float at(int3 c) { c=clamp(c,0,int3(SIZE)-1); return float(counts[c.x+SIZE.x*(c.y+SIZE.y*c.z)]); }
 [shader("compute")]
 [numthreads(256,1,1)]
 void cs_main(uint3 id:SV_DispatchThreadID) {
     int3 c=int3(id.x%SIZE.x,id.x/SIZE.x%SIZE.y,id.x/(SIZE.x*SIZE.y));
+    if((c.x+1)*int(WIDE)<b.sight.z || c.x*int(WIDE)>b.sight.w) return;
     // Smoother along the fall and through it: a surface that slants across the rows would show them as steps.
     float sum=0.07*(at(c+int3(1,0,0))+at(c-int3(1,0,0))-2*at(c));
     [unroll] for(int k=0;k<9;k++) { int2 to=int2(k%3,k/3)-1; sum+=(to.x==0 ? 0.5 : 0.25)*(to.y==0 ? 0.5 : 0.25)*at(c+int3(0,to)); }
     float off=((c.x+0.5)*WIDE-b.weft.y)/WIDENS, row=(c.y+0.5)*WIDE*weaveRow(b)+sqrt(ABOVE);
     float3 cell=WIDE*weaveSize(b,b.weft,float3(b.weft.x+FINEST*WIDENS*sinh(off),row*row-2*ABOVE,0));
-    cloth[uint3(c)]=sum/(COUNTED*cell.x*cell.y*cell.z);
+    float here=sum/(COUNTED*cell.x*cell.y*cell.z);
+#ifdef VEIL
+    cloth[uint3(c)]=here;
+#else
+    cloth.Store(uint3(c),float2(here,TORN*torn.SampleLevel(linearClamp,(float3(c)+0.5)/float3(SIZE),0)));
+#endif
 }
 #endif
 #endif
