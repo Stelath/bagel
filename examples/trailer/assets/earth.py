@@ -19,7 +19,7 @@ lot.OUT = OUT
 DEM = np.load(HEIGHTS); ACROSS = 6000.0
 # One for each name, as `Parts` tells materials apart by which object they are.
 recipe = functools.cache(lambda name: {'name': name})
-PLANTS = ['karoo_l', 'karoo_m', 'karoo_s', 'oak', 'tree', 'bush_a', 'bush_c', 'grass_large_b', 'grass_mid_a', 'hay_d', 'hay_e', 'rock_a', 'rock_b', 'stone', 'flower_c', 'van', 'truck', 'car_white', 'car_dark', 'pebble_a', 'pebble_b', 'pebble_c', 'lucida_a', 'lucida_b', 'lucida_c', 'lucida_e', 'mustard_a', 'mustard_b', 'gambel_a', 'gambel_b', 'dry_a', 'dry_b']
+PLANTS = ['karoo_l', 'karoo_m', 'karoo_s', 'oak', 'tree', 'bush_a', 'bush_c', 'grass_large_b', 'grass_mid_a', 'hay_d', 'hay_e', 'rock_a', 'rock_b', 'stone', 'flower_c', 'van', 'truck', 'car_white', 'car_dark', 'pebble_a', 'pebble_b', 'pebble_c', 'lucida_a', 'lucida_b', 'lucida_c', 'lucida_e', 'mustard_a', 'mustard_b', 'gambel_a', 'gambel_b', 'dry_a', 'dry_b', 'straw_a', 'straw_b']
 smooth = lambda a, b, x: (lambda t: t * t * (3 - 2 * t))(np.clip((x - a) / (b - a), 0, 1))
 
 
@@ -207,7 +207,7 @@ def trail():
         h = up + np.where(x > mid, -0.32 * np.clip(d - 0.3, 0, 5), 0.42 * np.clip(d - 0.1, 0, 5)) - 0.10 * smooth(0.5, -0.5, d); away = smooth(14, 45, np.hypot(x, z)); h = h * (1 - away) + base * away
         return h + 0.09 * N1(x, z, 1.4) * smooth(-0.2, 0.8, d) + clods(x, z, 0.004 + 0.035 * smooth(-0.1, 0.8, d)), 1.0 - 1.4 * smooth(1.2, 3.5, d + N2(x, z, 1.5))
     r = np.random.default_rng(4); h = lambda x, z: shape(x, z)[0]; off = lambda x, z: np.abs(x - way(z))
-    return p, shape, 90, [scattered(r, 1100, (-24, 24, -34, 24), h, lambda x, z: smooth(2.2, 3.4, off(x, z)) * 0.30, ['gambel_a', 'gambel_b'], (0.75, 1.25)), scattered(r, 2600, (-8, 8, -26, 20), h, lambda x, z: smooth(1.0, 1.7, off(x, z)) * 0.8, ['hay_e', 'hay_d', 'dry_a', 'hay_e', 'bush_c'], (0.4, 1.0)), scattered(r, 2600, (-4, 4, -24, 18), h, lambda x, z: 0.28 + 0.70 * smooth(0.35, 0.9, off(x, z)), ['pebble_a', 'pebble_b', 'pebble_c'], (0.25, 1.3), 0.02)]
+    return p, shape, 90, [scattered(r, 1100, (-24, 24, -34, 24), h, lambda x, z: smooth(2.2, 3.4, off(x, z)) * 0.30, ['gambel_a', 'gambel_b'], (0.75, 1.25)), scattered(r, 5200, (-8, 8, -26, 20), h, lambda x, z: smooth(1.0, 1.7, off(x, z)) * 0.8, ['straw_a', 'straw_b', 'straw_a', 'straw_b', 'hay_e', 'dry_a'], (0.35, 1.0)), scattered(r, 2600, (-4, 4, -24, 18), h, lambda x, z: 0.28 + 0.70 * smooth(0.35, 0.9, off(x, z)), ['pebble_a', 'pebble_b', 'pebble_c'], (0.25, 1.3), 0.02)]
 
 
 def crest(x, z, d):

@@ -212,9 +212,9 @@ def garden():
     for k, parts in walls.items(): p.of.setdefault(k, []).extend([(stands(q[0]), faces(q[1]), *q[2:]) for q in parts])
     for m, q in roof: p.add(m, (stands(q[0]), faces(q[1]), q[2]), 0.2)
     # The tower: four legs that lean in, crossed braces, a boarded cabin under a pointed roof.
-    o = np.array([-0.42, -0.06, -1.25]); leg = lambda h, k: np.array([k[0], 0, k[1]]) * (0.085 - 0.10 * h) + np.array([0, h, 0]) + o; red = lot.plain((0.085, 0.042, 0.028), 0.75, dust=0.10); four = [(-1, -1), (1, -1), (1, 1), (-1, 1)]
+    o = np.array([-0.31, 0.04, -0.95]); leg = lambda h, k: np.array([k[0], 0, k[1]]) * (0.085 - 0.10 * h) + np.array([0, h, 0]) + o; red = lot.plain((0.085, 0.042, 0.028), 0.75, dust=0.10); four = [(-1, -1), (1, -1), (1, 1), (-1, 1)]
     for i, k in enumerate(four):
-        n_ = four[(i + 1) % 4]; p.add(red, lot.pipe([leg(0, k), leg(0.40, k)], 0.0055, 6))
+        n_ = four[(i + 1) % 4]; p.add(red, lot.pipe([leg(-0.12, k), leg(0.40, k)], 0.0055, 6))
         for a, c in ((0.02, 0.14), (0.14, 0.27), (0.27, 0.39)): p.add(red, lot.pipe([leg(a, k), leg(c, n_)], 0.003, 5)); p.add(red, lot.pipe([leg(a, n_), leg(c, k)], 0.003, 5)); p.add(red, lot.pipe([leg(c, k), leg(c, n_)], 0.0035, 5))
     box(red, o + (0, 0.405, 0), (0.15, 0.008, 0.15), edge=0.001)
     for i in range(4):
@@ -241,7 +241,7 @@ def ground():
             # All over the left bank; right of the line close beside it as far as the house stands, and before that a few.
             here = u_ < 0 or (v_ < -0.05 and u_ < 0.9) or r.random() < 0.10
             if at(near, u_, v_) > (0.125 if u_ < 0 else 0.105) and here and not house: stand(0, u_, v_, r.uniform(0.32, 0.48), 0.002)
-    for u, v, size in ((-1.20, -1.45, 1.15), (-1.55, -1.75, 0.9), (-0.85, -2.05, 0.7), (-1.9, -1.5, 0.9), (-0.62, -0.70, 0.22)): stand(1, u, v, size)
+    for u, v, size in ((-0.95, -1.45, 0.75), (-1.25, -1.60, 0.8), (-0.70, -1.95, 0.6), (-1.6, -1.5, 0.8), (-0.62, -0.62, 0.22)): stand(1, u, v, size)
     for u, v, size in ((0.20, -0.80, 0.36), (0.34, -0.98, 0.5), (0.52, -0.92, 0.45), (0.12, -1.35, 0.5), (0.75, -1.1, 0.5), (1.15, 0.05, 0.4), (1.3, -0.3, 0.45)): stand(2, u, v, size)
     for u, v, size in ((0.52, -1.26, 0.40), (0.52, 0.10, 0.25), (-0.90, -0.24, 0.27), (1.6, -1.5, 0.38)): stand(3, u, v, size, 0.02)
     for u, v, size in ((-2.0, -7.5, 0.72), (3.6, -10.5, 0.8), (-9.0, -9.0, 0.85), (11.0, -7.0, 0.8)): stand(4, u, v, size, y=-1.1)

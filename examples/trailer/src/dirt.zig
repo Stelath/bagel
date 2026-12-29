@@ -76,7 +76,8 @@ const plants = [_]struct { []const u8, f32 }{
     .{ "pebble_c", 1 },        .{ "sumac", 1.0 },           .{ "sumac_other", 0.8 },
     .{ "scrub", 1.0 },         .{ "scrub_other", 0.7 },     .{ "mustard", 0.7 },
     .{ "mustard_other", 0.7 }, .{ "oak_gambel", 1 },        .{ "oak_gambel_other", 1 },
-    .{ "sagebrush", 0.6 },     .{ "sagebrush_other", 0.5 },
+    .{ "sagebrush", 0.6 },     .{ "sagebrush_other", 0.5 }, .{ "straw", 1.5 },
+    .{ "straw_other", 1.2 },
 };
 const samples = 384;
 /// The heights of the piece the shot stands on.
@@ -157,8 +158,8 @@ pub fn dirtEdge(s: *Stage) !void {
 pub fn ochreRidge(s: *Stage) !void {
     s.sun(12, 60, .{ .cloud_cover = 0.65, .cloud_depth = 10, .cloud_height = 1300, .cloud_thickness = 500 });
     s.environment.exposure -= 1.0;
-    s.environment.grade.saturation = 1.25;
-    s.environment.grade.power = @splat(1.5);
+    s.environment.grade.saturation = 1.1;
+    s.environment.grade.power = @splat(1.1);
     if (!try earth(s, .ochre)) return;
     const W = struct {
         const pace = 0.26;
@@ -320,8 +321,11 @@ pub fn dryTrail(s: *Stage) !void {
     s.environment.atmosphere.rayleigh_scattering *= @splat(0.55);
     s.environment.atmosphere.mie_scattering *= 0.15;
     s.environment.atmosphere.mie_absorption *= 0.15;
-    s.environment.grade.saturation = 1.6;
-    s.environment.grade.power = @splat(1.2);
+    // The film's sky is deep blue and its earth orange, and yet its leaves are not loud: what makes blue bluer takes red from it.
+    s.environment.grade.mix = .{ .{ 1.16, 0, -0.16 }, .{ 0, 1, 0 }, .{ -0.08, 0, 1.08 } };
+    s.environment.grade.saturation = 1.3;
+    s.environment.grade.power = @splat(1.25);
+    s.environment.lens.glare = 0.01;
     s.turns = &.{};
     if (!try earth(s, .trail)) return;
     const W = struct {
