@@ -25,8 +25,9 @@ pub fn init(app: *bagel.App) !void {
     const reference = world.populated("pasture_oak");
     // Set by films of trees in a storm: at 20 m/s a crown goes some 20 cm as a whole and its boughs as far again against it.
     const broad: @FieldType(bagel.WorldKind, "wind") = .{ .wood = .{ .bend = 1, .branch = 3.2 }, .foliage = .{ .bend = 1, .branch = 3.2, .flutter = 1 } };
-    // These have 128 voxels along their longest side (build.zig): they turn where one is two and a half pixels, as wide as a leaf.
-    const fine = 320;
+    // These have 128 voxels along their longest side (build.zig): they turn where one is one and a quarter pixels, 88 m off at 1080 lines.
+    // At twice that size crowns are soft and a little redder than their leaves; at half of it a gale in the closed wood costs 2 ms more.
+    const fine = 160;
     const kinds = [_]bagel.WorldKind{
         .{ .kind = "broadleaf", .mesh = "tree", .switch_px = fine, .wind = broad },
         // Needles flutter less than leaves, and the trunk is stiffer.
