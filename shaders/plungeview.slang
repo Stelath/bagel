@@ -36,7 +36,7 @@ Texture3D<float4> wet_about;
 #endif
 
 /// The water that is seen: the wave's, and where that ends the sea's.
-static Water water;
+static Water water = {};
 
 /// It is the wave that stirs its water up: at `q` in it, towards where the sea takes over (`takesOver`), that is as clear as the sea's.
 Water waterAt(float3 q) {

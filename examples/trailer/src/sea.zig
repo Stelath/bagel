@@ -88,9 +88,9 @@ fn barrel(s: *Stage, bright: bool, wave: bagel.WorldSea.Plunge) void {
             const breaking = camera.eye(breaks, &.{}, t).at;
             st.app.setBreak(.{ breaking[0], breaking[2] });
             const e = st.eye(t);
-            if (walled) |first| for (0..WALL.many) |i| {
+            if (walled) |first| for (0..2 * WALL.many) |i| {
                 const goes = st.sea.?.plunge.?.velocity()[0] * t / film.rate;
-                try st.put(first + i, .{ .position = .{ breaking[0] + goes - WALL.off, st.sea.?.level + WALL.high, e.at[2] + WALL.side * (@as(f32, @floatFromInt(i)) - 1) }, .scale = WALL.side, .rotation = stage.no_turn });
+                try st.put(first + i, .{ .position = .{ breaking[0] + goes - WALL.off[i / WALL.many], st.sea.?.level + WALL.high[i / WALL.many], e.at[2] + WALL.side * (@as(f32, @floatFromInt(i % WALL.many)) - 1) }, .scale = WALL.side, .rotation = stage.no_turn });
             };
             for (held) |h| {
                 const k = camera.eye(h.keys, &.{}, t);
@@ -102,10 +102,11 @@ fn barrel(s: *Stage, bright: bool, wave: bagel.WorldSea.Plunge) void {
     }.move;
 }
 
-/// Boxes that stand in the water of the wave's wall, where no sight reaches them: they keep the sun from what is in the tube, and light it as
-/// the wall does. Metres to the left of where the lip comes down, over the still sea, and a side, for `brightBarrel`'s wave.
+/// Boxes that stand in the water of the wave's wall, and as many `over` its roof, where no sight reaches them: they keep the sun and the open
+/// sky from what is in the tube, and light it as the wave does. Those over it are the brighter, for the roof they stand for reaches farther.
+/// Metres to the left of where the lip comes down, over the still sea, and a side, for `brightBarrel`'s wave.
 /// shortcut: right for a sun behind the wall, let the wave itself be met by the rays of the light when a shot has another or shows its shade.
-const WALL = .{ .off = 6.38, .high = 1.41, .side = 3.15, .many = 3, .light = V{ 900, 5500, 4200 } };
+const WALL = .{ .off = [_]f32{ 6.38, 2.7 }, .high = [_]f32{ 1.41, 5.5 }, .side = 3.15, .many = 3, .light = V{ 900, 5500, 4200 }, .over = V{ 2200, 13200, 10100 } };
 var walled: ?usize = null;
 
 /// What he sees of himself and his board: where each part is under the lens, frame by frame, x right, y up and -z ahead of it.
@@ -232,6 +233,7 @@ pub fn brightBarrel(s: *Stage) !void {
     barrel(s, true, wave);
     s.environment.grade = .{ .white = .{ 0.83, 0.96, 1.36 }, .slope = @splat(1.2), .power = @splat(1.8) };
     walled = try s.glowing(.box, 0, WALL.light, WALL.many);
+    _ = try s.glowing(.box, 1, WALL.over, WALL.many);
     try board(s, &bright_board);
     try stands(s, &bright_board);
     try reaches(s);
