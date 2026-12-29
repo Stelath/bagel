@@ -10,15 +10,17 @@ pub const materials = .{
         .long = 0.045,
         .texels = 1024,
         // Nearly round, its edge in shallow scallops.
-        .wide = 1.04,
-        .widest = 0.52,
-        .foot = 0.55,
-        .tip = 0.5,
-        .stalk = 0.02,
-        .lobes = 5,
-        .cut = 0.13,
+        .wide = 1.12,
+        .widest = 0.50,
+        .foot = 0.42,
+        .tip = 0.42,
+        // Its sides hang down past the stalk.
+        .heart = 0.09,
+        .stalk = 0.09,
+        .lobes = 4,
+        .cut = 0.17,
         .veins = 4,
-        .slant = 0.75,
+        .slant = 0.70,
         .fold = -0.10,
         .curl = 0.45,
         .roll = -0.35,
@@ -27,8 +29,8 @@ pub const materials = .{
         .across = 4,
         .roughness = 0.42,
         .tones = &.{
-            .{ .young = .{ 0.048, 0.120, 0.040 }, .old = .{ 0.075, 0.165, 0.060 }, .vein = .{ 0.260, 0.340, 0.210 }, .edge = .{ 0.10, 0.12, 0.06 }, .spots = 0 },
-            .{ .young = .{ 0.036, 0.098, 0.036 }, .old = .{ 0.060, 0.138, 0.050 }, .vein = .{ 0.220, 0.300, 0.190 }, .edge = .{ 0.09, 0.09, 0.05 }, .spots = 0 },
+            .{ .young = .{ 0.082, 0.160, 0.070 }, .old = .{ 0.120, 0.205, 0.100 }, .vein = .{ 0.340, 0.410, 0.290 }, .edge = .{ 0.10, 0.12, 0.06 }, .spots = 0 },
+            .{ .young = .{ 0.060, 0.128, 0.056 }, .old = .{ 0.092, 0.170, 0.080 }, .vein = .{ 0.300, 0.370, 0.260 }, .edge = .{ 0.09, 0.09, 0.05 }, .spots = 0 },
             .{ .young = .{ 0.085, 0.175, 0.050 }, .old = .{ 0.120, 0.220, 0.075 }, .vein = .{ 0.290, 0.360, 0.200 }, .edge = .{ 0.12, 0.13, 0.06 }, .spots = 0.05 },
         },
     }),
@@ -40,7 +42,7 @@ pub fn make(p: *plant.Plant) !void {
         const turn = plant.golden * @as(f32, @floatFromInt(i));
         const out: V = .{ @cos(turn), 0, @sin(turn) };
         const foot = out * plant.splat(0.15 * f) + p.stray(0.012) * V{ 1, 0, 1 };
-        const long = p.between(0.022, 0.046);
+        const long = p.between(0.020, 0.040);
         // The large ones stand highest, and the mat is lower at its rim.
         const high = (0.022 + 0.75 * long) * (1.15 - 0.45 * f * f) + p.between(-0.006, 0.010);
         const lean = out * plant.splat(0.25 + 0.5 * f) + p.stray(0.35) * V{ 1, 0, 1 };

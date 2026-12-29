@@ -3,6 +3,7 @@ import json, os
 import cv2
 import numpy as np
 from scipy.ndimage import gaussian_filter, map_coordinates
+from scipy.spatial import ConvexHull, HalfspaceIntersection
 from laden import nets
 
 F = np.float32
@@ -115,12 +116,24 @@ def clad(p, n, t, block, recipes, which, turn, much=1.0, seed=8, tops=None):
     return made
 
 
+def split(p, t, longest):
+    """The mesh with every edge cut in two until none is longer; triangles share their edges, so no gap opens."""
+    while True:
+        e = np.sort(t[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), 1); e, i = np.unique(e, axis=0, return_inverse=True); i = i.reshape(-1, 3); cut = np.linalg.norm(p[e[:, 0]] - p[e[:, 1]], axis=1) > longest
+        if not cut.any(): return p, t
+        new = np.where(cut, len(p) + np.cumsum(cut) - 1, -1); p = np.concatenate([p, p[e[cut]].mean(1)]); m = new[i]; many = (m >= 0).sum(1); out = [t[many == 0]]
+        # Turned so that the edge cut alone, or the one left whole, comes first.
+        for k, first in ((1, m >= 0), (2, m < 0)):
+            a = np.nonzero(many == k)[0]; o = (np.argmax(first[a], 1)[:, None] + np.arange(3)) % 3; (a0, a1, a2), (m0, m1, m2) = np.take_along_axis(t[a], o, 1).T, np.take_along_axis(m[a], o, 1).T
+            out += [np.stack(q, -1) for q in (((a0, m0, a2), (m0, a1, a2)) if k == 1 else ((a0, a1, m1), (a0, m1, m2), (m2, m1, a2)))]
+        (a0, a1, a2), (m0, m1, m2) = t[many == 3].T, m[many == 3].T; t = np.concatenate(out + [np.stack(q, -1) for q in ((a0, m0, m2), (m0, a1, m1), (m2, m1, a2), (m0, m1, m2))])
+
+
 def stone(recipes, which, seed, cell, flat=0.6, faces=11):
-    """A loose stone about a metre long, broken along a few planes and a little worn: (points, normals, uv, triangles, material). `flat`: how far those stand square to each other, as those of a block do."""
+    """A loose stone about a metre long, broken along a few planes, with the true edges where those meet: (points, normals, uv, triangles, material). `flat`: how far those stand square to each other, as those of a block do."""
     r = np.random.default_rng(seed); long = np.array([0.5, r.uniform(0.26, 0.42), r.uniform(0.30, 0.46)]); square = np.concatenate([np.eye(3), -np.eye(3)]); way = np.concatenate([square + r.normal(0, 0.5 * (1 - flat), (6, 3)), r.normal(size=(faces - 6, 3))]); way /= np.linalg.norm(way, axis=1, keepdims=True)
-    reach = np.linalg.norm(way * long, axis=1) * np.r_[r.uniform(0.80, 1.0, 6), r.uniform(0.92, 1.25, faces - 6)]; a = np.arange(-0.62, 0.62 + cell, cell).astype(F); z, y, x = np.meshgrid(a, a, a, indexing='ij'); f = np.full(x.shape, 9, F)
-    for w, d in zip(way, reach): f = np.minimum(f, d - (w[0] * x + w[1] * y + w[2] * z))
-    f = gaussian_filter(f, 0.012 / cell); p, n, t = nets(f, (a[0],) * 3, cell); return clad(p, n, t, lambda q: np.zeros(len(q), int), recipes, np.array([which]), r.uniform(0, 3), 0.5, seed)[which]
+    reach = np.linalg.norm(way * long, axis=1) * np.r_[r.uniform(0.80, 1.0, 6), r.uniform(0.80, 1.15, faces - 6)]; p = HalfspaceIntersection(np.c_[way, -reach], np.zeros(3)).intersections; p = p[np.unique(np.round(p, 5), axis=0, return_index=True)[1]]; hull = ConvexHull(p); t = hull.simplices
+    turned = (np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]]) * hull.equations[:, :3]).sum(1) < 0; t = np.where(turned[:, None], t[:, ::-1], t); p, t = split(p, t, cell); return clad(p, normals(p, t, np.arange(len(p))), t, lambda q: np.zeros(len(q), int), recipes, np.array([which]), r.uniform(0, 3), 0.5, seed)[which]
 
 
 def normals(p, t, same=None):
@@ -157,4 +170,7 @@ if __name__ == '__main__':
         def out(k, u, v): k.calls += 1; return np.full(len(u), 0.15 if k.calls % 5 == 0 else -0.15)
     wall = (3 - x - 0.3 * z)[:120, :120]; own, other = np.where(wall > 0, 2.0, 1.0), np.where(wall > 0, 1.0, 2.0); p, n, t = solid((0, 0), 0.05, (own, other, np.abs(wall), 0 * wall, 0 * wall), np.zeros((120, 120))); q = clad(p, n, t, lambda a: np.zeros(len(a), int), [Uneven()], np.array([0]), 0.3)[0][0]
     rim = q[(q[:, 1] > 1.75) & (np.abs(3 - q[:, 0] - 0.3 * q[:, 2]) < 0.30) & (np.abs(q[:, 2] - 3) < 2)]; line = [rim[np.abs(rim[:, 2] - a) < 0.04][:, :2] @ (1, 0.3) for a in np.arange(1.2, 4.8, 0.05)]; out = np.array([(b[:].max()) for b in line]) + 0.3 * np.arange(1.2, 4.8, 0.05); teeth = np.abs(out[1:-1] - (out[:-2] + out[2:]) / 2).max(); print('teeth %.3f m' % teeth); assert teeth < 0.02
+    # Cut finer, a body stays closed and as large as it was.
+    p = np.array([(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 3)], float); t = np.array([(0, 2, 1), (0, 1, 3), (0, 3, 2), (1, 2, 3)]); big = lambda p, t: np.einsum('ij,ij->', p[t[:, 0]], np.cross(p[t[:, 1]], p[t[:, 2]])) / 6; q, k = split(p, t, 0.2); e = k[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2)
+    assert abs(big(q, k) - big(p, t)) < 1e-9 and (np.unique(np.sort(e, 1), axis=0, return_counts=True)[1] == 2).all() and np.linalg.norm(q[e[:, 0]] - q[e[:, 1]], axis=1).max() <= 0.2
     print('blocks', len(np.unique(key)), 'passed')

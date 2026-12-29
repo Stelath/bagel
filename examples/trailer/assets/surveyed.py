@@ -243,17 +243,17 @@ def dressed(s, z, d, steep, hollow, seen, verge, skin=0.0):
     gathers, `seen` the measured colour, `verge` above 0 where grass is kept short of the road and below 0 where stones were tipped, `skin` where pieces
     are laid over its bare rock, which makes room for them."""
     light, h, green, open_ = patches(s, z, d); rock_light, rock_h, _, rock_open = broken(s, z, d); share = bare(seen[..., 3]); lie = green - 0.35 * (smooth(26, 56, steep) - smooth(26, 56, spread_out(steep, 6 / d))) + 0.25 * np.clip(hollow, -1, 1)
-    cut = np.interp(share, np.linspace(0, 1, len(spread())), spread()); green = smooth(-0.16, 0.16, lie - cut + 1.5 * np.maximum(verge, 0) - 1.6 * np.maximum(-verge, 0) + 0.35 * smooth(2, 3, s) * smooth(11, 8, s) - 1.6 * ledges(s, z))
+    cut = np.interp(share, np.linspace(0, 1, len(spread())), spread()); green = smooth(-0.16, 0.16, lie - cut + 1.5 * np.maximum(verge, 0) - 1.6 * np.maximum(-verge, 0) + 0.35 * smooth(2, 3, s) * smooth(11, 8, s) + 0.28 * smooth(-1.5, -3.5, s) * smooth(-40, -25, s) - 1.6 * ledges(s, z))
     cushions = np.clip(hummocks(s, z), -2, 2) * (1 - np.minimum(np.abs(verge), 1)); tuft = 0.13 * cushions + 0.055 * N3(s, z, 0.42) + 0.035 * N4(s, z, 0.17) + 0.02 * N1(s, z, 0.071); stones = np.maximum(-verge, 0)
-    up = 1.35 * (h * (1 - 0.65 * green) + rock_h * (1 - green) ** 2) * (1 - 0.85 * skin) - DEEP * skin * spread_out(1 - green, 0.5 / d) + green * (0.05 + tuft) + stones * (0.10 * np.abs(N3(s, z, 0.31)) + 0.05 * np.abs(N4(s, z, 0.12)))
+    up = 1.35 * (h * (1 - 0.65 * green) + rock_h * (1 - green) ** 2) * (1 - 0.85 * skin) * (1 - np.minimum(stones, 1)) - DEEP * skin * spread_out(1 - green, 0.5 / d) + green * (0.05 + tuft) + stones * (0.10 * np.abs(N3(s, z, 0.31)) + 0.05 * np.abs(N4(s, z, 0.12)))
     q = np.clip(2.35 + 1.25 * N1(s, z, 7.3) + 1.0 * N2(s, z, 2.2) + 0.55 * N3(s, z, 0.61) + 0.3 * N4(s, z, 0.16) + 1.2 * np.maximum(verge, 0) + 0.7 * smooth(2, 6, s) + 0.6 * smooth(5, -10, z) * (s < 0) + 0.35 * cushions + 1.6 * (seen[..., 3] - 0.56), 0, len(GROWS) - 1); grows = np.stack([np.interp(q, np.arange(len(GROWS)), GROWS[:, k]) for k in range(3)], -1)
-    tone = N1(s, z, 5.1) + 0.7 * N2(s, z, 1.3); light, open_ = light ** 0.4 * (1 - green) * rock_light + light * green, rock_open * (1 - green) + open_ * green; rock = ROCK * np.exp(0.16 * tone)[..., None] * (1 + 0.07 * N3(s, z, 3.7)[..., None] * F((1, 0, 0.6))); crust = smooth(0.25, 1.0, N4(s, z, 1.9) + 0.6 * N2(s, z, 0.33))[..., None] * 0.55; rock = rock * (1 - crust) + LICHEN * crust; tipped = np.minimum(stones, 1)[..., None]; rock = rock * (1 - tipped) + GRAVEL * tipped
+    tone = N1(s, z, 5.1) + 0.7 * N2(s, z, 1.3); light, open_ = light ** 0.4 * (1 - green) * rock_light + light * green, rock_open * (1 - green) + open_ * green; rock = ROCK * np.exp(0.16 * tone)[..., None] * (1 + 0.07 * N3(s, z, 3.7)[..., None] * F((1, 0, 0.6))); crust = smooth(0.25, 1.0, N4(s, z, 1.9) + 0.6 * N2(s, z, 0.33))[..., None] * 0.55; rock = rock * (1 - crust) + LICHEN * crust; tipped = np.minimum(stones, 1)[..., None]; rock = rock * (1 - tipped) + 0.62 * GRAVEL * tipped
     # Between the pieces lie earth and grit, no picture of rock.
-    grit = (0.9 * np.broadcast_to(skin, light.shape) * (1 - tipped[..., 0]))[..., None]; rock = rock * (1 - grit) + F((0.082, 0.068, 0.050)) * np.exp(0.45 * N3(s, z, 0.09) + 0.40 * N1(s, z, 0.031) + 0.25 * N2(s, z, 0.45))[..., None] * grit; light = light * (1 - grit[..., 0]) + grit[..., 0]
+    grit = np.maximum(0.9 * np.broadcast_to(skin, light.shape), 0.85 * tipped[..., 0])[..., None]; rock = rock * (1 - grit) + (F((0.082, 0.068, 0.050)) * (1 - tipped) + 0.55 * GRAVEL * tipped) * np.exp(0.45 * N3(s, z, 0.09) + 0.40 * N1(s, z, 0.031) + 0.25 * N2(s, z, 0.45))[..., None] * grit; light = light * (1 - grit[..., 0]) + grit[..., 0]
     c = rock * (np.clip(light, 0.2, 3.0) ** 0.95)[..., None] * (1 - green[..., None]) + grows * (np.clip(light, 0.3, 2.2) ** 0.8 * np.exp(0.40 * N1(s, z, 0.05) + 0.34 * N3(s, z, 0.13) + 0.22 * N2(s, z, 0.9)) * (1 - 0.6 * smooth(-0.3, -1.1, cushions)))[..., None] * green[..., None]; c = c * (0.35 + 0.65 * open_)[..., None]
     wide = 9 / d; mean = np.stack([spread_out(c[..., k], wide) for k in range(3)], -1) if wide > 1 else c; off = np.clip(1.15 * seen[..., :3] / np.maximum(mean, 1e-3), 0.4, 2.5); level_ = off.mean(-1, keepdims=True); c = c * (level_ ** 0.6 * (off / level_) ** 0.2) ** (1 - np.minimum(np.abs(verge), 1))[..., None]
     # As the film has it, the side below the road is a little lighter than the other.
-    return up.astype(F), np.clip(c * (1.04 + 0.16 * smooth(-4, 4, s))[..., None], 0.004, 0.8).astype(F), green
+    return up.astype(F), np.clip(c * ((1.04 + 0.16 * smooth(-4, 4, s)) * (1 - 0.35 * smooth(-22, -50, s)))[..., None], 0.004, 0.8).astype(F), green
 
 
 def measured(x, z, y):
@@ -365,7 +365,7 @@ def hewn_rock(solid, s0, z0, size, rocks):
     # What lies under turf or on the verge is not seen.
     c = p[t].mean(1); up = n[t].mean(1)[:, 1] > 0.75; i, j = ((c[:, 2] - z0_) / d).astype(int).clip(0, len(z) - 1), ((c[:, 0] - x0) / d).astype(int).clip(0, len(x) - 1); t = t[~(up & ((TURF[i, j] > 0.2) & (h.wall[i, j] > 0.5) | h.verge[i, j]))]
     r = np.random.default_rng(5); one = np.arange(len(h.broke)); many = np.bincount(h.one.ravel()); wet = N3(np.bincount(h.one.ravel(), np.repeat(x[None], len(z), 0).ravel()) / many, np.bincount(h.one.ravel(), np.repeat(z, len(x))) / many, 11.0) + r.normal(0, 0.5, len(one)); wet = np.argsort(np.argsort(wet)) / len(one)
-    return rock.clad(p, n, t, h.block, rocks, np.where(wet < 0.30, 2, np.where(wet > 0.72, 1, 0)), STRIKE, 0.55)
+    return rock.clad(p, n, t, h.block, rocks, np.where(wet < 0.30, 2, np.where(wet > 0.72, 1, 0)), STRIKE, 0.35)
 
 
 def crags():
@@ -568,20 +568,20 @@ def road():
         p.add(kerb, sheet(np.stack([np.stack([mid(q) + s0 + a, level(q) + b, q], -1) for a, b in lines], 0), flip=False)[:3], 1.7); z -= long
     # Stones as they are found: some have stood by the road for a hundred years, the rest was broken out when it was built.
     kinds = {}
-    rocks, hewn_ = [rock.Recipe(f'{MADE}/{name}') for name in ROCKS], [rock.Recipe(f'{MADE}/hewn_granite')]
-    # No two lie there of one shape and colour: blocks to guard the road, splinters, and old ones under moss.
-    for seed in range(30):
-        what, which, flat = (('clean guard', 0, 0.85), ('clean', (0, 1, 2)[seed // 3 % 3], 0.4), ('old', 1, 0.6))[seed % 3]; cut = [(p, uv, t) for p, _, uv, t, _ in (rock.stone(hewn_ if seed % 3 == 0 else rocks, which, seed, c, flat) for c in (0.12, 0.05))]
-        for w in what.split(): kinds.setdefault(w, []).append(((hewn_ if seed % 3 == 0 else rocks)[which].material, np.ptp(cut[1][0], axis=0), cut))
-    print({k: len(a) for k, a in kinds.items()}, 'kinds of stone', [len(m[2]) for m in kinds['clean'][0][2]], 'triangles'); b = lies(); a = across(); count = 0
+    rocks = [rock.Recipe(f'{MADE}/{name}') for name in ROCKS + ('split_rock',)]
+    # No two lie there of one shape and colour: what was broken out, as it guards the road and lies below it, splinters off the hill, and old ones under moss.
+    for seed in range(40):
+        what, which, flat = (('rubble guard', 3, 0.70), ('rubble', 3, 0.35), ('clean', (0, 2)[seed // 4 % 2], 0.4), ('old guard', 1, 0.6))[seed % 4]; cut = [(p, uv, t) for p, _, uv, t, _ in (rock.stone(rocks, which, seed, c, flat) for c in (0.35, 0.16, 0.06))]
+        for w in what.split(): kinds.setdefault(w, []).append((rocks[which].material, np.ptp(cut[1][0], axis=0), cut))
+    print({k: len(a) for k, a in kinds.items()}, 'kinds of stone', [len(m[2]) for m in kinds['rubble'][0][2]], 'triangles'); b = lies(); a = across(); count = 0
     def block(what, big, s, z, sunk, any_way, up=None):
-        nonlocal count; count += 1; paint, wide, (few, many) = kinds[what][r.integers(len(kinds[what]))]; v, t, i = many if big > 0.42 else few; g = r.normal(size=4) if any_way else np.r_[0, np.sin(h := r.uniform(0, np.pi)), 0, np.cos(h)] + r.normal(0, 0.07, 4); g /= np.linalg.norm(g); q, w = g[:3], g[3]
+        nonlocal count; count += 1; paint, wide, cut = kinds[what][r.integers(len(kinds[what]))]; v, t, i = cut[(big > 0.18) + (big > 0.45)]; g = r.normal(size=4) if any_way else np.r_[0, np.sin(h := r.uniform(0, np.pi)), 0, np.cos(h)] + r.normal(0, 0.07, 4); g /= np.linalg.norm(g); q, w = g[:3], g[3]
         v = v * big / wide.max() * r.uniform(0.85, 1.15, 3); v = v + 2 * np.cross(q, np.cross(q, v) + w * v); x = float(walked(a, [s], [z])[0]); y = float(on(b, [x], [z])[0]) if up is None else up; v = v + [x, y - (sunk - 0.5) * np.ptp(v[:, 1]), z]
         p.add(paint, (v, rock.normals(v, i), i, t))
     z = 6.0
     while z > -300:
-        big = float(np.clip(r.lognormal(-0.28, 0.32), 0.40, 1.35)); block('guard' if r.random() < 0.75 else 'old', big * 1.2, half(z) + 0.42 + 0.30 * big + abs(r.normal(0, 0.15)), z, 0.22, False, float(level(z)) + 0.02); z -= big * 0.8 + r.gamma(2.0, 0.55)
-    for many, low, high, spread, (m, e), z0, z1, what in ((3400, 2.75, 6.8, 1.8, (-1.25, 0.5), -40, 96, 'clean'), (420, 2.9, 5.2, 0.8, (-0.55, 0.3), -12, 66, 'clean'), (900, 2.75, 12, 3.0, (-1.2, 0.55), -120, 96, 'clean'), (1500, -16, -3.0, 3.5, (-1.95, 0.5), -60, 92, 'clean'), (2200, -34, -4.0, 14.0, (-1.55, 0.5), -60, 92, 'clean'), (110, 3.6, 16, 5.0, (-0.45, 0.4), -60, 92, 'old'), (220, -46, -5, 13.0, (-0.75, 0.5), -120, 90, 'old'), (60, -30, -4, 9.0, (-0.55, 0.45), -60, 80, 'clean')):
+        big = float(np.clip(r.lognormal(-0.28, 0.32), 0.40, 1.35)); block('guard', big, half(z) + 0.42 + 0.30 * big + abs(r.normal(0, 0.15)), z, 0.22, False, float(level(z)) + 0.02); z -= big * 0.8 + r.gamma(2.0, 0.55)
+    for many, low, high, spread, (m, e), z0, z1, what in ((6500, 2.75, 6.8, 1.8, (-1.45, 0.5), -40, 96, 'rubble'), (1100, 2.9, 6.2, 1.2, (-0.55, 0.35), -20, 70, 'rubble'), (900, 2.75, 12, 3.0, (-1.2, 0.55), -120, 96, 'rubble'), (700, -16, -3.0, 3.5, (-1.95, 0.5), -60, 92, 'clean'), (900, -34, -4.0, 14.0, (-1.55, 0.5), -60, 92, 'clean'), (110, 3.6, 16, 5.0, (-0.45, 0.4), -60, 92, 'old'), (220, -46, -5, 13.0, (-0.75, 0.5), -120, 90, 'old'), (60, -30, -4, 9.0, (-0.55, 0.45), -60, 80, 'clean')):
         for _ in range(many):
             s = low + r.exponential(spread) if low > 0 else high - r.exponential(spread)
             if low <= s <= high: big = float(np.clip(r.lognormal(m, e), 0.07, 1.5)); z = r.uniform(z0, z1); block(what, big, s + np.sign(low) * (half(z) - HALF), z, 0.25, True)

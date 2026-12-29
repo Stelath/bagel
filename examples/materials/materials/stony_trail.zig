@@ -12,13 +12,15 @@ const lerp = material.lerp;
 pub const size = .{ 2, 2 };
 pub const finish: material.Finish = .{ .vary = 1.5, .specular = 0.3 };
 
-const dust: material.Color = .{ 0.340, 0.222, 0.128 };
-const earth: material.Color = .{ 0.235, 0.137, 0.072 };
-/// What the iron that dyes the earth makes of the stones, which are of the same rock.
-const rust: material.Color = .{ 1.25, 0.90, 0.60 };
+/// The dust that lies on it, the earth inside, and what the iron that dyes it makes of the stones, which are of the same rock.
+pub const Soil = struct {
+    dust: material.Color = .{ 0.340, 0.222, 0.128 },
+    earth: material.Color = .{ 0.235, 0.137, 0.072 },
+    rust: material.Color = .{ 1.25, 0.90, 0.60 },
+};
 
 pub fn make(m: material.Maker) !material.Surface {
-    return laid(m, 0, &.{
+    return laid(m, .{}, 0, &.{
         .{ .count = 5, .long = .{ 0.06, 0.12 }, .sunk = 1.5, .worn = .{ 0.15, 0.5 }, .rocks = &.{.sandstone} },
         .{ .count = 110, .long = .{ 0.018, 0.055 }, .sunk = 1.3, .worn = .{ 0.1, 0.45 }, .rocks = &.{.sandstone} },
         .{ .count = 900, .long = .{ 0.005, 0.018 }, .sunk = 0.8, .worn = .{ 0.1, 0.5 }, .rocks = &.{.sandstone} },
@@ -27,7 +29,7 @@ pub fn make(m: material.Maker) !material.Surface {
 }
 
 /// The earth, from 0, ridden smooth, to 1, broken into clods; and its stones.
-pub fn laid(m: material.Maker, loose: f32, stones: []const gravel.Range) !material.Surface {
+pub fn laid(m: material.Maker, soil: Soil, loose: f32, stones: []const gravel.Range) !material.Surface {
     const broad = try m.noise(.{ .size = .{ 0.4, 0.7 }, .seed = 1, .octaves = 4, .gain = 0.55 });
     const drawn = try m.noise(.{ .size = .{ 0.05, 1.0 }, .seed = 2, .octaves = 5, .gain = 0.6 });
     const uneven = try m.noise(.{ .size = .{ 0.06, 0.06 }, .seed = 3, .octaves = 5, .gain = 0.55 });
@@ -39,12 +41,12 @@ pub fn laid(m: material.Maker, loose: f32, stones: []const gravel.Range) !materi
         h.* = lerp(0.004, 0.010, loose) * broad[i] + lerp(0.0009, 0, loose) * drawn[i] + lerp(0.0010, 0.0050, loose) * uneven[i] + 0.0004 * grain[i];
         // What was ridden lies under its own dust; broken earth shows its darker inside.
         const dusty = smooth(-2.4, 1.0, 0.6 * broad[i] + 0.12 * drawn[i] + 0.25 * uneven[i] - 1.5 * loose);
-        c.* = shade(mix(earth, dust, dusty), 1 + 0.05 * uneven[i] + 0.08 * grain[i] + 0.03 * drawn[i]);
+        c.* = shade(mix(soil.earth, soil.dust, dusty), 1 + 0.05 * uneven[i] + 0.08 * grain[i] + 0.03 * drawn[i]);
         const on = loose * smooth(0, 0.004, clods.inside[i]);
         if (on > 0) {
             const half = clods.half[i];
             h.* += on * 0.9 * half * @sqrt(smooth(0, half, clods.inside[i]));
-            c.* = mix(c.*, shade(mix(earth, dust, 0.55 * clods.id[i]), 0.85 + 0.25 * @mod(clods.id[i] * 31, 1) + 0.09 * grain[i]), on);
+            c.* = mix(c.*, shade(mix(soil.earth, soil.dust, 0.55 * clods.id[i]), 0.85 + 0.25 * @mod(clods.id[i] * 31, 1) + 0.09 * grain[i]), on);
         }
         r.* = 0.93;
     }
@@ -53,7 +55,7 @@ pub fn laid(m: material.Maker, loose: f32, stones: []const gravel.Range) !materi
     // Dust lies on the stones too, most on what hardly stands out.
     for (out.height, bare, out.color, grain, uneven) |h, b, *c, g, u| {
         const up = h - b;
-        if (up > 0) c.* = mix(c.* * rust, shade(dust, 0.95 + 0.08 * g), std.math.clamp(smooth(0.014, 0.001, up) * 0.65 + 0.22 + 0.08 * u, 0, 0.9));
+        if (up > 0) c.* = mix(c.* * soil.rust, shade(soil.dust, 0.95 + 0.08 * g), std.math.clamp(smooth(0.014, 0.001, up) * 0.65 + 0.22 + 0.08 * u, 0, 0.9));
     }
     const open = try m.openness(out.height, 0.015);
     for (out.color, open) |*c, o| c.* = shade(c.*, 0.4 + 0.6 * smooth(0.3, 0.9, o));

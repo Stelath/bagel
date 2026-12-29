@@ -1,14 +1,15 @@
 """earth.py HEIGHTS TEXTURES OUT_FOLDER [NAME…]: dirt that people ride on, each shot's piece of it about its own origin and looking along -z,
 in a country of hills (`hills`, and where it lies for each piece in PIECES), and earth.bin: for each piece in order its size, how many plants,
 384 x 384 heights and for each plant which one, x, y, z, size and turn. HEIGHTS is 6 km of relief as a square of numpy floats, north first.
-TEXTURES also holds the folders that `material 1024 TEXTURES/stony_trail` and `… stony_bank` of tools/material write."""
+TEXTURES also holds the folders that `material 1024 TEXTURES/NAME` of tools/material writes for stony_trail, stony_bank and the ochre ones."""
 import functools
 import sys
 import cv2
 import numpy as np
-from scipy.ndimage import gaussian_filter, map_coordinates
+from scipy.ndimage import gaussian_filter, grey_erosion, map_coordinates
 import glb
 import lot
+import rock
 from lot import Parts, field, lumps, painted, relief, sheet
 from rock import Recipe
 from sculpt import surface, text
@@ -209,18 +210,38 @@ def trail():
     return p, shape, 90, [scattered(r, 1100, (-24, 24, -34, 24), h, lambda x, z: smooth(1.9, 2.8, off(x, z)) * 0.8, ['oak', 'karoo_l', 'karoo_m', 'tree', 'oak'], (0.65, 1.1)), scattered(r, 2600, (-8, 8, -26, 20), h, lambda x, z: smooth(1.0, 1.7, off(x, z)) * 0.8, ['hay_e', 'hay_d', 'grass_mid_a', 'bush_c'], (0.4, 1.0)), scattered(r, 2600, (-4, 4, -24, 18), h, lambda x, z: 0.12 + 0.85 * smooth(0.35, 0.9, off(x, z)), ['pebble_a', 'pebble_b', 'pebble_c'], (0.25, 1.3), 0.02)]
 
 
+def crest(x, z, d):
+    """Where rock is left standing on the ridge's right, 0 to 1."""
+    return smooth(2.6, 1.4, np.abs(d - 4.2 - 0.5 * N4(x, z, 1.7))) * smooth(-0.1, 0.35, N3(x * 0, z, 7)) * smooth(7, 11, -z)
+
+
+def ledges(shape, aside, d=0.05):
+    """The hard beds of `ochre`'s hill where they stand out of its earth, on the left of the way and on the crest: its blocks, a mesh by recipe, and `low(x, z)`, how high the earth may lie there so that it does not cover them."""
+    n = 120; z, x = (a.astype(np.float32) for a in np.meshgrid(-50 + d * np.arange(9 * n), -22 + d * np.arange(6 * n), indexing='ij')); ground = shape(x, z)[0].astype(np.float32); dip = lambda x, z: 0.10 * x - 0.05 * z; thick = 0.46; read = lambda a, x, z: map_coordinates(a, [(z + 50) / d, (x + 22) / d], order=1, mode='nearest')
+
+    def about(xc, zc):
+        # A block's top is the top of a bed, and which beds are hard goes by their height.
+        far = aside(zc) - xc; at = (read(ground, xc, zc) + 0.12 - dip(xc, zc)) / thick; bed = np.ceil(at); hard = N2(bed * 3.7, 0 * bed, 1.0) + 0.9 * N3(xc, zc, 5.5) + 0.35 * N4(xc, zc, 1.9); edge = (np.abs(xc + 7) < 14.5) & (np.abs(zc + 23) < 26.5)
+        return xc, zc, bed * thick + dip(xc, zc), edge & ((far > 2.2) & (hard > 0.25) | (crest(xc, zc, -far) > 0.35))
+    b = rock.Blocks(x, z, d, ground, z + 0.3 * N1(x, z, 3.0) + 0.05 * N2(x, z, 0.6), x + 0.25 * N3(x, z, 2.6) + 0.04 * N4(x, z, 0.5), (2.3, 1.2), 4, np.random.default_rng(9), about, lambda x, z: 0.01 + 0.07 * np.clip(N1(x, z, 2.0), 0, 2), keeps=(0.0, 0.10), tilt=0.02, back=(0.25, 0.12), rise=0.03)
+    rough = lambda p: 0.10 * rock.facets(p, (1.1, 0.42, 1.0), 1) + 0.035 * rock.facets(p, (0.32, 0.13, 0.30), 2); cut = lambda i, j: tuple(np.s_[max(k * n - 1, 0):(k + 1) * n + 1] for k in (i, j)); p, m, t = rock.welded([b.solid(cut(i, j), rough) for i in range(9) for j in range(6) if b.broke[b.one[cut(i, j)]].any()])
+    t = t[b.broke[b.block(p[t].mean(1) - 0.10 * m[t].mean(1))]]; used, t = np.unique(t, return_inverse=True); p, m, t = p[used], m[used], t.reshape(-1, 3); print('ledges', int(b.broke.sum()), 'of', len(b.broke), 'blocks', len(t), 'triangles')
+    under = np.where(b.broke[b.one], grey_erosion(b.own, size=(5, 5)) - 0.07, ground); under = np.minimum(ground, under); inside = lambda x, z: (np.abs(x + 7) < 14.9) & (np.abs(z + 23) < 26.9)
+    return rock.clad(p, m, t, b.block, [Recipe(f'{TEXTURES}/{k}') for k in ('ochre_ledge', 'ochre_bank')], np.zeros(len(b.broke), int), 0.0, 0.8, tops=1), lambda x, z, y: np.where(inside(x, z), np.minimum(y, read(under, x, z)), y)
+
+
 def ochre():
-    """A knife of ochre earth along the foot of a cliff in layers, washed out on its right."""
+    """A knife of ochre earth along the foot of a hill whose hard beds stand out of it, washed out on its right."""
     p = Piece((-2500, 60), 200, 0.0)
     aside = lambda z: 1.5 * np.sin(z / 9)
     def shape(x, z):
         d = x - aside(z); u = -d - 1.0 - 0.5 * N1(x, z, 6); gully = np.abs(N2(x * 0.25, z, 3.4)); w = np.clip(u, 0, 60)
-        raw = 0.62 * w + 0.030 * w ** 1.6 + 1.3 * N3(x, z, 13) * smooth(1, 9, w) + 0.9 * gully * smooth(1.5, 6, w); k = raw / 0.62 + 0.9 * N4(x, z, 21) + 0.35 * N2(x, z, 2.4); stairs = np.floor(k) + smooth(0.62, 0.98, k - np.floor(k)); fine = 2.7 * k + 0.6 * N1(x, z, 5); stairs = stairs + (np.floor(fine) + smooth(0.5, 0.95, fine - np.floor(fine)) - fine) / 2.7 * 1.3
-        wall = raw * (1 - 0.85 * smooth(1.2, 3, w)) + ((stairs - 0.9 * N4(x, z, 21) - 0.35 * N2(x, z, 2.4)) * 0.62 * 0.85 + 0.45 * np.abs(N1(x, z, 1.5)) + 0.22 * np.abs(N3(x, z, 0.6))) * smooth(1.2, 3, w)
-        drop = -0.62 * np.clip(d - 1.3 - 0.6 * N1(x, z, 2.7) - 0.25 * N2(x, z, 0.8), 0, 60) - 1.5 * np.abs(N2(x * 0.3, z, 3.1)) * smooth(1.4, 6, d) - 0.5 * np.abs(N4(x * 0.4, z, 1.1)) * smooth(1.6, 4, d); knobs = (2.2 + 1.2 * N1(x, z, 1.2) + 0.5 * np.abs(N2(x, z, 0.5))) * smooth(2.6, 1.6, np.abs(x - aside(z) - 4.2 - 0.5 * N4(x, z, 1.7))) * smooth(-0.1, 0.35, N3(x * 0, z, 7)) * smooth(7, 11, -z)
+        # Slopes of earth: what stands out of them in ledges is `ledges`'.
+        wall = 0.62 * w + 0.030 * w ** 1.6 + (0.9 * N3(x, z, 13) + 0.45 * N4(x, z, 4.5)) * smooth(1, 9, w) + 0.8 * gully * smooth(1.5, 6, w) - 0.25 * np.abs(N1(x * 0.35, z, 1.3)) * smooth(1, 3, w)
+        drop = -0.62 * np.clip(d - 1.3 - 0.6 * N1(x, z, 2.7) - 0.25 * N2(x, z, 0.8), 0, 60) - 1.5 * np.abs(N2(x * 0.3, z, 3.1)) * smooth(1.4, 6, d) - 0.5 * np.abs(N4(x * 0.4, z, 1.1)) * smooth(1.6, 4, d); knobs = 2.0 * crest(x, z, d)
         h = -1.45 + 0.17 * -z * smooth(20, -10, z) + wall + drop + knobs; far = np.hypot(x, z)
         h = h + 75 * smooth(70, 230, -x + 0.35 * -z) + 6 * N1(x, z, 45) * smooth(50, 120, far)
-        return h + 0.05 * N2(x, z, 1.1) + ruts(x, z, aside(z), 0.07, 0.03) + clods(x, z, 0.03 + 0.05 * smooth(0.6, 1.5, np.abs(d))), np.where((w > 2.2) & ((k * 0.31 + 0.15 * N2(x, z, 1.9)) % 1 < 0.30), -1.0, 1.0)
+        return h + 0.05 * N2(x, z, 1.1) + ruts(x, z, aside(z), 0.07, 0.03) + clods(x, z, 0.02 + 0.03 * smooth(0.6, 1.5, np.abs(d))), 1 - 2 * smooth(0.6, 1.2, np.abs(d) + 0.3 * N2(x, z, 0.9))
     r = np.random.default_rng(5); h = lambda x, z: shape(x, z)[0]; off = lambda x, z: np.abs(x - aside(z))
     return p, shape, 420, [scattered(r, 1500, (-26, 22, -80, 12), h, lambda x, z: 0.5 * (x - aside(z) > 1.5) + 0.12 * (x - aside(z) < -1.6), ['karoo_s', 'karoo_s', 'hay_e', 'bush_a', 'bush_c'], (0.35, 1.0)), beyond(r, p, 12000, 420, 900), scattered(r, 2600, (-14, 14, -60, 10), h, lambda x, z: 0.15 + 0.8 * (off(x, z) > 0.8), ['pebble_a', 'pebble_b', 'pebble_c'], (0.3, 2.2), 0.03)]
 
@@ -243,11 +264,11 @@ def beyond(rng, p, n, size, far, wide=62):
     return np.stack([rng.choice([PLANTS.index(q) for q in ('karoo_l', 'oak', 'karoo_m', 'oak')], m).astype(float), x, p.around(x, z) - 0.3, z, rng.uniform(1.0, 2.4, m), rng.uniform(0, 360, m)], 1)
 
 
-def stony_way(out, shape, broken, green):
-    """`trail` within reach of the lens, 18 mm apart: what is ridden and the broken earth beside it with the relief of their recipes; where one goes over into the other the higher crumbs of each show."""
-    x, z = np.meshgrid(np.arange(-4.4, 4.4, 0.018), np.arange(-16, 10, 0.018)); h, bare = shape(x, z); x_ = x - way(z); rode, broke = (Recipe(f'{TEXTURES}/{k}') for k in ('stony_trail', 'stony_bank')); a, b = (q.out(x_ / q.size, z / q.size) for q in (rode, broke))
-    k = smooth(0.38, 0.80, np.abs(x_) + 0.13 * N3(x, z, 0.8) + 0.05 * N4(x, z, 0.2)) + 14 * (b - a); k = smooth(0.35, 0.65, k); h = h + a * (1 - k) + b * k; v, n, t, uv = sheet(np.stack([x, h, z], -1), np.stack([x_, z], -1) / 2, flip=True); k = k.reshape(-1)[t].mean(1); earthy = bare.reshape(-1)[t].mean(1) > 0
-    for m, on in ((rode.material, earthy & (k < 0.5)), (broken, earthy & (k >= 0.5)), (green, ~earthy)):
+def stony_way(out, shape, way, names, soils, wide=4.4):
+    """What is ridden and the broken earth beside it within reach of the lens, 18 mm apart, with the relief of their recipes (`names`); where one goes over into the other the higher crumbs of each show. `soils`: the materials of `cover`, where the third, if any, is what lies where `shape` says it is not bare."""
+    x, z = np.meshgrid(np.arange(-wide, wide, 0.018), np.arange(-16, 10, 0.018)); h, bare = shape(x, z); x_ = x - way(z); rode, broke = (Recipe(f'{TEXTURES}/{k}') for k in names); a, b = (q.out(x_ / q.size, z / q.size) for q in (rode, broke))
+    k = smooth(0.38, 0.80, np.abs(x_) + 0.13 * N3(x, z, 0.8) + 0.05 * N4(x, z, 0.2)) + 14 * (b - a); k = smooth(0.35, 0.65, k); h = h + a * (1 - k) + b * k; v, n, t, uv = sheet(np.stack([x, h, z], -1), np.stack([x_, z], -1) / 2, flip=True); k = k.reshape(-1)[t].mean(1); earthy = (bare.reshape(-1)[t].mean(1) > 0) | (len(soils) < 3)
+    for m, on in zip(soils, (earthy & (k < 0.5), earthy & (k >= 0.5), ~earthy)):
         if on.any(): used, index = np.unique(t[on], return_inverse=True); out.of.setdefault(id(m), []); out.add(m, (v[used], n[used], index.reshape(-1, 3), uv[used]))
 
 
@@ -299,14 +320,17 @@ def props():
 
 
 def write(name):
-    earth = dict(jump=('red_dirt_mud_01', (1.05, 1.42, 1.55)), hump=('rocky_trail_02', (0.62, 0.80, 1.02)), edge=('red_dirt_mud_01', (0.95, 0.82, 0.62)), trail=None, ochre=('sandstone_cracks', (0.80, 0.80, 0.56)))[name]
+    earth = dict(jump=('red_dirt_mud_01', (1.05, 1.42, 1.55)), hump=('rocky_trail_02', (0.62, 0.80, 1.02)), edge=('red_dirt_mud_01', (0.95, 0.82, 0.62))).get(name)
     p, shape, size, _ = PIECES[name](); near = {'edge': 34, 'trail': 40, 'ochre': 60}.get(name, 56); mid = {'jump': -12, 'hump': -14, 'ochre': -16, 'edge': -4}.get(name, -4)
-    grown = ('sandstone_cracks', 4096, (0.46, 0.44, 0.36)) if name == 'ochre' else ('leafy_grass', 2048, (0.24, 0.36, 0.21) if name == 'jump' else (0.62, 0.63, 0.60))
-    soil, green = ({'name': 'stony_bank'}, {'name': 'oak_litter'}) if name == 'trail' else (surface(TEXTURES, earth[0], 4096, earth[1]), surface(TEXTURES, *grown)); field_ = arena() if name == 'edge' else None; out = Parts(); out.of = {id(m): [] for m in (soil, green, field_) if m}
+    grown = ('leafy_grass', 2048, (0.24, 0.36, 0.21) if name == 'jump' else (0.62, 0.63, 0.60))
+    named = {'trail': ('stony_bank', 'oak_litter'), 'ochre': ('ochre_way', 'ochre_bank')}.get(name); soil, green = ({'name': q} for q in named) if named else (surface(TEXTURES, earth[0], 4096, earth[1]), surface(TEXTURES, *grown)); field_ = arena() if name == 'edge' else None; out = Parts(); out.of = {id(m): [] for m in (soil, green, field_) if m}
     # `loose_earth` or `stony_way` lies over it there.
-    under = lambda x, y, z, bare: y - 0.5 * (np.abs(x + 1.75) < 15) * (np.abs(z + 28.75) < 29) * (bare > 0) * (name == 'hump') - 0.3 * (np.abs(x) < 4.3) * (np.abs(z + 3) < 12.9) * (name == 'trail')
+    under = lambda x, y, z, bare: y - 0.5 * (np.abs(x + 1.75) < 15) * (np.abs(z + 28.75) < 29) * (bare > 0) * (name == 'hump') - 0.3 * (np.abs(x) < {'trail': 4.3, 'ochre': 5.9}.get(name, 0)) * (np.abs(z + 3) < 12.9)
     if name == 'hump': loose_earth(out, shape)
-    if name == 'trail': stony_way(out, shape, soil, green)
+    if name == 'trail': stony_way(out, shape, way, ('stony_trail', 'stony_bank'), (Recipe(f'{TEXTURES}/stony_trail').material, soil, green))
+    if name == 'ochre':
+        way_ = lambda z: 1.5 * np.sin(z / 9); stands, low = ledges(shape, way_); all_ = shape; shape = lambda x, z: (lambda y, bare: (low(x, z, y), bare))(*all_(x, z)); stony_way(out, shape, way_, named, (soil, green), 6.0)
+        for v, m, uv, t, stuff in stands: stuff = green if stuff['name'] == 'ochre_bank' else stuff; out.of.setdefault(id(stuff), []); out.add(stuff, (v, m, t, uv))
     x, z = grid(near, 900, 0, mid); y, bare = shape(x, z); y = under(x, y, z, bare); cover(out, x, y, z, bare, soil, green, field_)
     x, z = grid(size, 700, 0, 0, 1.25); y, bare = shape(x, z); inner = np.maximum(np.abs(x), np.abs(z - mid)) < near / 2 - 0.6; cover(out, x, under(x, y, z, bare) - 1.2 * inner, z, bare, soil, green, field_)
     if name == 'edge':
