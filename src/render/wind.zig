@@ -175,7 +175,7 @@ test "a cluster's branches go by the length of its limbs and by how far out they
     try std.testing.expect(outer > inner);
     try std.testing.expect(of_bough(m, &verts, .{ 5, 2, 0 }, 6, null) > outer);
     // A part counts from where it is put.
-    try std.testing.expectEqual(outer, of_bough(m, &verts, .{ 0, 0, 0 }, 1.6, .{ .position = .{ 5, 2, 0 }, .scale = 1, .rotation = .{ 0, 0, 0, 1 } }));
+    try std.testing.expectEqual(outer, of_bough(m, &verts, .{ 0, 0, 0 }, 1.6, .{ .position = .{ 5, 2, 0 }, .scale = 1, .rotation = .{ 0, 0, 0, 1 }, .part = 0 }));
     // A foot 2 m up goes out by 2 m a radian: 1.15 of 1.53 of 0.8, times 0.54 a metre, out of 3.144.
     _ = of_bough(m, &verts, .{ 0, 2, 0 }, 1.6, null);
     try std.testing.expectApproxEqAbs(@as(f32, 1.4076 * 0.54 * 2 / 3.144), @as(f32, @floatFromInt(branchShare(m, &verts, m.clusters[0], null) >> 8)) / 32, 1.0 / 32.0);
