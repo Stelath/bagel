@@ -182,11 +182,11 @@ static inline void layWood(uint4 r, float3 x, float3 y, float voxel, thread floa
     float2 across = float2(twice.x + most, twice.y);
     across = dot(across, across) > 1e-10f ? normalize(across) : float2(0.0f, 1.0f);
     float area = u.x * v.y;
-    float along = mix(u.x, voxel, wood * most / max(both, 1e-5f));
+    float full = saturate(2.0f * area / (voxel * voxel));
+    float along = mix(u.x, voxel, full * wood * most / max(both, 1e-5f));
     u = across * (area / along);
     v = float2(-across.y, across.x) * along;
     float3 n = float3(snorm8(r.w, 0u), snorm8(r.w, 8u), snorm8(r.w, 16u));
-    float full = saturate(2.0f * area / (voxel * voxel));
     shift = across * (-0.5f * full * max(voxel - area / along, 0.0f) * clamp(dot(float2(dot(n, x), dot(n, y)), across) / wood, -1.0f, 1.0f));
 }
 

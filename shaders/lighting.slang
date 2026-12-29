@@ -413,12 +413,12 @@ void layWood(uint4 r, float3 x, float3 y, float voxel, inout float2 u, inout flo
     float2 across = float2(twice.x + most, twice.y);
     across = dot(across, across) > 1e-10 ? normalize(across) : float2(0, 1);
     float area = u.x * v.y;
-    float along = lerp(u.x, voxel, wood * most / max(both, 1e-5));
+    // What fills little of its voxel, such as a fallen leaf or a thin stick, may lie anywhere in it and seldom runs all through it.
+    float full = saturate(2 * area / (voxel * voxel));
+    float along = lerp(u.x, voxel, full * wood * most / max(both, 1e-5));
     u = across * (area / along);
     v = float2(-across.y, across.x) * along;
     float3 n = float3(snorm8(r.w, 0), snorm8(r.w, 8), snorm8(r.w, 16));
-    // What fills little of its voxel, such as a fallen leaf, may lie anywhere in it, whichever way it faces.
-    float full = saturate(2 * area / (voxel * voxel));
     shift = across * (-0.5 * full * max(voxel - area / along, 0) * clamp(dot(float2(dot(n, x), dot(n, y)), across) / wood, -1, 1));
 }
 
