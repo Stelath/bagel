@@ -78,7 +78,7 @@ pub const View = extern struct {
     switch_px: f32 = 0,
     /// Where the voxel records' positions start in the voxel buffer.
     far_positions: u32 = 0,
-    /// From `Taa`: xored into the band's dither value, and the salt of the alpha test's and splats' hashes; 0 without it.
+    /// From `Taa`: xored into the band's dither value, and the salt of the alpha test's and splats' hashes; 0 without it. `lod.Far.throw` adds to the salt.
     dither: u32 = 0,
     frame: u32 = 0,
     /// Past this distance instances give way to the canopy over `handover_band` metres (`lod.Far`); 0 for none.

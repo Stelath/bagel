@@ -43,6 +43,8 @@ pub const Far = struct {
     handover: f32 = 0,
     /// The plan's trial: 100 m hid the hand-over at both sizes measured.
     handover_band: f32 = 100,
+    /// Which throw of the dice keeps or drops the splats under a pixel, for a test that averages several.
+    throw: u32 = 0,
 };
 
 /// How an instance is drawn: shaders/shared.slang's `FarClass`.
