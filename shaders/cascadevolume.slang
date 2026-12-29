@@ -24,8 +24,11 @@ Texture3D<float2> cloth; // how much of each cell is water, and what a metre of 
 Texture3D<float4> veer; // and in cells twice as large
 #endif
 
+#ifndef REST
+#define REST 0
+#endif
 #ifndef SHARE
-#define SHARE 0
+#define SHARE 0.06
 #endif
 /// What one metre of water that fills its place dims.
 #ifdef PARCELS
@@ -217,7 +220,7 @@ void cs_main(uint3 lot:SV_GroupID,uint within:SV_GroupIndex) {
 #else
     const int most=160;
 #endif
-    [loop] for(int i=0;i<most && t<end && tr>0.02;i++) {
+    [loop] for(int i=0;i<most && t<end && tr>max(0.02,REST);i++) {
         float3 p=origin+t*ray;
         float3 q=toJet(b,p);
         // Clear of all that falls: on to where some could begin.
@@ -238,7 +241,11 @@ void cs_main(uint3 lot:SV_GroupID,uint within:SV_GroupIndex) {
 #ifdef PARCELS
         much=beaten(q);
 #endif
+#ifdef PARCELS
+        float here=dense(q,other); // what is about it, only where it is lit
+#else
         float here=dense(q,lump);
+#endif
 #ifdef PARCELS
         float thin=veil(q);
 #else
@@ -275,6 +282,9 @@ void cs_main(uint3 lot:SV_GroupID,uint within:SV_GroupIndex) {
         if(anew || (tr>0.4 && since+tr*alpha>=SHARE)) {
             since=0;
             anew=false;
+#ifdef PARCELS
+            dense(q,lump);
+#endif
             float2 n=normalize(p.xz-b.rim.xy);
             float3 sun=toSheet(b.sun.xyz,n);
             // Where the rim slants, so does the sheet: `across` is the sun's way through it.
@@ -391,6 +401,7 @@ void cs_main(uint3 lot:SV_GroupID,uint within:SV_GroupIndex) {
         tr*=1-alpha;
         t+=step;
     }
+    if(tr>0 && tr<=REST) { total/=1-tr; seen/=1-tr; tr=0; } // what little is behind looks as what is before it
     body.Store(c,float4(total,tr));
     if(tr>=0.995) { far.Store(c,0); return; }
     float3 p=origin+seen/(1-tr)*ray;

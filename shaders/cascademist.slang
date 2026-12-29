@@ -16,11 +16,17 @@ Texture3D<float4> air;
 [format("rgba16f")] WTexture2D<float4> away; // x how far off the spray is that is seen, in metres
 StructuredBuffer<Shot> shots;
 
+#ifndef LONG
+#define LONG 0
+#endif
+#ifndef REST
+#define REST 0
+#endif
 #ifndef VAGUE
-#define VAGUE 0
+#define VAGUE 1
 #endif
 #ifndef GLIMPSE
-#define GLIMPSE 0
+#define GLIMPSE 0.06
 #endif
 /// What one metre of the thickest spray dims.
 static const float THICK=0.2;
@@ -62,7 +68,7 @@ float3 shotUp(float3 p,float size) {
     int at=int(u*many);
     [loop] for(int i=max(at-2,0)*int(ALIVE);i<(min(at+2,int(many)-1)+1)*int(ALIVE);i++) {
         if(shots[i].thick<=0) { i|=int(ALIVE)-1; continue; } // those that live come first
-        Shot s=risen(shots[i],size);
+        Shot s=shots[i];
         float3 x=p-s.head, stem=s.root-s.head;
         float low=saturate(dot(x,stem)/max(dot(stem,stem),0.001)), far=length(x-low*stem);
         // Pointed while it goes up, round once the air has it; the stem under it is what comes after it, ever less of it.
@@ -139,7 +145,7 @@ void cs_main(uint3 lot:SV_GroupID,uint own:SV_GroupIndex) {
     uint2 size=(uint2(view.size)+1)/2;
     // Where some frames share the parcels' step they share this too, a quarter of it each, and shaders/cascadesettle.slang puts it together.
     uint each=b.take.x>1 ? 2 : 1;
-    uint2 few=(size+each-1)/each, to=tiled(lot.x,own,few), c=min(each*to+(each>1 ? uint2(b.turn.xy) : uint2(0)),size-1);
+    uint2 few=(size+each-1)/each, to=tiled(lot.x,own,few), c=min(each*to+(each>1 ? uint2(quarter(b)) : uint2(0)),size-1);
     if(any(to>=few)) return;
     float2 screen=float2(c)+0.5, pixel=min(2*screen,view.size-0.5);
     float3 ray=viewRay(view,pixel);
@@ -148,9 +154,16 @@ void cs_main(uint3 lot:SV_GroupID,uint own:SV_GroupIndex) {
     float end=min(3*b.rim.z,view.near/max(1e-6,depth.Load(px)*dot(ray,view.ray_z.xyz)));
     // As far as the falling water, where that hides what is behind it. It is broken and metres deep, so spray sinks into it little by little:
     // what is shot up beside it would else be cut straight off where it is seen from the edge.
-    int3 near=int3(int2(2*c/uint(b.weft.w)),0);
+    // Where it is marched beside this, that is as the last frame left it (shaders/cascadesettle.slang), at half the picture's size.
+    int3 near=int3(b.take.w>0 ? int2(c) : int2(2*c/uint(b.weft.w)),0);
+    if(b.take.w>0) {
+        float before=far.Load(near).x;
+        float4 clip=mul(b.was,float4(origin+(before>0 ? before : 1e4)*ray,1));
+        float2 uv=clip.xy/max(clip.w,1e-6)*float2(0.5,-0.5)+0.5;
+        if(clip.w>0 && all(uv>=0) && all(uv<1)) near.xy=int2(uv*view.size/2);
+    }
     float at=far.Load(near).x;
-    float deep=14*(b.rim.w-b.pool.x)/54, open_way=at>0 ? smoothstep(0.3,0.9,body.Load(near).a) : 1;
+    float deep=14*(b.rim.w-b.pool.x)/54, open_way=at>0 ? smoothstep(0.3,0.9,b.take.w>0 ? far.Load(near).y : body.Load(near).a) : 1;
     if(at>0) end=lerp(min(end,at+deep),end,open_way);
     float plane=ray.y<0 ? b.pool.x : b.rim.w+lerp(6,0.6*(b.rim.w-b.pool.x),b.clear.w);
     end=min(end,(plane-origin.y)/(ray.y<0 ? min(ray.y,-0.0001) : max(ray.y,0.0001)));
@@ -167,11 +180,12 @@ void cs_main(uint3 lot:SV_GroupID,uint own:SV_GroupIndex) {
     float towards=dot(ray,b.sun.xyz);
     float3 bend=float3(0.7,0.4,0.2);
     float3 phase=min((1-bend*bend)/pow(1+bend*bend-2*bend*towards,1.5),4);
-    float least=min(0.35*(b.rim.w-b.pool.x)/54,step), goes=step;
-    [loop] for(float distance=j*step;distance<end && tr>0.01;distance+=goes) {
+    float least=min(0.35*(b.rim.w-b.pool.x)/54,step), goes=step, wide=min(2*step,1.65);
+    [loop] for(float distance=j*step;distance<end && tr>max(0.01,REST);distance+=goes) {
         float3 p=origin+distance*ray, shot;
         float here=spray(p,drift,shot);
-        goes=clamp(shot.z,least,step); // up to the face of what is shot up, or that would show the steps as bands
+        // Up to the face of what is shot up, or that would show the steps as bands; and farther where there is next to nothing.
+        goes=clamp(shot.z,least,THICK*here*wide<LONG ? wide : step);
         here*=lerp(saturate(1-(distance-at)/deep),1,open_way);
         if(here<0.003) { since=1; continue; }
         float4 data=light.SampleLevel(linearClamp,airUv(b,p),0);
@@ -221,6 +235,7 @@ void cs_main(uint3 lot:SV_GroupID,uint own:SV_GroupIndex) {
         since+=tr*alpha;
         tr*=1-alpha;
     }
+    if(tr<=REST) { total/=1-tr; seen/=1-tr; tr=0; }
     // Fine spray carried clear of the bank hangs over all of it, thinner upwards.
     float met=tr<0.999 ? seen/(1-tr) : 0;
     // Only over the pool: from where the way comes inside the rim and under the crest to where it leaves.

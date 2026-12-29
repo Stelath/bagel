@@ -75,16 +75,32 @@ pub const Weave = struct {
     /// After a cut `run` steps are made at once, as long as the water takes to fall: placed as it falls alone, it would part along a
     /// level line from what has met others since.
     /// shortcut: some seconds of the GPU's time in one frame, spread it over the frames before the cut once this is to be live.
-    /// This frame's share of a step, `take` of `takes`: the first takes the last counts away, the last makes cells of the new ones.
-    pub fn step(self: *const Weave, r: *Renderer, frame: *gpu.Frame, run: ?u32, takes: u32, take: u32) void {
-        const names = [8][]const u8{ "falls clear", "falls clear", "falls clear", "falls parcels", "falls cloth", "falls cloth", "falls cloth", "falls start" };
-        const counts = [8]u32{ cells / 4, cells / 8, cells / 256, self.count / takes, cells, cells / 8, cells / 64, self.count };
+    /// Where frames share a step they call `fold` and `share` instead.
+    pub fn step(self: *const Weave, r: *Renderer, frame: *gpu.Frame, run: ?u32) void {
         const steps = run orelse 0;
         for (0..steps + 1) |n| for ([7]u8{ 0, 1, 2, if (run != null and n == 0) 7 else 3, 5, 6, 4 }) |i| {
             if (n < steps and (i == 4 or i == 6)) continue; // nobody looks at these before the last
-            if (if (i < 3) take > 0 else i > 3 and i < 7 and take + 1 < takes) continue;
-            flow.run(frame, r, names[i], self.pipelines[i], self.groups[i], (counts[i] + 255) / 256);
+            self.one(r, frame, i);
         };
+    }
+
+    fn one(self: *const Weave, r: *Renderer, frame: *gpu.Frame, i: usize) void {
+        const names = [8][]const u8{ "falls clear", "falls clear", "falls clear", "falls parcels", "falls cloth", "falls cloth", "falls cloth", "falls start" };
+        const counts = [8]u32{ cells / 4, cells / 8, cells / 256, self.count, cells, cells / 8, cells / 64, self.count };
+        flow.run(frame, r, names[i], self.pipelines[i], self.groups[i], (counts[i] + 255) / 256);
+    }
+
+    /// Makes cells of what the frames that shared the last step have counted, if `counted`, and takes the counts away for the next.
+    pub fn fold(self: *const Weave, r: *Renderer, frame: *gpu.Frame, counted: bool) void {
+        if (counted) for ([3]usize{ 5, 6, 4 }) |i| self.one(r, frame, i);
+        for (0..3) |i| self.one(r, frame, i);
+    }
+
+    /// One of `takes` shares of a step of the parcels, in a pass beside what reads the cells of the last.
+    pub fn share(self: *const Weave, pass: *gpu.ComputePass, takes: u32) void {
+        pass.setPipeline(self.pipelines[3]);
+        pass.setBindGroup(self.groups[3]);
+        pass.dispatch((self.count / takes + 255) / 256);
     }
 };
 

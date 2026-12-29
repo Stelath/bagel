@@ -19,8 +19,8 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     uint3 size=WEAVE/2, c=uint3(id.x%size.x,id.x/size.x%size.y,id.x/(size.x*size.y));
     float much=float(counts[4*id.x]);
     float3 way=float3(asint(uint3(counts[4*id.x+1],counts[4*id.x+2],counts[4*id.x+3])));
-    float off=(2*c.x+1-b.round_.y)/WIDENS, row=(2*c.y+1)*weaveRow(b)+sqrt(ABOVE);
-    float3 cell=weaveSize(b,b.round_,float3(b.round_.x+FINEST*WIDENS*sinh(off),row*row-2*ABOVE,0));
+    float off=(2*c.x+1-b.weft.y)/WIDENS, row=(2*c.y+1)*weaveRow(b)+sqrt(ABOVE);
+    float3 cell=weaveSize(b,b.weft,float3(b.weft.x+FINEST*WIDENS*sinh(off),row*row-2*ABOVE,0));
     veer.Store(c,float4(much>0 ? way/much : 0,much/(4*COUNTED*8*cell.x*cell.y*cell.z)));
 }
 #else
@@ -42,8 +42,8 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     // Smoother along the fall and through it: a surface that slants across the rows would show them as steps.
     float sum=0.07*(at(c+int3(1,0,0))+at(c-int3(1,0,0))-2*at(c));
     [unroll] for(int k=0;k<9;k++) { int2 to=int2(k%3,k/3)-1; sum+=(to.x==0 ? 0.5 : 0.25)*(to.y==0 ? 0.5 : 0.25)*at(c+int3(0,to)); }
-    float off=((c.x+0.5)*WIDE-b.round_.y)/WIDENS, row=(c.y+0.5)*WIDE*weaveRow(b)+sqrt(ABOVE);
-    float3 cell=WIDE*weaveSize(b,b.round_,float3(b.round_.x+FINEST*WIDENS*sinh(off),row*row-2*ABOVE,0));
+    float off=((c.x+0.5)*WIDE-b.weft.y)/WIDENS, row=(c.y+0.5)*WIDE*weaveRow(b)+sqrt(ABOVE);
+    float3 cell=WIDE*weaveSize(b,b.weft,float3(b.weft.x+FINEST*WIDENS*sinh(off),row*row-2*ABOVE,0));
     float here=sum/(COUNTED*cell.x*cell.y*cell.z);
 #ifdef VEIL
     cloth[uint3(c)]=here;

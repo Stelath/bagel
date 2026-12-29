@@ -8,13 +8,15 @@ struct Basin {
     float4 foam; // what light keeps of itself each time it is thrown on, in water full of air; w cubic metres over a metre of the rim a second
     float4 clear; // and in water that the fall has beaten none into yet; w 1 where the air is left to itself, or 0
     float4 weft; // the falling water's own cells: x where along the rim they are finest, in the jet's metres, y how many lie before it, z how many parcels there are, w how many pixels wide those are that it is marched through
-    float4 weft_was; // xy the last frame's; z how many stretches of the rim shoot up water, each by itself
+    float4 weft_was; // xy the last frame's; z how many stretches of the rim shoot up water, each by itself, w which of every four pixels the spray is marched through where frames share a step, 0 to 3
     float4 bends[16]; // how far the rim stands out beyond its radius, metres, at 64 even steps along it
     float4 turn; // xy which of every four pixels the falling water is marched through this frame, zw how far the frame is drawn off its pixels
     float4x4 was; // the last frame's view, drawn on its pixels; all 0 for none
     float4 round_; // a step of the parcels, which some frames share: xy the cells it is counted into, as weft; z the clock it ends at, w how long it is
-    float4 take; // x how many frames share it, y which of them this is, z how long ago the falling water stood as its cells have it
+    float4 take; // x how many frames share it, y which of them this is, z how long ago the falling water stood as its cells have it, w 1 where the spray is marched beside the falling water and has the last frame's
 };
+/// Which of every four pixels the spray is marched through this frame.
+float2 quarter(Basin b) { uint i=uint(b.weft_was.w); return float2(i==1 || i==2,i==1 || i==3); }
 struct Parcel {
     float4 at; // xyz, diameter in mm (negative for entrained air)
     float4 velocity; // xyz, remaining life
@@ -27,8 +29,6 @@ struct Shot {
     float thick; // 0 for none
     float young, since, seed, up; // 1 until it comes apart and falling then; seconds since; where in the noise it has its form; metres a second
 };
-/// The air that a throw has given its push to goes on up with it, ever slower.
-Shot risen(Shot s, float size) { s.head.y+=6*size*(1-exp(-s.since/1.2)); return s; }
 static const uint ALIVE = 4; // of those for each stretch at once
 static const uint3 BOX = uint3(128,40,128);
 static const uint GLASS = 128*40*128*5;

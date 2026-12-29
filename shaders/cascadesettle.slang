@@ -14,6 +14,8 @@ SamplerState linearClamp;
 [format("rgba16f")] WTexture2D<float4> kept;
 #ifdef HAZE
 [format("rgba16f")] WTexture2D<float4> away; // x how far off the spray is that is seen, in metres
+#else
+[format("rgba16f")] WTexture2D<float4> stood; // at half the picture's size: x how far off the falling water is, y what it lets through, for the next frame's spray
 #endif
 
 #ifdef HAZE
@@ -49,7 +51,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     int2 last=int2((size+uint(each)-1)/uint(each))-1;
     // Texel c of the march went through pixel each*c + turn.xy, which was drawn turn.zw off its place.
 #ifdef HAZE
-    float2 at=(float2(p)-(each>1 ? b.turn.xy : float2(0)))/each;
+    float2 at=(float2(p)-(each>1 ? quarter(b) : float2(0)))/each;
 #else
     float2 at=(float2(p)-b.turn.xy-b.turn.zw)/each;
 #endif
@@ -78,6 +80,15 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             // A thread may lie between what was marched.
             float4 more=0.25*(high-low);
             float4 then=clamp(sharp(uv*size),low-more,high+more);
+#ifndef HAZE
+            // Right below the crest the water that came down has left sky behind, and above it there is none: its edge stands still.
+            if(each>1 && now.a<0.5 && then.a>now.a+0.2) {
+                clip=mul(b.was,float4(was+moved,1));
+                uv=clip.xy/max(clip.w,1e-6)*float2(0.5,-0.5)+0.5;
+                float4 still=clamp(sharp(uv*size),low-more,high+more);
+                if(still.a<then.a) then=still;
+            }
+#endif
             // Marched through this very pixel it counts, and else it is a guess from its neighbours.
             float2 own=saturate(1-2*abs(float2(c)-at));
 #ifdef HAZE
@@ -90,5 +101,8 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     kept.Store(p,max(now,0));
 #ifdef HAZE
     away.Store(p,each<2 ? far.Load(int3(p,0)).x : nearest<1e8 ? nearest : 0);
+#else
+    int3 there=int3(p/uint(each),0);
+    if(all(p%2==0)) stood.Store(p/2,float4(far.Load(there).x,body.Load(there).a,0,0));
 #endif
 }
