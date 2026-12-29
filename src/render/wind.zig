@@ -135,7 +135,7 @@ pub fn branchShare(m: baked.Mesh, vertices: []const shared.FoliageVertex, c: bak
         last = j;
         const guessed = j.bough == baked.Joints.unknown;
         var goes: f32 = if (known) spins * gives[j.bough & 3] else 0;
-        if (j.twig > baked.Joints.none) goes += wanders * @min(if (guessed) 0.4 * twig_share else twig_share, 1.5 * gives[j.twig & 3]);
+        if (j.twig > baked.Joints.none) goes += wanders * @min(twig_share * @as(f32, if (guessed) 0.4 else 1), 1.5 * gives[j.twig & 3]);
         // The crown's sway takes a bough by its foot, and what is on none by where it is itself.
         var foot: math.Vec3 = if (known) baked.Joints.footOf(j.bough) else vertices[i].position;
         if (place) |p| foot = @as(math.Vec3, p.position) + math.rotate(p.rotation, foot) * @as(math.Vec3, @splat(p.scale));
