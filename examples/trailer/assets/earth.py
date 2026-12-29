@@ -209,7 +209,10 @@ def trail():
     r = np.random.default_rng(4); h = lambda x, z: shape(x, z)[0]; off = lambda x, z: np.abs(x - way(z))
     # In the picture thickets stand on the right down to the edge of the path, and on the left dry grass comes first; small oaks behind both.
     side = lambda x, z: x - way(z)
-    return p, shape, 90, [scattered(r, 1500, (-24, 24, -34, 24), h, lambda x, z: np.where(side(x, z) > 0, 0.20 * smooth(3.0, 4.0, side(x, z)), 0.22 * smooth(-3.0, -4.2, side(x, z))) + 0.42 * smooth(5.0, 8.0, np.abs(side(x, z))), ['gambel_a', 'gambel_b'], (0.62, 1.10)),
+    # These stand at the edge of the path, the sun behind them, so that their shade lies across it for the second half of the ride: side, z, size.
+    near = np.array([(-3.3, -2.6, 0.90), (-2.3, -0.8, 0.85), (-2.7, 1.0, 1.0), (-2.4, 2.6, 1.05), (-3.0, 4.4, 1.0), (2.4, 1.6, 0.95)]); nx, nz = way(near[:, 1]) + near[:, 0], near[:, 1]
+    oaks = np.stack([[PLANTS.index('gambel_' + 'ab'[i % 2]) for i in range(len(near))], nx, h(nx, nz) - 0.05 * near[:, 2], nz, near[:, 2], 67.0 * np.arange(len(near))], 1)
+    return p, shape, 90, [oaks, scattered(r, 1500, (-24, 24, -34, 24), h, lambda x, z: np.where(side(x, z) > 0, 0.20 * smooth(3.0, 4.0, side(x, z)), 0.22 * smooth(-3.0, -4.2, side(x, z))) + 0.42 * smooth(5.0, 8.0, np.abs(side(x, z))), ['gambel_a', 'gambel_b'], (0.62, 1.10)),
         scattered(r, 1500, (0, 11, -32, 20), h, lambda x, z: smooth(1.6, 2.1, side(x, z)) * smooth(4.2, 2.8, side(x, z)) * 0.45, ['low_a', 'low_b'], (0.28, 0.58)), scattered(r, 1200, (1, 13, -32, 20), h, lambda x, z: smooth(2.7, 3.4, side(x, z)) * 0.07, ['low_a', 'low_b'], (0.35, 0.75)), scattered(r, 700, (-12, 0, -32, 20), h, lambda x, z: smooth(-2.9, -3.8, side(x, z)) * 0.07, ['low_a', 'low_b'], (0.25, 0.50)),
         scattered(r, 9000, (-9, 3, -28, 20), h, lambda x, z: smooth(-1.45, -2.2, side(x, z)) * (0.35 + 0.65 * smooth(-0.5, 0.3, N1(x, z, 1.6))), ['straw_a', 'straw_b', 'straw_a', 'straw_b', 'hay_e'], (0.5, 1.15)), scattered(r, 1400, (-1, 4, -28, 20), h, lambda x, z: smooth(0.95, 1.4, side(x, z)) * 0.5, ['straw_a', 'straw_b'], (0.4, 0.9)),
         scattered(r, 120, (-6, 0, -26, 18), h, lambda x, z: smooth(-1.8, -2.5, side(x, z)) * 0.8, ['dry_a', 'dry_b', 'low_a'], (0.45, 0.9)),
