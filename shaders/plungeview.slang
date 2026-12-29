@@ -720,7 +720,7 @@ Out fs_main(float4 position : SV_Position) {
     float3 at = inWave(w, p);
     float2 to_line = fromLanding(w, at);
     float wide = lerp(0.15, 0.28, smoothstep(0.3, 0.7, noises(speckle, repeating, float2(dot(p.xz, crestWay(w)), to_line.x + to_line.y) / 0.55 + 2.3).x));
-    colour = lerp(colour, beaten, exp(-dot(to_line, to_line) / (wide * wide)) * smoothstep(-1, 3, at.z - w.way.w));
+    colour = lerp(colour, beaten, exp(-dot(to_line, to_line) / (wide * wide)) * smoothstep(-2, 1, at.z - w.way.w));
     float met;
     float4 mist = sprayed(eye, ray, s, 1 / view.proj_px, frac(speckle.Load(int3(int2(position.xy) & (int(NOISE_SIDE) - 1), 0)).x + 0.618034 * float(view.frame & 63u)), met);
     colour = colour * mist.a + mist.rgb;
