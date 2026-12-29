@@ -57,7 +57,8 @@ pub fn weathered(m: material.Maker, much: Weather) !material.Surface {
     const damp = try m.noise(.{ .size = .{ 0.30, 0.22 }, .seed = 10, .octaves = 4 });
     const seep = try m.field();
     for (seep, damp, gap, other) |*s, d, g, o| s.* = smooth(0.5, 1.7, d + 0.8 * g + 0.25 * o);
-    const wet = try m.bend(try m.drip(seep, 0.7), .{ .x = try m.scale(rough, 0.012), .y = try m.scale(rough, 0) });
+    // A stain dries from its edge: a sharp one on a block that lies any way up reads as paint.
+    const wet = try m.blur(try m.bend(try m.drip(seep, 0.7), .{ .x = try m.scale(rough, 0.012), .y = try m.scale(rough, 0) }), 0.03);
     for (out.color, out.roughness, broken, facets.id, blocks.id, bands, ribs, chips.id, gap, wet, grain, rough, 0..) |*c, *q, b, fid, id, band, rib, cid, g, w, fine, r, i| {
         // Block by block it is browner or greener.
         const dull = mix(.{ 0.172, 0.153, 0.153 }, .{ 0.283, 0.255, 0.255 }, 0.45 + 0.25 * band + 0.10 * rib);

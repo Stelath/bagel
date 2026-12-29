@@ -7,5 +7,5 @@ pub const size = rock.size;
 pub const finish = rock.finish;
 
 pub fn make(m: material.Maker) !material.Surface {
-    return rock.weathered(m, .{ .wet = 1.35, .lichen = 0.4, .fresh = 0.6 });
+    return rock.weathered(m, .{ .wet = 0.95, .lichen = 0.4, .fresh = 0.6 });
 }
