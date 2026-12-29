@@ -1197,8 +1197,13 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
     if (near.w < 1) {
 #endif
     Cells cells;
-    e = gather(cells, params, p, n, uint2(px), 11);
-    if (foliage && !isWood(id)) e += gather(cells, params, p, -n, uint2(px), 13);
+    Gi casts = params;
+#ifndef RAYS
+    // Another leaf shows at a texel every few frames, so less of its light is kept than on ground.
+    if (foliage && !isWood(id)) casts.cones = max(casts.cones, 4);
+#endif
+    e = gather(cells, casts, p, n, uint2(px), 11);
+    if (foliage && !isWood(id)) e += gather(cells, casts, p, -n, uint2(px), 13);
     if (params.inverse_world>0 && (id==TERRAIN_ID || isGrass(id)))
         e=lerp(e,groundTransfer(p,n),lerp(0.22,0.56,smoothstep(28,180,length(local))));
     if (params.probe_origin.w == 1) e=volumeLight(p,n,foliage && !isWood(id),e);
