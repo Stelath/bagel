@@ -205,7 +205,7 @@ A game picks packages for the parts of the renderer, or writes its own: `.use = 
 
 Textures can be made from code instead of downloaded: a short Zig file says how a surface is built up, and `bagel.makeMaterial` runs it when the game is built. See [docs/materials.md](docs/materials.md).
 
-So can people: `bagel.makePerson` makes a head and shoulders with skin, eyes and hair from a seed and a few numbers. See [docs/people.md](docs/people.md).
+Use `bagel.makePortrait` to generate a head and shoulders from a seed, or `bagel.makePerson` for a custom look. See [People](docs/people.md) and the [nine lighting setups](examples/people/README.md#render-a-new-head).
 
 ## Layout
 

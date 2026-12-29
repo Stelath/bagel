@@ -190,6 +190,7 @@ pub fn build(b: *std.Build) void {
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "material-test", .root_module = material })).step);
     const person = b.createModule(.{ .root_source_file = b.path("tools/person/person.zig"), .target = b.graph.host, .imports = &.{.{ .name = "material", .module = material }} });
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "person-test", .root_module = person })).step);
+    step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "portrait-test", .root_module = b.createModule(.{ .root_source_file = b.path("examples/people/game.zig"), .target = b.graph.host }) })).step);
     // Every pass that calls a part, with a package in place of each: one surface for near and far, two airs at once.
     const packaged = partsModule(b, &.{ cel, lamps, haze, dust }, .{ .air = .stack });
     for (std.enums.values(Gpu)) |gpu| for ([_][]const u8{ "resolve", "canopy", "water", "falls", "glass" }) |name| {
@@ -313,6 +314,12 @@ pub fn makeMaterial(b: *std.Build, recipe: std.Build.LazyPath, texels: u32) Mate
     const run = b.addRunArtifact(tool);
     run.addArg(b.fmt("{d}", .{texels}));
     return .{ .folder = run.addOutputDirectoryArg("material") };
+}
+
+/// Make a portrait from a seed without a recipe file. Use makePerson for a customised Look.
+pub fn makePortrait(b: *std.Build, name: []const u8, seed: u64, model: std.Build.LazyPath, texels: u32) MeshSource {
+    const recipe = b.addWriteFiles().add("portrait.zig", b.fmt("pub const look = @import(\"person\").portrait({d});\n", .{seed}));
+    return makePerson(b, name, recipe, model, texels);
 }
 
 /// Runs tools/person on the build machine for `look`, a Zig file of the project's own that describes somebody invented

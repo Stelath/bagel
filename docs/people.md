@@ -1,6 +1,6 @@
 # People
 
-A game can make its people instead of buying or scanning them. A person is a short Zig file with a seed and a few numbers; the build makes a mesh and textures of it. Nobody real is behind one: the seed draws a face from what a model learned about how thousands of faces differ. All of them are adults.
+Bagel builds a mesh, textures and a rig for an adult character. Give it a seed to generate a new identity or supply a fitted face. The [people example](../examples/people/README.md#render-a-new-head) can render a portrait without a recipe file.
 
 They stand, or hold one pose, in a knitted shirt or in a jacket, trousers or shorts, gloves, shoes, a cap and a gaiter. The seed draws their bodies too: height, weight and frame, unless `tall` and `heavy` say otherwise. They breathe, blink, look about and smile; nobody walks yet.
 
@@ -16,6 +16,38 @@ The shapes come from Google's GNM v4, under the Apache 2.0 licence. It is not in
 | `gnm-sampler/LICENSE` | the same repository |
 
 A game that ships a person ships something made from the model, so it has to carry the licence and a line of credit.
+
+## A portrait in one line
+
+Use this as a complete [look file](../examples/people/looks/portrait.zig). A different seed generates another identity. This preset includes shoulders, long fair hair with dark regrowth, freckles and lined eyes.
+
+```zig
+pub const look = @import("person").portrait(63);
+```
+
+For a separate head mesh, use `pub const look = @import("person").portrait(63).with(.{ .shows = .head });`. The [head example](../examples/people/looks/head.zig) also changes the age, skin, hair and eyes. Any `Look` can be the starting point.
+
+```zig
+pub const look = @import("person").portrait(84).with(.{
+    .shows = .head,
+    .skin = .{ .melanin = 0.9 },
+    .hair = .{ .length = 0.24, .melanin = 1.2, .roots = 0 },
+});
+```
+
+`with` returns a copy. It keeps unspecified settings inside `skin`, `eyes` and `hair`. Other supplied fields replace their whole value. For instance a new ancestry replaces all the old weights.
+
+When matching someone from pictures, supply the files from the fitting tools. The fitted face sets its own lid opening. Omitting either optional map clears it so another head's groom and skin do not carry over.
+
+```zig
+pub const look = @import("person").portrait(84).fitted(.{
+    .face = @embedFile("head.face"),
+    .groom = @embedFile("head.hair"),
+    .zones = @embedFile("head.zones"),
+});
+```
+
+A seed generates a new face. Matching the shape, strand paths and pigments of a specific person requires fitting those inputs. Keep personal files outside version control. See the [people example](../examples/people/README.md) for three angles and nine lights.
 
 ## Describe somebody
 
@@ -45,6 +77,12 @@ In `build.zig`, with `bagel.people` to draw skin, hair and eyes:
 ```zig
 const someone = bagel.makePerson(b, "someone", b.path("looks/someone.zig"), .{ .cwd_relative = model_folder }, 4096);
 bagel.addGame(b, .{ .name = "game", .root = b.path("game.zig"), .use = &.{bagel.people}, .meshes = &.{someone} });
+```
+
+For the built-in portrait, the mesh declaration in `build.zig` can also use a seed directly, with no look file.
+
+```zig
+const someone = bagel.makePortrait(b, "someone", 63, .{ .cwd_relative = model_folder }, 4096);
 ```
 
 In the game it is a mesh like any other: `try app.addBakedMesh("someone")`.

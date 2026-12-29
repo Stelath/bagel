@@ -10,7 +10,7 @@ const V = @Vector(3, f32);
 /// Metres before the eyes, 1.6 above the floor, degrees over them and to the side, and degrees wide as they see it. The nearer it
 /// is, the darker the wall behind them beside their faces; the wider, the broader their skin shines and the softer their shade ends.
 /// Its colour and power are the overcast sky's (game.zig).
-const lamp = .{ .far = 1.8, .up = 15, .side = 17, .wide = 25 };
+const lamp = .{ .far = 1.8, .up = 10, .side = 14, .wide = 22.5 };
 
 pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
@@ -48,6 +48,15 @@ pub fn main(init: std.process.Init) !void {
         .{ .{ x, -0.1, z + half }, .{ x + 0.05, 4.6, 2.8 } },          .{ .{ x, -0.1, z - half }, .{ x + 0.05, y - half, z + half } },
         .{ .{ x, y + half, z - half }, .{ x + 0.05, 4.6, z + half } },
     }, 0..) |ends, i| try box(&m, if (i == 0) "grey_wall" else "white_wall", e + (ends[0] + ends[1]) * @as(V, @splat(0.5)), ends[1] - ends[0]);
+    // Clip the four corners at the diffuser to make an octagonal softbox.
+    const cut = (@sqrt(2.0) - 1) * half;
+    for ([_]f32{ -1, 1 }) |a| for ([_]f32{ -1, 1 }) |b| {
+        const n = V{ -1, 0, 0 };
+        const corner = try m.vertex(e + V{ x, y + a * half, z + b * half }, n, .{ 0, 0 });
+        const top = try m.vertex(e + V{ x, y + a * cut, z + b * half }, n, .{ half - cut, 0 });
+        const side = try m.vertex(e + V{ x, y + a * half, z + b * cut }, n, .{ 0, half - cut });
+        try m.triangle("white_wall", if (a == b) .{ corner, side, top } else .{ corner, top, side });
+    };
     try m.write(init.io, dir, "set", &.{});
 }
 
