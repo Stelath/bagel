@@ -9,8 +9,8 @@
 //! cones' irradiance (64 of them) against a CPU path tracer's over the mesh's finest triangles with their alpha test,
 //! the ground, the sky and one bounce: the mean ratio within `reference_mean`, no point on the ground off by more than
 //! `reference_most`.
-//! (i4) Noise: at noon, 2 cones a side with the history after `settle` still frames against 64: root-mean-square
-//! difference over the gathered texels within `max_noise` of their mean. (i5) Stability: with the camera still, the
+//! (i4) Noise: at noon, 2 cones a side, at least 4 on leaves, with the history after `settle` still frames against 64:
+//! root-mean-square difference over the gathered texels within `max_noise` of their mean. (i5) Stability: with the camera still, the
 //! mean difference between two frames with the indirect light within `max_flicker` times that without. (i6) Builds:
 //! with the camera still, no level built; walking, at most one a frame, and some. (i7) Rays: where the device traces them,
 //! the light they find in place of the cones on the ground under the crown, at those of (i3)'s points in sight, against the
@@ -85,7 +85,7 @@ pub const GiTest = struct {
     index: usize = 0,
     pending: bool = false,
     failed: bool = false,
-    /// (i4): the gathered texels with 2 cones; (i5): the first frame and the mean difference with the light on.
+    /// (i4): the gathered texels with 2 cones a side, at least 4 on leaves; (i5): the first frame and the mean difference with the light on.
     texels: []f16 = &.{},
     first: []u8 = &.{},
     flicker_on: f64 = 0,
@@ -343,7 +343,7 @@ pub const GiTest = struct {
                 };
                 const n: f64 = @floatFromInt(@max(counted, 1));
                 const share = @sqrt(squares / n) / @max(sum / n, 1e-9);
-                self.report(counted > 0 and share <= max_noise, "indirect light (i4): after {d} still frames, 2 cones a side with the history {d:.1}% (root mean square) from 64 over {d} texels ({d}% allowed)", .{ settle, share * 100, counted, max_noise * 100 });
+                self.report(counted > 0 and share <= max_noise, "indirect light (i4): after {d} still frames, 2 cones a side, at least 4 on leaves, with the history {d:.1}% (root mean square) from 64 over {d} texels ({d}% allowed)", .{ settle, share * 100, counted, max_noise * 100 });
                 self.next();
             },
             .flicker_on, .flicker_off => {
