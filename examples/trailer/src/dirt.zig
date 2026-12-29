@@ -157,9 +157,8 @@ pub fn dirtEdge(s: *Stage) !void {
 /// Up an ochre ridge below a cliff on a downhill bike.
 pub fn ochreRidge(s: *Stage) !void {
     s.sun(12, 60, .{ .cloud_cover = 0.65, .cloud_depth = 10, .cloud_height = 1300, .cloud_thickness = 500 });
-    s.environment.exposure -= 1.0;
-    s.environment.grade.saturation = 1.1;
-    s.environment.grade.power = @splat(1.1);
+    s.environment.exposure -= 1.1;
+    s.environment.grade.saturation = 0.95;
     if (!try earth(s, .ochre)) return;
     const W = struct {
         const pace = 0.26;
@@ -190,7 +189,7 @@ pub fn ochreRidge(s: *Stage) !void {
     for (keys, rolls, pitches, 0..) |*k, roll, pitch, i| {
         const t = 5 * @as(f32, @floatFromInt(i));
         const b = W.bike(t);
-        k.* = .{ .frame = t, .at = b.position + math.rotate(b.rotation, V{ 0, 1.56, 0.15 }), .roll = -roll, .pitch = pitch };
+        k.* = .{ .frame = t, .at = b.position + math.rotate(b.rotation, V{ 0, 1.66, 0.10 }), .roll = -roll, .pitch = pitch };
     }
     s.keys = keys;
     if (try cycle.add(s, "ochre_cycle", "ochre_first", 0)) s.move = W.move;
@@ -323,8 +322,8 @@ pub fn dryTrail(s: *Stage) !void {
     s.environment.atmosphere.mie_absorption *= 0.15;
     // The film's sky is deep blue and its earth orange, and yet its leaves are not loud: what makes blue bluer takes red from it.
     s.environment.grade.mix = .{ .{ 1.16, 0, -0.16 }, .{ 0, 1, 0 }, .{ -0.08, 0, 1.08 } };
-    s.environment.grade.saturation = 1.3;
-    s.environment.grade.power = @splat(1.25);
+    s.environment.grade.saturation = 1.2;
+    s.environment.grade.power = @splat(1.15);
     s.environment.lens.glare = 0.01;
     s.turns = &.{};
     if (!try earth(s, .trail)) return;
