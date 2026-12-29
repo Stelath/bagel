@@ -61,6 +61,7 @@ def rock(n, d, h, seed):
 
 def snowed(colour, cover):
     """`colour` with the snow itself where it lies thick: snow.slang lays it there anyway, but bounced light sees textures alone, and took open snow for brown earth."""
+    if not cover.any(): return colour  # which may be drawn finer than its heights
     thick = smooth(0.75, 1.0, cover)[..., None]
     return colour * (1 - thick) + np.float32([0.86, 0.885, 0.91]) * thick
 
@@ -74,7 +75,9 @@ def maps(h, d, shape, cover, colour):
     f = np.stack([-fx, np.ones_like(fx), -fy], -1); f /= np.linalg.norm(f, axis=-1, keepdims=True)
     ts = np.stack([(f * t).sum(-1), (f * b).sum(-1), np.maximum((f * n).sum(-1), 0.05)], -1); ts /= np.linalg.norm(ts, axis=-1, keepdims=True)
     rough = np.zeros((*h.shape, 3), np.uint8); rough[..., 1] = 215; rough[..., 2] = cover * 255 + 0.5
-    return {'color': glb.png(glb.srgb(snowed(colour, cover))), 'normal': glb.png((ts * 127.5 + 128).astype(np.uint8)), 'rough': glb.png(rough)}
+    # The engine takes only sides that are a power of two.
+    even = lambda a: a if len(a) & (len(a) - 1) == 0 else cv2.resize(a, (2 ** len(a).bit_length(),) * 2, interpolation=cv2.INTER_LINEAR)
+    return {'color': glb.png(even(glb.srgb(snowed(colour, cover)))), 'normal': glb.png(even((ts * 127.5 + 128).astype(np.uint8))), 'rough': glb.png(even(rough))}
 
 
 def grid(at, h, d, keep=None):

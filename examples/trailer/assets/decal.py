@@ -1,13 +1,14 @@
 """decal.py OUT_FOLDER BODY_FOLDER: the prints on the gear that is right before the lens, our own, as PNGs that close.py lays on."""
-import math
-import sys
 import glob
+import math
+import os
+import sys
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 OUT = sys.argv[1]
-# Inter (SIL Open Font License), as Blender ships it.
-FONT = glob.glob('/Applications/Blender.app/Contents/Resources/*/datafiles/fonts/Inter.woff2')[0]
+# Inter (SIL Open Font License), as Blender ships it, or the file INTER names.
+FONT = os.environ.get('INTER') or glob.glob('/Applications/Blender.app/Contents/Resources/*/datafiles/fonts/Inter.woff2')[0]
 
 
 def words(image, text, at, high, colour, turn=0.0, slant=0.0, wide=1.0, weight='Black', gap=0.0):

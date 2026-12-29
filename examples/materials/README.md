@@ -28,7 +28,11 @@ Keys 1 to 6 pick what to look at, the last the material as ground, the arrows go
 | `oak_litter` | let bent leaves fall on each other |
 | `creek_mud` | dry and crack a surface where it is high, and wet it where it is low |
 | `lichen_rock`, `lichen_rock_dark` | split rock along its layers and grow lichens on it |
+| `cliff_rock`, `cliff_rock_dark`, `cliff_rock_mossy` | split rock along its joints into sharp blocks, and weather it three ways |
+| `hewn_granite` | split it by hand, and show its grains |
+| `worn_asphalt` | set chips of stone in what binds them |
 | `lichen_ledge` | break it into sheets, and let lichen grow in crumbs |
+| `heath_rust`, `heath_green` | grow a mat of low shrubs, moss and dead grass for the ground of open hills |
 | `packed_snow`, `settled_snow` | dent it all over, and lay a slab with a soft edge on the first here and there |
 | `spruce_bark`, `rotten_wood` | overlap lifted scales, and crack one surface out of another |
 | `wire_mesh` | cut holes, in metal |
@@ -41,8 +45,6 @@ Keys 1 to 6 pick what to look at, the last the material as ground, the arrows go
 | `denim`, `cap_twill`, `work_trousers` | weave, and lay dust in the weave |
 | `gaiter_jersey` | knit |
 | `shirt_cotton` | print over a weave |
-| `shell_cloth` | crumple a weave, with a thicker thread every few millimetres |
-| `glove_leather` | crease a hide and rub its crests |
 | `shoe_leather` | let dust stay in the creases of a white one |
 | `sole_rubber` | scuff a plain surface |
 | `skin` | let light under the surface |

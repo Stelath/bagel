@@ -884,6 +884,7 @@ What was learned:
 - **Terrain ranges scale with the projection**, so the error in pixels is the same at both sizes. Seven levels at 8 km, five at 2 km, at most 8,192 patches.
 - **A game writes** `app.drawWorld(.{ .kinds = ..., .ground = ... })` mapping each kind's name to a baked mesh; `render` then updates the world and uploads changed slots itself. The sample maps broadleaf, conifer, shrub and rock to four generated stand-in meshes, or to local downloads with `-Dassets=<folder>`.
 - **`--frame FILE.ppm`** draws one view offscreen and writes the frame read back from the GPU, with `--view`, `--look`, `--time` and `--size`.
+- **`--show TYPE,TYPE`** with `--frame` draws one part of the picture in its place, a file for each type: `picture`, `plain` (scene light before the print), `colour` (the materials' own), `normals`, `roughness`, `depth`, `clay` (everything grey under the scene's light), `direct`, `indirect` and `cascades`. With a photograph beside them they tell a wrong material from wrong light: set the colour right first, then the light, and the print last.
 - **The browser build's stack is 8 MB.** The default megabyte overflowed in the Debug self-test once the sky and the world were both in it.
 - The browser download is 101 MB, because every mesh and the 2 km world are embedded.
 

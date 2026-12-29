@@ -13,7 +13,7 @@ def covered(h, d, seed, dry):
     """Snow a hand deep on dry hills, and how much of it shows: the sun has had it off steep southern slopes, and stubble stands out of it by the shore."""
     n = len(h); gy, gx = np.gradient(blur(h, max(6 / d, 0.4)), d); fine = noise(n, n * d / 7, seed, 4); wide = noise(n, n * d / 90, seed + 1, 5)
     sunny = np.clip(-gy, 0, 1)  # falls away to the south
-    lies = 1.05 - 1.5 * sunny - 0.6 * np.hypot(gx, gy) + 0.35 * wide + 0.35 * fine if dry else 1.6 - 0.8 * np.hypot(gx, gy)
+    lies = 1.25 - 1.1 * sunny - 0.4 * np.hypot(gx, gy) + 0.25 * wide + 0.25 * fine if dry else 1.6 - 0.8 * np.hypot(gx, gy)
     shore = smooth(0.4, 1.5, h) * smooth(16, 7, h) * dry; lies -= shore * (0.25 + 0.55 * noise(n, n * d / 40, seed + 2, 4) + 0.5 * fine)
     return h + 0.12 * fine * smooth(0.4, 1.5, h), smooth(-0.15, 0.4, lies), shore
 
@@ -29,8 +29,8 @@ def main():
     name, east = (sys.argv[6], float(sys.argv[7])) if len(sys.argv) > 6 else ('lake', LAKE); dry = name == 'lake'; needles = np.float32([0.020, 0.026, 0.012])
     n, m, s = len(near), len(far), 512; level = near[n // 2, n // 2]; h = near - level; f = far - level; d, e = metres / n, wide / m
     small = lambda a: a.reshape(s, n // s, s, n // s).mean((1, 3))
-    top, cover, shore = covered(h, d, 5, dry); low = small(h); stand = smooth(-0.25, 0.35, noise(s, metres / 220, 41, 6, 0.6) + 0.1) * smooth(4, 14, low)
-    wood = cv2.resize(stand, (n, n), interpolation=cv2.INTER_CUBIC); cover *= 1 - 0.6 * wood; colour = soil(n, d, shore, 9)
+    top, cover, shore = covered(h, d, 5, dry); low = small(h); stand = smooth(-0.12, 0.12, noise(s, metres / 170, 41, 6, 0.6) + 0.14) * smooth(3, 9, low)
+    wood = cv2.resize(stand, (n, n), interpolation=cv2.INTER_CUBIC); cover *= 1 - 0.35 * wood; colour = soil(n, d, shore, 9)
     if not dry: colour = np.tile(needles, (n, n, 1))  # nothing shows through deep snow but its trees
     at = np.linspace(0, n - 1, n // 4)
     p, nn, uv, index, _ = grid(at, top, d)

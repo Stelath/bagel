@@ -32,12 +32,32 @@ def turn(yaw=0, pitch=0, roll=0):
 
 
 def box(at, size, m=np.eye(3), edge=0.0):
+    """A box; with `edge` its corners are worn off by that much and shaded round."""
     v, n, t = [], [], []
     for a in range(3):
         for s in (-1, 1):
             b, c = (a + 1) % 3, (a + 2) % 3; q = np.zeros((4, 3)); q[:, a] = s; q[:, b] = np.array([-1, 1, 1, -1]) * s; q[:, c] = [-1, -1, 1, 1]
             w = np.zeros(3); w[a] = s; t += [[len(v), len(v) + 1, len(v) + 2], [len(v), len(v) + 2, len(v) + 3]]; v += list(q * np.array(size) / 2); n += [w] * 4
+    if edge:
+        v, n = np.array(v), np.array(n); half = np.array(size) / 2; way = np.sign(v); v = way * (half - min(edge, 0.49 * half.min() * 2) * (n == 0)); at_ = {(int(np.argmax(np.abs(q))), *w.astype(int)): i for i, (q, w) in enumerate(zip(n, way))}
+        def face(ids): a, b, c = v[list(ids[:3])]; f = np.cross(b - a, c - a) @ v[list(ids)].mean(0) > 0; ids = ids if f else ids[::-1]; t.extend([[ids[0], ids[k], ids[k + 1]] for k in range(1, len(ids) - 1)])
+        for x in (-1, 1):
+            for y in (-1, 1):
+                face((at_[0, x, y, -1], at_[1, x, y, -1], at_[1, x, y, 1], at_[0, x, y, 1])); face((at_[0, x, -1, y], at_[2, x, -1, y], at_[2, x, 1, y], at_[0, x, 1, y])); face((at_[1, -1, x, y], at_[2, -1, x, y], at_[2, 1, x, y], at_[1, 1, x, y]))
+                for z in (-1, 1): face((at_[0, x, y, z], at_[1, x, y, z], at_[2, x, y, z]))
     return np.array(v) @ m.T + at, np.array(n) @ m.T, np.array(t)
+
+
+def tilted(v, yaw, lean=(0, 0)):
+    c, s = np.cos(yaw), np.sin(yaw); a, b = np.sin(lean[0]), np.sin(lean[1]); v = v @ np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]]).T; return v + np.stack([a * v[:, 1], 0 * v[:, 1], b * v[:, 1]], 1)
+
+
+def rock(size, seed, planes=16, n=40):
+    """A block broken out of a slab, `size` its three sides in metres, its foot at 0."""
+    r = np.random.default_rng(seed); u, v = np.meshgrid(np.linspace(0, 2 * np.pi, n + 1), np.linspace(0, np.pi, n // 2 + 1)); d = np.stack([np.cos(u) * np.sin(v), np.cos(v), np.sin(u) * np.sin(v)], -1); w = np.concatenate([np.eye(3), -np.eye(3)]) + r.normal(0, 0.10, (6, 3)); w = np.concatenate([w, r.normal(size=(planes, 3))]); w /= np.linalg.norm(w, axis=1, keepdims=True)
+    far = np.concatenate([r.uniform(0.42, 0.52, 6), r.uniform(0.55, 0.80, planes)]); q = (far / np.maximum(d @ w.T, 1e-3)).min(-1); q = q * (1 + 0.012 * np.sin(9 * u + r.uniform(0, 6)) * np.sin(7 * v)); a = d * q[..., None] * size; a[..., 1] += 0.45 * size[1]; a, n_, t = sheet(a)[:3]
+    if (n_ * (a - a.mean(0))).sum() < 0: n_, t = -n_, t[:, ::-1]
+    return a, n_, t
 
 
 def pipe(path, r, k=10):
@@ -73,7 +93,15 @@ def relief(h, steep):
 def field(seed):
     """Smooth noise anywhere on the plane, about -1 to 1: f(x, z, size)."""
     a = np.random.default_rng(seed).normal(size=(64, 64)).astype(np.float32); a = gaussian_filter(a, 0.6, mode='wrap'); a /= 1.6 * a.std()
-    return lambda x, z, size: map_coordinates(a, [np.asarray(z) / size + 17.3 * seed, np.asarray(x) / size + 7.7 * seed], order=3, mode='grid-wrap')
+    exact = lambda z, x: map_coordinates(a, [z, x], order=3, mode='grid-wrap'); drawn = []
+
+    def at(x, z, size):
+        z, x = np.asarray(z) / size + 17.3 * seed, np.asarray(x) / size + 7.7 * seed
+        if z.ndim != 2 or z.size < 200000 or max(z.shape) > 32000 or z.shape != x.shape: return exact(z, x)
+        # Many at once are read off a fine drawing of it, a tenth of the time.
+        if not drawn: g = np.arange(64 * 16) / 16; drawn.append(exact(*np.meshgrid(g, g, indexing='ij')))
+        return cv2.remap(drawn[0], (x % 64 * 16).astype(np.float32), (z % 64 * 16).astype(np.float32), cv2.INTER_CUBIC, borderMode=cv2.BORDER_WRAP)
+    return at
 
 
 def painted(colour, rough, normal=None, metal=None):

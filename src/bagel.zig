@@ -58,6 +58,7 @@ pub const Instance = shared.Instance;
 pub const Culling = shared.Culling;
 /// The sun's shadows, as `App.renderer.shadows` holds them; on by default.
 pub const Shadows = shadow.Settings;
+pub const Show = shadow.Show;
 /// Indirect light, as `App.renderer.gi` holds it; on by default.
 pub const IndirectLight = @import("render/gi.zig").Settings;
 /// Frames a still waits for the light indoors (`Effects.rooms`) to settle.

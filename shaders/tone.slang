@@ -260,6 +260,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     if (lens.eyes.w != 0) c = seen(regions, lens.eyes, c, uv);
 #endif
     if (tone.curve == 1) return float4(finish(srgbEncode(acesFitted(c)), position.xy), 1);
+    if (tone.curve == 5) return float4(finish(srgbEncode(saturate(c)), position.xy), 1);
     if (tone.curve == 4) return float4(finish(cones(c), position.xy), 1);
     float3 mapped = agx(c);
     if (tone.curve == 2) {

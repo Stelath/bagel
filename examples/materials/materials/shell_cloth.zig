@@ -5,7 +5,7 @@ const smooth = material.smooth;
 
 pub const size = .{ 0.24, 0.24 };
 /// Dull: a matt nylon mirrors little of what is before it, and its fibres catch light from the side.
-pub const finish: material.Finish = .{ .specular = 0.5, .cloth = .{ 0.03, 0.05, 0.035 }, .cloth_roughness = 0.6 };
+pub const finish: material.Finish = .{ .specular = 0.5, .cloth = .{ 0.026, 0.05, 0.022 }, .cloth_roughness = 0.6 };
 
 /// Metres between the thicker threads; a whole number of them to the tile.
 const between = 0.006;
@@ -22,7 +22,7 @@ pub fn make(m: material.Maker) !material.Surface {
         const off = @min(@abs(@mod(x, between) - between / 2.0), @abs(@mod(y, between) - between / 2.0));
         const rib = 1 - smooth(0.00025, 0.0005, off);
         h.* = 0.00005 * up + 0.00008 * rib + 0.0004 * fold;
-        c.* = material.shade(.{ 0.047, 0.108, 0.016 }, (0.7 + 0.3 * up) * (0.97 + 0.06 * id) * (1 + 0.10 * rib) * (1 + 0.02 * d));
+        c.* = material.shade(.{ 0.050, 0.125, 0.036 }, (0.7 + 0.3 * up) * (0.97 + 0.06 * id) * (1 + 0.10 * rib) * (1 + 0.02 * d));
         r.* = 0.84 - 0.06 * up;
     }
     return out;

@@ -203,7 +203,7 @@ pub const Stage = struct {
     sea: ?bagel.WorldSea = null,
     strands: []const bagel.Strand = &.{},
     sheets: []const bagel.Sheet = &.{},
-    lamps: []const bagel.Lamp = &.{},
+    lamps: []bagel.Lamp = &.{},
     /// Whether the light that comes off things lights others.
     /// It has loose snow of its own.
     snows: bool = false,
@@ -269,6 +269,12 @@ pub const Stage = struct {
         s.parts.items[part].with = with;
         s.parts.items[part].from = at;
         return true;
+    }
+
+    /// What grows there: `rows` holds a place, a size, a turn (x, y, z, w) and a kind for each, as the scripts of assets/ write them, and each kind has two of its sort to take in turn. None of them if one is missing.
+    pub fn plant(s: *Stage, kinds: []const [2][]const u8, rows: []align(4) const u8) !void {
+        for (kinds) |two| for (two) |name| if (try s.model(name) == null) return;
+        for (std.mem.bytesAsSlice([9]f32, rows), 0..) |p, i| _ = try s.use(kinds[@intFromFloat(p[8])][i % 2], .ground, .{ .position = p[0..3].*, .scale = p[3], .rotation = p[4..8].* });
     }
 
     /// Something that shines by itself: a box `size` metres a side, or a rod that long along x.
@@ -362,6 +368,7 @@ pub const Stage = struct {
 
     /// Lets go of what only the shots before it had.
     pub fn clear(s: *Stage) !void {
+        if (s.app.renderer.plume != null) try s.app.drawPlume(null);
         for (plain[0].items) |mesh| try s.app.removeMesh(mesh);
         plain[0].clearRetainingCapacity();
         std.mem.swap(std.ArrayList(bagel.MeshId), &plain[0], &plain[1]);

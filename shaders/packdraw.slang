@@ -122,6 +122,6 @@ Shaded fs_main(VsOut input) : SV_Target {
     // In a hollow the sun on its other walls lights it too.
     uint cascade;
     float3 thrown = 0;
-    if (open < 0.98 && sun.y > 0) thrown = s.base_color * s.base_color / PI * sky.sun_illuminance.rgb * ((1 - open) * 0.45 * about.x * sunVisibility(p, n, cascade));
+    if (open < 0.98 && sun.y > 0 && shadow.show < SHOW_COLOUR) thrown = s.base_color * s.base_color / PI * sky.sun_illuminance.rgb * ((1 - open) * 0.45 * about.x * sunVisibility(p, n, cascade));
     return shaded(shade(s, view.eye.xyz, float2(lit, open) * about, 1) + thrown);
 }

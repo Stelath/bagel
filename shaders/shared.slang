@@ -1343,7 +1343,7 @@ static const int2 GI_LOOKS = int2(1024, GI_SIZE.y);
 /// Of the tone pass (shaders/tone.slang) and the exposure meter (shaders/meter.slang).
 struct Tone {
     float exposure; // `Environment.exposureScale()` times `light_unit`
-    uint curve; // `ToneCurve` in src/render/environment.zig: 0 AgX, 1 ACES fitted, 2 and 3 AgX with contrast, 4 the eye's cones
+    uint curve; // `ToneCurve` in src/render/environment.zig: 0 AgX, 1 ACES fitted, 2 and 3 AgX with contrast, 4 the eye's cones, 5 none
     float follow; // `Environment.follow_scene`, or 0 with the renderer's meter off
     float rate; // of the meter's new reading, the share taken this frame
     float most; // `Environment.follow_most`
@@ -1402,7 +1402,7 @@ struct Gi {
     uint factor; // scene pixels per gathered texel along each axis
     uint frame; // steps each pixel's cone rotation
     uint level; // built this frame
-    uint history; // 1 when the gathered history is the last frame's
+    uint history; // 1 when the gathered history is the last frame's, 2 when that is but the last picture is no light (`--show`)
     uint cones; // per side gathered
     uint bounce; // 1 to add the light gathered at a cell to what it scatters
     uint ground; // 1 with a terrain, which `cs_inject` reads

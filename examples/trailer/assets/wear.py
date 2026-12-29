@@ -105,9 +105,9 @@ def lid(vented):
     out['trim'] = solid(b, least([shell(0.0008), -shell(-thick), rim + 0.003, 0.0045 - rim]))
     ear = lambda s: [ribbon([[(s * x0, y0 + w, z0) for x0, y0, z0 in zip(np.interp(t, (0, 0.6, 1), (0.088, 0.078, 0.028)), np.interp(t, (0, 0.6, 1), (y1, 0.050, 0.000)), np.interp(t, (0, 0.6, 1), (0.03, -0.070, -0.126)))] for w in (-0.007, 0, 0.007)], 0.002) for y1 in (0.03, 0.105) for t in [np.linspace(0, 1, 14)]]; out['strings'] = joined(ear(1) + ear(-1) + [ribbon([[(q, -0.004 + w, -0.127 - 0.010 * (1 - (q / 0.03) ** 2)) for q in np.linspace(-0.030, 0.030, 9)] for w in (-0.008, 0, 0.008)], 0.003)]); glasses = cap()
     if not vented:
-        # A sticker on its brow, 13 by 6.5 cm, on the shell's own front.
-        s, h = np.meshgrid(np.linspace(-0.065, 0.065, 61), np.linspace(0.107, 0.042, 31)); i, k = ((s - b.low[0]) / b.d).round().astype(int), ((h - b.low[2]) / b.d).round().astype(int); front = own[k, :, i]; j = (front > 0).argmax(-1); f = lambda q: np.take_along_axis(front, q[..., None], -1)[..., 0]; far = b.low[1] + b.d * (j - f(j) / (f(j) - f(j - 1))); far = cv2.GaussianBlur(far.astype(np.float32), (0, 0), 2.5)
-        out['badge'] = ribbon(np.stack([s, far - 0.0012, h], -1), 0.0006)
+        # A sticker on its brow, 13 by 6.5 cm, on the shell's own front; smoothed over a wider piece, for a blur flattens what lies at an edge.
+        s, h = np.meshgrid(np.linspace(-0.0823, 0.0823, 77), np.linspace(0.1243, 0.0247, 47)); i, k = ((s - b.low[0]) / b.d).round().astype(int), ((h - b.low[2]) / b.d).round().astype(int); front = own[k, :, i]; j = (front > 0).argmax(-1); f = lambda q: np.take_along_axis(front, q[..., None], -1)[..., 0]; far = b.low[1] + b.d * (j - f(j) / (f(j) - f(j - 1))); far = cv2.GaussianBlur(far.astype(np.float32), (0, 0), 2.5)
+        out['badge'] = ribbon(np.stack([s, far - 0.0012, h], -1)[8:-8, 8:-8], 0.0006)
     return out | dict(lens=glasses['lens'], frame=glasses['frame'])
 
 
@@ -516,7 +516,7 @@ if __name__ == '__main__':
     for name in ('suit_fly', 'suit_stand'):
         if wants(name):
             g = G(name); sky, dark = (0.006, 0.16, 0.56), (0.010, 0.011, 0.014); j = g['bone_rest']['points']; cloth = suited(g['suit'], j, *(suit(j, sky, dark, (0.008, 0.30, 0.60), w).done() for w in ('BAGEL', None)))
-            worn(name, g, None, None, None, gloves(ink, coal, white, ink), shoes(sky, Look.rubber, dark), helm('round', (0.010, 0.27, 0.13), ink, (0.010, 0.27, 0.13), 'BAGEL'), more=cloth, apart=name == 'suit_stand')
+            worn(name, g, None, None, None, gloves(ink, coal, white, ink), shoes(sky, Look.rubber, dark), helm('round', (0.008, 0.26, 0.20), ink, (0.008, 0.26, 0.20), 'BAGEL'), more=cloth, apart=name == 'suit_stand')
     if wants('hung'):
         g = G('hung'); s = Sheet(0.4, 0.4, 1024, 1024); s.c[:] = (0.012, 0.045, 0.26); s.paint(s.within(0.0018 - np.abs(np.mod(s.u, 0.02) - 0.010)), white); s.weave(0.0016, 0.0002); web = s.done(); more = []; mid = (g['bone_line_L']['points'][3] + g['bone_line_R']['points'][3]) / 2
         for k in 'LR': hip, knee = g[f'bone_line_{k}']['points'][3:5]; more.append(band(g['trousers'], hip * 0.72 + knee * 0.28, knee - hip + np.array([0, 0, 0.10 if k == 'L' else 0.10]), 0.060))

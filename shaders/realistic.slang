@@ -135,6 +135,10 @@ struct Realistic : ISurface {
             float3 indirect = leafIndirect(colour - direct, c_open);
             colour = lerp(colour, direct + sqrt(f.crown) * indirect, seen_thin * (1 - shadow.baked));
         }
+        if (shadow.show >= SHOW_DIRECT) {
+            float3 direct = (sun * lit / PI + sun * (fresnel * highlight)) / samples;
+            return shadow.show == SHOW_DIRECT ? direct : colour - direct;
+        }
         return colour;
     }
 };

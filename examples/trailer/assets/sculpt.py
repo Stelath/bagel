@@ -167,6 +167,14 @@ def outside(mesh, boxes):
     v, n, uv, t, material = mesh; c = v[t].mean(1); return v, n, uv, t[~np.any([((c > low) & (c < high)).all(1) for low, high in boxes], 0)], material
 
 
+def whole(v, n, t, least=0.06):
+    """A mesh without its crumbs: no piece that hangs together and is smaller than `least`."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    count, piece = connected_components(coo_matrix((np.ones(2 * len(t)), (t[:, :2].T.ravel(), t[:, 1:].T.ravel())), (len(v), len(v))), False); low, high = np.full((count, 3), np.inf), np.full((count, 3), -np.inf)
+    np.minimum.at(low, piece, v); np.maximum.at(high, piece, v); return v, n, t[(high - low).max(1)[piece[t[:, 0]]] >= least]
+
+
 def facing(v, t):
     """Each place's normal, from its triangles."""
     q = np.zeros_like(v); face = np.cross(v[t[:, 1]] - v[t[:, 0]], v[t[:, 2]] - v[t[:, 0]]); [np.add.at(q, t[:, j], face) for j in range(3)]; return q / (np.linalg.norm(q, axis=1, keepdims=True) + 1e-9)
@@ -257,7 +265,7 @@ def crack_planes():
     strip = [face((1085, 330, 2.80), (1190, 680, 3.38), (1110, 560, 5.2)), face((1090, 350, 2.72), (1190, 675, 3.36), (1250, 360, 2.55)), over((1085, 330, 2.80), (1255, 355, 2.55), 0.5), back(-6.0), (at(1275, 355, 2.55), wide((1275, 355), (1455, 850)))]
     right = [face((1262, 360, 2.48), (1440, 850, 3.49), (1330, 560, 5.2)), face((1330, 300, 2.10), (1700, 970, 2.66), (1905, 240, 1.38)), over((1290, 285, 2.22), (1460, 192, 1.71), 0.95), over((1460, 192, 1.71), (1910, 225, 1.37), 0.95), back(-5.0)]
     stop = [face((985, 385, 4.46), (1075, 360, 3.62), (1040, 475, 3.47)), face((990, 480, 3.60), (1100, 460, 3.30), (1045, 505, 4.6)), over((980, 372, 4.52), (1090, 350, 3.55), 0.15), back(-5.4), (at(1130, 420, 3.4), wide((1110, 340), (1140, 480))), (at(950, 420, 3.9), -wide((940, 360), (965, 480)))]
-    tower = [face((1010, 180, 12.5), (1060, 20, 15.0), (1230, 190, 10.0)), face((1010, 180, 12.5), (1050, 15, 15.0), (1015, 90, 19.0)), over((1050, -10, 15.3), (1330, 0, 12.5), 0.8), face((1330, 0, 12.5), (1375, 150, 9.5), (1390, 60, 17.0)), back(-15.5)]
+    tower = [face((1010, 180, 12.5), (1060, 20, 15.0), (1230, 190, 10.0)), face((1010, 180, 12.5), (1050, 15, 15.0), (1015, 90, 19.0)), over((1085, -130, 15.6), (1320, -80, 12.8), 0.8), face((1330, 0, 12.5), (1375, 150, 9.5), (1390, 60, 17.0)), back(-15.5)]
     side = lambda x, y, far, a, b, s: (at(x, y, far), s * wide(a, b))
     spire = [face((868, 196, 5.0), (908, 190, 5.0), (960, 322, 4.7)), side(908, 190, 5.0, (908, 190), (974, 305), 1), side(868, 196, 5.0, (868, 196), (952, 330), -1), over((868, 196, 5.0), (908, 190, 5.0), 0.3), back(-6.2), below(1.2)]
     nub = [face((948, 226, 8.3), (978, 174, 8.3), (1006, 205, 8.5)), side(948, 226, 8.3, (948, 226), (962, 178), -1), over((958, 180, 8.3), (1002, 188, 8.5), 0.3), side(1010, 200, 8.5, (1010, 188), (990, 260), 1), back(-10.0), below(4.2)]
@@ -296,21 +304,30 @@ def drift():
     h += np.exp(l) * (0.012 * wave(26, 9) + 0.003 * wave(50, 34) + 0.0022 * wave(150, 90)); return a, l, h.astype(np.float32)
 
 
+def brow(z):
+    """The bank's crest, how far to the right and how high, by how far on: it climbs steeply away from the eye."""
+    at = (0.4, 0.73, 0.78, 0.885, 1.02, 1.13, 1.26, 1.41, 1.60, 1.70, 2.1, 2.6, 3.5); return [np.interp(-z, at, q).astype(np.float32) for q in ((-1.20, -1.50, -1.545, -1.65, -1.76, -1.83, -1.89, -1.97, -2.05, -2.15, -2.45, -2.70, -3.2), (-0.50, -0.37, -0.30, -0.20, -0.07, 0.09, 0.30, 0.57, 0.95, 1.20, 1.90, 2.40, 2.8))]
+
+
 def gap(b, blown):
-    """What the wind scoured out between the bank and the rock: the bank ends in a wall that hangs over a little, before it a level floor, and one tongue of snow reaches over to the rock, whose thin end is `tongue`'s."""
+    """What the wind scoured out between the bank and the rock: the bank ends in a side that leans back by 60 degrees and runs out into a level floor, and one tongue of snow reaches over to the rock, whose thin end is `tongue`'s."""
     from scipy.interpolate import RBFInterpolator
-    line = np.interp(-b.z, (0.5, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.6, 1.8, 2.0, 2.2, 2.4, 2.6, 3.5), (-0.6, -1.42, -1.60, -1.68, -1.73, -1.80, -1.86, -1.91, -1.95, -2.05, -2.18, -2.32, -2.41, -2.55, -3.1)); hang = 0.10 + np.interp(b.y, (-0.4, -0.2, 0.0, 0.3, 0.6, 0.9, 1.3, 2.0), (-0.04, -0.03, 0.0, 0.03, 0.03, -0.03, -0.18, -0.5))
-    wall = (line + hang + 0.010 * b.noise(0.24, 18) + 0.003 * b.noise((0.10, 0.07, 0.10), 19, 2) - b.x) / 1.1
-    q = np.array([(-1.3, -0.24, -0.8), (-1.6, -0.27, -1.0), (-1.3, -0.29, -1.1), (-1.7, -0.29, -1.2), (-1.3, -0.33, -1.35), (-1.8, -0.31, -1.45), (-1.5, -0.38, -1.6), (-1.9, -0.36, -1.75), (-1.4, -0.37, -1.8), (-2.0, -0.42, -2.0), (-1.4, -0.43, -2.0), (-2.2, -0.50, -2.4), (-1.4, -0.52, -2.4), (-2.4, -0.60, -3.0), (-1.4, -0.65, -3.0)])
+    x, y = brow(b.z)
+    q = np.array([(-1.5, -0.44, -0.65), (-1.3, -0.36, -0.8), (-1.6, -0.30, -1.0), (-1.3, -0.29, -1.1), (-1.7, -0.29, -1.2), (-1.3, -0.33, -1.35), (-1.8, -0.31, -1.45), (-1.5, -0.38, -1.6), (-1.9, -0.36, -1.75), (-1.4, -0.37, -1.8), (-2.0, -0.42, -2.0), (-1.4, -0.43, -2.0), (-2.2, -0.50, -2.4), (-1.4, -0.52, -2.4), (-2.4, -0.60, -3.0), (-1.4, -0.65, -3.0), (-1.0, -0.20, -1.0), (-0.93, -0.12, -1.15), (-0.95, -0.14, -1.45), (-0.65, -0.08, -1.15), (-0.65, -0.12, -1.6)])
     floor = RBFInterpolator(q[:, [0, 2]], q[:, 1], smoothing=0.01)(np.stack([g.ravel() for g in np.broadcast_arrays(b.x[0], b.z[:, 0])], 1)).reshape(b.shape[0], 1, b.shape[2]) + 0.006 * b.noise((0.15, 9, 0.15), 20)
-    a, c = np.array([-1.82, 0.44, -1.24]), np.array([-1.40, 0.27, -1.15]); t = np.clip(((b.x - a[0]) * (c - a)[0] + (b.y - a[1]) * (c - a)[1] + (b.z - a[2]) * (c - a)[2]) / ((c - a) @ (c - a)), 0, 1)
-    tongue = 0.085 * (1 - t) ** 1.3 + 0.012 - np.sqrt(sum((g - (o + t * (e - o))) ** 2 * k for g, o, e, k in zip((b.x, b.y, b.z), a, c, (1, 2.2, 1)))); inside = np.clip((-0.75 - b.x) / 0.2, 0, 1)
-    return smax(smax(smin(blown, wall, 0.42), np.where(inside > 0, (floor - 1.1 * smax(line + 0.08 - b.x, 0, 0.16) - b.y) / 1.25 - 0.5 * (1 - inside), -1), 0.24), tongue, 0.04).astype(np.float32)
+    low = np.cross(*(seen(turned(0, 30, 8), *LENS, x, 1110, 1.0) for x in (60, 1100))); low *= np.sign(low[1]); floor = smin(floor, (-(low[0] * b.x + low[2] * b.z) / low[1]).astype(np.float32), 0.05)
+    # It rises to the front of the left rock's foot, or one looks up under the rock; right of that a hole stays open.
+    u, v = b.x + 1.58, b.z + 1.36; along, out = 0.514 * u - 0.857 * v, 0.857 * u + 0.514 * v; on = np.clip((along + 0.35) / 0.2, 0, 1) * np.clip((0.42 - along) / 0.14, 0, 1)
+    floor = floor + on * (smax(floor, (-0.135 - 0.62 * np.maximum(out, 0) + 0.010 * b.noise((0.10, 9, 0.10), 23)).astype(np.float32), 0.07) - floor)
+    wall = (x + 0.34 * (y - smax(b.y, floor, 0.22)) + 0.014 * b.noise(0.24, 18) + 0.003 * b.noise((0.10, 0.07, 0.10), 19, 2) - b.x) / 1.25
+    a, c = np.array([-1.86, 0.52, -1.40]), np.array([-1.42, 0.345, -1.02]); t = np.clip(((b.x - a[0]) * (c - a)[0] + (b.y - a[1]) * (c - a)[1] + (b.z - a[2]) * (c - a)[2]) / ((c - a) @ (c - a)), 0, 1)
+    tongue = 0.20 * (1 - t) ** 1.6 + 0.015 - np.sqrt(sum((g - (o + t * (e - o))) ** 2 * k for g, o, e, k in zip((b.x, b.y, b.z), a, c, (1, 2.2, 1)))); inside = np.clip((-0.45 - b.x) / 0.2, 0, 1)
+    return smax(smax(smin(blown, wall, 0.38), np.where(inside > 0, (floor - 1.1 * smax(x - 0.05 - b.x, 0, 0.16) - b.y) / 1.25 - 0.5 * (1 - inside), -1), 0.26), tongue, 0.16).astype(np.float32)
 
 
 def tongue():
     """The end of the snow that reaches from the bank over to the rock, which is too thin for the bank's own steps."""
-    way = np.array(((-1.74, 0.415, -1.23), (-1.52, 0.345, -1.15), (-1.385, 0.285, -0.99), (-1.23, 0.225, -0.82))); thick = (0.085, 0.052, 0.024, 0.004)
+    way = np.array(((-1.66, 0.445, -1.23), (-1.50, 0.38, -1.09), (-1.36, 0.308, -0.935), (-1.28, 0.240, -0.826), (-1.235, 0.211, -0.800))); thick = (0.085, 0.045, 0.020, 0.011, 0.003)
     c = Block(way.min(0) - 0.12, way.max(0) + 0.12, 0.006); g = [np.broadcast_to(q, c.shape) for q in (c.x, c.y, c.z)]; f = np.full(c.shape, -1, np.float32)
     for a, d, u, v in zip(way, np.diff(way, axis=0), thick, thick[1:]):
         t = np.clip(sum((q - o) * e for q, o, e in zip(g, a, d)) / (d @ d), 0, 1); f = np.maximum(f, u + t * (v - u) - np.sqrt(sum(k * (q - o - t * e) ** 2 for q, o, e, k in zip(g, a, d, (1, 3, 1)))))
@@ -330,12 +347,17 @@ def crack_shapes():
     side = np.clip((-0.13 - b.x) / 0.35, 0, 1); ground = ground - 0.30 * side * np.clip(1 - 2 * bank, 0, 1) - 0.26 * np.exp(-((b.x - at(1090, 800, 2.45)[0]) / 0.17) ** 2) * np.exp(-((b.z - at(1090, 800, 2.45)[2]) / 0.9) ** 2); still = np.clip((b.x + 0.80) / 0.35, 0, 1) # nobody trod below the bank
     snow = (ground - b.y) * steep + 0.012 * still * lump + still * (0.055 * (0.8 - np.abs(b.noise((0.30, 0.5, 0.22), 14))) + 0.026 * (np.abs(b.noise(0.11, 15)) - 0.7) + 0.009 * (np.abs(b.noise(0.05, 17)) - 0.7))
     def heap(p, size): return 1 - np.sqrt(((b.x - p[0]) / size[0]) ** 2 + ((b.y - p[1]) / size[1]) ** 2 + ((b.z - p[2]) / size[2]) ** 2)
-    dug = np.maximum.reduce([s[1] * heap(at(*p), s) for p, s in (((820, 1010, 1.95), (0.40, 0.52, 0.42)), ((790, 880, 1.82), (0.25, 0.27, 0.27)), ((935, 960, 2.15), (0.34, 0.36, 0.36)), ((700, 1085, 1.62), (0.25, 0.30, 0.28)), ((1010, 1050, 2.24), (0.30, 0.28, 0.38)))])
+    dug = np.maximum.reduce([s[1] * heap(at(*p), s) for p, s in (((820, 1010, 1.88), (0.40, 0.52, 0.42)), ((790, 880, 1.66), (0.25, 0.27, 0.27)), ((935, 960, 2.15), (0.34, 0.36, 0.36)), ((700, 1085, 1.62), (0.25, 0.30, 0.28)), ((715, 930, 1.36), (0.22, 0.25, 0.24)), ((640, 1040, 1.18), (0.16, 0.18, 0.18)), ((1010, 1050, 2.24), (0.30, 0.28, 0.38)))] + [r * heap(q, (r, r, r)) for *q, r in ((-0.27, 0.14, -1.27, 0.25), (-0.38, 0.06, -1.31, 0.26), (-0.49, -0.03, -1.34, 0.27), (-0.56, -0.19, -1.34, 0.27))])
     # Thrown up in lumps with creases between them, large and small.
-    burst = 0.075 * (np.abs(b.noise((0.24, 0.34, 0.24), 21)) - 0.7) + 0.050 * (np.abs(b.noise((0.10, 0.15, 0.10), 22)) - 0.7) + 0.012 * (np.abs(b.noise(0.05, 23)) - 0.7) + 0.004 * grain; snow = smax(snow, dug + still * burst, 0.03) + 0.003 * still * grain
+    burst = 0.075 * (np.abs(b.noise((0.24, 0.34, 0.24), 21)) - 0.7) + 0.050 * (np.abs(b.noise((0.10, 0.15, 0.10), 22)) - 0.7) + 0.012 * (np.abs(b.noise(0.05, 23)) - 0.7) + 0.004 * grain; snow = smax(snow, dug + burst, 0.03) + 0.003 * still * grain
     # Close by the bank is part of the same volume, and runs down into what was trodden: as a heightfield about the eye its steep side is long thin triangles, and the grain of the snow combs them into hair.
     a, l, h = drift(); x, z = b.x[0], b.z[:, 0]; far = np.log(np.clip(np.hypot(x, z), 0.35, 24)); top = map_coordinates(h, [(np.arctan2(x, -z) + np.pi) / (2 * np.pi) * (a.shape[0] - 1), (far - np.log(0.35)) / np.log(24 / 0.35) * (a.shape[1] - 1)], order=1, mode='nearest')[:, None, :]
+    # It is a ridge, not a step: left of its brow it falls away nearly as steeply.
+    u, v = brow(b.z); left = u - b.x; on = np.clip((-0.3 - b.z) / 0.3, 0, 1) * np.clip((3.4 + b.z) / 0.8, 0, 1); there = np.take_along_axis(top, np.clip(np.round((u - b.low[0]) / b.d), 0, b.shape[2] - 1).astype(int), 2)
+    top = top + on * ((v + 0.04 - there) * np.clip((1.9 - left) / 1.5, 0, 1) - 0.5 * smax(np.minimum(left, 0.8), 0, 0.1) * np.clip((1.9 - left) / 0.7, 0, 1))
     blown = gap(b, ((top - b.y) / np.sqrt(1 + sum(g ** 2 for g in np.gradient(top, b.d, axis=(0, 2))))).astype(np.float32)); blown += 0.003 * (np.abs(b.noise(0.10, 31)) - 0.7) + 0.002 * b.noise(0.055, 32); trodden = snow; white = smax(snow, blown, 0.2).astype(np.float32)
+    # Where it lies against rock it clings a few centimetres up it, or an edge that only just breaks through shows as shards.
+    white = np.maximum(white, np.minimum(white + 0.035 + 0.015 * b.noise(0.12, 27), np.maximum.reduce([*cut.values()]) + 0.012)).astype(np.float32)
     # What is near is finer: the heap, and pillows on the ledge of the left one, thick in the middle, thin at the rim and nearly flat below.
     def window(some, d):
         # The room those lumps take up, in finer steps, and the snow that is there.
@@ -352,7 +374,7 @@ def crack_shapes():
         # Round all over, dented where bits fell on it.
         f = (1 - np.sqrt(((c.x - p[0]) / size[0]) ** 2 + ((c.z - p[2]) / size[2]) ** 2 + (up / tall) ** 2)) * size[1] + 0.007 * c.noise(0.13, 73, 2) + 0.0015 * (0.7 - np.abs(c.noise(0.035, 74)))
         return c, smin(f, p[0] + torn * size[0] + 0.014 * rough + 0.10 * up - c.x, 0.02)
-    parts += [pillow(np.array([-1.154, 0.435, -0.908]), (0.15, 0.13, 0.23)), pillow(np.array([-0.813, 0.390, -1.019]), (0.27, 0.19, 0.19), 0.72)]
+    parts += [pillow(np.array([-1.20, 0.47, -0.99]), (0.18, 0.185, 0.24)), pillow(np.array([-0.819, 0.437, -1.12]), (0.22, 0.13, 0.16), 0.72)]
     whole = b.mesh(white, None); some = lambda m, here: (*m[:3], m[3][map_coordinates(here.astype(np.float32), ((m[0][m[3]].mean(1) - b.low) / b.d)[:, ::-1].T, order=1) > 0.5], None)
     far_off = Block((-2.5, 3.6, -16.0), (8.5, 16.0, -4.6), 0.07); lain = [*crack_snow(at, planes | beyond), crack_fir(), crack_hill()]
     p = np.stack([np.exp(l) * np.sin(a), h, -np.exp(l) * np.cos(a)], -1); d = np.cross(np.gradient(p, axis=0), np.gradient(p, axis=1)); d *= np.sign(d[..., 1:2]); d /= np.linalg.norm(d, axis=2, keepdims=True)
@@ -385,17 +407,17 @@ def crack_snow(at, planes):
         inside = lambda p: map_coordinates(rock, ((p - c.low) / d)[:, ::-1].T, order=1); t = t[inside(v[t].mean(1)) < 0.03]; under = np.clip(inside(v) / 0.012, 0, 1); into = np.stack([map_coordinates(np.gradient(rock, d, axis=k), ((v - c.low) / d)[:, ::-1].T, order=1) for k in (2, 1, 0)], 1)
         v = v + 0.06 * (under * under * (3 - 2 * under))[:, None] * into; used, t = np.unique(t, return_inverse=True); return v[used] @ LEVEL, n[used] @ LEVEL, None, t.reshape(-1, 3), None
     # What slid down from above lies in heaps along the crest and over the block in the gap, and the great cushion over the right one hangs from what is higher still: where in the picture, how far off, half how wide and how thick.
-    heaps = [(at(x, y, far), (w, tall, w)) for x, y, far, w, tall in ((790, 240, 3.70, 0.30, 0.24), (835, 300, 3.62, 0.24, 0.22), (870, 215, 4.30, 0.34, 0.24), (905, 185, 4.85, 0.34, 0.22), (905, 315, 3.95, 0.24, 0.22), (950, 300, 4.40, 0.28, 0.22), (965, 250, 4.90, 0.26, 0.22), (1012, 330, 4.10, 0.27, 0.25), (1085, 320, 3.50, 0.22, 0.16))] + [(at(1800, 75, 2.62), (1.05, 0.62, 0.72))]
+    heaps = [(at(x, y, far), (w, tall, w)) for x, y, far, w, tall in ((790, 220, 3.70, 0.26, 0.20), (835, 270, 3.62, 0.22, 0.18), (870, 215, 4.30, 0.30, 0.18), (905, 200, 4.85, 0.28, 0.16), (905, 290, 3.95, 0.22, 0.16), (950, 300, 4.40, 0.24, 0.18), (965, 250, 4.90, 0.24, 0.20), (1012, 315, 4.10, 0.20, 0.18), (1085, 300, 3.50, 0.16, 0.10))] + [(at(1800, 75, 2.62), (1.05, 0.62, 0.72))]
     slid = lambda c: reduce(lambda a, b: smax(a, b, 0.5), [1 - np.sqrt(sum(((a - o) / w) ** 2 for a, o, w in zip((c.x, c.y, c.z), LEVEL @ p, size))) for p, size in heaps]) + 0.35 * (np.abs(c.noise(0.26, 63)) - 0.55) + 0.12 * (np.abs(c.noise(0.12, 64)) - 0.6)
-    return [fallen([k for k in planes if k not in ('foot', 'sill', 'heel', 'tower', 'nub')], (-3.2, 0.0, -6.4), (3.2, 3.6, -0.3), 0.016, 0.30, slid), fallen(['tower', 'nub'], (-2.0, 2.5, -15.0), (8.0, 13.0, -5.0), 0.05, 0.5, broken=0.25)]  # so far its ledges broke off
+    return [fallen([k for k in planes if k not in ('foot', 'sill', 'heel', 'tower', 'nub')], (-3.2, 0.0, -6.4), (3.2, 3.6, -0.3), 0.016, 0.20, slid), fallen(['tower', 'nub'], (-2.0, 2.5, -15.0), (8.0, 13.0, -5.0), 0.05, 0.5, broken=0.25)]  # so far its ledges broke off
 
 
 def crack_hill():
     """The hillside far left of the rocks of `crack`, a heightfield about the eye: how high it stands against the sky, degrees, by the way there (0 along -z), as the pictures have it."""
     a, l = np.meshgrid(np.radians(np.linspace(-100, 0, 420)), np.linspace(np.log(4.5), np.log(34), 330), indexing='ij'); r = np.exp(l); rng = np.random.default_rng(12)
     wave = lambda n, m: zoom(rng.normal(size=(n, m)), (a.shape[0] / n, a.shape[1] / m), order=3)
-    sky = np.interp(np.degrees(a), (-100, -88, -76, -66, -56, -48.7, -46.4, -43.5, -40, -36.8, -34, -29, -20, 0), (-12, -8, 8, 24, 34, 30.2, 27.4, 24.4, 21.7, 20.2, 19.6, 18, 14, 4)); sky = np.apply_along_axis(lambda q: gaussian_filter(q, 6), 0, sky)
-    far = np.exp(-(l - np.log(14)) ** 2 / 0.32); y = r * np.tan(np.radians(sky)) * far - 2.6 * (1 - far)
+    sky = np.interp(np.degrees(a), (-100, -88, -78, -66, -60, -56, -48.7, -46.4, -43.5, -40, -36.8, -34, -29, -20, 0), (-50, -45, -35, -5, 28, 34, 30.2, 27.4, 24.4, 21.7, 20.2, 19.6, 18, 14, 4)); sky = np.apply_along_axis(lambda q: gaussian_filter(q, 6), 0, sky)
+    far = np.exp(-(l - np.log(14)) ** 2 / 0.32); y = r * np.tan(np.radians(sky)); y = y * far + np.minimum(y, -2.6) * (1 - far)
     # Blown into ripples and long waves, and strewn with what slid down it.
     y += r * (0.009 * wave(9, 12) + 0.0022 * wave(26, 60) + 0.0011 * wave(60, 150)) + 0.13 * np.clip(wave(120, 100) - 0.8, 0, 1.5) * np.exp(-((np.degrees(a) + 40) / 5) ** 2 - ((l - np.log(12)) / 0.16) ** 2)
     p = np.stack([r * np.sin(a), y, -r * np.cos(a)], -1); d = np.cross(np.gradient(p, axis=0), np.gradient(p, axis=1)); d *= np.sign(d[..., 1:2]); d /= np.linalg.norm(d, axis=2, keepdims=True); n, m = a.shape; k = np.arange(n * m).reshape(n, m)
@@ -404,9 +426,9 @@ def crack_hill():
 
 
 def crack_fir():
-    """The bushes below that fir, so deep under snow that they are mounds."""
+    """The bushes below that fir, so deep under snow that they are cushions, one on the other."""
     c = Block((-7.7, -3.6, -3.3), (-3.2, 0.4, 2.2), 0.025); f = np.full(c.shape, -1, np.float32)
-    for p, size in (((-5.45, -1.25, -0.05), (0.75, 0.42, 0.60)), ((-5.75, -0.85, -0.95), (0.65, 0.42, 0.55)), ((-4.65, -1.60, 0.55), (0.60, 0.33, 0.50))): f = np.maximum(f, min(size) * (1 - np.sqrt(sum(((a - o) / w) ** 2 for a, o, w in zip((c.x, c.y, c.z), p, size)))))
+    for p, size in (((-4.69, -1.74, -0.11), (0.78, 0.66, 0.72)), ((-5.04, -1.95, 0.64), (0.56, 0.34, 0.5)), ((-4.53, -2.03, 0.7), (0.74, 0.36, 0.62)), ((-4.24, -1.73, -0.7), (0.56, 0.3, 0.5))): f = np.maximum(f, min(size) * (1 - np.sqrt(sum(((a - o) / w) ** 2 for a, o, w in zip((c.x, c.y, c.z), p, size)))))
     f = gaussian_filter(f, 2.2) + 0.02 * c.noise(0.16, 51); v, n, _, t, _ = c.mesh(smax(laid(f, c.d, 0.10, 9, steep=55), f, 0.03).astype(np.float32), None); return v @ LEVEL, n @ LEVEL, None, t, None
 
 
@@ -420,13 +442,16 @@ def crack(materials):
     """Blocks of dark schist grown over with lichen, a gap between them stopped by another, snow on top and dug out in front. The eye is at 0 and looks up at the gap along -z.
     `materials` holds what examples/materials/materials makes of these four. Its shapes come from the file SHAPES names, if it does: `sculpt.py shapes FILE` makes that, on a machine with 10 GB to spare."""
     shapes = os.environ.get('SHAPES'); file = np.load(shapes) if shapes else None; shapes = {k[:-2]: [file[f'{k[:-1]}{i}'] for i in range(3)] for k in file if k.endswith('/0')} if shapes else crack_shapes(); at, planes = crack_planes(); beds = crack_beds(at, planes)
+    shapes = {k: whole(*m[:3]) if k[:4] in ('snow', 'bank') else m for k, m in shapes.items()}
+    # The heap had climbed the crack between the ledge and the lead block: a white splinter there.
+    v = shapes['bank2'][0]; v[:, 1] = np.where((v[:, 0] < -0.44) & (v[:, 2] < -1.02), np.minimum(v[:, 1], 0.15), v[:, 1])
     sunny, shady, dug, fallen = (made(f'{materials}/{k}') for k in ('lichen_rock', 'lichen_rock_dark', 'packed_snow', 'settled_snow'))
-    sunny[0]['factor'] = (1.19, 1.10, 1.29); shady[0]['factor'] = (2.5, 2.45, 2.8)  # this rock is a colder grey, and what lies in the shade not as dark; the ledge is the black one, though the light finds it
+    sunny[0]['factor'] = (0.70, 0.70, 0.92); shady[0]['factor'] = (2.5, 2.35, 2.5)  # this rock is a colder grey, and what lies in the shade not as dark; the ledge is the black one, though the light finds it
     block = lambda k, stuff: clad(shapes.pop(k), stuff, planes[k], np.array(beds[k][0], float) / np.linalg.norm(beds[k][0]))
     left = [block(k, sunny) for k in ('lead', 'heel', 'nub', 'slab')]
     # The one strong colour of the place: a yellow lichen down the block in the middle.
     yellow = crusts(left[3], ((-0.20, 1.60, -2.27, 0.055, 1.2), (-0.24, 1.50, -2.21, 0.050, 1.2), (-0.20, 1.38, -2.14, 0.042, 1.5), (-0.20, 1.20, -2.09, 0.050, 1.4), (-0.18, 1.10, -2.08, 0.036, 1.0), (-0.09, 0.86, -2.13, 0.024, 1.3), (-0.23, 0.76, -2.22, 0.030, 1.0)), {'factor': (0.44, 0.37, 0.035), 'roughness': 0.95})
-    left = joined(*left); ledge = joined(*(block(k, ({**shady[0], 'factor': (3.9, 3.85, 4.9)}, *shady[1:])) for k in ('foot', 'sill'))); right = joined(*(block(k, shady) for k in ('strip', 'right', 'rib_a', 'rib_b', 'stop', 'tower', 'spire'))); print('blocks', len(left[3]), len(right[3]), flush=True)
+    left = joined(*left); ledge = joined(*(block(k, ({**shady[0], 'factor': (2.2, 2.2, 3.0)}, *shady[1:])) for k in ('foot', 'sill'))); right = joined(*(block(k, shady) for k in ('strip', 'right', 'rib_a', 'rib_b', 'stop', 'tower', 'spire'))); print('blocks', len(left[3]), len(right[3]), flush=True)
     # The bed and the heap, snow0 and 1, were trodden and dug; all else lies as it fell.
     # The bank and the hillside have their grain laid on square to the way they lean, the hillside a larger one, or it shows how often that is repeated.
     def aslant(n): n = n.mean(0); n /= np.linalg.norm(n); a = np.cross(n, (0, 0, 1)); a /= np.linalg.norm(a); return np.stack([a, n, np.cross(a, n)], 1)
