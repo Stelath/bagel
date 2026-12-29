@@ -19,7 +19,7 @@ lot.OUT = OUT
 DEM = np.load(HEIGHTS); ACROSS = 6000.0
 # One for each name, as `Parts` tells materials apart by which object they are.
 recipe = functools.cache(lambda name: {'name': name})
-PLANTS = ['karoo_l', 'karoo_m', 'karoo_s', 'oak', 'tree', 'bush_a', 'bush_c', 'grass_large_b', 'grass_mid_a', 'hay_d', 'hay_e', 'rock_a', 'rock_b', 'stone', 'flower_c', 'van', 'truck', 'car_white', 'car_dark', 'pebble_a', 'pebble_b', 'pebble_c', 'lucida_a', 'lucida_b', 'lucida_c', 'lucida_e', 'mustard_a', 'mustard_b', 'gambel_a', 'gambel_b', 'dry_a', 'dry_b', 'straw_a', 'straw_b']
+PLANTS = ['karoo_l', 'karoo_m', 'karoo_s', 'oak', 'tree', 'bush_a', 'bush_c', 'grass_large_b', 'grass_mid_a', 'hay_d', 'hay_e', 'rock_a', 'rock_b', 'stone', 'flower_c', 'van', 'truck', 'car_white', 'car_dark', 'pebble_a', 'pebble_b', 'pebble_c', 'lucida_a', 'lucida_b', 'lucida_c', 'lucida_e', 'mustard_a', 'mustard_b', 'gambel_a', 'gambel_b', 'dry_a', 'dry_b', 'straw_a', 'straw_b', 'low_a', 'low_b']
 smooth = lambda a, b, x: (lambda t: t * t * (3 - 2 * t))(np.clip((x - a) / (b - a), 0, 1))
 
 
@@ -203,18 +203,18 @@ def trail():
     """A stony red path down through scrub oaks, as seen by one who looks back up it."""
     p = Piece((420, -760), 20, 0.5)
     def shape(x, z):
-        mid = way(z); d = np.abs(x - mid) - 0.55; base = p.around(x, z); up = -1.0 + 0.10 * -z * (z < 0) + 0.12 * -z * (z >= 0)
-        h = up + np.where(x > mid, -0.32 * np.clip(d - 0.3, 0, 5), 0.42 * np.clip(d - 0.1, 0, 5)) - 0.10 * smooth(0.5, -0.5, d); away = smooth(14, 45, np.hypot(x, z)); h = h * (1 - away) + base * away
+        mid = way(z); d = np.abs(x - mid) - np.where(x > mid, 0.55, 1.05); base = p.around(x, z); up = -1.0 + 0.10 * -z * (z < 0) + 0.12 * -z * (z >= 0)
+        h = up + np.where(x > mid, -0.32 * np.clip(d - 0.3, 0, 5), 0.07 * np.clip(d - 0.1, 0, 5)) - 0.10 * smooth(0.5, -0.5, d); away = smooth(14, 45, np.hypot(x, z)); h = h * (1 - away) + base * away
         return h + 0.09 * N1(x, z, 1.4) * smooth(-0.2, 0.8, d) + clods(x, z, 0.004 + 0.035 * smooth(-0.1, 0.8, d)), 1.0 - 1.4 * smooth(1.2, 3.5, d + N2(x, z, 1.5))
     r = np.random.default_rng(4); h = lambda x, z: shape(x, z)[0]; off = lambda x, z: np.abs(x - way(z))
     # In the picture thickets stand on the right down to the edge of the path, and on the left dry grass comes first; small oaks behind both.
     side = lambda x, z: x - way(z)
-    return p, shape, 90, [scattered(r, 900, (-24, 24, -34, 24), h, lambda x, z: smooth(2.6, 4.2, off(x, z)) * 0.24, ['gambel_a', 'gambel_b'], (0.70, 1.15)),
-        scattered(r, 1500, (0, 11, -32, 20), h, lambda x, z: smooth(1.35, 1.9, side(x, z)) * 0.42, ['oak', 'tree'], (0.30, 0.72)), scattered(r, 500, (-12, 0, -32, 20), h, lambda x, z: smooth(-3.2, -4.6, side(x, z)) * 0.35, ['oak', 'tree'], (0.25, 0.6)),
-        scattered(r, 9000, (-9, 3, -28, 20), h, lambda x, z: smooth(-0.95, -1.7, side(x, z)) * (0.35 + 0.65 * smooth(-0.5, 0.3, N1(x, z, 1.6))), ['straw_a', 'straw_b', 'straw_a', 'straw_b', 'hay_e'], (0.5, 1.15)), scattered(r, 1400, (-1, 4, -28, 20), h, lambda x, z: smooth(0.95, 1.4, side(x, z)) * 0.5, ['straw_a', 'straw_b'], (0.4, 0.9)),
-        scattered(r, 120, (-6, 0, -26, 18), h, lambda x, z: smooth(-1.3, -1.9, side(x, z)) * 0.8, ['dry_a', 'dry_b', 'karoo_s'], (0.45, 0.9)),
+    return p, shape, 90, [scattered(r, 900, (-24, 24, -34, 24), h, lambda x, z: np.where(side(x, z) > 0, 0.26 * smooth(3.4, 4.6, side(x, z)), 0.42 * smooth(-3.4, -4.4, side(x, z))), ['gambel_a', 'gambel_b'], (0.70, 1.15)),
+        scattered(r, 1500, (0, 11, -32, 20), h, lambda x, z: smooth(1.7, 2.3, side(x, z)) * 0.42, ['low_a', 'low_b'], (0.36, 0.70)), scattered(r, 1200, (1, 13, -32, 20), h, lambda x, z: smooth(2.7, 3.4, side(x, z)) * 0.42, ['low_a', 'low_b'], (0.65, 1.05)), scattered(r, 700, (-12, 0, -32, 20), h, lambda x, z: smooth(-2.7, -3.8, side(x, z)) * 0.42, ['low_a', 'low_b'], (0.30, 0.75)),
+        scattered(r, 9000, (-9, 3, -28, 20), h, lambda x, z: smooth(-1.45, -2.2, side(x, z)) * (0.35 + 0.65 * smooth(-0.5, 0.3, N1(x, z, 1.6))), ['straw_a', 'straw_b', 'straw_a', 'straw_b', 'hay_e'], (0.5, 1.15)), scattered(r, 1400, (-1, 4, -28, 20), h, lambda x, z: smooth(0.95, 1.4, side(x, z)) * 0.5, ['straw_a', 'straw_b'], (0.4, 0.9)),
+        scattered(r, 120, (-6, 0, -26, 18), h, lambda x, z: smooth(-1.8, -2.5, side(x, z)) * 0.8, ['dry_a', 'dry_b', 'low_a'], (0.45, 0.9)),
         # Broken bits of its stone: small ones all over it, more and larger ones where no tyre comes.
-        scattered(r, 9000, (-3.5, 3.5, -24, 16), h, lambda x, z: 0.22 + 0.75 * smooth(0.40, 0.95, off(x, z)), ['pebble_a', 'pebble_b', 'pebble_c'], (0.10, 0.42), -0.055), scattered(r, 1700, (-3.5, 3.5, -24, 16), h, lambda x, z: 0.10 + 0.70 * smooth(0.45, 1.0, off(x, z)), ['pebble_a', 'pebble_b', 'pebble_c'], (0.45, 1.5), -0.01)]
+        scattered(r, 9000, (-3.5, 3.5, -24, 16), h, lambda x, z: 0.22 + 0.75 * smooth(0.40, 0.95, off(x, z)), ['pebble_a', 'pebble_b', 'pebble_c'], (0.14, 0.50), -0.055), scattered(r, 2600, (-3.5, 3.5, -24, 16), h, lambda x, z: 0.07 + 0.70 * smooth(0.45, 1.0, off(x, z)), ['pebble_a', 'pebble_b', 'pebble_c'], (0.5, 1.9), -0.02)]
 
 
 def ridge_way(z):
@@ -234,7 +234,7 @@ def ledges(shape, aside, d=0.05):
     def about(xc, zc):
         # A block's top is the top of a bed, and which beds are hard goes by their height.
         far = aside(zc) - xc; at = (read(ground, xc, zc) + 0.12 - dip(xc, zc)) / thick; bed = np.ceil(at); hard = N2(bed * 3.7, 0 * bed, 1.0) + 0.9 * N3(xc, zc, 5.5) + 0.35 * N4(xc, zc, 1.9); edge = (np.abs(xc + 7) < 14.5) & (np.abs(zc + 23) < 26.5)
-        return xc, zc, bed * thick + dip(xc, zc), edge & ((far > 2.0) & (hard > -0.25) | (crest(xc, zc, -far) > 0.35))
+        return xc, zc, bed * thick + dip(xc, zc), edge & ((far > 2.0) & (hard > 0.15) | (crest(xc, zc, -far) > 0.35))
     b = rock.Blocks(x, z, d, ground, z + 0.3 * N1(x, z, 3.0) + 0.05 * N2(x, z, 0.6), x + 0.25 * N3(x, z, 2.6) + 0.04 * N4(x, z, 0.5), (2.3, 1.2), 4, np.random.default_rng(9), about, lambda x, z: 0.01 + 0.07 * np.clip(N1(x, z, 2.0), 0, 2), keeps=(0.0, 0.10), tilt=0.02, back=(0.25, 0.12), rise=0.03)
     rough = lambda p: 0.10 * rock.facets(p, (1.1, 0.42, 1.0), 1) + 0.035 * rock.facets(p, (0.32, 0.13, 0.30), 2); cut = lambda i, j: tuple(np.s_[max(k * n - 1, 0):(k + 1) * n + 1] for k in (i, j)); p, m, t = rock.welded([b.solid(cut(i, j), rough) for i in range(9) for j in range(6) if b.broke[b.one[cut(i, j)]].any()])
     t = t[b.broke[b.block(p[t].mean(1) - 0.10 * m[t].mean(1))]]; used, t = np.unique(t, return_inverse=True); p, m, t = p[used], m[used], t.reshape(-1, 3); print('ledges', int(b.broke.sum()), 'of', len(b.broke), 'blocks', len(t), 'triangles')
@@ -245,8 +245,8 @@ def ledges(shape, aside, d=0.05):
 def beak(out, stuff):
     """What wind has left of a bed on the crest where `ochre`'s way ends: broken blocks, and over them a slab that juts out to the right."""
     r = np.random.default_rng(17)
-    for at, half, yaw, tilt in (((-0.3, 0.2, -27.6), (1.7, 1.0, 1.3), 10, 3), ((0.9, 0.0, -28.6), (1.5, 0.9, 1.4), 40, -4), ((-0.5, 1.25, -27.4), (1.35, 0.42, 1.05), -8, 6), ((-0.1, 1.95, -27.2), (1.45, 0.36, 0.95), 14, 12), ((0.45, 2.55, -26.9), (1.75, 0.24, 0.62), 4, 21)):
-        v, n, t = lot.pebble(r, 4, 9, (0.62, 0.92))[:3]; turn = lot.turn(yaw, 0, -tilt); half = np.array(half); n = n / half; n /= np.linalg.norm(n, axis=1, keepdims=True); out.of.setdefault(id(stuff), []); out.add(stuff, ((v * half) @ turn.T + at, n @ turn.T, t), 3.0)
+    for at, half, yaw, tilt in (((-0.3, 0.1, -27.6), (2.3, 1.7, 1.8), 10, 3), ((1.3, -0.2, -28.6), (2.2, 1.5, 1.9), 40, -4), ((-0.5, 0.95, -27.4), (1.9, 1.0, 1.5), -8, 6), ((-0.1, 1.45, -27.3), (1.9, 0.85, 1.3), 14, 11), ((0.75, 1.95, -27.1), (2.4, 0.60, 0.95), 4, 24)):
+        v, n, t = lot.pebble(r, 4, 18, (0.50, 0.86))[:3]; turn = lot.turn(yaw, 0, -tilt); half = np.array(half) * 0.85; n = n / half; n /= np.linalg.norm(n, axis=1, keepdims=True); out.of.setdefault(id(stuff), []); out.add(stuff, ((v * half) @ turn.T + at, n @ turn.T, t), 3.0)
 
 
 def ochre():
@@ -257,18 +257,18 @@ def ochre():
         d = x - aside(z); u = -d - 1.0 - 0.5 * N1(x, z, 6); gully = np.abs(N2(x * 0.25, z, 3.4)); w = np.clip(u, 0, 60)
         # Slopes of earth: what stands out of them in ledges is `ledges`'.
         high = 3 + 15 * smooth(-32, -2, z); wall = high * np.tanh((0.62 * w + 0.030 * w ** 1.6) / high) + (0.9 * N3(x, z, 13) + 0.45 * N4(x, z, 4.5)) * smooth(1, 9, w) + 1.4 * gully * smooth(1.5, 6, w) - 0.25 * np.abs(N1(x * 0.35, z, 1.3)) * smooth(1, 3, w)
-        side = 1 + 14 * smooth(-23, -13, z); e = d - 1.3 - 0.6 * N1(x, z, 2.7) - 0.25 * N2(x, z, 0.8); worn = 0.3 + 0.7 * smooth(side - 1, side + 4, d)
+        side = 1 + 14 * smooth(-46, -36, z); e = d - 1.3 - 0.6 * N1(x, z, 2.7) - 0.25 * N2(x, z, 0.8); worn = 0.3 + 0.7 * smooth(side - 1, side + 4, d)
         # At first it climbs on his right too, past his eye, scraped in long bands beside the way; later it falls off there.
-        early = smooth(-22, -13, z); bands = 0.16 * N2(x * 1.0, z * 0.10, 0.85) + 0.07 * N3(x, z * 0.08, 0.30)
+        early = smooth(-46, -36, z); bands = 0.16 * N2(x * 1.0, z * 0.10, 0.85) + 0.07 * N3(x, z * 0.08, 0.30)
         drop = (0.24 * early - 0.10 * (1 - early)) * np.clip(e, 0, side) + bands * smooth(0.2, 1.2, e) * smooth(16, 9, e) * early - 0.55 * np.clip(e - side, 0, 14) - (1.5 * np.abs(N2(x * 0.3, z, 3.1)) * smooth(1.4, 6, d) + 0.5 * np.abs(N4(x * 0.4, z, 1.1)) * smooth(1.6, 4, d)) * worn; knobs = (2.0 + 1.5 * smooth(-17, -22, z)) * crest(x, z, d)
         h = -1.45 + 0.02 * -z * smooth(20, -10, z) + wall + drop + knobs; far = np.hypot(x, z)
         # A lip built for jumping, 1.6 m high: 40 frames in the air at the reel's pace.
-        h = h + 1.6 * np.clip((-0.6 - z) / 3.6, 0, 1) ** 2 * smooth(-4.95, -4.25, z) * smooth(1.7, 0.9, np.abs(d) + 0.15 * N3(x, z, 0.5))
-        h = h + 3 * N1(x, z, 45) * smooth(50, 120, far); away = smooth(45, 130, far); h = h * (1 - away) + p.around(x, z) * away
+        h = h + 1.6 * np.clip((-0.6 - z) / 3.6, 0, 1) ** 2 * smooth(-4.95, -4.25, z) * smooth(1.35, 0.55, np.abs(d) + 0.22 * N3(x, z, 0.5))
+        h = h + 3 * N1(x, z, 45) * smooth(50, 120, far); away = smooth(45, 130, far); h = h * (1 - away) + (p.around(x, z) - 60) * away
         return h + 0.05 * N2(x, z, 1.1) + sum(ruts(x, z, aside(z) + k + 0.16 * N4(x * 0, z, 9 + i), 0.075, deep) for i, (k, deep) in enumerate(((0, 0.045), (-0.42, 0.028), (0.36, 0.032), (0.74, 0.020), (-0.85, 0.018)))) + clods(x, z, 0.004 + 0.045 * smooth(0.7, 1.8, np.abs(d))), 1 - 2 * smooth(0.6, 1.2, np.abs(d) + 0.3 * N2(x, z, 0.9))
     r = np.random.default_rng(5); h = lambda x, z: shape(x, z)[0]; off = lambda x, z: np.abs(x - aside(z))
     side = lambda x, z: x - aside(z); tufts = lambda x, z: smooth(-0.2, 0.5, N1(x, z, 3.5))
-    return p, shape, 420, [scattered(r, 5200, (-26, 24, -80, 12), h, lambda x, z: 0.30 * (side(x, z) > 1.7) * (0.3 + tufts(x, z)) + 0.30 * (side(x, z) < -2.2) * (0.2 + tufts(x, z)), ['dry_a', 'dry_b', 'karoo_s', 'straw_b', 'dry_a'], (0.35, 1.0)),
+    return p, shape, 420, [scattered(r, 5200, (-26, 24, -80, 12), h, lambda x, z: 0.30 * (side(x, z) > 1.7) * (0.3 + tufts(x, z)) + 0.60 * (side(x, z) < -2.2) * (0.2 + tufts(x, z)), ['dry_a', 'dry_b', 'straw_b', 'straw_a', 'dry_a'], (0.35, 1.0)),
         # Grass stands along the edge of the way, where no wheel comes and some water runs off.
         scattered(r, 2600, (-9, 4, -40, 4), h, lambda x, z: smooth(-0.85, -1.2, side(x, z)) * smooth(-2.9, -1.9, side(x, z)) * tufts(x, z), ['straw_a', 'straw_b', 'hay_e', 'dry_b'], (0.45, 1.05)), beyond(r, p, 12000, 420, 900, kinds=('dry_a', 'dry_b')),
         scattered(r, 5200, (-14, 14, -60, 10), h, lambda x, z: 0.08 + 0.8 * (off(x, z) > 0.9), ['pebble_a', 'pebble_b', 'pebble_c'], (0.12, 0.7), -0.02), scattered(r, 900, (-14, 14, -60, 10), h, lambda x, z: 0.7 * (off(x, z) > 1.0), ['pebble_a', 'pebble_b', 'pebble_c'], (0.7, 2.4), 0.02)]
@@ -292,12 +292,12 @@ def mesa():
     """The mountain ahead of `ochre`: how high its edge stands from where he rides, by degrees to the right, as measured in the picture; a steep face with gullies under a band of cliff, grown over with grey brush."""
     far, foot, deep = 1500.0, 780.0, 60.0; a = np.linspace(-100, 24, 1100); s_ = np.linspace(0, 1, 420); a_, s = np.meshgrid(a, s_)
     top = np.interp(a_, [-100, -75, -53, -42, -30, -16, -7, -2, 3, 6, 10, 24], [19.5, 20.5, 20, 19, 18.3, 16.2, 14.6, 13, 9.5, 6.8, 3.5, -1.5]); w = np.radians(a_); across = w * far
-    top = top + 0.35 * N1(across, 0 * across, 160) + 0.15 * N2(across, 0 * across, 45); high = np.tan(np.radians(top)) * far; gully = np.abs(N3(across + 90 * N1(across, s * 700, 420), s * 160, 95)) + 0.45 * np.abs(N4(across, s * 260, 34))
-    cliff = smooth(0.80, 0.86, s) * 0.5 + 0.5 * smooth(0.92, 0.97, s); y = -deep + (high + deep) * (0.80 * np.clip(s / 0.84, 0, 1) ** 1.25 + 0.20 * cliff); r = foot + (far - foot) * (0.93 * np.clip(s / 0.84, 0, 1) + 0.07 * smooth(0.84, 1, s)) + 52 * gully * smooth(0, 0.25, s) * smooth(1.02, 0.7, s) + 9 * N2(across, s * 700, 24)
+    top = top + 0.35 * N1(across, 0 * across, 160) + 0.15 * N2(across, 0 * across, 45); high = np.tan(np.radians(top)) * far; gully = np.abs(N3(across + 90 * N1(across, s * 700, 420), s * 160, 95)) + 0.45 * np.abs(N4(across, s * 260, 34)) + 0.22 * np.abs(N2(across, s * 180, 14))
+    cliff = smooth(0.80, 0.86, s) * 0.5 + 0.5 * smooth(0.92, 0.97, s); y = -deep + (high + deep) * (0.80 * np.clip(s / 0.84, 0, 1) ** 1.25 + 0.20 * cliff); r = foot + (far - foot) * (0.93 * np.clip(s / 0.84, 0, 1) + 0.07 * smooth(0.84, 1, s)) - 105 * gully * smooth(0, 0.25, s) * smooth(1.02, 0.7, s) + 9 * N2(across, s * 700, 24)
     p = np.stack([r * np.sin(w), y, -r * np.cos(w)], -1); back = p[-1:] * [1.5, 1, 1.5] - [0, 260, 0]; p = np.concatenate([p, back]); n = k = 2048
-    u, v = np.meshgrid(np.linspace(-100, 24, n), np.linspace(0, 1, k)); x = np.radians(u) * far; q = v * 760; g = np.abs(N3(x + 90 * N1(x, q * 0.92, 420), q * 0.21, 95)) + 0.45 * np.abs(N4(x, q * 0.34, 34)); r_ = np.random.default_rng(31)
-    spots = gaussian_filter(r_.normal(size=(k, n)).astype(np.float32), (3.4, 0.9)); spots /= spots.std(); broad = N1(x, q, 150) + 0.6 * N2(x, q, 48); brush = np.clip(0.42 + 0.30 * spots + 0.34 * broad - 0.38 * (g - 0.55), 0, 1) * smooth(0.99, 0.80, v); beds = N4(x * 0.02, q + 5 * N2(x, q, 90), 9)
-    rock = np.float32((0.150, 0.132, 0.098)) * (1 + 0.16 * beds + 0.08 * spots)[..., None]; earth = np.float32((0.158, 0.140, 0.098)) * (1 + 0.10 * spots + 0.10 * broad)[..., None]; stone = smooth(0.79, 0.84, v)[..., None]; c = earth * (1 - stone) + rock * stone; c = c * (1 - brush[..., None]) + np.float32((0.062, 0.072, 0.046)) * (1 + 0.20 * np.clip(spots, -1.5, 1.5))[..., None] * brush[..., None]
+    u, v = np.meshgrid(np.linspace(-100, 24, n), np.linspace(0, 1, k)); x = np.radians(u) * far; q = v * 760; g = np.abs(N3(x + 90 * N1(x, q * 0.92, 420), q * 0.21, 95)) + 0.45 * np.abs(N4(x, q * 0.34, 34)) + 0.22 * np.abs(N2(x, q * 0.24, 14)); r_ = np.random.default_rng(31)
+    spots = gaussian_filter(r_.normal(size=(k, n)).astype(np.float32), (3.4, 0.9)); spots /= spots.std(); broad = N1(x, q, 150) + 0.6 * N2(x, q, 48); brush = np.clip(0.46 + 0.52 * spots + 0.50 * broad - 0.38 * (g - 0.55), 0, 1) * smooth(0.99, 0.80, v); beds = N4(x * 0.02, q + 5 * N2(x, q, 90), 9)
+    rock = np.float32((0.165, 0.138, 0.090)) * (1 + 0.16 * beds + 0.08 * spots)[..., None]; earth = np.float32((0.172, 0.148, 0.086)) * (1 + 0.10 * spots + 0.10 * broad)[..., None]; stone = smooth(0.79, 0.84, v)[..., None]; c = earth * (1 - stone) + rock * stone; c = c * (0.40 + 0.60 * smooth(0, 0.50, g))[..., None]; c = c * (1 - brush[..., None]) + np.float32((0.060, 0.072, 0.034)) * (1 + 0.20 * np.clip(spots, -1.5, 1.5))[..., None] * brush[..., None]
     m = {'color': glb.png(glb.srgb(np.clip(c, 0.01, 1))), 'normal': relief(0.35 * spots * (0.4 + brush) + 0.5 * beds * stone[..., 0], 0.5), 'roughness': 0.95, 'metallic': 0}; rows = np.concatenate([s_, [1.0]]); uv = np.stack([np.broadcast_to((a + 100) / 124, p.shape[:2]), np.broadcast_to(rows[:, None], p.shape[:2])], -1)
     out = Parts(); shape = sheet(p, uv); face = (shape[1] * -shape[0]).sum(-1).mean() > 0; out.add(m, shape if face else sheet(p, uv, flip=True)); out.write('mesa')
 
@@ -320,10 +320,10 @@ def beyond(rng, p, n, size, far, wide=62, kinds=('karoo_l', 'oak', 'karoo_m', 'o
     return np.stack([rng.choice([PLANTS.index(q) for q in kinds], m).astype(float), x, p.around(x, z) - 0.3, z, rng.uniform(1.0, 2.4, m), rng.uniform(0, 360, m)], 1)
 
 
-def stony_way(out, shape, way, names, soils, wide=4.4):
-    """What is ridden and the broken earth beside it within reach of the lens, 18 mm apart, with the relief of their recipes (`names`); where one goes over into the other the higher crumbs of each show. `soils`: the materials of `cover`, where the third, if any, is what lies where `shape` says it is not bare."""
+def stony_way(out, shape, way, names, soils, wide=4.4, left=0):
+    """What is ridden and the broken earth beside it within reach of the lens, 18 mm apart, with the relief of their recipes (`names`); where one goes over into the other the higher crumbs of each show. `soils`: the materials of `cover`, where the third, if any, is what lies where `shape` says it is not bare. It is `left` metres broader on its left."""
     x, z = np.meshgrid(np.arange(-wide, wide, 0.018), np.arange(-16, 10, 0.018)); h, bare = shape(x, z); x_ = x - way(z); rode, broke = (Recipe(f'{TEXTURES}/{k}') for k in names); a, b = (q.out(x_ / q.size, z / q.size) for q in (rode, broke))
-    k = smooth(0.30, 1.05, np.abs(x_) + 0.17 * N3(x, z, 0.8) + 0.11 * N4(x, z, 0.2) + 0.08 * N2(x, z, 0.07)) + 14 * (b - a); k = smooth(0.35, 0.65, k); h = h + a * (1 - k) + b * k; v, n, t, uv = sheet(np.stack([x, h, z], -1), np.stack([x_, z], -1) / 2, flip=True); k = k.reshape(-1)[t].mean(1); earthy = (bare.reshape(-1)[t].mean(1) > 0) | (len(soils) < 3)
+    k = smooth(0.30, 1.05, np.maximum(x_, -x_ - left) + 0.17 * N3(x, z, 0.8) + 0.11 * N4(x, z, 0.2) + 0.08 * N2(x, z, 0.07)) + 14 * (b - a); k = smooth(0.35, 0.65, k); h = h + a * (1 - k) + b * k; v, n, t, uv = sheet(np.stack([x, h, z], -1), np.stack([x_, z], -1) / 2, flip=True); k = k.reshape(-1)[t].mean(1); earthy = (bare.reshape(-1)[t].mean(1) > 0) | (len(soils) < 3)
     for m, on in zip(soils, (earthy & (k < 0.5), earthy & (k >= 0.5), ~earthy)):
         if on.any(): used, index = np.unique(t[on], return_inverse=True); out.of.setdefault(id(m), []); out.add(m, (v[used], n[used], index.reshape(-1, 3), uv[used]))
 
@@ -382,7 +382,7 @@ def write(name):
     # `loose_earth` or `stony_way` lies over it there.
     under = lambda x, y, z, bare: y - 0.5 * (np.abs(x + 1.75) < 15) * (np.abs(z + 28.75) < 29) * (bare > 0) * (name == 'hump') - 0.3 * (np.abs(x) < {'trail': 4.3, 'ochre': 5.9}.get(name, 0)) * (np.abs(z + 3) < 12.9)
     if name == 'hump': loose_earth(out, shape)
-    if name == 'trail': stony_way(out, shape, way, ('stony_trail', 'stony_bank'), (Recipe(f'{TEXTURES}/stony_trail').material, soil, green))
+    if name == 'trail': stony_way(out, shape, way, ('stony_trail', 'stony_bank'), (Recipe(f'{TEXTURES}/stony_trail').material, soil, green), left=0.6)
     if name == 'ochre':
         way_ = ridge_way; stands, low = ledges(shape, way_); all_ = shape; shape = lambda x, z: (lambda y, bare: (low(x, z, y), bare))(*all_(x, z)); stony_way(out, shape, way_, named, (soil, green), 6.0)
         for v, m, uv, t, stuff in stands: stuff = green if stuff['name'] == 'ochre_bank' else stuff; out.of.setdefault(id(stuff), []); out.add(stuff, (v, m, t, uv))
@@ -393,7 +393,7 @@ def write(name):
         # A line someone sprayed across the way to the lip.
         u, v = np.meshgrid(np.linspace(0, 1, 500), np.linspace(-1, 1, 36)); x = -0.30 + 0.98 * u; z = -1.42 - 0.16 * u + v * (0.032 + 0.010 * N1(x, 0 * x, 0.12)) * smooth(0, 0.05, u) * smooth(1, 0.95, u)
         paint, n, t = sheet(np.stack([x, shape(x, z)[0] + 0.006, z], -1), flip=True)[:3]; c = paint[t].mean(1); t = t[N1(c[:, 0], c[:, 2], 0.035) + 0.5 * N2(c[:, 0], c[:, 2], 0.011) > -0.55]; out.add(lot.plain((0.50, 0.035, 0.02), 0.85), (paint, n, t))
-    if name == 'ochre': turned_over(out, (soil, green), recipe('ochre_dug'), lambda x, z: np.minimum(z + 13.5 + 1.5 * N1(x, z, 2.6) + 0.5 * N3(x, z, 0.5), x - ridge_way(z) + 0.95 + 0.35 * N2(x, z, 0.9) + 0.12 * N3(x, z, 0.2)))
+    if name == 'ochre': turned_over(out, (soil, green), recipe('ochre_dug'), lambda x, z: np.minimum(z + 13.5 + 1.8 * N1(x, z, 2.6), x - ridge_way(z) + 1.0) + 0.55 * N2(x, z, 0.9) + 0.45 * N3(x, z, 0.24) + 0.35 * N4(x, z, 0.07))
     out.of = {k: v for k, v in out.of.items() if v}; out.write(name)
 
 

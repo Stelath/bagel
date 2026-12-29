@@ -77,7 +77,7 @@ const plants = [_]struct { []const u8, f32 }{
     .{ "scrub", 1.0 },         .{ "scrub_other", 0.7 },     .{ "mustard", 0.7 },
     .{ "mustard_other", 0.7 }, .{ "oak_gambel", 1 },        .{ "oak_gambel_other", 1 },
     .{ "sagebrush", 0.6 },     .{ "sagebrush_other", 0.5 }, .{ "straw", 1 },
-    .{ "straw_other", 0.8 },
+    .{ "straw_other", 0.8 },   .{ "oak_low", 1 },           .{ "oak_low_other", 1 },
 };
 const samples = 384;
 /// The heights of the piece the shot stands on.
@@ -110,7 +110,8 @@ fn earth(s: *Stage, piece: Piece) !bool {
     }
     if (piece == .edge) try s.app.setFinish((try s.model("edge")).?, 2, .{ .specular = 0.4 });
     const turn = turned(-at[5], 0, 0);
-    _ = try s.use(if (piece == .hump or piece == .ochre) "hills_dry" else "hills", .ground, .{ .position = -math.rotate(turn, V{ at[2], at[3], at[4] }), .scale = 1, .rotation = turn });
+    // Round the ridge stands its own mountain.
+    if (piece != .ochre) _ = try s.use(if (piece == .hump) "hills_dry" else "hills", .ground, .{ .position = -math.rotate(turn, V{ at[2], at[3], at[4] }), .scale = 1, .rotation = turn });
     var rest = all[i + 6 + samples * samples ..][0 .. 6 * @as(usize, @intFromFloat(at[1]))];
     while (rest.len > 0) : (rest = rest[6..]) {
         try s.stand(&plants, rest[0..6]);
@@ -156,9 +157,12 @@ pub fn dirtEdge(s: *Stage) !void {
 
 /// Up an ochre ridge below a cliff on a downhill bike.
 pub fn ochreRidge(s: *Stage) !void {
-    s.sun(12, 60, .{ .cloud_cover = 0.65, .cloud_depth = 10, .cloud_height = 1300, .cloud_thickness = 500 });
-    s.environment.exposure -= 1.1;
-    s.environment.grade.saturation = 0.95;
+    // Broken heaps of cloud with the sun half behind one, drifted to where the reel's stand.
+    s.sun(12, 60, .{ .cloud_cover = 0.55, .cloud_depth = 30, .cloud_height = 1300, .cloud_thickness = 1500, .cloud_size = 1.4, .cirrus = 0.9, .wind_speed = 1 });
+    s.environment.seconds = 26_000;
+    s.environment.exposure -= 0.9;
+    s.environment.grade.saturation = 1.12;
+    s.environment.grade.power = @splat(1.2);
     if (!try earth(s, .ochre)) return;
     const W = struct {
         const pace = 0.26;
@@ -322,11 +326,13 @@ pub fn dryTrail(s: *Stage) !void {
     s.sun(-6, 43, .clear);
     // The sun is in the picture, and what matters has its back to it. The place lies 2000 m up, in less air and hardly any haze.
     s.environment.exposure -= 2.6;
-    s.environment.atmosphere.rayleigh_scattering *= @splat(0.55);
-    s.environment.atmosphere.mie_scattering *= 0.15;
+    s.environment.atmosphere.rayleigh_scattering *= @splat(0.36);
+    // A little coarse dust, which only glows about the sun.
+    s.environment.atmosphere.mie_scattering = 1e-5;
+    s.environment.atmosphere.mie_anisotropy = 0.86;
     s.environment.atmosphere.mie_absorption *= 0.15;
     // The film's sky is deep blue and its earth orange, and yet its leaves are not loud: what makes blue bluer takes red from it.
-    s.environment.grade.mix = .{ .{ 1.16, 0, -0.16 }, .{ 0, 1, 0 }, .{ -0.08, 0, 1.08 } };
+    s.environment.grade.mix = .{ .{ 1.26, 0, -0.26 }, .{ 0, 1, 0 }, .{ -0.18, 0, 1.18 } };
     s.environment.grade.saturation = 1.2;
     s.environment.grade.power = @splat(1.15);
     s.environment.lens.glare = 0.01;
