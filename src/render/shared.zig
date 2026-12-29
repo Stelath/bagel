@@ -637,17 +637,17 @@ test "shaders repeat these constants" {
     try expectMirrored("sky.slang", .{ .{ "MAX_LAMPS", max_lamps }, .{ "MAX_DUST", max_dust } });
     // The mesh shaders written by hand for Metal.
     try expectMirrored("voxel_mesh.metal", .{.{ "FAR_SLOTS", far_slots }});
-    inline for (.{ .{ "voxel_mesh.metal", &.{ "VOXEL_BASE", "VOXEL_WOOD", "FAR_PIECE" } }, .{ "visibility_mesh.metal", &.{"CLUSTER_MASK"} }, .{ "wind.metal", &.{ "PI", "GUST_CELL", "GUST_PERIOD", "BEND", "GUST_HEIGHT", "BRANCH", "BRANCH_REACH", "FLUTTER", "TWIG", "UNREST", "BOUGH_UNREST", "LIMB_SWAY", "LIMB_STREAM", "LIMB_USUAL", "BOB_MOST", "LIMP", "BEATS" } } }) |mesh| inline for (mesh[1]) |name| {
+    inline for (.{ .{ "voxel_mesh.metal", &.{ "VOXEL_BASE", "VOXEL_WOOD", "FAR_PIECE" } }, .{ "visibility_mesh.metal", &.{"CLUSTER_MASK"} }, .{ "wind.metal", &.{ "PI", "GUST_CELL", "GUST_PERIOD", "BEND", "GUST_HEIGHT", "BRANCH", "BRANCH_REACH", "FLUTTER", "TWIG", "UNREST", "BOUGH_UNREST", "LIMB_SWAY", "LIMB_STREAM", "LULL", "PUFFS", "LIMB_USUAL", "BOB_MOST", "LIMP", "BEATS" } } }) |mesh| inline for (mesh[1]) |name| {
         try std.testing.expectEqual(try number(try written(@embedFile("shared.slang"), name)), try number(try written(@embedFile(mesh[0]), name)));
     };
     // `wind.branchShare` works with these by hand: with old ones there, what shows would be hidden in the wind.
     inline for (.{
-        .{ "LIMB_GIVES", "float4(0.07, 0.3, 0.8, 1)" },
-        .{ "LIMB_SWAY", "0.8" },
-        .{ "TWIG", "0.3" },
+        .{ "LIMB_GIVES", "float4(0.09, 0.35, 0.92, 1.15)" },
+        .{ "LIMB_SWAY", "1.3" },
+        .{ "TWIG", "0.5" },
         .{ "WANDERS", "1.3" },
         .{ "BRANCH_REACH", "4" },
-        .{ "BRANCH_MOST", "(1.53 * (1 + LIMB_SWAY) + WANDERS * TWIG) * BRANCH" },
+        .{ "BRANCH_MOST", "(1.6 * LIMB_GIVES.w + 1.66 * LIMB_SWAY + WANDERS * TWIG) * BRANCH" },
     }) |c| try std.testing.expectEqualStrings(c[1], try written(@embedFile("shared.slang"), c[0]));
 }
 

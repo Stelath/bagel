@@ -122,13 +122,13 @@ pub fn meshWind(responses: []const Response) [4]f32 {
 pub fn branchShare(m: baked.Mesh, vertices: []const shared.FoliageVertex, c: baked.Cluster, place: ?baked.Place) u16 {
     // As in BRANCH_MOST: the spins together, a limb's sway in place of a bough's, a twig's beat times its share. A bough's reach
     // more, where it stands square to the wind and slanting; there the sway's room to spare covers it, here nothing may.
-    const spins = 1.53;
-    const bough_spins = 1.59;
-    const limb_sway = 0.8;
-    const twig_share = 0.3;
+    const spins = 1.66; // the turn's second order too, up to 27 m/s at a response of 3.2
+    const bough_spins = 1.6;
+    const limb_sway = 1.3;
+    const twig_share = 0.5;
     const wanders = 1.3;
-    const gives: [4]f32 = .{ 0.07, 0.3, 0.8, 1 }; // LIMB_GIVES
-    const all = spins * (1 + limb_sway) + wanders * twig_share;
+    const gives: [4]f32 = .{ 0.09, 0.35, 0.92, 1.15 }; // LIMB_GIVES
+    const all = bough_spins * gives[3] + spins * limb_sway + wanders * twig_share;
     var most: f32 = 0;
     var leaning: f32 = 0;
     var last: ?baked.Joints = null;
@@ -139,14 +139,13 @@ pub fn branchShare(m: baked.Mesh, vertices: []const shared.FoliageVertex, c: bak
         last = j;
         const guessed = j.bough == baked.Joints.unknown;
         var goes: f32 = if (known) bough_spins * gives[j.bough & 3] else 0;
-        if (j.twig > baked.Joints.none) goes += wanders * @min(twig_share * @as(f32, if (guessed) 0.4 else 1), 1.5 * gives[j.twig & 3]);
+        if (j.twig > baked.Joints.none) goes += wanders * @min(@as(f32, if (guessed) 0.11 else twig_share), 2 * gives[j.twig & 3]);
         // The crown's sway takes a bough by its foot, and what is on none by where it is itself.
         var foot: math.Vec3 = if (known) baked.Joints.footOf(j.bough) else vertices[i].position;
         if (place) |p| foot = @as(math.Vec3, p.position) + math.rotate(p.rotation, foot) * @as(math.Vec3, @splat(p.scale));
         const reach = std.math.hypot(foot[0], foot[2]);
         const arm = std.math.hypot(reach, @max(0.35 * reach, -foot[1]));
-        // 1.15 for the turn's second order, which adds to what is moved at right angles: enough up to a turn of 1.1.
-        const sway = 1.15 * spins * @as(f32, if (guessed) 1 else limb_sway);
+        const sway: f32 = if (guessed) 1.15 * 1.53 else spins * limb_sway;
         most = @max(most, goes + sway * @min(arm / 3.5, 1) * @min(reach / 4, 1));
         // Leaning, a foot stands farther out by its height times the lean; the two shares above grow by at most 0.54 a metre.
         leaning = @max(leaning, sway * 0.54 * @abs(foot[1]));
@@ -167,18 +166,18 @@ test "a cluster's branches go by the length of its limbs and by how far out they
             return branchShare(mesh, v, mesh.clusters[0], place) & 0xff;
         }
     }.share;
-    // On the trunk itself nothing but the bough's own length counts, 0.8 of 1.59 out of 3.144.
+    // On the trunk itself nothing but the bough's own length counts, 0.92 of 1.6 out of 4.648.
     const inner = of_bough(m, &verts, .{ 0, 2, 0 }, 1.6, null);
-    try std.testing.expectApproxEqAbs(@as(f32, 0.8 * 1.59 / 3.144), @as(f32, @floatFromInt(inner)) / 255, 5e-3);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.92 * 1.6 / 4.648), @as(f32, @floatFromInt(inner)) / 255, 5e-3);
     try std.testing.expect(of_bough(m, &verts, .{ 0, 2, 0 }, 1, null) < inner);
     const outer = of_bough(m, &verts, .{ 5, 2, 0 }, 1.6, null);
     try std.testing.expect(outer > inner);
     try std.testing.expect(of_bough(m, &verts, .{ 5, 2, 0 }, 6, null) > outer);
     // A part counts from where it is put.
     try std.testing.expectEqual(outer, of_bough(m, &verts, .{ 0, 0, 0 }, 1.6, .{ .position = .{ 5, 2, 0 }, .scale = 1, .rotation = .{ 0, 0, 0, 1 }, .part = 0 }));
-    // A foot 2 m up goes out by 2 m a radian: 1.15 of 1.53 of 0.8, times 0.54 a metre, out of 3.144.
+    // A foot 2 m up goes out by 2 m a radian: 1.66 of 1.3, times 0.54 a metre, out of 4.648.
     _ = of_bough(m, &verts, .{ 0, 2, 0 }, 1.6, null);
-    try std.testing.expectApproxEqAbs(@as(f32, 1.4076 * 0.54 * 2 / 3.144), @as(f32, @floatFromInt(branchShare(m, &verts, m.clusters[0], null) >> 8)) / 32, 1.0 / 32.0);
+    try std.testing.expectApproxEqAbs(@as(f32, 2.158 * 0.54 * 2 / 4.648), @as(f32, @floatFromInt(branchShare(m, &verts, m.clusters[0], null) >> 8)) / 32, 1.0 / 32.0);
 }
 
 test "still air is no wind, and phases stay exact far into a run" {
