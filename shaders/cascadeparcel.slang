@@ -56,10 +56,7 @@ void born(inout Parcel p,uint i,float age,float now) {
 
 // The parcels of a lot are close together: what they add to a cell is summed up among them first, as the card's memory takes such sums one
 // after the other. A cell whose place in the lot's list another has taken gets them straight.
-#ifndef DEEPS
-#define DEEPS 15
-#endif
-static const uint LIST=64*(DEEPS+1); // twice as many or half cost .5 ms a step more
+static const uint LIST=1024; // twice as many or half cost .3 to .5 ms a picture more where four share a step
 static const uint COARSE=256;
 static const uint NONE=0xffffffff;
 groupshared uint cells[LIST];
@@ -72,7 +69,7 @@ void add(uint3 c,uint counts,bool flying) {
     uint3 size=WEAVE/4;
     uint i=flying ? c.x+size.x*(c.y+size.y*c.z) : weaveIndex(c);
     uint key=flying ? 0x80000000|i : i, was;
-    uint at=((c.x&7)|((c.y&7)<<3)|((c.z&DEEPS)<<6))^(flying ? 0x5a5&(LIST-1) : 0);
+    uint at=((c.x&7)|((c.y&7)<<3)|((c.z&15)<<6))^(flying ? 0x1a5 : 0);
     InterlockedCompareExchange(cells[at],NONE,key,was);
     if(was==NONE || was==key) { InterlockedAdd(sums[at],counts); return; }
     if(flying) torn[i].add(counts); else water[i].add(counts);
@@ -145,7 +142,8 @@ void cs_main(uint3 lot:SV_GroupID,uint within:SV_GroupIndex) {
     GroupMemoryBarrierWithGroupSync();
     Parcel p;
     float loose;
-    if(step(256*(lot.x+begun(uint(b.weft.z)/256,uint(b.take.y),uint(b.take.x)))+within,p,loose)) {
+    uint i=256*(lot.x+begun(uint(b.weft.z)/256,uint(b.take.y),uint(b.take.x)))+within;
+    if(step(i,p,loose)) {
         float3 at=weaveAt(b,b.round_,p.at.xyz);
         if(all(at>=1) && all(at<float3(WEAVE)-1)) {
             float counts=p.at.w*COUNTED;
@@ -157,12 +155,9 @@ void cs_main(uint3 lot:SV_GroupID,uint within:SV_GroupIndex) {
                 float3 w=lerp(1-f,f,float3(delta));
                 add(uint3(centre)+delta,uint(counts*w.x*w.y*w.z+0.5),false);
             }
-            float3 large=at/4-0.5, g=frac(large);
-            if(seen && loose>0) [unroll] for(uint k=0;k<8;k++) {
-                uint3 delta=uint3(k&1,(k>>1)&1,k>>2);
-                float3 w=lerp(1-g,g,float3(delta));
-                add(min(uint3(max(large,0))+delta,WEAVE/4-1),uint(counts*loose*w.x*w.y*w.z+0.5),true);
-            }
+            float3 large=at/4-0.5;
+            // To one of the eight about it, the nearer the likelier: hundreds are counted into each.
+            if(seen && loose>0) add(min(uint3(max(large,0)+float3(hash01(uint2(i,0),11),hash01(uint2(i,0),12),hash01(uint2(i,0),13))),WEAVE/4-1),uint(counts*loose+0.5),true);
         }
     }
     GroupMemoryBarrierWithGroupSync();

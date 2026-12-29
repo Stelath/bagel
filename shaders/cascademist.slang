@@ -25,9 +25,6 @@ Texture3D<float4> dims;
 Texture2D<float4> heaps;
 float heap(float3 p) { return billow(heaps,linearClamp,p); }
 
-#ifndef DEEP
-#define DEEP 0
-#endif
 /// What one metre of the thickest spray dims.
 static const float THICK=0.2;
 
@@ -173,9 +170,6 @@ void cs_main(uint3 lot:SV_GroupID,uint own:SV_GroupIndex) {
     uint each=b.take.x>1 ? 2 : 1;
     uint2 few=(size+each-1)/each, to=tiled(lot.x,own,few), c=min(each*to+(each>1 ? uint2(quarter(b)) : uint2(0)),size-1);
     if(any(to>=few)) return;
-#ifdef GONEM
-    if(to.x>0) return;
-#endif
     float2 screen=float2(c)+0.5, pixel=min(2*screen,view.size-0.5);
     float3 ray=viewRay(view,pixel);
     float3 origin=view.eye.xyz;
@@ -211,7 +205,7 @@ void cs_main(uint3 lot:SV_GroupID,uint own:SV_GroupIndex) {
     [loop] for(float distance=j*step;distance<end && tr>0.01;distance+=goes) {
         float3 p=origin+distance*ray, shot;
         float here=spray(p,drift,shot);
-        goes=clamp(shot.z,tr>DEEP ? least : 2*least,step); // up to the face of what is shot up, or that would show the steps as bands
+        goes=clamp(shot.z,least,step); // up to the face of what is shot up, or that would show the steps as bands
         here*=lerp(saturate(1-(distance-at)/deep),1,open_way);
         if(here<0.003) continue;
         float4 data=light.SampleLevel(linearClamp,airUv(b,p),0);
