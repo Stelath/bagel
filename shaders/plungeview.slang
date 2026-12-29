@@ -32,20 +32,23 @@ static Water water;
 float4 vs_main(uint vid : SV_VertexID) : SV_Position { return fullScreen(vid); }
 
 /// Metres from the lip's edge that the sheet it has thrown is torn at most.
-static const float TORN = 0.28;
+static const float TORN = 0.35;
 /// And metres before where it is torn over which it thins out to nothing.
 static const float THINS = 0.16;
 
 /// How ragged the sheet's edge is `along` metres of the crest, 0 to 1: it leaves in whole stretches or in shreds.
 float ragged(float along) { return lerp(0.4, 1, smoothstep(0.32, 0.6, noises(speckle, repeating, float2(along / 1.1, 8.5)).z)); }
 
-/// How much of a sheet's edge has gone at `at`, metres along the crest and away from it, 0 to 1: broad bays, and a fine fringe on them.
-float gone(float2 at) {
-    float bays = noises(speckle, repeating, float2(at.x / 0.9, 0.5)).x + 0.4 * noises(speckle, repeating, float2(at.x / 0.31, 3.5)).y;
+/// How much of a sheet's edge has gone at `at`, metres along the crest and away from it, and `off` metres from its face, 0 to 1: broad bays, and a
+/// fine fringe on them.
+float gone(float2 at, float off) {
+    float bays = noises(speckle, repeating, float2(at.x / 0.9, 0.5 + at.y / 1.3)).x + 0.4 * noises(speckle, repeating, float2(at.x / 0.31, 3.5 + at.y / 0.45)).y;
     // Longer away from the edge than along it: fingers, and few islands.
     at.y *= 0.6;
-    float fringe = 0.4 * noises(speckle, repeating, at / 0.05 + 31.7).y + 0.9 * noises(speckle, repeating, at / 0.019 + 11.3).z + 0.7 * noises(speckle, repeating, at / 0.008 + 73.1).w;
-    return saturate(0.12 + 0.65 * smoothstep(0.35, 1.05, bays) + lerp(0.25, 0.8, ragged(at.x)) * (fringe - 1));
+    // Each grain lies another way through the sheet, or a cut would show the same teeth drawn out from face to face.
+    float fringe = 0.4 * noises(speckle, repeating, (at + off * float2(1.1, 0.5)) / 0.05 + 31.7).y + 0.9 * noises(speckle, repeating, (at + off * float2(-0.7, 0.9)) / 0.019 + 11.3).z + 0.7 * noises(speckle, repeating, (at + off * float2(0.4, -1.2)) / 0.008 + 73.1).w;
+    // The fringe is as long however deep the bays are.
+    return saturate(0.12 + 0.65 * smoothstep(0.35, 1.05, bays) + lerp(0.25, 0.8, ragged(at.x)) * 0.28 / TORN * (fringe - 1));
 }
 
 /// Metres to the threads and drops that are left where the sheet has gone, at `at` as in `gone` and `off` metres from where its face was.
@@ -86,7 +89,7 @@ float gapAt(float3 p) {
     float wide = tornBy(w, age);
     if (wide <= 0 || d > 0.1 || whole.y > wide + THINS) return d;
     float2 at = float2(dot(p.xz, crestWay(w)), whole.y);
-    float left = whole.y - wide * gone(at);
+    float left = whole.y - wide * gone(at, d);
     float thin = saturate(1 - left / THINS);
     float torn = d + smoothstep(57, 70, age) * (0.045 * thin * thin + clamp(-0.35 * left, 0, 0.06));
     return left < 0.05 ? min(torn, shreds(at, d)) : torn;
@@ -176,12 +179,13 @@ float2 rippled(float2 m, float pixel, uint first = 0) {
     return sum;
 }
 
-/// The slope of the waves on water that falls through the air, at `m`, metres: short trains of a few each, `size` metres long and one to
-/// a cell of `cell` metres, running more along the first of `m` than across it, a few of them strong. Those too fine for `pixel` metres are left out.
-float2 trains(float2 m, float cell, float size, float pixel) {
-    float kept = 1 - smoothstep(0.25, 1, 2.5 * pixel / size);
+/// The slope of the crinkles of a sheet that falls through the air, at `m`, metres: single short crests, `wide` metres across and some five times as long,
+/// one to a cell, that lie more across the first of `m` than along it, a few of them strong. Those too fine for `pixel` metres are left out.
+float2 strokes(float2 m, float wide, float pixel) {
+    float kept = 1 - smoothstep(0.25, 1, 1.2 * pixel / wide);
     if (kept <= 0) return 0;
-    float2 q = m / cell + 1000 * size;
+    float cell = 5 * wide;
+    float2 q = m / cell + 1000 * wide;
     int2 c = int2(floor(q));
     float2 sum = 0;
     [unroll] for (int i = -1; i <= 1; i++) [unroll] for (int j = -1; j <= 1; j++) {
@@ -189,18 +193,19 @@ float2 trains(float2 m, float cell, float size, float pixel) {
         float4 luck = speckle.Load(int3(at & (int(NOISE_SIDE) - 1), 0));
         float4 more = speckle.Load(int3((at + int2(71, 29)) & (int(NOISE_SIDE) - 1), 0));
         float2 off = q - float2(at) - luck.xy;
-        float turn = 0.9 * (2 * luck.z - 1);
+        float turn = 0.7 * (2 * luck.z - 1);
         float2 way = float2(cos(turn), sin(turn));
         float2 lies = float2(dot(off, way), dot(off, float2(-way.y, way.x)));
-        // Their crests are a little bent.
-        lies.x += 0.6 * (2 * more.x - 1) * lies.y * lies.y;
-        float in_it = saturate(1 - dot(lies / float2(0.6, 0.45), lies / float2(0.6, 0.45)));
-        sum += luck.w * luck.w * in_it * in_it * sin(2 * PI * (lies.x * cell / (size * (0.7 + 0.6 * more.y)) + more.z)) * way;
+        lies.x += 0.5 * (2 * more.x - 1) * lies.y * lies.y;
+        // Steep on the one side and gentle on the other, thinning out towards its ends.
+        float ends = saturate(1 - lies.y * lies.y / lerp(0.3, 0.9, more.z));
+        float x = lies.x * 5 / max(ends, 0.2) / (0.6 + 0.8 * more.y);
+        sum += luck.w * luck.w * ends * ends * -2 * x * exp(-x * x * (x > 0 ? 3 : 1)) * way * (more.w < 0.5 ? -1 : 1);
     }
     return kept * sum;
 }
 
-/// Likewise of those that the wind has made since, on water of which a metre was once `drawn` metres long: the more it has been drawn out
+/// Likewise of the wrinkles that the wind has made since, on water of which a metre was once `drawn` metres long: the more it has been drawn out
 /// the finer the pattern that is taken there, so that they are always as long as they are wide and yet lie still on the water.
 float2 freshly(float2 m, float drawn, float pixel) {
     float finer = max(log2(1 / max(drawn, 1e-3)), 0);
@@ -214,6 +219,19 @@ float2 freshly(float2 m, float drawn, float pixel) {
     return sum;
 }
 
+/// Likewise of those that run along the crest on its wall, single and short.
+float2 raked(float2 m, float drawn, float pixel) {
+    float finer = max(log2(1 / max(drawn, 1e-3)), 0);
+    float2 sum = 0;
+    [unroll] for (uint i = 0; i < 2; i++) {
+        float level = floor(finer) + float(i);
+        float share = i == 0 ? 1 - frac(finer) : frac(finer);
+        float2 times = float2(exp2(level), 1);
+        if (share > 0.01) sum += share * times * (strokes(times * m + 7.7 * level, 0.03, pixel) + strokes(times * m + 3.1 + 7.7 * level, 0.013, pixel));
+    }
+    return sum;
+}
+
 /// The share of the light that single bubbles in the water by its face send back at `m`, where a metre in still water along x and along y has
 /// come to be `lies` metres on the face: some strewn everywhere, most in clouds.
 float specks(float2 m, float2x2 lies, float pixel) {
@@ -223,15 +241,18 @@ float specks(float2 m, float2x2 lies, float pixel) {
         float2 at = m / size + 37.7 * float(i);
         int2 cell = int2(floor(at));
         float4 chance = speckle.Load(int3((cell + int(i) * int2(71, 29)) & (int(NOISE_SIDE) - 1), 0));
-        float many = 0.07 + 0.55 * smoothstep(0.58, 0.8, noises(speckle, repeating, m / float2(0.35, 0.5) + 9.1 * float(i)).x);
+        // The froth of a board or a drop that fell: patches in a few trails, and next to none between them.
+        float many = 0.06 + 0.6 * smoothstep(0.6, 0.76, noises(speckle, repeating, m / float2(0.5, 1.1) + 9.1).x) * smoothstep(0.4, 0.6, noises(speckle, repeating, m / 2.3 + 3.3).z);
         if (chance.z > many) continue;
         float radius = size * lerp(0.03, 0.15, chance.w * chance.w * chance.w);
         // Clusters rather than balls: their edge is as ragged as they are small.
         float2 off = mul((frac(at) - 0.2 - 0.6 * chance.xy) * size, lies);
-        float away = length(off) * (0.6 + 0.9 * noises(speckle, repeating, off / (0.6 * radius) + 100 * chance.xy).x);
+        float away = length(off) * (0.75 + 0.5 * noises(speckle, repeating, off / (1.6 * radius) + 100 * chance.xy).x);
         // Smaller than a pixel it is as much fainter.
         float seen = max(radius, 0.7 * pixel);
-        sum += radius * radius / (seen * seen) * smoothstep(1.25, 0.6, away / seen) * lerp(0.4, 1, chance.x);
+        sum += radius * radius / (seen * seen) * smoothstep(1.25, 0.6, away / seen) * lerp(0.4, 1, chance.x)
+            // Bubbles stand round its rim, and the middle is thin.
+            * lerp(1, lerp(0.45, 1, smoothstep(0.3, 0.9, away / seen)), smoothstep(1, 3, radius / pixel));
     }
     return saturate(sum);
 }
@@ -254,6 +275,7 @@ struct Face {
     float lean; // how far its ripples turn it to the light, about 0
     float in_from; // metres from the lip's edge
     float2 mark; // which water it is
+    float across; // units along the wave, as `inWave` has them
     float2x2 lies; // metres on the face, along it and along the crest, that a metre of still water along x, and along y, has come to
 };
 
@@ -291,7 +313,7 @@ Face faceAt(float3 p, float pixel) {
     float4 streaks = noises(speckle, repeating, m * float2(0.9, 5)) * 0.6 + 0.4 * noises(speckle, repeating, m * float2(4, 17)).yzwx;
     float beaten = o.torn;
     // By its edge the sheet is so thin in places that the air has gone out of it: clear film, all in wrinkles.
-    float left = in_from - tornBy(w, q.z) * gone(float2(m.y, in_from));
+    float left = in_from - tornBy(w, q.z) * gone(float2(m.y, in_from), 0);
     float film = beaten * max(smoothstep(0.42, 0.54, noises(speckle, repeating, float2(m.y, in_from) / float2(0.26, 0.24) + 2.2).x) * smoothstep(0.5, 0.15, left), smoothstep(0.16, 0.04, left)) * lerp(0.2, 1, ragged(m.y)) * (1 - smoothstep(-2, 1, q.z - w.way.w));
     float mottled = 0.3 * streaks.x + 0.7 * noises(speckle, repeating, float2(in_from, m.y) / float2(0.35, 0.55) + 4.4).x;
     o.film = film;
@@ -310,6 +332,7 @@ Face faceAt(float3 p, float pixel) {
     float2 of_along = float2((ahead.x - behind.x) / (2 * e), dot(along, crest));
     float2 of_across = float2((marked(p + e * across).x - marked(p - e * across).x) / (2 * e), dot(across, crest));
     o.mark = m;
+    o.across = q.x;
     float drawn = max(length(float2(of_along.x, of_across.x)), 0.1);
     float turns = of_along.x * of_across.y - of_along.y * of_across.x;
     turns = (turns < 0 ? -1 : 1) * max(abs(turns), 0.1);
@@ -329,7 +352,8 @@ Face faceAt(float3 p, float pixel) {
     // The wind comes down in gusts: rough patches lie beside calm ones.
     float gusts = 0.65 * noises(speckle, repeating, m / float2(1.3, 2.1) + 6.1).x + 0.35 * noises(speckle, repeating, m / float2(0.4, 0.7) + 2.7).y;
     float gusty = lerp(1, lerp(0.55, 2.25, smoothstep(0.38, 0.62, gusts)), level);
-    float2 slope = 1.5 * lerp(1, 0.4, level) * COMB * rippled(COMB * m, pixel) + 0.5 * rippled(m, pixel, 1) + gusty * (lerp(0.45, 1.3, level) * freshly(m, drawn, pixel) + 1.6 * level * rippled(3 * m, 3 * pixel, 2));
+    // On the wall most of it is short crests that lie along it, as the wave has steepened there; the ribs go as it comes round.
+    float2 slope = 0.35 * (1 - level) * (1 - beaten) * raked(m, drawn, pixel) + lerp(0.6 * lerp(1, 0.2, smoothstep(66, 86, q.z)), 0.6, level) * COMB * rippled(COMB * m, pixel) + 0.2 * rippled(m, pixel, 1) + gusty * (lerp(0.18, 1.3, level) * freshly(m, drawn, pixel) + 1.6 * level * rippled(3 * m, 3 * pixel, 2));
     float by_along = dot(slope, of_along);
     float by_across = dot(slope, of_across);
     // The water that went over has been pushed together: those have broken there, and it has others, of its fall, longer along the crest
@@ -345,12 +369,13 @@ Face faceAt(float3 p, float pixel) {
         lain += 0.02 * (noises(speckle, repeating, lain / float2(0.07, 0.1) + 5.9).xy - 0.5);
         // A few wide folds, and trains of waves that keep to clusters with smooth water between them.
         float crowded = lerp(0.2, 1.8, smoothstep(0.35, 0.65, 0.6 * noises(speckle, repeating, lain / 0.3 + 8.3).y + 0.4 * noises(speckle, repeating, lain / 0.11 + 3.1).z));
-        blown = crowded * (trains(lain, 0.042, 0.016, pixel) + trains(lain + 31.7, 0.054, 0.021, pixel) + trains(lain, 0.075, 0.029, pixel)) + 0.3 * trains(lain, 0.141, 0.054, pixel);
-        float2 of_fall = BEATEN * rippled(1.6 * lain, max(pixel, 0.01)) + 11 * film * rippled(3.2 * lain, pixel, 1);
+        // They crowd towards the lip's edge, where the sheet is thinnest.
+        blown = 1.4 * crowded * lerp(1.3, 0.55, smoothstep(0.3, 1.1, in_from)) * (strokes(lain, 0.007, pixel) + strokes(lain + 31.7, 0.012, pixel) + strokes(lain + 11.3, 0.02, pixel)) + 0.56 * strokes(lain + 5.1, 0.05, pixel);
+        float2 of_fall = BEATEN * rippled(1.6 * lain, max(pixel, 0.01)) + 4 * film * rippled(3.2 * lain, pixel, 1);
         blown.y += slant * blown.x;
         of_fall.y += slant * of_fall.x;
         // The air has crinkled that film all ways.
-        of_fall += 11 * film * smoothstep(0.28, 0.1, left) * rippled(9 * float2(in_from, m.y), pixel, 1);
+        of_fall += 4 * film * smoothstep(0.28, 0.1, left) * rippled(9 * float2(in_from, m.y), pixel, 1);
         by_along = lerp(by_along, dot(of_fall, float2((hemAt(p + e * along) - hemAt(p - e * along)) / (2 * e), dot(along, crest))), fresh);
         by_across = lerp(by_across, dot(of_fall, float2((hemAt(p + e * across) - hemAt(p - e * across)) / (2 * e), dot(across, crest))), fresh);
     }
@@ -427,7 +452,14 @@ float3 within(float3 p, float3 ray, Face face, float pixel, uint steps, uint loo
         // Steep wrinkles show little more than small ones: a real curtain is a tenth lighter and darker all over, a fifth at most.
         float steep = face.lean / max(1 - abs(face.lean), 0.05);
         float wrinkled = 0.3 * steep / sqrt(1 + 0.6 * steep * steep) * (steep < 0 ? 1.3 : 1);
-        float3 lit = lerp(0.55 * behind + 0.6 * glow, 1.05 * behind + 0.25 * glow, smoothstep(0, 2, face.in_from)) / PI * (1 + wrinkled);
+        float3 lit = lerp(0.55 * behind + 0.6 * glow, 1.05 * behind + 0.25 * glow, smoothstep(0, 2, face.in_from));
+        // Towards the wall it comes from, the sheet is thick and the sun stands on its back: it glows as the wall does.
+        lit = lerp(lit, 0.9 * luminance(behind) + 0.7 * glow, smoothstep(3.65, 3.15, face.across));
+        // Where the sheet is full of bubbles it is as white as the sky behind it, in clouds that its fall draws out.
+        float2 lain = float2(face.in_from, face.mark.y);
+        float cloudy = smoothstep(0.42, 0.72, 0.5 * noises(speckle, repeating, lain / float2(0.75, 0.4) + 1.7).x + 0.3 * noises(speckle, repeating, lain / float2(0.2, 0.11) + 5.1).y + 0.2 * noises(speckle, repeating, lain / float2(0.05, 0.03) + 9.4).z);
+        lit = lerp(lit, 1.3 * luminance(behind) * float3(0.98, 1.02, 1.12), 0.9 * cloudy * smoothstep(0.1, 0.6, face.in_from) * face.torn);
+        lit *= (1 + wrinkled) / PI;
         // In a sheet that is thinner than its bubbles are apart that way leads along it to them.
         float3 more = lerp(light / max(1 - exp(-lost * path), 0.1), lerp(lit, behind / PI * (1 + wrinkled), face.film), max(back.torn, back.film) * smoothstep(0.6, 0.2, path));
         light += exp(-lost * path) * lerp(lerp(blurred(on, lerp(0.7, 0.4, face.film)) + 0.1 * face.film * skyIrradiance(float3(0, 1, 0)), more, kept), lit, 1 - exp(-BUBBLES * min(path, DEEP) * back.torn));

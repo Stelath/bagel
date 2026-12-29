@@ -7,9 +7,20 @@ import crest;
 
 /// How high such a heap comes to stand, in heights of the wave.
 static const float HEAP = 0.182;
-/// How much light a metre of the densest froth stops: a sixteenth of it is water in drops of a millimetre, three halves of that share over
+/// How much light a metre of the densest froth stops: an eightieth of it is water in drops of a millimetre, three halves of that share over
 /// their radius.
-static const float DENSEST = 90;
+static const float DENSEST = 18;
+
+/// How much light a metre of the mist about it stops at `at`: drops too fine to see, that hang over the landing in clouds, the higher the longer
+/// ago it was, and thin out upwards and to both sides.
+float misty(float4 at, float high) {
+    if (at.w < 0) return 0;
+    float grown = 1 - exp(-at.w / 0.16);
+    float up = at.y - 0.4 * high * thrownUp(at.w);
+    float3 p = float3(0.8 * at.z + 0.6 * at.x, up + 0.3 * at.z, 0.8 * at.x - 0.6 * at.z);
+    float clouds = smoothstep(0.2, 0.9, 0.65 * billow(p / (0.27 * high)) + 0.35 * billow(p.zxy / (0.08 * high) + 0.37));
+    return 20 * grown * clouds * exp(-abs(at.x) / (high * lerp(0.03, 0.075, grown)) - max(at.y, 0) / (high * lerp(0.03, 0.11, grown)));
+}
 
 /// Metres into the heap at `at`, a place as `ICrest` tells it, of a wave `high` metres high; less than 0 in the air before it. A ridge,
 /// higher in some places, of puffs that have smaller ones on them.
@@ -42,7 +53,12 @@ float4 seeHeap<C : ICrest>(C crest, Texture2D<float4> speckle, SamplerState repe
         float4 p = crest.from(eye + at * ray);
         float d = heaped(speckle, repeating, p, high);
         if (d <= 0) {
-            at += clamp(-0.5 * d, 0.02 * whole, 0.13 * whole);
+            float on = min(clamp(-0.5 * d, 0.03 * whole, 0.13 * whole), end - at + 1e-4);
+            float stays = exp(-on * misty(crest.from(eye + (at + 0.5 * on) * ray), high));
+            light += left * (1 - stays) * open;
+            if (left > 0.5 && left * stays <= 0.5) met = at;
+            left *= stays;
+            at += on;
             continue;
         }
         // It thins out towards its edge, the more the higher: what is thrown up comes apart, and what is behind shows through.

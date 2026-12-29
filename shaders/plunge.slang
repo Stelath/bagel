@@ -57,8 +57,8 @@ static const float AN_AGE = APART / sqrt(STANDS_HIGH);
 
 /// How far `q` in the wave is, in metres across and up, from where the lip comes down and throws spray up.
 float2 fromLanding(Plunge w, float3 q) { return w.at.w * (q.xy - float2(TOUCH - 0.03, 0.05)); }
-/// Units round there that hold it.
-static const float SPRAYED = 0.185;
+/// Units round there that hold it and its mist.
+static const float SPRAYED = 0.333;
 
 /// Whether the wave stands at `p`, a place on the still sea, in its stead.
 bool takesOver(Plunge w, float3 p) {
