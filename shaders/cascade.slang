@@ -12,7 +12,7 @@ struct Basin {
     float4 bends[16]; // how far the rim stands out beyond its radius, metres, at 64 even steps along it
     float4 turn; // xy which of every four pixels the falling water is marched through this frame, zw how far the frame is drawn off its pixels
     float4x4 was; // the last frame's view, drawn on its pixels; all 0 for none
-    float4 round_; // a step of the parcels, which some frames share: xy the cells it is counted into, as weft; z the clock it ends at, w how long it is
+    float4 lap; // a step of the parcels, which some frames share: xy the cells it is counted into, as weft; z the clock it ends at, w how long it is
     float4 sight; // the first and the last of the cells along the rim that can be in sight while they are used: xy of those the step is counted into, zw of those that are there. The others are left as they were
     float4 take; // x how many frames share it, y which of them this is, z how long ago the falling water stood as its cells have it, w 1 where the spray is marched beside the falling water and has the last frame's
 };

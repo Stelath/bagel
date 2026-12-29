@@ -51,12 +51,12 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float h=p.y-b.pool.x;
     float high=b.rim.w-b.pool.x;
     bool start=b.sun.w>0;
-    float dt=b.round_.w; // the frames that share the parcels' step share the air's: made oftener, it would blur the spray sooner
+    float dt=b.lap.w; // the frames that share the parcels' step share the air's: made oftener, it would blur the spray sooner
     // Where the rim ends, so does its spray.
     float along=frac((b.arc.x-atan2(dir.y,dir.x))/6.283185)*6.283185;
     float wall=1-smoothstep(0,0.3,along>b.arc.y ? min(along-b.arc.y,6.283185-along) : 0);
     float hit=exp(-d*d/28)*wall;
-    float t=b.round_.z;
+    float t=b.lap.z;
     float3 q=p+drifting(b)*t;
     float4 n=eddy(noise,wrap,q*0.096);
     float4 m=eddy(noise,wrap,q*0.205+1.2*n.xyz);

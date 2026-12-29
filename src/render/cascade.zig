@@ -277,7 +277,7 @@ pub const Uniform = extern struct {
     bends: [64]f32,
     turn: [4]f32,
     was: [4][4]f32,
-    round: [4]f32,
+    lap: [4]f32,
     sight: [4]f32,
     take: [4]f32,
 };
@@ -590,7 +590,7 @@ pub const Cascade = struct {
             .bends = c.bends,
             .turn = (if (self.each == 1) turns[0] else turns[if (self.takes > 1) self.count % 8 else self.count % 4]) ++ r.taa.jitter(),
             .was = if (reset or anew) @splat(@splat(0)) else if (r.taa.last) |last| @bitCast(last) else @splat(@splat(0)),
-            .round = self.round ++ .{ @as(f32, @floatCast(@mod(self.until, 4096))), self.lasts },
+            .lap = self.round ++ .{ @as(f32, @floatCast(@mod(self.until, 4096))), self.lasts },
             .sight = self.sight[0] ++ self.sight[1],
             .take = .{ @floatFromInt(self.takes), @floatFromInt(take), @floatCast(std.math.clamp(seconds - self.stood, 0, 0.05)), if (self.beside) 1 else 0 },
         };

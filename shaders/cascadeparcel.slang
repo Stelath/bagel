@@ -29,8 +29,8 @@ float4 whirl(float along,float then,float wide,float row) { return rough(noise,w
 void born(inout Parcel p,uint i,float age,float now) {
     uint2 key=uint2(i,asuint(now));
     // In order along the rim, so that those worked on together write to the same part of the card's memory.
-    float cell=(float(i/STRETCH)+hash01(key,2))*STRETCH/b.weft.z*WEAVE.x-b.round_.y;
-    float along=b.round_.x+FINEST*WIDENS*sinh(cell/WIDENS);
+    float cell=(float(i/STRETCH)+hash01(key,2))*STRETCH/b.weft.z*WEAVE.x-b.lap.y;
+    float along=b.lap.x+FINEST*WIDENS*sinh(cell/WIDENS);
     float then=now-age, deep=hash01(key,3);
     // Shelves of rock stay; what the river brings goes by, the smaller the sooner, and the sheet breaks across into waves
     // that come many times a second: drawn out by the fall, they are what is as high as wide further down.
@@ -88,19 +88,19 @@ bool step(uint i,out Parcel p,out float loose) {
     loose=0;
     p=(Parcel)0;
     if(i>=uint(b.weft.z)) return false;
-    float dt=b.round_.w, turn=TURN*b.grid.y, phase=b.round_.z/turn+phased(i);
+    float dt=b.lap.w, turn=TURN*b.grid.y, phase=b.lap.z/turn+phased(i);
     p=parcels[i];
     float3 q=p.at.xyz, v=p.velocity.xyz;
 #ifdef START
     // After a cut: as they would fall without meeting, one fall ago. The steps up to now follow at once (src/render/weave.zig).
     float before=dt*ceil(1.2*b.grid.y/dt);
-    born(p,i,turn*frac(phase-before/turn),b.round_.z-before);
+    born(p,i,turn*frac(phase-before/turn),b.lap.z-before);
     bool falls=false;
 #else
     // Its own age is its clock, so that many steps can be made in one frame.
     float since=p.velocity.w+dt;
     bool falls=since<turn;
-    if(!falls) { since-=turn; born(p,i,since,b.round_.z-turn*(frac(phase-since/turn+1e-3)-1e-3)); }
+    if(!falls) { since-=turn; born(p,i,since,b.lap.z-turn*(frac(phase-since/turn+1e-3)-1e-3)); }
     else if(q.y>b.rim.w-b.pool.x) { parcels[i].velocity.w=since; return false; } // waits for its turn
 #endif
     if(falls) {
@@ -121,7 +121,7 @@ bool step(uint i,out Parcel p,out float loose) {
         float flies=alone(there,sets);
         loose=flies*flies;
         v-=dragged(v-0.5*float3(0,9.81*p.velocity.w,b.pool.y),flies,dt);
-        v+=dt*5*flies*eddy(noise,wrap,float3(q.x,q.y-5*b.round_.z,q.z)*0.9).xyz;
+        v+=dt*5*flies*eddy(noise,wrap,float3(q.x,q.y-5*b.lap.z,q.z)*0.9).xyz;
         q+=dt*v;
         q.y+=4.905*dt*dt;
         v.y+=9.81*dt;
@@ -144,7 +144,7 @@ void cs_main(uint3 lot:SV_GroupID,uint within:SV_GroupIndex) {
     float loose;
     uint i=256*(lot.x+begun(uint(b.weft.z)/256,uint(b.take.y),uint(b.take.x)))+within;
     if(step(i,p,loose)) {
-        float3 at=weaveAt(b,b.round_,p.at.xyz);
+        float3 at=weaveAt(b,b.lap,p.at.xyz);
         if(all(at>=1) && all(at<float3(WEAVE)-1)) {
             float counts=p.at.w*COUNTED;
             shove(uint3(at)/2,uint(4*counts),int3(4*counts*p.velocity.xyz)); // what moves them is needed everywhere
