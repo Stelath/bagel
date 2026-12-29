@@ -159,10 +159,10 @@ pub fn dirtEdge(s: *Stage) !void {
 pub fn ochreRidge(s: *Stage) !void {
     // Broken heaps of cloud with the sun half behind one, drifted to where the reel's stand.
     s.sun(12, 60, .{ .cloud_cover = 0.55, .cloud_depth = 30, .cloud_height = 1300, .cloud_thickness = 1500, .cloud_size = 1.4, .cirrus = 0.9, .wind_speed = 1 });
-    s.environment.seconds = 26_000;
-    s.environment.exposure -= 1.5;
-    s.environment.grade.saturation = 0.98;
-    s.environment.grade.power = @splat(1.06);
+    s.environment.seconds = 29_000;
+    s.environment.exposure -= 0.9;
+    s.environment.grade.saturation = 1.12;
+    s.environment.grade.power = @splat(1.15);
     if (!try earth(s, .ochre)) return;
     const W = struct {
         const pace = 0.26;
