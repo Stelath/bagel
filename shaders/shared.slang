@@ -635,7 +635,7 @@ static const float GUST_HEIGHT = 10;
 static const float BRANCH = 0.3;
 static const float BRANCH_REACH = 4;
 static const float FLUTTER = 0.03;
-static const float TWIG = 0.3;
+static const float TWIG = 0.5;
 /// How far a beat wanders at the most (`wander`), and how rough it is: the share of its quick second part, 0 for a soft sway.
 static const float WANDERS = 1.3;
 static const float UNREST = 0.3;
@@ -643,9 +643,13 @@ static const float UNREST = 0.3;
 /// in films of trees in a gale places a metre apart have next to nothing in common past two beats a second.
 static const float BOUGH_UNREST = 0.1;
 /// Of what a bough's tip bobs, how much the thick limbs that carry it sway, and slowly.
-static const float LIMB_SWAY = 0.8;
+static const float LIMB_SWAY = 1.3;
 /// How far limbs stream with the wind, whichever way they grow, beside a swing of 0.5: a gust pushes all of a crown one way.
 static const float LIMB_STREAM = 0.6;
+/// A gust takes hold of a part of a crown at a time, a few boughs of it, and the rest is calm: the share of their swing that
+/// limbs keep there, and how much finer than their sway the `standingWave` is that says where.
+static const float LULL = 0.15;
+static const float PUFFS = 1.7;
 /// A bend past which a thing is grass or a herb and no tree: it lies over and rises with the gusts as they come.
 static const float LIMP = 30;
 /// By the class of a limb's length: its longest in metres, the share of BRANCH its tip bobs by, for long ones are slender, and
@@ -654,16 +658,17 @@ static const float LIMP = 30;
 static const float4 LIMB_LONG = float4(0.6, 1.5, 3, 6);
 /// The share of that which most of them have, by which they bend.
 static const float LIMB_USUAL = 0.667;
-static const float4 LIMB_GIVES = float4(0.07, 0.3, 0.8, 1);
+static const float4 LIMB_GIVES = float4(0.09, 0.35, 0.92, 1.15);
 static const float4 LIMB_BEAT = float4(2, 1.7, 1.15, 0.75);
 /// Bounds on what `windOffset` adds, at strength 1 and a response of 1: `WindAt.lean`'s length (a push of 1.41, a sway of
-/// 0.42 by 1.22 by WANDERS), its `bob`, and at a bob of 1 the branches' (spins of 1.25, 0.65 and 0.59, square to each other).
+/// 0.42 by 1.22 by WANDERS), its `bob`, and at a bob of 1 the branches' (a bough's three spins together 1.6, those of
+/// the crown's sway 1.27).
 static const float LEAN_MOST = 2.08;
 static const float BOB_MOST = 1.5;
-static const float BRANCH_MOST = (1.53 * (1 + LIMB_SWAY) + WANDERS * TWIG) * BRANCH;
+static const float BRANCH_MOST = (1.6 * LIMB_GIVES.w + 1.27 * LIMB_SWAY + WANDERS * TWIG) * BRANCH;
 /// Radians the wind may turn a surface's normal at strength 1, its bend's and, at a bob of 1, its branches' share: for the cones.
 static const float TILT_BEND = 4 * BEND / GUST_HEIGHT * LEAN_MOST;
-static const float TILT_BRANCH = WANDERS * BRANCH * (2 / BRANCH_REACH + 1.44);
+static const float TILT_BRANCH = WANDERS * BRANCH * (2 * LIMB_SWAY / BRANCH_REACH + 2);
 
 /// The wind at one instance, which every point of it shares.
 struct WindAt {
@@ -921,13 +926,14 @@ WindJoint windJoint(Wind w, StructuredBuffer<Instance> instances, WindAt a, floa
     // Where nobody says which bough a leaf is on, the crown's shapes are all that moves it. Else they are the thick limbs' sway.
     j.limb = r.y * BRANCH * (f.guessed ? 1 : LIMB_SWAY);
     j.limb *= shown(a, j.limb);
-    if (j.limb > 0) {
+    if (r.y > 0) {
         uint seed = windHash(a.seed + 1);
         uint kind = f.guessed ? 6 : 4;
         j.sway = beatIn(w, instances, kind, seed).xyz;
         j.turned = beatIn(w, instances, kind + 1, seed).xyz;
     }
     float3 across = float3(w.field.z, 0, -w.field.x);
+    float held = 1;
     if (f.bough.w > 0) {
         uint seed = windHash(f.seeds.z ^ a.seed);
         float long = LIMB_USUAL * f.bough.w * scale;
@@ -935,17 +941,21 @@ WindJoint windJoint(Wind w, StructuredBuffer<Instance> instances, WindAt a, floa
         j.waves = beatIn(w, instances, f.classes.y, seed).xyz;
         j.heave = r.y * BRANCH * LIMB_GIVES[f.classes.y];
         j.heave *= shown(a, j.heave);
+        // All of a bough is in the same puff.
+        held = puffAt(j.bough.xyz, j.sway, j.turned);
+        j.heave *= held;
+        j.limb *= held;
     }
     // A twig swings about its joint, each at a beat of its own. One that is only guessed may be all the wood of a bush: it swings
     // less, and near by alone.
-    float gives = r.y * BRANCH * min(f.guessed ? 0.4 * TWIG : TWIG, 1.5 * LIMB_GIVES[f.classes.x]);
+    float gives = r.y * BRANCH * min(f.guessed ? 0.11 : TWIG, 2 * LIMB_GIVES[f.classes.x]);
     gives *= f.guessed ? a.detail : shown(a, gives);
     if (f.twig.w > 0 && gives > 0) {
         uint twig = windHash(f.seeds.y ^ a.seed);
         float long = (f.guessed ? 1 : LIMB_USUAL) * f.twig.w * scale;
         j.twig = float4(rotate(rotation, f.twig.xyz) * scale, 1 / (long * long));
         j.twig_axis = normalize(across + float3(share(twig, 12), share(twig, 16), share(twig, 20)) - 0.5);
-        j.swing = gives * beatIn(w, instances, f.classes.x, twig).w;
+        j.swing = gives * held * beatIn(w, instances, f.classes.x, twig).w;
     }
     if (r.z > 0 && f.seeds.x != 0 && a.detail > 0) {
         // The leaves of a twig wake together, only now and then, and shiver one a little after the other, as a puff passes along
@@ -975,6 +985,12 @@ float3 windBend(WindAt a, float bends, float h) {
 float3 standingWave(float3 m, float3 one, float3 other) {
     float3 at = float3(dot(m, float3(0.55, 0.40, -0.35)), dot(m, float3(-0.50, 0.30, 0.65)), dot(m, float3(0.25, 0.60, 0.30)));
     return tamed(sin(at) * one + cos(at) * other);
+}
+
+/// The share of its swing that what hangs at `foot`, metres from the crown's base, has just now, by the crown's own six beats.
+float puffAt(float3 foot, float3 sway, float3 turned) {
+    float puff = smoothstep(-0.9, 0.9, standingWave(PUFFS * foot, turned, sway).x);
+    return lerp(LULL, 1, puff * sqrt(puff));
 }
 
 /// `windOffset` at `m`, metres from the instance's base along the world's axes.
@@ -1021,8 +1037,8 @@ float3 windOffsetAt(Wind w, WindAt a, float4 r, WindJoint j, float3 m) {
 static const float FAR_PIECE = 1.2;
 /// How a piece goes as a bough and as a twig: how much finer a `standingWave` than the limbs' it takes, the share of BRANCH it
 /// goes and how far it streams. Set by the leaves of the same trees drawn near by.
-static const float3 FAR_BOUGH = float3(2.2, 0.2, 0.2);
-static const float3 FAR_TWIG = float3(5, 0.1, 0);
+static const float3 FAR_BOUGH = float3(2.2, 0.23, 0.23);
+static const float3 FAR_TWIG = float3(5, 0.17, 0);
 
 /// What a far `piece` goes as FAR_BOUGH or FAR_TWIG, `like`, at beats of `kind`, where the wind moves branches by `gives` metres.
 float3 farStir(Wind w, StructuredBuffer<Instance> instances, WindAt a, float gives, float3 like, uint kind, float3 piece) {
@@ -1039,8 +1055,11 @@ float3 farOffset(Wind w, StructuredBuffer<Instance> instances, WindAt a, float4 
     // The trunk stands.
     float strength = a.s * a.bob * smoothstep(0.0, 0.65, m.y) * saturate(length(m.xz) / 2);
     float gives = r.y * BRANCH;
-    return windOffsetAt(w, a, r, windJoint(w, instances, a, r, float4(0, 0, 0, 1), 1, (Feet)0), m)
-        + strength * (farStir(w, instances, a, gives, FAR_BOUGH, 2, piece) + farStir(w, instances, a, gives, FAR_TWIG, 1, piece));
+    WindJoint j = windJoint(w, instances, a, r, float4(0, 0, 0, 1), 1, (Feet)0);
+    float held = puffAt(piece, j.sway, j.turned);
+    j.limb *= held;
+    return windOffsetAt(w, a, r, j, m)
+        + strength * held * (farStir(w, instances, a, gives, FAR_BOUGH, 2, piece) + farStir(w, instances, a, gives, FAR_TWIG, 1, piece));
 }
 
 /// `voxelCentre` of instance `i`, `inst`, in the wind `w`: moved as the leaves it stands for are.
@@ -1066,7 +1085,7 @@ float windReach(float s, float4 mw, float top) {
 /// How often a second the fastest point goes the way it can be moved, at a response of 1: its bend's `bendAt`, its boughs'
 /// and its leaves' BRANCH. Half of them go a fifth as fast or less. Not worked out from the beats, whose peaks seldom meet,
 /// but measured up to 20 m/s; the wind's self-test fails where a point goes faster (shaders/windprobe.slang).
-static const float3 FASTEST = float3(2.8, 11, 2.2);
+static const float3 FASTEST = float3(2.8, 15, 2.2);
 
 /// Metres a second that `windOffset` moves nothing faster than at height `h`, at strength `s`.
 float windSpeed(float s, float4 r, float h) {
