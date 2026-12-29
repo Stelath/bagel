@@ -352,8 +352,16 @@ Face faceAt(float3 p, float pixel) {
     // The wind comes down in gusts: rough patches lie beside calm ones.
     float gusts = 0.65 * noises(speckle, repeating, m / float2(1.3, 2.1) + 6.1).x + 0.35 * noises(speckle, repeating, m / float2(0.4, 0.7) + 2.7).y;
     float gusty = lerp(1, lerp(0.55, 2.25, smoothstep(0.38, 0.62, gusts)), level);
-    // On the wall most of it is short crests that lie along it, as the wave has steepened there; the ribs go as it comes round.
-    float2 slope = 0.35 * (1 - level) * (1 - beaten) * raked(m, drawn, pixel) + lerp(0.6 * lerp(1, 0.2, smoothstep(66, 86, q.z)), 0.6, level) * COMB * rippled(COMB * m, pixel) + 0.2 * rippled(m, pixel, 1) + gusty * (lerp(0.18, 1.3, level) * freshly(m, drawn, pixel) + 1.6 * level * rippled(3 * m, 3 * pixel, 2));
+    // On the wall most of it is short crests that lie along it, as the wave has steepened there.
+    // Where it is young, the wall draws what lay there out into single ribs round the tube, in bunches with smooth water between them.
+    float young = smoothstep(125, 85, q.z);
+    float bunched = smoothstep(0.35, 0.7, noises(speckle, repeating, m / float2(3.1, 0.9) + 4.7).z);
+    float2 round_it = float2(m.y, 0.5 * m.x);
+    float2 ribs = strokes(round_it, 0.33, pixel) + strokes(round_it + 7.9, 0.18, pixel) + 0.7 * strokes(round_it + 3.7, 0.09, pixel);
+    float2 slope = 1.2 * young * lerp(0.35, 1.4, bunched) * (1 - 0.6 * level) * (1 - beaten) * float2(0.5 * ribs.y, ribs.x) + 0.35 * (1 - 0.85 * young) * (1 - level) * (1 - beaten) * raked(m, drawn, pixel);
+    // The finer ones it stretches flat.
+    float calm = lerp(1 - 0.8 * young, 1, level);
+    slope += lerp(0.6 * lerp(1, 0.2, smoothstep(66, 86, q.z)) * calm, 0.6, level) * COMB * rippled(COMB * m, pixel) + 0.2 * calm * rippled(m, pixel, 1) + gusty * lerp(1, 0.6, level) * (lerp(0.18 * calm, 1.3, level) * freshly(m, drawn, pixel) + 1.6 * level * rippled(3 * m, 3 * pixel, 2));
     float by_along = dot(slope, of_along);
     float by_across = dot(slope, of_across);
     // The water that went over has been pushed together: those have broken there, and it has others, of its fall, longer along the crest
@@ -454,7 +462,7 @@ float3 within(float3 p, float3 ray, Face face, float pixel, uint steps, uint loo
         float wrinkled = 0.3 * steep / sqrt(1 + 0.6 * steep * steep) * (steep < 0 ? 1.3 : 1);
         float3 lit = lerp(0.55 * behind + 0.6 * glow, 1.05 * behind + 0.25 * glow, smoothstep(0, 2, face.in_from));
         // Towards the wall it comes from, the sheet is thick and the sun stands on its back: it glows as the wall does.
-        lit = lerp(lit, 0.9 * luminance(behind) + 0.7 * glow, smoothstep(3.65, 3.15, face.across));
+        lit = lerp(lit, 0.9 * luminance(behind) + 0.7 * glow, smoothstep(3.85, 3.35, face.across));
         // Where the sheet is full of bubbles it is as white as the sky behind it, in clouds that its fall draws out.
         float2 lain = float2(face.in_from, face.mark.y);
         float cloudy = smoothstep(0.42, 0.72, 0.5 * noises(speckle, repeating, lain / float2(0.75, 0.4) + 1.7).x + 0.3 * noises(speckle, repeating, lain / float2(0.2, 0.11) + 5.1).y + 0.2 * noises(speckle, repeating, lain / float2(0.05, 0.03) + 9.4).z);
