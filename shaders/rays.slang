@@ -30,7 +30,16 @@ struct RayHit {
     float3 through; // what it lets through for each part it reflects, 0 for what is solid
     bool fine; // a leaf or a blade
     bool within; // met from inside something solid
+    // For what mirrors: the way it faces with its corners' own smoothed between them, its material or NO_MATERIAL, where on its
+    // maps, and how much of them what the ray stands for covers.
+    float3 round;
+    uint material;
+    float2 uv;
+    float wide;
+    float bend; // about how many radians it turns within that
 };
+
+static const uint NO_MATERIAL = ~0u;
 
 /// A unit vector in 32 bits, and back.
 uint packWay(float3 n) {
@@ -114,12 +123,18 @@ RayHit nearest<W : IRayWorld>(W w, float3 from, float3 d, float near, float far,
     hit.through = 0;
     hit.fine = false;
     hit.within = false;
+    hit.round = 0;
+    hit.material = NO_MATERIAL;
+    hit.uv = 0;
+    hit.wide = 0;
+    hit.bend = 0;
     if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return hit;
     hit.t = q.CommittedRayT();
     uint triangle = triangleOf(w, q.CommittedInstanceID(), q.CommittedGeometryIndex(), q.CommittedPrimitiveIndex());
     if (w.start(q.CommittedInstanceID()).y == TERRAIN_MESH) {
         // Met from above only: far off the ground is drawn coarser than it is here, and lies under it in places.
         hit.n = unpackWay(w.material(triangle));
+        hit.round = hit.n;
         hit.albedo = w.ground();
         return hit;
     }
@@ -131,8 +146,14 @@ RayHit nearest<W : IRayWorld>(W w, float3 from, float3 d, float near, float far,
     hit.n = dot(n, d) > 0 ? -n : n;
     Material m = w.materialOf(w.material(triangle));
     float2 uv = float2(a.u, a.v), along = float2(b.u, b.v) - uv, up = float2(c.u, c.v) - uv, at = q.CommittedTriangleBarycentrics();
-    float wide = spread * hit.t * sqrt(abs(along.x * up.y - along.y * up.x) / max(area, 1e-20)) * w.texels(m);
-    float3 base = w.colour(m, uv + at.x * along + at.y * up, log2(max(wide, 1))).rgb;
+    hit.wide = spread * hit.t * sqrt(abs(along.x * up.y - along.y * up.x) / max(area, 1e-20));
+    hit.uv = uv + at.x * along + at.y * up;
+    hit.material = w.material(triangle);
+    float3 faces = normalize(mul(turn, a.normal * (1 - at.x - at.y) + b.normal * at.x + c.normal * at.y));
+    faces = dot(faces, hit.n) < 0 ? -faces : faces;
+    hit.round = dot(faces, d) < 0 ? faces : hit.n;
+    hit.bend = spread * hit.t * max(length(a.normal - b.normal), length(a.normal - c.normal)) / max(sqrt(area), 1e-6);
+    float3 base = w.colour(m, hit.uv, log2(max(hit.wide * w.texels(m), 1))).rgb;
     // Metal sends on its colour too, only not every way alike.
     hit.albedo = base;
     if (m.glow.w == 0) hit.sent = m.glow.rgb;

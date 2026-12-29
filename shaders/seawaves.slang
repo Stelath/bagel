@@ -2,6 +2,7 @@
 // it wets (shaders/sea.slang). No globals.
 import shared;
 import live;
+import plunge;
 
 static const uint WAVES = 84;
 /// Four bands of BAND waves each, from wave TILED on, repeat every TILE metres, so a texture holds them. Mirrored in
@@ -31,7 +32,9 @@ struct Sea {
     float4 grid; // x the first column's angle, y radians a column, z metres to the last ring, w 1 for waves, 0 for a flat sea
     float4 tile; // xy the eye's place in the tile, metres; z metres over the still level the ground is damp to
     float4 mesh; // x how many times RINGS the grid has, y its lots side by side, z 1 where it has sides, 0 all the way round
-    float4 barrel; // centre xz, radius and length of the breaking section
+    Plunge plunge; // the wave that turns over, `at.w` 0 for none
+    float4 silt_absorption; // what water full of the ground adds to its own, per metre
+    float4 silt_scattering;
 };
 
 /// The grid: rings every 7 cm to NEAR metres, then in even ratios to MIDDLE, where waves stand a few pixels high, then

@@ -55,9 +55,10 @@ Lit litOf(float4 v) {
 }
 
 /// The share a steradian of the sun's light that matter there sends on: once, by `phase`, and what has gone from one grain to
-/// another many times, which comes out evenly and nearly all of it. A fit between the lone grain and the white of deep snow.
-float scattered(Lit l, float phase) {
-    return l.seen * (phase * exp(-l.deep) + 0.42 * (1 - exp(-0.35 * l.among)) / (1 + 0.8 * l.deep));
+/// another many times, which comes out evenly and nearly all of it. A fit between the lone grain and the white of deep snow. The more they only bend
+/// it, the less `loses` it on the way through.
+float scattered(Lit l, float phase, float loses = 0.8) {
+    return l.seen * (phase * exp(-l.deep) + 0.42 * (1 - exp(-0.35 * l.among)) / (1 + loses * l.deep));
 }
 
 /// The part of what a puff stands for, `wide` metres round at `uv` in the box, that has gone over to what hangs in the air,

@@ -1,18 +1,26 @@
 //! The self-test's checks of the wind (src/render/wind.zig), after the weather's: the game's first baked mesh as a
 //! forest of 7 by 7 trees moving as the sample's trees do, a tall card far from it, and bars of its own.
 //!
-//! (n1) Bindings: the wind variants of the resolve, the anti-aliasing, the visibility pass and selection, within core
-//! WebGPU's 16 sampled textures and 8 storage buffers a stage. (n2) Bounds: at `strong` m/s, over `bound_frames` frames
-//! from each of three cameras, culling on and off draw the same scene's light, the moving spheres holding all that
-//! moved. (n3) Rest-position shadows: a card `card_size` m tall facing the sun, bent away from it by the wind, keeps at
+//! (n1) Bindings: the wind variants of the resolve, the anti-aliasing, the visibility pass and selection, and of the two
+//! passes that draw far trees' voxels and their motion, within core WebGPU's 16 sampled textures and 8 storage buffers a
+//! stage. (n2) Bounds: at `strong` m/s, over `bound_frames` frames
+//! from each of its cameras, culling on and off draw the same scene's light, the moving spheres holding all that
+//! moved. Where they do not, no pixel of the whole picture may differ in depth, and `max_ties` in light alone: of two leaves at
+//! the very same depth the one drawn first shows.
+//! (n3) Rest-position shadows: a card `card_size` m tall facing the sun, bent away from it by the wind, keeps at
 //! least `min_rest_light` of its still light over its upper half: it looks its shadow up where it stands still, as the
 //! cascades drew it, and not behind itself. (n4) Reprojection: bars bending in the wind before a still camera, after
 //! `frames` frames a slow frame apart (`barStep`), are at most `max_wind_difference` of the frame drawn at pixel centres' error
 //! from a 4x4 supersampled reference of the last instant (as src/render/taatest.zig's): the history followed them.
 //! (n6), after (n3): the shadows two cards cast on a wall that stands still, one card giving way to the wind and one not:
 //! by still air's light the first's moves by `min_shade_moved` of it on average, the second's by at most a tenth of that.
-//! (n5) Still air: a frame back at no wind after all that is bit for bit the scene's light of the first, drawn with
-//! the variants without wind.
+//! (n5) Still air: a frame back at no wind after all that has the scene's light of the first, bit for bit but for the ties
+//! that (n2) allows, drawn with the variants without wind. (n7) Speed: of `probes` times 512 points in crowns at `strong` m/s, moved as leaves
+//! and as far voxels, none goes faster than shaders/shared.slang's `windSpeed`, below which the history does not follow a point, and the fastest of the bend, of the
+//! boughs and of the leaves goes at least half that: far too high a speed costs time in every windy frame. (n8) Reach: none
+//! of them is moved farther than `windReach`, by which culling grows what it tests. (n9) The table: what shaders/windstand.slang left
+//! of the last frame of (n4), its own wind and the one before, moves none of them more than `max_apart` metres otherwise than the
+//! wind worked out on the spot.
 
 const std = @import("std");
 const baked = @import("baked");
@@ -23,6 +31,7 @@ const sky = @import("sky.zig");
 const taa = @import("taa.zig");
 const wind = @import("wind.zig");
 const selftest = @import("selftest.zig");
+const shared = @import("shared.zig");
 const Environment = @import("environment.zig").Environment;
 
 /// Metres a second: twice the sample's strongest preset.
@@ -30,6 +39,9 @@ const strong = 20;
 /// Times the sample's trees' response, so what the wind moves leaves still bounds by metres.
 const loose = 3;
 const bound_frames = 4;
+/// As src/render/occlusiontest.zig's `min_differing`. The depth alone would not tell that one of two sheets which lie on each
+/// other was left out.
+const max_ties = 2;
 /// When the checks start, and the seconds between frames that move: a slow frame's.
 const start_seconds = 1000;
 const step_seconds = 1.0 / 30.0;
@@ -76,7 +88,11 @@ const edge = 2;
 const max_wind_difference = 0.8;
 const quads_per_cluster = 64;
 
-const Step = enum { first, culled, unculled, rest_still, rest_wind, shade_still, shade_wind, reference, single, windy, again, done };
+/// (n7) to (n9): what shaders/windprobe.slang answers, the fastest, the farthest moved and the farthest apart of 512 points each.
+const probes = 1536;
+const max_apart = 0.001;
+
+const Step = enum { first, culled, unculled, depths, rest_still, rest_wind, shade_still, shade_wind, reference, single, windy, again, again_depths, speed, done };
 
 pub const WindTest = struct {
     allocator: std.mem.Allocator,
@@ -91,12 +107,18 @@ pub const WindTest = struct {
     frame_index: usize = 0,
     pending: bool = false,
     failed: bool = false,
-    /// (n2): pixels that differ culled against unculled, and moved from one culled frame to the next.
-    differ: usize = 0,
+    /// (n2): pixels that moved from one culled frame to the next; and of the pictures whose light differs culled against
+    /// unculled, the pixels whose depth does, those whose light alone does, and the most of these in one.
     moved: usize = 0,
+    apart: usize = 0,
+    ties: usize = 0,
+    most_ties: usize = 0,
+    /// The depths of (n2)'s culled frame, of its unculled one, of the first frame and of (n5)'s, copied as each is drawn.
+    depths: struct { pipeline: gpu.ComputePipeline, level: gpu.Buffer, kept: gpu.Buffer, group: ?gpu.BindGroup = null },
     /// The first frame's scene light; (n2)'s last culled frame's; (n3)'s still light; (n6)'s still frame.
     first: []u8 = &.{},
     culled_frame: []u8 = &.{},
+    unculled_frame: []u8 = &.{},
     last_culled: []u8 = &.{},
     still_light: f64 = 0,
     still_shade: []u8 = &.{},
@@ -105,10 +127,12 @@ pub const WindTest = struct {
     reference: []u8 = &.{},
     edges: []bool = &.{},
     single: f64 = 0,
+    /// (n7) to (n9)
+    probe: struct { pipeline: gpu.ComputePipeline, results: gpu.Buffer },
 
     /// In place, as the self-test is: the renderers are large.
     pub fn init(self: *WindTest, allocator: std.mem.Allocator, device: *gpu.Device, tree: baked.Mesh) !void {
-        self.* = .{ .allocator = allocator, .device = device, .forest = undefined, .bars = undefined };
+        self.* = .{ .allocator = allocator, .device = device, .forest = undefined, .bars = undefined, .probe = undefined, .depths = undefined };
         self.forest = try render.Renderer.init(device);
         errdefer self.forest.deinit(allocator);
         const f = &self.forest;
@@ -118,7 +142,6 @@ pub const WindTest = struct {
         f.far.switch_px = 0;
         // Frames compared one with another each draw every shadow cascade for their own camera.
         f.shadows.cache = false;
-        f.wind_fade = 1000;
         const tree_id = try f.addBakedMesh(allocator, tree);
         for (tree.materials, 0..) |m, i| f.setWind(tree_id, @intCast(i), if (m.alpha_cutoff > 0 or m.two_sided != 0) .{ .bend = loose, .branch = loose, .flutter = loose } else .{ .bend = loose, .branch = loose });
         var trees: [forest_side * forest_side]render.Instance = undefined;
@@ -143,7 +166,6 @@ pub const WindTest = struct {
         const b = &self.bars;
         b.shadows.enabled = false; // a cascade redrawn mid-sequence would count as a change between frames
         b.gi.enabled = false;
-        b.wind_fade = 1000;
         b.taa.scale = 1; // the history follows the wind, not the upscale, which src/render/taatest.zig checks
         const m = try barMesh(allocator, device.size());
         defer m.deinit(allocator);
@@ -151,10 +173,19 @@ pub const WindTest = struct {
         b.setWind(bars_id, 0, .foliage);
         try b.addInstances(allocator, bars_id, &.{.{ .position = .{ 0, eye_height - barHeight(device.size()) / 2, 0 }, .scale = 1, .rotation = .{ 0, 0, 0, 1 } }});
         self.checkBindings();
+
+        const probe = try device.createComputePipeline(.{ .module = try device.createShaderModule(@embedFile("shaders/windprobe")), .entry = "cs_main", .workgroup_size = 64, .bindings = &.{ .storage, .uniform, .uniform, .storage } });
+        const results = try device.createBuffer(.{ .size = probes * 12, .usage = .{ .storage = true, .copy_src = true } });
+        self.probe = .{ .pipeline = probe, .results = results };
+        self.depths = .{
+            .pipeline = try device.createComputePipeline(.{ .module = try device.createShaderModule(@embedFile("shaders/pyramid")), .entry = "cs_copy", .workgroup_size = 64, .bindings = &.{ .uniform, .storage, .texture } }),
+            .level = try device.createBuffer(.{ .size = @sizeOf(shared.PyramidLevel), .usage = .{ .uniform = true, .copy_dst = true } }),
+            .kept = try device.createBuffer(.{ .size = 2 * self.depthBytes(), .usage = .{ .storage = true, .copy_src = true } }),
+        };
     }
 
     pub fn deinit(self: *WindTest) void {
-        for ([_][]u8{ self.first, self.culled_frame, self.last_culled, self.still_shade, self.reference }) |x| self.allocator.free(x);
+        for ([_][]u8{ self.first, self.culled_frame, self.unculled_frame, self.last_culled, self.still_shade, self.reference }) |x| self.allocator.free(x);
         self.allocator.free(self.sums);
         self.allocator.free(self.edges);
         self.forest.deinit(self.allocator);
@@ -172,6 +203,23 @@ pub const WindTest = struct {
         };
         if (self.step == .done) return !self.failed;
         if (self.pending) return null;
+        if (self.step == .speed) {
+            const b = &self.bars;
+            const group = try d.createBindGroup(self.probe.pipeline, &.{ .{ .buffer = self.probe.results }, .{ .buffer = b.view_buffer }, .{ .buffer = b.wind_pipelines.?.last }, .{ .buffer = b.stream.?.instances } });
+            var pass = f.beginComputePass();
+            pass.setPipeline(self.probe.pipeline);
+            pass.setBindGroup(group);
+            pass.dispatch(probes / 64);
+            pass.end();
+            f.readBuffer(self.probe.results, 0, probes * 12);
+            self.pending = true;
+            return null;
+        }
+        if (self.step == .depths or self.step == .again_depths) {
+            f.readBuffer(self.depths.kept, if (self.step == .depths) 0 else self.depthBytes(), self.depthBytes());
+            self.pending = true;
+            return null;
+        }
         const r = if (self.onBars()) &self.bars else &self.forest;
         if (self.index == 0) switch (self.step) {
             .reference, .single => r.taa.on = false,
@@ -183,6 +231,13 @@ pub const WindTest = struct {
         };
         r.culling = if (self.step == .unculled) .{ .instances = false, .clusters = false, .frustum = false, .cones = false } else .{};
         try r.render(self.allocator, &f, self.view(), self.environment());
+        switch (self.step) {
+            .culled => try self.keepDepth(&f, 0),
+            .unculled => try self.keepDepth(&f, 1),
+            .first => try self.keepDepth(&f, 2),
+            .again => try self.keepDepth(&f, 3),
+            else => {},
+        }
         self.index += 1;
         const count: usize = switch (self.step) {
             .first, .rest_still, .rest_wind, .shade_still, .shade_wind, .again => settle,
@@ -193,6 +248,26 @@ pub const WindTest = struct {
         if (self.onBars()) f.readPixels() else f.readTexture(r.targets.?.scene);
         self.pending = true;
         return null;
+    }
+
+    /// Of two frames' depths.
+    fn depthBytes(self: *const WindTest) u64 {
+        const size = self.device.size();
+        return 2 * @as(u64, size[0]) * size[1] * 4;
+    }
+
+    /// Copies the depth of the frame just drawn to its `place` in `depths.kept`.
+    fn keepDepth(self: *WindTest, f: *gpu.Frame, place: u32) !void {
+        const d = self.device;
+        const size = d.size();
+        const c = &self.depths;
+        if (c.group == null) c.group = try d.createBindGroup(c.pipeline, &.{ .{ .buffer = c.level }, .{ .buffer = c.kept }, .{ .texture = self.forest.targets.?.depth } });
+        d.writeBuffer(c.level, 0, std.mem.asBytes(&shared.PyramidLevel{ .src_size = size, .dst_size = size, .src_offset = 0, .dst_offset = place * size[0] * size[1] }));
+        var pass = f.beginComputePass();
+        pass.setPipeline(c.pipeline);
+        pass.setBindGroup(c.group.?);
+        pass.dispatch(std.math.divCeil(u32, size[0] * size[1], 64) catch unreachable);
+        pass.end();
     }
 
     fn onBars(self: *const WindTest) bool {
@@ -211,7 +286,7 @@ pub const WindTest = struct {
             .rest_wind, .shade_wind => .{ .seconds = start_seconds, .weather = .{ .wind_speed = strong, .wind_direction = std.math.atan2(-sun[2], -sun[0]) } },
             .reference, .single => .{ .seconds = end_seconds, .weather = .{ .wind_speed = strong } },
             .windy => .{ .seconds = end_seconds - @as(f64, @floatFromInt(frames - 1 - self.index)) * barStep(self.device.size()), .weather = .{ .wind_speed = strong } },
-            .done => .{},
+            .depths, .again_depths, .speed, .done => .{},
         };
     }
 
@@ -241,11 +316,13 @@ pub const WindTest = struct {
     /// (n1): what each wind variant binds, as core WebGPU counts them per stage.
     fn checkBindings(self: *WindTest) void {
         const resolve = bound(&(render.Renderer.resolve_bindings ++ sky.bindings));
-        const aa = bound(&taa.Taa.wind_bindings);
+        const aa = bound(&taa.Taa.sway_bindings);
         const visibility = bound(&render.Renderer.visibility_alpha_bindings);
+        const far_aa = bound(&taa.Taa.far_bindings);
+        const far = bound(&render.Renderer.voxel_bindings);
         const select = bound(&render.Renderer.select_bindings);
-        const ok = @max(resolve[0], aa[0], visibility[0]) <= 16 and @max(resolve[1], aa[1], visibility[1], select[1]) <= 8;
-        self.report(ok, "wind (n1): the wind variants bind, in sampled textures and storage buffers: the resolve {d} and {d}, the anti-aliasing {d} and {d}, the visibility pass {d} and {d}, selection {d} and {d} (16 and 8 allowed)", .{ resolve[0], resolve[1], aa[0], aa[1], visibility[0], visibility[1], select[0], select[1] });
+        const ok = @max(resolve[0], aa[0], visibility[0], far_aa[0], far[0]) <= 16 and @max(resolve[1], aa[1], visibility[1], select[1], far_aa[1], far[1]) <= 8;
+        self.report(ok, "wind (n1): the wind variants bind, in sampled textures and storage buffers: the resolve {d} and {d}, the anti-aliasing {d} and {d}, the visibility pass {d} and {d}, selection {d} and {d}, and for far trees the anti-aliasing {d} and {d}, the visibility pass {d} and {d} (16 and 8 allowed)", .{ resolve[0], resolve[1], aa[0], aa[1], visibility[0], visibility[1], select[0], select[1], far_aa[0], far_aa[1], far[0], far[1] });
     }
 
     fn bound(list: []const gpu.Binding) [2]u32 {
@@ -273,21 +350,17 @@ pub const WindTest = struct {
                 self.step = .unculled;
             },
             .unculled => {
-                self.differ += differing(bytes, self.culled_frame);
-                std.mem.swap([]u8, &self.last_culled, &self.culled_frame);
-                self.step = .culled;
-                self.frame_index += 1;
-                if (self.frame_index == bound_frames) {
-                    self.frame_index = 0;
-                    self.camera += 1;
-                    // Each camera's frames are compared among themselves.
-                    self.allocator.free(self.last_culled);
-                    self.last_culled = &.{};
-                }
-                if (self.camera == cameras.len) {
-                    self.report(self.differ == 0 and self.moved > 0, "wind (n2): at {d} m/s, culling on and off over {d} frames from {d} cameras: {d} pixels of the scene's light differ (none allowed); the wind moved {d} pixels from frame to frame (some wanted)", .{ strong, bound_frames, cameras.len, self.differ, self.moved });
-                    self.step = .rest_still;
-                }
+                if (differing(bytes, self.culled_frame) == 0) return self.nextPicture();
+                a.free(self.unculled_frame);
+                self.unculled_frame = try a.dupe(u8, bytes);
+                self.step = .depths;
+            },
+            .depths => {
+                const n = apartOrTied(bytes, self.culled_frame, self.unculled_frame);
+                self.apart += n[0];
+                self.ties += n[1];
+                self.most_ties = @max(self.most_ties, n[1]);
+                self.nextPicture();
             },
             .rest_still => {
                 self.still_light = cardLight(bytes, self.device.size());
@@ -295,7 +368,7 @@ pub const WindTest = struct {
             },
             .rest_wind => {
                 const share = cardLight(bytes, self.device.size()) / self.still_light;
-                self.report(share >= min_rest_light, "wind (n3): a card {d} m tall facing the sun, bent away from it by a {d} m/s wind: its upper half's light {d:.3} of still (at least {d} allowed: lit where it stands still, as the shadow cascades drew it)", .{ card_size, strong, share, min_rest_light });
+                self.report(share >= min_rest_light, "wind (n3): a card {d} m tall facing the sun, bent away from it by a {d} m/s wind: its upper half's light {d:.3} of still (at least {d} allowed: it must not stand in the shadow it cast before)", .{ card_size, strong, share, min_rest_light });
                 self.step = .shade_still;
             },
             .shade_still => {
@@ -335,9 +408,24 @@ pub const WindTest = struct {
                 self.step = .again;
             },
             .again => {
-                const n = differing(bytes, self.first);
-                const variants = wind.on(self.forest.wind_now);
-                self.report(n == 0 and !variants, "wind (n5): back in still air after wind, {d} pixels of the scene's light differ from the first still frame's (none allowed), drawn with the {s} variants", .{ n, if (variants) "wind" else "still" });
+                if (differing(bytes, self.first) == 0) return self.backStill(.{ 0, 0 });
+                a.free(self.unculled_frame);
+                self.unculled_frame = try a.dupe(u8, bytes);
+                self.step = .again_depths;
+            },
+            .again_depths => self.backStill(apartOrTied(bytes, self.first, self.unculled_frame)),
+            .speed => {
+                var most: [3]f32 = @splat(0);
+                var reach: [3]f32 = @splat(0);
+                var apart: f32 = 0;
+                for (std.mem.bytesAsSlice([3]f32, bytes), 0..) |x, i| {
+                    apart = @max(apart, x[2]);
+                    most[i % 3] = @max(most[i % 3], x[0]);
+                    reach[i % 3] = @max(reach[i % 3], x[1]);
+                }
+                self.report(std.mem.max(f32, &most) <= 1 and std.mem.min(f32, &most) >= 0.5, "wind (n7): the fastest of {d} points at {d} m/s, as shares of the bound the anti-aliasing takes: {d:.2} by the bend, {d:.2} by the boughs, {d:.2} by the leaves (0.5 to 1 allowed)", .{ probes * 512, strong, most[0], most[1], most[2] });
+                self.report(std.mem.max(f32, &reach) <= 1 and std.mem.min(f32, &reach) > 0, "wind (n8): the farthest any of them is moved, as shares of the bound culling takes: {d:.2} by the bend, {d:.2} by the boughs, {d:.2} by the leaves (at most 1 allowed)", .{ reach[0], reach[1], reach[2] });
+                self.report(apart <= max_apart, "wind (n9): the farthest any of them stands from there by the winds that were worked out once a frame: {d:.6} m (at most {d} allowed)", .{ apart, max_apart });
                 self.step = .done;
             },
             .done => unreachable,
@@ -348,6 +436,29 @@ pub const WindTest = struct {
         var n: usize = 0;
         for (self.edges) |e| n += @intFromBool(e);
         return n;
+    }
+
+    /// (n2): on to the next pair of frames, or past the last.
+    fn nextPicture(self: *WindTest) void {
+        std.mem.swap([]u8, &self.last_culled, &self.culled_frame);
+        self.step = .culled;
+        self.frame_index += 1;
+        if (self.frame_index < bound_frames) return;
+        self.frame_index = 0;
+        self.camera += 1;
+        // Each camera's frames are compared among themselves.
+        self.allocator.free(self.last_culled);
+        self.last_culled = &.{};
+        if (self.camera < cameras.len) return;
+        self.report(self.apart == 0 and self.most_ties <= max_ties and self.moved > 0, "wind (n2): at {d} m/s, culling on and off over {d} frames from {d} cameras: where the scene's light differs, {d} pixels differ in depth (none allowed) and {d} in light alone, as two leaves at one depth do, at most {d} in one frame ({d} allowed); the wind moved {d} pixels from frame to frame (some wanted)", .{ strong, bound_frames, cameras.len, self.apart, self.ties, self.most_ties, max_ties, self.moved });
+        self.step = .rest_still;
+    }
+
+    /// (n5): what `apartOrTied` makes of the first still frame and the last.
+    fn backStill(self: *WindTest, n: [2]usize) void {
+        const variants = wind.on(self.forest.wind_now);
+        self.report(n[0] == 0 and n[1] <= max_ties and !variants, "wind (n5): back in still air after wind, where the scene's light differs from the first still frame's, {d} pixels differ in depth (none allowed) and {d} in light alone, as two leaves at one depth do ({d} allowed), drawn with the {s} variants", .{ n[0], n[1], max_ties, if (variants) "wind" else "still" });
+        self.step = .speed;
     }
 
     /// Mean absolute difference over the edge pixels, of 255 per channel.
@@ -364,6 +475,16 @@ pub const WindTest = struct {
         if (!pass) self.failed = true;
     }
 };
+
+/// Of two frames' depths, one after the other, and their light: the pixels whose depth differs, then those whose light alone does.
+fn apartOrTied(depths: []const u8, x: []const u8, y: []const u8) [2]usize {
+    const both = std.mem.bytesAsSlice(u32, depths);
+    var n: [2]usize = @splat(0);
+    for (both[0 .. both.len / 2], both[both.len / 2 ..], std.mem.bytesAsSlice([4]u16, x), std.mem.bytesAsSlice([4]u16, y)) |d, e, a, b| {
+        if (d != e) n[0] += 1 else n[1] += @intFromBool(!std.meta.eql(a, b));
+    }
+    return n;
+}
 
 /// Texels of two scenes' light (rgba16f) that differ.
 fn differing(x: []const u8, y: []const u8) usize {

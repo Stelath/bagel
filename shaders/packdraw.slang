@@ -65,7 +65,7 @@ float topAt(float2 xz) {
 }
 
 [shader("fragment")]
-float4 fs_main(VsOut input) : SV_Target {
+Shaded fs_main(VsOut input) : SV_Target {
     float3 p = input.world;
     float away = length(p - view.eye.xyz);
     float least = away / view.proj_px;
@@ -113,6 +113,7 @@ float4 fs_main(VsOut input) : SV_Target {
     s.metallic = 0;
     s.roughness = pack.look.w;
     s.foliage = false;
+    s.veined = false;
     s.cloth = false;
     s.through = 1;
     s.geo = n;
@@ -121,6 +122,6 @@ float4 fs_main(VsOut input) : SV_Target {
     // In a hollow the sun on its other walls lights it too.
     uint cascade;
     float3 thrown = 0;
-    if (open < 0.98 && sun.y > 0) thrown = s.base_color * s.base_color / PI * sky.sun_illuminance.rgb * ((1 - open) * 0.45 * about.x * sunVisibility(p, n, cascade));
-    return float4(shade(s, view.eye.xyz, float2(lit, open) * about, 1) + thrown, 1);
+    if (open < 0.98 && sun.y > 0 && shadow.show < SHOW_COLOUR) thrown = s.base_color * s.base_color / PI * sky.sun_illuminance.rgb * ((1 - open) * 0.45 * about.x * sunVisibility(p, n, cascade));
+    return shaded(shade(s, view.eye.xyz, float2(lit, open) * about, 1) + thrown);
 }

@@ -4,7 +4,7 @@
 // Deferred Shading"; as in The Forge's visibility buffer), interpolates, reads the material with explicit
 // gradients and lights the pixel. Voxel splats are shaded from their record (`shadeVoxel`), found from their id
 // through the far list. Pixels with no id get the sky; the terrain's are left to its forward draw. Built again with
-// WIND, which moves the triangle as the visibility pass did and lights it where it stands without wind (`wind_rest`).
+// WIND, which moves the triangle as the visibility pass did, and looks its shadow up where it stood when that was drawn (`wind_stood`).
 import shared;
 import lighting;
 import shading;
@@ -28,24 +28,17 @@ Texture2DArray<float4> n0, n1, n2, n3;
 Texture2DArray<float4> r0, r1, r2, r3;
 SamplerState material_sampler;
 
-/// The splat numbered `splat` in the order of the far list's splat starts: the last voxel draw starting at or before
-/// it, then its instance and record there.
 float3 voxel(uint splat) {
-    uint base = far_list[2 * FAR_SLOTS + FAR_SLOTS] <= splat ? FAR_SLOTS : 0;
-    // Most scenes have <= 8 voxel levels (16 slots per pass); narrow the search window before bisecting.
-    uint lo = base;
-    uint hi = far_list[2 * FAR_SLOTS + base + 16] > splat ? base + 15 : base + FAR_SLOTS - 1;
-    while (lo < hi) {
-        uint mid = (lo + hi + 1) >> 1;
-        if (far_list[2 * FAR_SLOTS + mid] <= splat) lo = mid;
-        else hi = mid - 1;
-    }
-    FarLevel l = farLevel(voxels, (lo % FAR_SLOTS) / 2);
-    uint local = splat - far_list[2 * FAR_SLOTS + lo];
-    uint index = far_list[FAR_HEADER + far_list[lo] + local / l.count];
+    Splat s = splatOf(far_list, voxels, splat);
+    FarLevel l = s.level;
+    uint index = s.instance, record = s.record;
     Instance inst = instances[index];
-    uint record = l.first + local % l.count;
-    float3 world = voxelCentre(l, inst, voxels[view.far_positions + record / 4][record % 4]);
+    uint at = voxels[view.far_positions + record / 4][record % 4];
+    float3 world = voxelCentre(l, inst, at);
+#ifdef WIND
+    // Where it stood when its shadow map was drawn: less than a texel of that from where it is seen.
+    world = voxelIn(windThen(world), instances, index, l, inst, at);
+#endif
     // By instance and record, not by splat: culling renumbers the splats.
     return shadeVoxel(voxels[FAR_RECORDS + record], record + index * 7919u, inst.rotation, world, view.eye.xyz, float4(inst.position, inst.scale));
 }
@@ -56,11 +49,11 @@ float4 vs_main(uint vid : SV_VertexID) : SV_Position {
 }
 
 [shader("fragment")]
-float4 fs_main(float4 position : SV_Position) : SV_Target {
+Shaded fs_main(float4 position : SV_Position) : SV_Target {
     uint id = ids.Load(int3(int2(position.xy), 0));
-    if (id == NO_ID) return float4(skyBehind(viewRay(view, position.xy)), 1);
+    if (id == NO_ID) return shaded(skyBehind(viewRay(view, position.xy)));
     if (id == TERRAIN_ID || id == CANOPY_ID || isGrass(id)) discard; // their own passes shade them
-    if (id >= VOXEL_BASE) return float4(voxel(id - VOXEL_BASE), 1);
+    if (id >= VOXEL_BASE) return shaded(voxel(id - VOXEL_BASE));
     Pair p = draws[id >> 7];
     Cluster cl = clusters[p.cluster & CLUSTER_MASK];
     Instance inst = instances[p.instance];
@@ -71,17 +64,18 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     float4 c[3];
 #ifdef WIND
     float3 rest[3];
-    bool moves = any(m.wind > 0) && windStrength(view.wind, inst.position) > 0;
+    bool moves = any(m.wind > 0) && view.wind.field.y > 0;
     WindAt a = (WindAt)0;
     WindJoint joint = (WindJoint)0;
+    // Its first corner's leaf for all three: only a reduced triangle joins two, and those are drawn far off.
+    Feet feet = feetOf(cl, vertices[indices[first]].joints);
     if (moves) {
-        a = windAt(view.wind, inst.position);
-        // Its first corner's leaf for all three: only a reduced triangle joins two, and those are drawn far off.
-        joint = windJoint(view.wind, a, m.wind, inst.rotation, inst.scale, vertices[indices[first]].pivot);
+        a = windStood(view.wind, instances, p.instance, m.wind.x);
+        joint = windJoint(view.wind, instances, a, m.wind, inst.rotation, inst.scale, feet);
     }
 #endif
     for (int k = 0; k < 3; k++) {
-        v[k] = vertices[indices[first + k]];
+        v[k] = standing(cl, vertices[indices[first + k]]);
         w[k] = (inst.position - view.eye.xyz) + rotate(inst.rotation, v[k].position) * inst.scale;
 #ifdef WIND
         rest[k] = w[k];
@@ -107,9 +101,16 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     bool back = dot(cross(w[1] - w[0], w[2] - w[0]), -local) < 0;
 #ifdef WIND
     wind_rest = view.eye.xyz + (rest[0] + b.at.y*(rest[1]-rest[0]) + b.at.z*(rest[2]-rest[0]));
+    wind_stood = wind_rest;
     wind_rested = true;
-    shadows_sway = !moves;
     if (moves) {
+        Wind then = windThen(wind_rest);
+        // Drawn in this frame, it has the leaf where it is seen.
+        if (all(then.drift == view.wind.drift) && all(then.field == view.wind.field)) wind_stood = world;
+        else if (then.field.y > 0) {
+            WindAt was = windStood(then, instances, p.instance, m.wind.x);
+            wind_stood += windOffsetAt(then, was, m.wind, windJoint(then, instances, was, m.wind, inst.rotation, inst.scale, feet), wind_rest - inst.position);
+        }
         float3 before = cross(rest[1]-rest[0], rest[2]-rest[0]);
         float3 after = cross(w[1]-w[0], w[2]-w[0]);
         if (min(dot(before,before), dot(after,after)) > 1e-14) {
@@ -119,6 +120,9 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     }
 #endif
     Surface s = surfaceOf(m, place, world, normal, back, uv_at, uv_dx, uv_dy, p_dx, p_dy, b0, b1, b2, b3, n0, n1, n2, n3, r0, r1, r2, r3, material_sampler);
+    float4 hairs = b.at.x * hairsOf(v[0]) + b.at.y * hairsOf(v[1]) + b.at.z * hairsOf(v[2]);
+    SurfacePart.among(float4(rotate(inst.rotation, hairs.xyz), hairs.w));
+    SurfacePart.strained(s, b.at.x * drawnOut(v[0]) + b.at.y * drawnOut(v[1]) + b.at.z * drawnOut(v[2]));
     float3 n01 = v[1].normal - v[0].normal;
     float3 n02 = v[2].normal - v[0].normal;
     s.bend = length(b.dx.y * n01 + b.dx.z * n02) + length(b.dy.y * n01 + b.dy.z * n02);
@@ -128,7 +132,8 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
         if (m.wind.z == 0 && sky.ground_albedo.w > 0) s.base_color *= float3(0.50, 0.66, 0.34);
         // Retain close leaf normals, then share a broad lobe within each spray.
         if (m.wind.z > 0 && sky.sun_direction.w > 0) {
-            float3 joint = rotate(inst.rotation,branchRoot(v[0].pivot.w)) * inst.scale;
+            Feet feet = feetOf(cl, v[0].joints);
+            float3 joint = rotate(inst.rotation, feet.twig.w > 0 ? feet.twig.xyz : feet.bough.w > 0 ? feet.bough.xyz : feet.leaf) * inst.scale;
             float3 outward = local - (inst.position - view.eye.xyz) - joint;
             outward *= rsqrt(max(dot(outward,outward),0.04));
             if (dot(s.normal,outward)<0) outward = -outward;
@@ -154,5 +159,5 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     float crown = s.foliage ? crownExposure(s.position, float4(inst.position, inst.scale)) : 1;
 #endif
     float3 sent = shade(s, view.eye.xyz, nearShadow(position.xy), 1, crown);
-    return float4(sent, SurfacePart.apart());
+    return shaded(sent, SurfacePart.apart());
 }

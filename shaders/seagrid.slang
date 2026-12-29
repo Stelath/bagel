@@ -14,6 +14,13 @@ Texture2D<float4> live_shape; // shaders/liveshape.slang's
 Texture2D<float4> live_flow;
 Texture2D<float4> live_way;
 
+/// Whether the sea throws white water. It has a variant of its own, so that without it nothing changes, not by a last bit.
+#ifdef THROWS
+static const bool THROWN = true;
+#else
+static const bool THROWN = false;
+#endif
+
 struct Point {
     float4 position : SV_Position;
     float2 moved : TEXCOORD0; // metres along x and z from where the live water has it to where it is drawn
@@ -35,7 +42,7 @@ Point vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     if (share > 0) {
         height = lerp(height, live_shape.SampleLevel(shore_sampler, liveUv(live, xz), 0).r, share);
         moved = share * liveLean(live_flow.SampleLevel(shore_sampler, liveUv(live, xz), 0).rg, height - m.g, live.cell);
-        Lip lip = lipAt(live, live_shape, live_way, shore_sampler, xz, -m.ba, m.g, spacing);
+        Lip lip = lipAt<THROWN>(live, live_shape, live_way, shore_sampler, xz, -m.ba, m.g, spacing);
         height += share * lip.raised;
         moved += share * lip.moved;
     }

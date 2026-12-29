@@ -1,8 +1,8 @@
 // Surfaces with more to them than one skin, over any other: a clear coat, tinted or not, fuzz as cloth has, light that
-// spreads under the surface as in skin and wax or comes through it as through a leaf, light of their own, and less of a
-// shine than others. What each material has of them is its `Finish` (src/render/baked.zig); one with none is lit as
-// `Base` lights it. Far off, as voxels, all are. A game's own look takes them on by naming a `Layered<Mine>`, as
-// `bagel.layered` does below.
+// spreads under the surface as in skin and wax or comes through it as through a leaf, light of their own, highlights drawn
+// out as brushed metal's, and less of a shine than others. What each material has of them is its `Finish`
+// (src/render/baked.zig); one with none is lit as `Base` lights it. Far off, as voxels, all are. A game's own look takes
+// them on by naming a `Layered<Mine>`, as `bagel.layered` does below.
 import shared;
 import sky;
 import lighting;
@@ -17,6 +17,9 @@ static float3 glow = 0;
 static float3 coat_normal = 0;
 static float skin_depth = 0;
 static float dull = 0;
+/// How much, and across the lines, unit; 0 also where the texture gives them no direction.
+static float brushed = 0;
+static float3 across = 0;
 
 struct Layered<Base : ISurface> : ISurface {
     override static void prepare(inout Surface s, Material m, float mask, float3 smooth) {
@@ -32,6 +35,9 @@ struct Layered<Base : ISurface> : ISurface {
         coat_normal = smooth;
         dull = m.vary.w;
         skin_depth = any(skin.rgb > 0) ? m.vary.y : 0;
+        float length2 = dot(along_u, along_u);
+        brushed = length2 > 1e-30 && length2 < 1e30 ? m.brushed * much : 0;
+        if (brushed > 0) across = along_u / sqrt(length2);
     }
 
     override static bool lightBehind(Surface s) { return Base.lightBehind(s) || any(skin.rgb > 0) || any(through > 0) || coat.w > 0; }
@@ -43,7 +49,8 @@ struct Layered<Base : ISurface> : ISurface {
 
     static float3 respond(Surface s, Light light, float3 v, float gloss) {
         float n_dot_l = dot(s.normal, light.to);
-        float3 sent = Base.respond(s, light, v, gloss * (1 - dull)) + s.base_color * through * max(-n_dot_l, 0) * light.colour / PI;
+        // A brushed one's highlight is this file's, not `Base`'s.
+        float3 sent = Base.respond(s, light, v, brushed > 0 ? 0 : gloss * (1 - dull)) + s.base_color * through * max(-n_dot_l, 0) * light.colour / PI;
         if (any(skin.rgb > 0) && !s.foliage) {
             // Light spreads into the shade, red the furthest, and evens out over the bumps: wrapped round by as much, with
             // the same sum over the sphere (Green 2004 and McAuley's normalisation), on a normal as much smoother.
@@ -56,6 +63,14 @@ struct Layered<Base : ISurface> : ISurface {
         }
         float3 h = normalize(v + light.to);
         float n_dot_v = max(dot(s.normal, v), 1e-4);
+        if (n_dot_l > 0 && brushed > 0) {
+            float3 x = normalize(across - s.normal * dot(across, s.normal));
+            float3 y = cross(s.normal, x);
+            float2 alpha = brushedAlpha(s.roughness * s.roughness, brushed);
+            float d = distributionGGX(float3(dot(x, h), dot(y, h), dot(s.normal, h)), alpha);
+            float seen = visibilitySmithGGX(float3(dot(x, v), dot(y, v), n_dot_v), float3(dot(x, light.to), dot(y, light.to), n_dot_l), alpha);
+            sent += d * seen * fresnelSchlick(saturate(dot(v, h)), lerp(float3(0.04), s.base_color, s.metallic)) * gloss * (1 - dull) * light.colour * n_dot_l;
+        }
         if (n_dot_l > 0 && any(cloth.rgb > 0)) {
             // Estevez and Kulla 2017's "Charlie" fuzz with Neubelt and Pettineo 2013's visibility.
             float inv = 1 / (cloth.w * cloth.w);

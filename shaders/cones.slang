@@ -12,7 +12,9 @@ interface IGrid {
 // Six irradiance lobes per probe, on a grid at half the finest voxel resolution.
 static const int3 PROBE_DIM = GI_DIM / 2;
 
+/// Where the probe at `at`, counted across the world, is kept: a scroll of the volume moves none.
 int probeIndex(int3 at) {
+    at &= PROBE_DIM - 1;
     return 6 * ((at.z * PROBE_DIM.y + at.y) * PROBE_DIM.x + at.x);
 }
 

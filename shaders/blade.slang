@@ -29,6 +29,7 @@ struct GrassBlade {
     float fade; // `grassBlend` at its root
 #ifdef WIND
     float2 wind; // xz: the tip's lean along the wind, over its height
+    float sheen; // `grassSheen`, as the far ground has it
 #endif
 };
 
@@ -59,7 +60,10 @@ GrassBlade grassBlade(Grass g, uint4 b, float3 eye) {
         k.width = k.height * (0.25 + 0.18 * k.hue);
     }
 #ifdef WIND
-    k.wind = g.wind.xz * (float(b.w >> 24) / 255.0 * GRASS_SWAY);
+    float sway = float(b.w >> 24) / 255.0 * GRASS_SWAY;
+    k.wind = g.wind.xz * sway;
+    // Against its own average, or whatever is stiff or sheltered would darken as the wind gets up.
+    k.sheen = grassSheen(sway / max(g.wind.y, 0.01) + GRASS_PRESS * (1 - grassFlex(b)), g.wind.y);
 #endif
     return k;
 }
@@ -82,9 +86,8 @@ float3 grassAlong(GrassBlade k, float t, out float3 face) {
     return (1 - t) * (1 - t) * k.root + 2 * t * (1 - t) * p1 + t * t * p2;
 }
 
-/// Radiance towards `eye` from `p`, `t` of the way up blade `k`, whose own normal is `face` turned across it by
-/// `round`; `contact` the share of the sun the contact shadows leave.
-float3 shadeGrass(Grass g, GrassBlade k, float3 p, float3 face, float3 round, float t, float3 eye, float contact) {
+/// The surface at `p`, `t` of the way up blade `k`, whose own normal is `face` turned across it by `round`.
+Surface grassSurface(Grass g, GrassBlade k, float3 p, float3 face, float3 round, float t, float3 eye) {
     float3 up = float3(0, 1, 0);
     // Either side of the blade faces the eye, turned across it and towards up.
     float3 f = dot(face, eye - p) < 0 ? -face : face;
@@ -102,10 +105,11 @@ float3 shadeGrass(Grass g, GrassBlade k, float3 p, float3 face, float3 round, fl
         float tip = smoothstep(0, 0.82, t);
         float3 variation = lerp(float3(0.60,0.79,0.84), float3(1.24,1.14,0.90), swath);
         variation *= lerp(float3(0.80,0.91,1.05), float3(1.13,1.08,0.90),clump);
-        // The sward closes at its mean height: what lies below it is dark, whole blades of it between the clumps. Far
+        // The sward closes at its mean height: what lies below it is dark, whole blades of it between the clumps. Under three
+        // square metres of blades on each of ground that leaves exp(-3 / 2) of the light. Far
         // blades are lit at their two ends alone, and roots that dark would dot the slope.
         float open = smoothstep(0.22, 1.12, t * k.height / l.colour.a);
-        s.base_color *= lerp(variation * lerp(lerp(0.05, 0.36, smoothstep(9, 30, length(k.root - eye))), 1.35, open) * lerp(0.62, 1.38, clump), float3(1), k.fade * k.fade) * lerp(1, tussock(k.root.xz), smoothstep(8, 24, length(k.root - eye)));
+        s.base_color *= lerp(variation * lerp(lerp(0.22, 0.36, smoothstep(9, 30, length(k.root - eye))), 1.35, open) * lerp(0.62, 1.38, clump), float3(1), k.fade * k.fade) * lerp(1, tussock(k.root.xz), smoothstep(8, 24, length(k.root - eye)));
     }
     if (k.variant >= BLADE_LONG) {
         // Blue-green to straw, a blade in twenty dead; seed heads pale towards their tips, soft turf lime all over.
@@ -144,14 +148,23 @@ float3 shadeGrass(Grass g, GrassBlade k, float3 p, float3 face, float3 round, fl
     // Rougher with the fade, as the ground.
     s.roughness = lerp(0.7, 1, saturate(2 * k.fade));
     s.foliage = k.fade < 0.99;
+    s.veined = false;
     s.cloth = false;
     s.through = 1;
     // The shadows' offset along the ground's up: a blade's own normal would push it out of thin shadows.
     s.geo = up;
     s.round = s.normal;
     s.bend = 0;
+#ifdef WIND
+    s.base_color *= k.sheen;
+#endif
+    return s;
+}
+
+/// Radiance towards `eye` from there; `contact` the share of the sun the contact shadows leave.
+float3 shadeGrass(Grass g, GrassBlade k, float3 p, float3 face, float3 round, float t, float3 eye, float contact) {
     // Grass uses the ground-facing gather, even when direct light passes through it.
-    return shade(s, eye, float2(contact, 1), lerp(SPECULAR, 0, k.fade), 1, true);
+    return shade(grassSurface(g, k, p, face, round, t, eye), eye, float2(contact, 1), lerp(SPECULAR, 0, k.fade), 1, true);
 }
 
 // Half floats by hand: `f32tof16` makes slangc declare 16-bit types, which a Vulkan device need not have.

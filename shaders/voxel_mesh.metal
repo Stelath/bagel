@@ -1,14 +1,6 @@
 // Metal 3 mesh shader for far-field voxel splats (Apple Silicon M1+): 1 thread per splat (64 splats per mesh
 // threadgroup), eliminating 3x redundant vertex work and culling sub-pixel rejected / off-screen splats before
 // rasterization.
-#include <metal_stdlib>
-using namespace metal;
-
-struct Wind {
-    float4 field;
-    float4 drift;
-    float4 eye;
-};
 
 struct View {
     float4x4 view_proj;
@@ -68,7 +60,7 @@ struct FarArgs {
 
 constant uint FAR_SLOTS = 512u;
 constant uint FAR_HEADER = 4u * FAR_SLOTS;
-constant uint FAR_RECORDS = 3u * (FAR_SLOTS / 2u);
+constant uint FAR_RECORDS = 4u * (FAR_SLOTS / 2u);
 constant uint VOXEL_BASE = 1u << 29;
 
 struct Counts {
@@ -90,32 +82,69 @@ struct FarLevel {
     uint count;
     float size;
     float switch_px;
+    float4 wind;
 };
 
 static inline FarLevel loadFarLevel(device const uint4* voxels, uint i) {
-    uint4 c = voxels[3u * i + 2u];
+    uint4 c = voxels[4u * i + 2u];
     FarLevel l;
-    l.origin = as_type<float4>(voxels[3u * i]);
-    l.bounds = as_type<float4>(voxels[3u * i + 1u]);
+    l.origin = as_type<float4>(voxels[4u * i]);
+    l.bounds = as_type<float4>(voxels[4u * i + 1u]);
     l.first = c.x;
     l.count = c.y;
     l.size = as_type<float>(c.z);
     l.switch_px = as_type<float>(c.w);
+    l.wind = as_type<float4>(voxels[4u * i + 3u]);
     return l;
 }
 
-static inline float3 rotate_q(float4 q, float3 v) {
-    return v + 2.0f * cross(q.xyz, cross(q.xyz, v) + q.w * v);
+// How the wind moves far voxels, as shaders/shared.slang, whose comments say why, with what shaders/windstand.slang left.
+constant float FAR_PIECE = 1.2f;
+constant float3 FAR_BOUGH = float3(2.2, 0.23, 0.23);
+constant float3 FAR_TWIG = float3(5, 0.17, 0);
+
+static inline float4 beatIn(Wind w, device const Instance* instances, uint kind, uint seed) {
+    uint i = seed % BEATS;
+    if (w.field.w == 0) return beatOf(w, kind, i);
+    Instance beat = instances[2 * uint(w.field.w) + kind * BEATS + i];
+    return w.drift.w == 0 ? beat.pos_scale : beat.rotation;
 }
 
-static inline float hash01(uint2 p, uint salt) {
-    uint h = p.x * 0x8da6b343u ^ p.y * 0xd8163841u ^ salt * 0xcb1ab31fu;
-    h ^= h >> 16;
-    h *= 0x7feb352du;
-    h ^= h >> 15;
-    h *= 0x846ca68bu;
-    h ^= h >> 16;
-    return float(h >> 8) / 16777216.0f;
+static inline WindAt windStood(Wind w, device const Instance* instances, uint i, float bends) {
+    float3 base = instances[i].pos_scale.xyz;
+    Instance stood = instances[uint(w.field.w) + i];
+    if (w.field.w == 0 || (stood.pos_scale.w > 0) != (bends > LIMP)) return windAt(w, base, bends);
+    WindAt a = windSeen(w, base);
+    float3 gust = w.drift.w == 0 ? stood.pos_scale.xyz : stood.rotation.xyz;
+    a.lean = gust.xy;
+    a.bob = gust.z;
+    return a;
+}
+
+static inline float3 farStir(Wind w, device const Instance* instances, WindAt a, float gives, float3 like, uint kind, float3 piece) {
+    float far = gives * like.y;
+    far *= shown(a, far);
+    if (far <= 0) return 0;
+    uint seed = windHash(a.seed + kind);
+    float3 wave = standingWave(piece * like.x, beatIn(w, instances, kind, seed).xyz, beatIn(w, instances, kind, windHash(seed)).xyz);
+    return far * (wave + float3(w.field.x, 0, w.field.z) * (like.z / like.y));
+}
+
+static inline float3 farOffset(Wind w, device const Instance* instances, WindAt a, float4 r, float3 m, float3 piece) {
+    float strength = a.s * a.bob * smoothstep(0.0, 0.65, m.y) * saturate(length(m.xz) / 2);
+    float gives = r.y * BRANCH;
+    // `windJoint` of no feet.
+    WindJoint j = {};
+    j.limb = gives * LIMB_SWAY;
+    j.limb *= shown(a, j.limb);
+    if (r.y > 0) {
+        uint seed = windHash(a.seed + 1);
+        j.sway = beatIn(w, instances, 4, seed).xyz;
+        j.turned = beatIn(w, instances, 5, seed).xyz;
+    }
+    float held = puffAt(piece, j.sway, j.turned);
+    j.limb *= held;
+    return windOffsetAt(w, a, r, j, m) + strength * held * (farStir(w, instances, a, gives, FAR_BOUGH, 2, piece) + farStir(w, instances, a, gives, FAR_TWIG, 1, piece));
 }
 
 constant uint BAYER[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
@@ -201,6 +230,12 @@ void ms_voxel(
         uint pos_word = voxels[view.far_positions + record / 4u][record & 3u];
         float3 local_pos = l.origin.xyz + (float3(pos_word & 1023u, (pos_word >> 10) & 1023u, pos_word >> 20) + 0.5f) * l.origin.w;
         float3 world = inst.pos_scale.xyz + rotate_q(inst.rotation, local_pos) * inst.pos_scale.w;
+        if (view.wind.field.y > 0.0f && any(l.wind > 0)) {
+            WindAt a = windStood(view.wind, instances, index, l.wind.x);
+            uint own = windHash(pos_word ^ a.seed);
+            float3 piece = floor(float3(pos_word & 1023u, (pos_word >> 10) & 1023u, pos_word >> 20) * (l.origin.w / FAR_PIECE) + 0.5f * float3(share(own, 0), share(own, 10), share(own, 20))) * FAR_PIECE;
+            world += farOffset(view.wind, instances, a, float4(l.wind.xzw, 0), world - inst.pos_scale.xyz, piece);
+        }
         float3 to_eye = view.eye.xyz - world;
         float d2 = dot(to_eye, to_eye);
         float inv_dist = rsqrt(max(d2, 1e-12f));

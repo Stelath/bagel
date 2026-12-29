@@ -468,6 +468,7 @@ Surface groundSurface(float3 position, float3 normal, float3 p_dx, float3 p_dy, 
             }
             // Under the blades the ground is in their shade; past them it stands in for their tips.
             colour *= lerp(0.36, 1, smoothstep(14, 60, length(position - view.eye.xyz)));
+            if (view.wind.field.y > 0) colour *= lerp(1, grassSheen(grassPress(view.wind, position.xz, 0, length(along)), view.wind.field.y), distant);
             float2 tip = float2(tuft - 0.5, strand - 0.5);
             layer = normalize(layer + float3(tip.x, 0, tip.y) * (0.46 * distant));
             colour += bloom * (0.05 + 2.6 * flecks) * float3(0.125, 0.102, 0.025) * distant;
@@ -488,6 +489,7 @@ Surface groundSurface(float3 position, float3 normal, float3 p_dx, float3 p_dy, 
     s.metallic = 0;
     s.roughness = clamp(roughness, MIN_ROUGHNESS, 1);
     s.foliage = false;
+    s.veined = false;
     s.cloth = false;
     s.through = 1;
     s.geo = normal;
@@ -516,11 +518,17 @@ Surface groundAt(float2 pixel, float3 world, out float specular, out Pressed pre
     float depth = dot(world - view.eye.xyz, view.ray_z.xyz);
     float3 p_dx = (2 * depth / view.size.x) * (view.ray_x.xyz - q * (dot(n, view.ray_x.xyz) / nq));
     float3 p_dy = (-2 * depth / view.size.y) * (view.ray_y.xyz - q * (dot(n, view.ray_y.xyz) / nq));
+    if (wideOf(view.view_proj) != 0) {
+        float3 here = world - view.eye.xyz;
+        float3 right = viewWay(view, ndc + float2(2 / view.size.x, 0)), below = viewWay(view, ndc - float2(0, 2 / view.size.y));
+        p_dx = right * (dot(n, here) / min(dot(n, right), -1e-4)) - here;
+        p_dy = below * (dot(n, here) / min(dot(n, below), -1e-4)) - here;
+    }
     return groundSurface(world, n, p_dx, p_dy, specular, pressed);
 }
 
 [shader("fragment")]
-float4 fs_main(VsOut input) : SV_Target {
+Shaded fs_main(VsOut input) : SV_Target {
     float c = ground.contact != 0 ? contact.SampleLevel(sky_sampler, input.position.xy / view.size, 0).r : 1.0;
     float specular;
     Pressed pressed;
@@ -530,14 +538,14 @@ float4 fs_main(VsOut input) : SV_Target {
     // The share of what a slope or a dent sees that is ground close by, not sky; in the sun that ground lights it.
     float walls = min(0.5 * (1 - s.normal.y) + 8 * max(-pressed.height, 0), 0.5);
     float3 thrown = 0;
-    if (walls > 0.02 && sun.y > 0) {
+    if (walls > 0.02 && sun.y > 0 && shadow.show < SHOW_COLOUR) {
         uint cascade;
         // What faces away from the sun looks at walls that face it.
         float facing = lerp(sun.y, 0.6, saturate(-dot(s.normal.xz, sun.xz) / max(length(s.normal.xz), 1e-3)) * walls * 2);
         thrown = s.base_color * s.base_color / PI * sky.sun_illuminance.rgb * (walls * facing * c * about.x * sunVisibility(s.position, s.geo, cascade));
     }
     c *= pressedSun(pressed, sun);
-    return float4(shade(s, view.eye.xyz, float2(c, 1 - walls) * about, specular) + thrown, 1);
+    return shaded(shade(s, view.eye.xyz, float2(c, 1 - walls) * about, specular) + thrown);
 }
 
 /// The visibility pass's: the terrain's id, so the resolve leaves its pixels to fs_main.

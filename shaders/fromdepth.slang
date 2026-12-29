@@ -7,7 +7,7 @@ static const float NO_SURFACE = 65000;
 /// From the eye to what pixel `p` shows at depth `d`.
 float3 relativeAt(View view, int2 p, float d) {
     float2 ndc = float2((p.x + 0.5) / view.size.x * 2 - 1, 1 - (p.y + 0.5) / view.size.y * 2);
-    return (view.ray_z.xyz + ndc.x * view.ray_x.xyz + ndc.y * view.ray_y.xyz) * (view.near / d);
+    return viewWay(view, ndc) * (view.near / d);
 }
 
 /// What `sight` tells of a point: nothing, as it lies outside the picture or well behind something; in plain sight; hidden
@@ -32,10 +32,11 @@ bool marched(Texture2D<float> depth, View view, float3 local, float3 n, float3 w
     float pixel = length(local) / view.proj_px;
     float3 start = projectRelative(view, local + n * (0.3 * pixel)).xyw;
     float3 along = projectRelative(view, local + n * (0.3 * pixel) + way).xyw - start;
+    bool wide = wideOf(view.view_proj) != 0;
     at = 0;
     for (uint k = 0; k < STEPS; k++) {
         float t = (float(k) + jitter) / float(STEPS);
-        float3 c = start + along * (t * t);
+        float3 c = wide ? projectRelative(view, local + n * (0.3 * pixel) + way * (t * t)).xyw : start + along * (t * t);
         at = int2((c.xy / c.z * float2(0.5, -0.5) + 0.5) * view.size);
         if (c.z <= view.near || any(at < 0) || any(at >= int2(view.size))) return false;
         float there = depth.Load(int3(at, 0));

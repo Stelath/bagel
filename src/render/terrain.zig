@@ -11,6 +11,7 @@
 const std = @import("std");
 const baked = @import("baked");
 const gpu = @import("../gpu.zig");
+const Shading = @import("shading.zig").Shading;
 const math = @import("../math/math.zig");
 const format = @import("world_format");
 const lod = @import("lod.zig");
@@ -332,9 +333,9 @@ pub const Terrain = struct {
     contact: gpu.Texture,
     /// The squares of src/render/marks.zig, or a texel of none.
     marks: gpu.Texture,
-    pipeline: gpu.RenderPipeline,
+    pipeline: Shading,
     /// `pipeline` under weather (shaders/terrain.slang built with WEATHER), with the same group.
-    weather_pipeline: gpu.RenderPipeline,
+    weather_pipeline: Shading,
     group: gpu.BindGroup,
     /// The visibility pass's: depth, and the terrain's id.
     id_pipeline: gpu.RenderPipeline,
@@ -423,7 +424,7 @@ pub const Terrain = struct {
         d.writeBuffer(t.indices, 0, std.mem.asBytes(&indices));
 
         const module = try d.createShaderModule(@embedFile("shaders/terrain"));
-        var shading: gpu.RenderPipelineDesc = .{
+        const shading: gpu.RenderPipelineDesc = .{
             .module = module,
             .vertex_entry = "vs_main",
             .fragment_entry = "fs_main",
@@ -433,9 +434,8 @@ pub const Terrain = struct {
             .cull_mode = .back,
             .bindings = &(bindings ++ sky),
         };
-        t.pipeline = try d.createRenderPipeline(shading);
-        shading.module = try d.createShaderModule(@embedFile("shaders/terrain_weather"));
-        t.weather_pipeline = try d.createRenderPipeline(shading);
+        t.pipeline = try .init(d, shading, "terrain");
+        t.weather_pipeline = try .init(d, shading, "terrain_weather");
         t.id_pipeline = try d.createRenderPipeline(.{
             .module = module,
             .vertex_entry = "vs_main",
@@ -451,7 +451,7 @@ pub const Terrain = struct {
         t.marks = try d.createTexture(.{ .width = 1, .height = 1, .dimension = .@"2d_array", .layers = 2, .format = .rg16_float, .usage = .{ .sampled = true, .copy_dst = true } });
         for (0..2) |k| d.writeTexture(t.marks, 0, @intCast(k), &@as([4]u8, @splat(0)));
         const own = t.resources();
-        t.group = try d.createBindGroup(t.pipeline, &(own ++ sky_resources));
+        t.group = try d.createBindGroup(t.pipeline.light, &(own ++ sky_resources));
         t.id_group = try d.createBindGroup(t.id_pipeline, own[0..height_bindings]);
         return t;
     }
@@ -475,14 +475,14 @@ pub const Terrain = struct {
         d.writeBuffer(t.ground_buffer, 0, std.mem.asBytes(&t.ground));
         if (contact) |c| {
             t.contact = c;
-            t.group = try d.createBindGroup(t.pipeline, &(t.resources() ++ sky_resources));
+            t.group = try d.createBindGroup(t.pipeline.light, &(t.resources() ++ sky_resources));
         }
     }
 
     /// Shades with the marks in `squares` from now on, once `GroundUniform.marks` says where they lie; `sky` as for `init`.
     pub fn setMarks(t: *Terrain, d: *gpu.Device, squares: gpu.Texture, comptime sky: anytype, sky_resources: [sky.len]gpu.Resource) !void {
         t.marks = squares;
-        t.group = try d.createBindGroup(t.pipeline, &(t.resources() ++ sky_resources));
+        t.group = try d.createBindGroup(t.pipeline.light, &(t.resources() ++ sky_resources));
     }
 
     /// The layers' weights, four to a layer of an `rgba8_unorm` array, with a mip chain of 2x2 averages.
@@ -564,8 +564,9 @@ pub const Terrain = struct {
         return arrays;
     }
 
-    /// Selects for this frame and writes what the draw reads. `ray` is the view's (`render.View.ray`).
-    pub fn prepare(t: *Terrain, d: *gpu.Device, view_proj: math.Mat4, v: lod.View, ray: [3]math.Vec3, size: [2]u32) void {
+    /// Selects for this frame and writes what the draw reads. `ray` is the view's (`render.View.ray`), `blows` the wind that far
+    /// meadows lie down in.
+    pub fn prepare(t: *Terrain, d: *gpu.Device, view_proj: math.Mat4, v: lod.View, ray: [3]math.Vec3, size: [2]u32, blows: shared.Wind) void {
         const sel = &t.selection;
         sel.select(v);
         d.writeBuffer(t.view_buffer, 0, std.mem.asBytes(&shared.View{
@@ -582,6 +583,7 @@ pub const Terrain = struct {
             .instance_total = 0,
             .capacity = 0,
             .stride = 0,
+            .wind = blows,
         }));
         d.writeBuffer(t.uniform_buffer, 0, std.mem.asBytes(&sel.uniform));
         if (sel.patches.items.len > 0) d.writeBuffer(t.patch_buffer, 0, std.mem.sliceAsBytes(sel.patches.items));

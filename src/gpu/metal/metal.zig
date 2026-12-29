@@ -4,7 +4,7 @@ const std = @import("std");
 const sdl = @import("sdl");
 const gpu = @import("../../gpu.zig");
 
-const Id = ?*anyopaque;
+pub const Id = ?*anyopaque;
 
 extern fn objc_getClass(name: [*:0]const u8) Id;
 extern fn sel_registerName(name: [*:0]const u8) Id;
@@ -36,7 +36,7 @@ fn Cls(comptime name: [:0]const u8) type {
 }
 
 // shortcut: arm64 only (no objc_msgSend_stret/_fpret variants), add them if Intel Macs matter.
-fn msg(comptime R: type, obj: Id, comptime sel: [:0]const u8, args: anytype) R {
+pub fn msg(comptime R: type, obj: Id, comptime sel: [:0]const u8, args: anytype) R {
     const arg_types = @typeInfo(@TypeOf(args)).@"struct".field_types;
     const params = [_]type{ Id, Id } ++ arg_types[0..arg_types.len].*;
     const attrs: [params.len]std.lang.Type.Fn.ParamAttributes = @splat(.{});
@@ -45,7 +45,11 @@ fn msg(comptime R: type, obj: Id, comptime sel: [:0]const u8, args: anytype) R {
     return @call(.auto, f, .{ obj, Sel(sel).get() } ++ args);
 }
 
-fn class(comptime name: [:0]const u8) Id {
+pub fn selector(comptime name: [:0]const u8) Id {
+    return Sel(name).get();
+}
+
+pub fn class(comptime name: [:0]const u8) Id {
     return Cls(name).get();
 }
 
@@ -87,7 +91,7 @@ const utf8: usize = 4;
 
 /// Shader buffers take indices 0..n, so the vertex buffer sits at the top of Metal's 31 slots.
 const vertex_buffer_index = 30;
-const max_bindings = 32;
+const max_bindings = 40;
 /// Passes a frame is timed by, one command buffer each; the rest share the last one.
 const max_timed_passes = 128;
 /// Frames overlapped between CPU and GPU.
@@ -125,14 +129,14 @@ const PendingCopy = struct {
 };
 
 pub const Device = struct {
-    fx_library: ?std.DynLib = null,
-    scaler: Id = null,
-
     /// Both null on an offscreen device.
     view: sdl.SDL_MetalView,
     layer: Id,
     /// Offscreen, the texture frames are drawn into, rebuilt by `beginFrame` when the size changes.
     target: Texture = null,
+    /// Whether the last frame was shown by `Frame.presentAfter`: the next is drawn into `target` too, since the layer has three
+    /// images in all, and one held from the frame's beginning would keep the card waiting for the screen.
+    pairs: bool = false,
     device: Id,
     queue: Id,
     /// An NSMutableArray holding the one reference to every object created through the interface.
@@ -202,8 +206,6 @@ pub const Device = struct {
 
     pub fn deinit(self: *Device) void {
         self.waitAll();
-        release(self.scaler);
-        if (self.fx_library) |*lib| lib.close();
         for (&self.slots) |*slot| {
             release(slot.cmd);
             release(slot.staging);
@@ -213,30 +215,14 @@ pub const Device = struct {
         if (self.view != null) sdl.SDL_Metal_DestroyView(self.view);
     }
 
-    pub fn prepareTemporal(self: *Device, method: gpu.Upscaler, input: [2]u32) bool {
-        if (method != .metalfx) return false;
-        if (self.fx_library == null) self.fx_library = std.DynLib.open("/System/Library/Frameworks/MetalFX.framework/MetalFX") catch return false;
-        const kind = class("MTLFXTemporalScalerDescriptor") orelse return false;
-        if (!msg(bool, kind, "supportsDevice:", .{self.device})) return false;
-        const desc = msg(Id, kind, "new", .{}) orelse return false;
-        defer release(desc);
-        msg(void, desc, "setInputWidth:", .{@as(usize, input[0])});
-        msg(void, desc, "setInputHeight:", .{@as(usize, input[1])});
-        msg(void, desc, "setOutputWidth:", .{@as(usize, self.width)});
-        msg(void, desc, "setOutputHeight:", .{@as(usize, self.height)});
-        msg(void, desc, "setColorTextureFormat:", .{pixel_rgba16_float});
-        msg(void, desc, "setOutputTextureFormat:", .{pixel_rgba16_float});
-        msg(void, desc, "setDepthTextureFormat:", .{pixel_depth32_float});
-        msg(void, desc, "setMotionTextureFormat:", .{pixel_rg16_float});
-        msg(void, desc, "setAutoExposureEnabled:", .{true});
-        const scaler = msg(Id, desc, "newTemporalScalerWithDevice:", .{self.device}) orelse return false;
+    pub const Raw = struct { device: Id };
+
+    pub fn raw(self: *const Device) Raw {
+        return .{ .device = self.device };
+    }
+
+    pub fn wait(self: *Device) void {
         self.waitAll();
-        release(self.scaler);
-        self.scaler = scaler;
-        msg(void, scaler, "setDepthReversed:", .{true});
-        msg(void, scaler, "setMotionVectorScaleX:", .{@as(f32, 1)});
-        msg(void, scaler, "setMotionVectorScaleY:", .{@as(f32, 1)});
-        return true;
     }
 
     pub fn size(self: *const Device) [2]u32 {
@@ -548,7 +534,9 @@ pub const Device = struct {
         } else {
             self.ensureSlotReady();
         }
-        if (self.layer == null) {
+        const window: CGSize = .{ .w = @floatFromInt(self.width), .h = @floatFromInt(self.height) };
+        if (self.layer != null and !std.meta.eql(msg(CGSize, self.layer, "drawableSize", .{}), window)) msg(void, self.layer, "setDrawableSize:", .{window});
+        if (self.layer == null or self.pairs) {
             if (self.target == null or msg(usize, self.target, "width", .{}) != self.width or msg(usize, self.target, "height", .{}) != self.height) {
                 if (self.target != null) self.destroyTexture(self.target);
                 self.target = try self.createTexture(.{ .width = self.width, .height = self.height, .format = .bgra8_unorm, .usage = .{ .render_target = true } });
@@ -560,9 +548,6 @@ pub const Device = struct {
             return .{ .device = self, .pool = pool, .drawable = null, .texture = self.target, .cmd = cmd };
         }
         const pool = objc_autoreleasePoolPush();
-        const drawable_size = msg(CGSize, self.layer, "drawableSize", .{});
-        if (drawable_size.w != @as(f64, @floatFromInt(self.width)) or drawable_size.h != @as(f64, @floatFromInt(self.height)))
-            msg(void, self.layer, "setDrawableSize:", .{CGSize{ .w = @floatFromInt(self.width), .h = @floatFromInt(self.height) }});
         const drawable = msg(Id, self.layer, "nextDrawable", .{}) orelse {
             objc_autoreleasePoolPop(pool);
             return null; // window hidden or minimised
@@ -571,6 +556,22 @@ pub const Device = struct {
         self.active_cmd = cmd;
         self.flushPendingToActive();
         return .{ .device = self, .pool = pool, .drawable = drawable, .texture = msg(Id, drawable, "texture", .{}), .cmd = cmd };
+    }
+
+    /// Copies `texture` onto the window's next image, to be shown once that is done and the image before it has been up for `seconds`.
+    fn show(self: *Device, texture: Texture, seconds: f64) void {
+        const pool = objc_autoreleasePoolPush();
+        defer objc_autoreleasePoolPop(pool);
+        const drawable = msg(Id, self.layer, "nextDrawable", .{}) orelse {
+            self.pairs = false; // hidden or minimised, which `beginFrame` has to notice
+            return;
+        };
+        const cmd = msg(Id, self.queue, "commandBuffer", .{});
+        const blit = msg(Id, cmd, "blitCommandEncoder", .{});
+        msg(void, blit, "copyFromTexture:toTexture:", .{ texture, msg(Id, drawable, "texture", .{}) });
+        msg(void, blit, "endEncoding", .{});
+        if (seconds > 0) msg(void, cmd, "presentDrawable:afterMinimumDuration:", .{ drawable, seconds }) else msg(void, cmd, "presentDrawable:", .{drawable});
+        msg(void, cmd, "commit", .{});
     }
 
     pub fn readback(self: *Device) ?[]const u8 {
@@ -598,6 +599,9 @@ pub const Device = struct {
         self.timing = on;
     }
 
+    /// How many frames before the last one begun `passTimes` tells of.
+    pub const pass_lag = 1;
+
     pub fn passTimes(self: *Device) ?[]const f64 {
         const len = self.pass_times_len orelse return null;
         self.pass_times_len = null;
@@ -618,6 +622,8 @@ pub const Device = struct {
     /// Waits for `slots[slot_index]` (the frame from `max_frames` ago) to finish and collects its GPU time.
     fn ensureSlotReady(self: *Device) void {
         if (self.slot_ready) return;
+        // Timed frames all use this slot and leave it no `cmd`: the last one may still be copying from the page begun again here.
+        if (self.timing) self.waitAll();
         const slot = &self.slots[self.slot_index];
         if (slot.cmd != null) {
             msg(void, slot.cmd, "waitUntilCompleted", .{});
@@ -762,18 +768,10 @@ pub const Frame = struct {
     /// Whether `cmd` holds a pass yet.
     begun: bool = false,
 
-    pub fn temporal(self: *Frame, input: gpu.TemporalInput) !void {
+    pub fn beginRaw(self: *Frame) RawPass {
         self.device.flushBlit();
         self.split();
-        const fx = self.device.scaler orelse return error.NoTemporalScaler;
-        msg(void, fx, "setColorTexture:", .{input.color});
-        msg(void, fx, "setDepthTexture:", .{input.depth});
-        msg(void, fx, "setMotionTexture:", .{input.motion});
-        msg(void, fx, "setOutputTexture:", .{input.output});
-        msg(void, fx, "setJitterOffsetX:", .{input.jitter[0]});
-        msg(void, fx, "setJitterOffsetY:", .{input.jitter[1]});
-        msg(void, fx, "setReset:", .{input.reset});
-        msg(void, fx, "encodeToCommandBuffer:", .{self.cmd});
+        return .{ .commands = self.cmd };
     }
 
     pub fn buildRayScene(_: *Frame, _: RayScene, _: []const gpu.RayInstance) void {}
@@ -842,6 +840,30 @@ pub const Frame = struct {
     }
 
     pub fn present(self: *Frame) void {
+        self.finish();
+        const d = self.device;
+        if (!d.pairs) return;
+        d.pairs = false;
+        if (self.drawable == null) d.show(self.texture, 0);
+    }
+
+    /// Instead of `present`: shows `made` as soon as the frame is drawn and the frame's own picture `seconds` later. The first of
+    /// such frames is shown alone.
+    pub fn presentAfter(self: *Frame, made: Texture, seconds: f64) void {
+        self.finish();
+        const d = self.device;
+        if (!d.pairs) {
+            d.pairs = d.layer != null;
+            // Copied into from now on, not drawn into.
+            if (d.pairs) msg(void, d.layer, "setFramebufferOnly:", .{false});
+            return;
+        }
+        // The card is at work on the frame by now, so nothing is lost by waiting here for the screen to give its images back.
+        d.show(made, 0);
+        d.show(self.texture, seconds);
+    }
+
+    fn finish(self: *Frame) void {
         const d = self.device;
         d.flushBlit();
         if (self.read != .none) {
@@ -883,6 +905,13 @@ pub const Frame = struct {
         d.active_cmd = null;
         objc_autoreleasePoolPop(self.pool);
     }
+};
+
+/// Metal keeps what passes share in order by itself.
+pub const RawPass = struct {
+    commands: Id,
+
+    pub fn end(_: *RawPass) void {}
 };
 
 pub const ComputePass = struct {

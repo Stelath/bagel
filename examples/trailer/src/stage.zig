@@ -12,6 +12,16 @@ pub const shots = @import("shots.zig").all.len;
 pub const Colour = [3]f32;
 const rad = std.math.rad_per_deg;
 
+/// Every kind of grain the film throws, for `App.drawGrains`, which takes them all at once. The snow's come first: its shots count from 0.
+pub const grains = @import("snow.zig").grains ++ @import("sea.zig").spray ++ @import("craft.zig").flecks ++ @import("land.zig").flakes;
+/// The number `own`, a list that stands in `grains`, begins at there.
+pub fn firstOf(comptime own: []const bagel.GrainKind) u32 {
+    const at = comptime for (0..grains.len - own.len + 1) |i| {
+        if (std.meta.eql(grains[i..][0..own.len].*, own[0..own.len].*)) break i;
+    } else @compileError("not among the film's grains");
+    return at;
+}
+
 pub fn splat(x: f32) V {
     return @splat(x);
 }
@@ -173,6 +183,7 @@ pub const Key = camera.Key;
 
 /// The models there are, by name, and the number of the last shot that asked for each.
 var models: std.StringHashMapUnmanaged(struct { id: ?bagel.MeshId, user: usize }) = .empty;
+var people: std.StringHashMapUnmanaged(?bagel.Person) = .empty;
 /// The plain shapes of the shot, which go with it.
 var plain: [2]std.ArrayList(bagel.MeshId) = @splat(.empty);
 
@@ -192,7 +203,7 @@ pub const Stage = struct {
     sea: ?bagel.WorldSea = null,
     strands: []const bagel.Strand = &.{},
     sheets: []const bagel.Sheet = &.{},
-    lamps: []const bagel.Lamp = &.{},
+    lamps: []bagel.Lamp = &.{},
     /// Whether the light that comes off things lights others.
     /// It has loose snow of its own.
     snows: bool = false,
@@ -229,10 +240,27 @@ pub const Stage = struct {
 
     /// A model of the assets, given once to the engine however many shots in a row have it; null without it.
     pub fn model(s: *Stage, name: []const u8) !?bagel.MeshId {
+        return s.load(name, null);
+    }
+
+    /// The same for something small that lies or grows about by the thousand, left out where it is under `minimum_px` tall.
+    pub fn detail(s: *Stage, name: []const u8, minimum_px: f32) !?bagel.MeshId {
+        return s.load(name, minimum_px);
+    }
+
+    fn load(s: *Stage, name: []const u8, minimum_px: ?f32) !?bagel.MeshId {
         const known = try models.getOrPut(std.heap.page_allocator, name);
-        if (!known.found_existing) known.value_ptr.id = s.app.addBakedMesh(name) catch |e| if (e == error.FileNotFound) null else return e;
+        if (!known.found_existing) known.value_ptr.id = (if (minimum_px) |px| s.app.addDetailMesh(name, .{ .minimum_px = px }) else s.app.addBakedMesh(name)) catch |e| if (e == error.FileNotFound) null else return e;
         known.value_ptr.user = s.number;
         return known.value_ptr.id;
+    }
+
+    /// Somebody whom the build's `makePerson` made and `App.stand` moves, by no more than `far` metres. Null without him.
+    /// shortcut: he stays once a shot has asked for him, as nothing yet lets go of what bends a mesh; when more than one shot has such.
+    pub fn person(s: *Stage, name: []const u8, far: f32) !?bagel.Person {
+        const known = try people.getOrPut(std.heap.page_allocator, name);
+        if (!known.found_existing) known.value_ptr.* = s.app.addPerson(name, far) catch |e| if (e == error.FileNotFound) null else return e;
+        return known.value_ptr.*;
     }
 
     /// The same, put at `at` or worn there on the body or held before the camera. False without it.
@@ -241,6 +269,18 @@ pub const Stage = struct {
         s.parts.items[part].with = with;
         s.parts.items[part].from = at;
         return true;
+    }
+
+    /// What grows there: `rows` holds a place, a size, a turn (x, y, z, w) and a kind for each, as the scripts of assets/ write them, and each kind has two of its sort to take in turn. None of them if one is missing.
+    pub fn plant(s: *Stage, kinds: []const [2][]const u8, rows: []align(4) const u8) !void {
+        for (kinds) |two| for (two) |name| if (try s.model(name) == null) return;
+        for (std.mem.bytesAsSlice([9]f32, rows), 0..) |p, i| _ = try s.use(kinds[@intFromFloat(p[8])][i % 2], .ground, .{ .position = p[0..3].*, .scale = p[3], .rotation = p[4..8].* });
+    }
+
+    /// One of the plants or stones that a script of assets/ wrote as six numbers: which of `kinds`, place, size, degrees it is turned. A kind is a model and how much larger or smaller than that it is.
+    pub fn stand(s: *Stage, kinds: []const struct { []const u8, f32 }, row: *const [6]f32) !void {
+        const kind = kinds[@intFromFloat(row[0])];
+        _ = try s.use(kind[0], .ground, .{ .position = row[1..4].*, .scale = row[4] * kind[1], .rotation = turned(row[5], 0, 0) });
     }
 
     /// Something that shines by itself: a box `size` metres a side, or a rod that long along x.
@@ -293,7 +333,7 @@ pub const Stage = struct {
     /// The place `far` metres off that the picture shows `t` frames in, `x` of its width from the left and `y` of its height from the top.
     pub fn seen(s: *const Stage, t: f32, x: f32, y: f32, far: f32) V {
         const e = s.eye(t);
-        return e.at + math.rotate(e.turn, camera.towards(s.shot.fov, s.shot.bend, x, y)) * splat(far);
+        return e.at + math.rotate(e.turn, camera.towards(s.shot.fov, s.shot.bend, s.shot.wide, x, y)) * splat(far);
     }
 
     /// The sun `to_right` degrees from straight ahead of the shot's -z and `up` degrees high, under `weather`.
@@ -316,6 +356,10 @@ pub const Stage = struct {
             const by = if (p.with == .camera) e.turn else body;
             try s.put(i, .{ .position = e.at + math.rotate(by, p.from.position), .scale = p.from.scale, .rotation = times(by, p.from.rotation) });
         };
+        s.look(e);
+    }
+
+    pub fn look(s: *Stage, e: camera.Eye) void {
         const c = &s.app.camera;
         c.position = e.at;
         c.target = e.at + math.rotate(e.turn, V{ 0, 0, -1 });
@@ -330,6 +374,7 @@ pub const Stage = struct {
 
     /// Lets go of what only the shots before it had.
     pub fn clear(s: *Stage) !void {
+        if (s.app.renderer.plume != null) try s.app.drawPlume(null);
         for (plain[0].items) |mesh| try s.app.removeMesh(mesh);
         plain[0].clearRetainingCapacity();
         std.mem.swap(std.ArrayList(bagel.MeshId), &plain[0], &plain[1]);

@@ -14,7 +14,9 @@ pub const Instance = extern struct {
 /// Only objects changed since the last presented frame. High bit selects a plain draw set.
 pub const Motion = extern struct {
     key: u32,
-    padding: [3]u32 = @splat(0),
+    /// 1 for a mesh that is bent (bend.zig): how its vertices went lies beside them.
+    bent: u32 = 0,
+    padding: [2]u32 = @splat(0),
     current: Instance,
     previous: Instance,
 
@@ -23,14 +25,14 @@ pub const Motion = extern struct {
     }
 };
 
-/// Runtime geometry adds a common attachment point to each connected leaf or twig.
-/// The baked file format stays unchanged.
+/// A vertex of the geometry stream: the baked one and what it turns about in the wind. Of a mesh with hairs,
+/// which wind does not move, `joints` says how many hairs lie about it (hairs.zig), and of a bent one the way back too (bend.zig).
 pub const FoliageVertex = extern struct {
     position: [3]f32,
     u: f32,
     normal: [3]f32,
     v: f32,
-    pivot: [4]f32,
+    joints: baked.Joints,
 };
 
 /// Per instance set of a plain mesh.
@@ -82,17 +84,18 @@ pub const View = extern struct {
     /// Past this distance instances give way to the canopy over `handover_band` metres (`lod.Far`); 0 for none.
     handover: f32 = 0,
     handover_band: f32 = 0,
-    /// Read only by the wind variants; none for every other view, the sun's cascades too.
-    wind: Wind = .{},
+    /// Read by the wind variants and the ground. No default: a view that forgets it draws a dead calm.
+    wind: Wind,
 };
 
 /// The wind as shaders/shared.slang's `windAt` and `windOffset` take it (src/render/wind.zig): all zero for none.
 pub const Wind = extern struct {
-    /// xz the unit direction it blows towards, y the strength (1 at 10 m/s), w 1 / the fade's band in metres.
+    /// xz the unit direction it blows towards, y the strength (1 at 10 m/s), w where in the instances' buffer
+    /// shaders/windstand.slang writes, 0 for nowhere.
     field: [4]f32 = @splat(0),
-    /// xy the gust field's scroll in metres, wrapped by its tile; z how far into its clock's round, 0 to 1.
+    /// xy the gust field's scroll in metres, wrapped by its tile; z how far into its clock's round, 0 to 1; w 1 for last frame's wind.
     drift: [4]f32 = @splat(0),
-    /// xyz where the fade is measured from, w the distance past which nothing moves.
+    /// xyz the eye, w how many pixels a metre spans a metre from it.
     eye: [4]f32 = @splat(0),
 };
 
@@ -111,7 +114,7 @@ pub const Taa = extern struct {
     blend: f32,
     accumulate: f32,
     sharpness: f32,
-    /// 0 for no history, 2 for history from the same view (the camera stood still), 1 for another.
+    /// 0 for no history, 1 for history from another view, n + 1 in the nth frame of the same view (the camera stands still).
     valid: u32,
     /// For the variant with wind, column-major: an output pixel's (ndc x, ndc y, reversed depth, 1) to its world
     /// position times its depth; last frame's view without jitter; the wind of this frame and of the last.
@@ -119,9 +122,15 @@ pub const Taa = extern struct {
     last_view_proj: [4][4]f32 = @splat(@splat(0)),
     wind: Wind = .{},
     last_wind: Wind = .{},
+    /// How many transforms moved, 1 where there is motion though no history, `View.far_positions`.
     motion_count: [4]u32 = @splat(0),
     /// The live water's window: its corner, 1 / its side in metres, seconds since last frame; all 0 for none.
     water: [4]f32 = @splat(0),
+    /// The eye's way since last frame.
+    went: [4]f32 = @splat(0),
+    /// How a planet behind the scene has turned since last frame, and km from its middle; all 0 for none.
+    ball_turn: [4]f32 = @splat(0),
+    ball: [4]f32 = @splat(0),
 };
 
 /// A baked mesh in the geometry stream.
@@ -154,19 +163,24 @@ pub const Material = extern struct {
     alpha_cutoff: f32,
     two_sided: u32,
     through: [3]f32,
-    _pad: u32 = 0,
+    /// `Finish.under`, a byte each, 64 for 1.
+    under: u32 = 0x40404040,
     /// x the bend, y the branches, z the flutter (`wind.Response`), w negative for mineral surfaces.
     wind: [4]f32 = @splat(0),
+    /// The first of what `writeFinish` writes; the rest follows it.
     coat: [4]f32 = .{ 1, 1, 1, 0 },
     cloth: [4]f32 = .{ 0, 0, 0, 1 },
     skin: [4]f32 = .{ 0, 0, 0, 1 },
     glow: [4]f32 = @splat(0),
     vary: [4]f32 = @splat(0),
+    brushed: f32 = 0,
+    _pad: [3]u32 = @splat(0),
 };
 
 /// `m`'s finish as `to` holds it. `unit` is the renderer's `light_unit`.
 pub fn writeFinish(m: baked.Material, to: *Material, unit: f32) void {
     const f = m.finish;
+    to.brushed = f.brushed;
     to.coat = f.coat_tint ++ .{f.coat};
     to.cloth = f.cloth ++ .{f.cloth_roughness};
     // A thing is a body or a sheet: one place serves both.
@@ -174,10 +188,12 @@ pub fn writeFinish(m: baked.Material, to: *Material, unit: f32) void {
     to.skin = (if (sheet) f.through else f.skin) ++ .{f.coat_roughness};
     for (to.glow[0..3], f.glow) |*g, v| g.* = v / unit;
     to.glow[3] = @floatFromInt(m.finish_masked);
+    to.under = 0;
+    for (f.under, 0..) |v, i| to.under |= @as(u32, @intFromFloat(@min(@round(64 * v), 255))) << @intCast(8 * i);
     to.vary = .{ f.vary, f.skin_depth, if (f.hair > 0) 2 else @floatFromInt(@intFromBool(sheet)), 1 - f.specular };
 }
 
-/// One voxel level of one baked mesh, with what its splats need of the mesh: three words of the voxel buffer.
+/// One voxel level of one baked mesh, with what its splats need of the mesh: four words of the voxel buffer.
 pub const FarLevel = extern struct {
     /// xyz the mesh-space corner of voxel (0, 0, 0), w the voxel's side.
     origin: [4]f32,
@@ -187,13 +203,17 @@ pub const FarLevel = extern struct {
     count: u32,
     size: f32,
     switch_px: f32,
+    wind: [4]f32,
 };
 
 /// shaders/shared.slang's FAR_SLOTS: voxel draws per pass, two per far level.
 pub const far_slots = 512;
 /// shaders/shared.slang's FAR_HEADER and FAR_RECORDS.
 pub const far_header = 4 * far_slots;
-pub const far_records = 3 * (far_slots / 2);
+pub const far_records = 4 * (far_slots / 2);
+/// shaders/shared.slang's BEATS and BEAT_KINDS: the beats that shaders/windstand.slang works out, of each kind.
+pub const beats = 512;
+pub const beat_kinds = 8;
 /// shaders/shared.slang's CLUSTER_MASK: `Pair.cluster` holds its instance's dither above it.
 pub const cluster_mask = (1 << 28) - 1;
 
@@ -205,6 +225,17 @@ pub const List = extern struct {
     /// Of `far_slots`, those the scene has levels for.
     far_slots: u32 = 0,
     _pad: u32 = 0,
+};
+
+/// What drawing reads of one cluster: its triangles, and where the part it is of stands in the mesh, of scale 0 for the mesh's own.
+pub const Cluster = extern struct {
+    position: [3]f32 = @splat(0),
+    scale: f32 = 0,
+    rotation: [4]f32 = @splat(0),
+    index_offset: u32,
+    /// As in `baked.Cluster`, with the material's place among every mesh's.
+    triangle_count_material: u32,
+    _pad: [2]u32 = @splat(0),
 };
 
 /// What selection reads of one cluster: the baked cluster's level-of-detail fields, then `lod.Bounds` and its list.
@@ -339,6 +370,10 @@ pub const Sky = extern struct {
     /// x the haze's extinction per metre at sea level, y the height in metres over which it falls by e, z
     /// `Weather.cloudScale` across the wind, w the open sky's illuminance on the clouds' tops, of the sun's outside the air.
     haze: [4]f32 = .{ 0, 1, 0, 0 },
+    /// x `Weather.snow`, yzw `Environment.sky_tint`.
+    snow: [4]f32 = .{ 0, 1, 1, 1 },
+    /// `Atmosphere.eclipse` in km, w the air's density at the eye against that at sea level.
+    eclipse: [4]f32 = @splat(0),
     lamp_count: u32 = 0,
     dust_count: u32 = 0,
     /// The weather's clock, wrapped every hour.
@@ -351,6 +386,7 @@ pub const Sky = extern struct {
 
 /// What the passes building the sky's tables get (shaders/air.slang): the atmosphere in km and per km.
 pub const Air = extern struct {
+    /// a: `Atmosphere.rayleigh_falloff`.
     rayleigh_scattering: [4]f32,
     ozone_absorption: [4]f32,
     ground_albedo: [4]f32,
@@ -369,12 +405,15 @@ pub const Air = extern struct {
     ground_radius: f32,
     top_radius: f32,
     camera_radius: f32,
-    _pad: [2]u32 = @splat(0),
+    high_haze: f32,
+    high_haze_height: f32,
     /// For the sky pass's weather variant: rgb the cloud base's radiance per unit of the sun's illuminance outside the
     /// air, a the share of the map covered.
     cloud_base: [4]f32 = @splat(0),
     /// x the covered part's mean optical depth, y the sun's mean share through the clouds.
     cloud: [4]f32 = .{ 0, 1, 0, 0 },
+    /// `Atmosphere.eclipse` in km.
+    eclipse: [4]f32 = @splat(0),
 };
 
 /// One question for the self-test's sky probe (shaders/skyprobe.slang).
@@ -391,6 +430,7 @@ pub const Probe = extern struct {
 pub const Gi = extern struct {
     /// Column-major: last jittered view relative to last_eye.
     last_view_proj: [4][4]f32,
+    /// w 1 where leaves too lose light to what stands close by.
     last_eye: [4]f32,
     /// Each level's cell (0, 0, 0) in its world cells, w 1 once built.
     origin: [6][4]i32,
@@ -422,6 +462,11 @@ pub const Gi = extern struct {
     gloss_factor: u32,
     at: [2]i32,
     last_at: [2]i32 = @splat(0),
+    /// 1 where leaves too lose light to what stands close by.
+    leaf_folds: u32 = 0,
+    /// Instances that have moved since the last frame.
+    moved: u32 = 0,
+    _: [2]u32 = @splat(0),
 };
 
 /// Mirrors `Rooms` in shaders/rooms.slang.
@@ -448,6 +493,10 @@ pub const Tone = extern struct {
     curve: u32,
     follow: f32,
     rate: f32,
+    most: f32,
+    /// `Taa.worn`; 0 without its history, or with a shutter, which softens what moves.
+    regain: f32 = 0,
+    _pad: [2]u32 = @splat(0),
 };
 
 /// What the lens's passes get, as shaders/shared.slang documents it.
@@ -579,11 +628,11 @@ fn number(text: []const u8) !f64 {
 }
 
 test "shaders repeat these constants" {
-    try expectMirrored("shared.slang", .{ .{ "FAR_SLOTS", far_slots }, .{ "CLUSTER_MASK", cluster_mask }, .{ "MOVES", moves } });
+    try expectMirrored("shared.slang", .{ .{ "FAR_SLOTS", far_slots }, .{ "BEATS", beats }, .{ "BEAT_KINDS", beat_kinds }, .{ "CLUSTER_MASK", cluster_mask }, .{ "MOVES", moves } });
     try expectMirrored("sky.slang", .{ .{ "MAX_LAMPS", max_lamps }, .{ "MAX_DUST", max_dust } });
     // The mesh shaders written by hand for Metal.
     try expectMirrored("voxel_mesh.metal", .{.{ "FAR_SLOTS", far_slots }});
-    inline for (.{ .{ "voxel_mesh.metal", &.{"VOXEL_BASE"} }, .{ "visibility_mesh.metal", &.{ "CLUSTER_MASK", "PI", "GUST_CELL", "GUST_PERIOD", "BEND", "GUST_HEIGHT", "BRANCH", "BRANCH_REACH", "FLUTTER", "TWIG" } } }) |mesh| inline for (mesh[1]) |name| {
+    inline for (.{ .{ "voxel_mesh.metal", &.{ "VOXEL_BASE", "FAR_PIECE" } }, .{ "visibility_mesh.metal", &.{"CLUSTER_MASK"} }, .{ "wind.metal", &.{ "PI", "GUST_CELL", "GUST_PERIOD", "BEND", "GUST_HEIGHT", "BRANCH", "BRANCH_REACH", "FLUTTER", "TWIG", "UNREST", "BOUGH_UNREST", "LIMB_SWAY", "LIMB_STREAM", "LULL", "PUFFS", "LIMB_USUAL", "BOB_MOST", "LIMP", "BEATS" } } }) |mesh| inline for (mesh[1]) |name| {
         try std.testing.expectEqual(try number(try written(@embedFile("shared.slang"), name)), try number(try written(@embedFile(mesh[0]), name)));
     };
 }
@@ -607,7 +656,7 @@ test "layouts match slangc's reflection" {
         defer visibility.deinit();
         try expectLayout(List, visibility.value, "list");
         try expectLayout(FoliageVertex, visibility.value, "vertices");
-        try expectLayout(baked.Cluster, visibility.value, "clusters");
+        try expectLayout(Cluster, visibility.value, "clusters");
         try expectLayout(Material, visibility.value, "materials");
         const pyramid = try parse("pyramid", format);
         defer pyramid.deinit();
@@ -619,6 +668,9 @@ test "layouts match slangc's reflection" {
         defer resolve.deinit();
         try expectLayout(Sky, resolve.value, "sky");
         try expectLayout(@import("shadow.zig").Params, resolve.value, "shadow");
+        const planet = try parse("planet", format);
+        defer planet.deinit();
+        try expectLayout(@import("planet.zig").World, planet.value, "world");
         const atmosphere = try parse("atmosphere", format);
         defer atmosphere.deinit();
         try expectLayout(Air, atmosphere.value, "params");
@@ -648,6 +700,12 @@ test "layouts match slangc's reflection" {
         defer marks.deinit();
         try expectLayout(@import("marks.zig").Square, marks.value, "square");
         try expectLayout(@import("marks.zig").Row, marks.value, "marks");
+        const bend = try parse("bend", format);
+        defer bend.deinit();
+        try expectLayout(@import("bend.zig").Uniform, bend.value, "bent");
+        const rig = try parse("rig", format);
+        defer rig.deinit();
+        try expectLayout(@import("bend.zig").Stance, rig.value, "stance");
         const canopy = try parse("canopy", format);
         defer canopy.deinit();
         try expectLayout(View, canopy.value, "view");

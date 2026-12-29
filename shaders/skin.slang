@@ -38,7 +38,7 @@ float4 skinAt(float2 position) {
     float4 c[3];
     float2 uv[3];
     for (int k = 0; k < 3; k++) {
-        Vertex v = vertices[indices[first + k]];
+        Vertex v = standing(cl, vertices[indices[first + k]]);
         c[k] = projectRelative(view, (inst.position - view.eye.xyz) + rotate(inst.rotation, v.position) * inst.scale);
         uv[k] = float2(v.u, v.v);
     }

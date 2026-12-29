@@ -11,6 +11,7 @@ import shared;
 import lighting;
 import sky;
 import blade;
+import shading;
 
 ConstantBuffer<View> view;
 ConstantBuffer<Grass> grass;
@@ -103,11 +104,23 @@ uint fs_id(VsOut input) : SV_Target {
 }
 
 [shader("fragment")]
-float4 fs_main(VsOut input) : SV_Target {
-    if (input.blade >= grass.first[1]) return float4(input.lit, 1);
+Shaded fs_main(VsOut input) : SV_Target {
+#ifndef RAW
+    if (input.blade >= grass.first[1]) return shaded(input.lit);
+#endif
     GrassBlade k = grassBlade(grass, blades[input.blade], view.eye.xyz);
     float3 face;
     grassAlong(k, input.t, face);
+#ifdef RAW
+    if (input.blade >= grass.first[1]) {
+        Surface s = grassSurface(grass, k, input.world, face, k.across * (input.side * ROUND), input.t, view.eye.xyz);
+#ifdef WEATHER
+        wet(s.base_color, s.roughness, 0, s.foliage, s.normal.y);
+#endif
+        guide(s.base_color, 0, s.roughness, s.normal, normalize(view.eye.xyz - input.world));
+        return shaded(input.lit);
+    }
+#endif
     float c = contact.SampleLevel(sky_sampler, input.position.xy / view.size, 0).r;
-    return float4(shadeGrass(grass, k, input.world, face, k.across * (input.side * ROUND), input.t, view.eye.xyz, c), 1);
+    return shaded(shadeGrass(grass, k, input.world, face, k.across * (input.side * ROUND), input.t, view.eye.xyz, c));
 }

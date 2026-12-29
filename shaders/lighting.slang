@@ -9,6 +9,7 @@
 // Units: radiance in `light_unit`s (src/render/renderer.zig) of lux per steradian, scene-referred; exposure and
 // the tone curve come later, in tone.slang.
 import shared;
+import extras;
 import sky;
 import shadow;
 
@@ -19,6 +20,7 @@ struct Surface {
     float metallic;
     float roughness; // perceptual, 0 to 1
     bool foliage;
+    bool veined; // foliage whose maps hold all of its ribs and its own roughness
     bool cloth;
     float3 through; // of foliage, as `Material.through`
     float3 geo; // unit geometric normal, either way round, for the shadows' offset
@@ -29,18 +31,27 @@ struct Surface {
 /// Below this, GGX's highlight is narrower than a pixel and flickers.
 static const float MIN_ROUGHNESS = 0.045;
 
-float distributionGGX(float n_dot_h, float alpha) {
-    float a2 = alpha * alpha;
-    float d = n_dot_h * n_dot_h * (a2 - 1) + 1;
-    return a2 / (PI * d * d);
+/// Which way the texture's u grows on the surface at the pixel being shaded, square to its v: set by `materialSurface`, of
+/// any length, none where there is no texture or it has no area.
+static float3 along_u = 0;
+
+/// How wide GGX's lobe is across the lines of a brushed surface and along them (OpenPBR 1.1, after Burley 2012), with
+/// `alpha` the mean of both, squared; both `alpha` where it is not `brushed`.
+float2 brushedAlpha(float alpha, float brushed) {
+    float along = 1 - brushed;
+    return max(alpha * sqrt(2 / (1 + along * along)) * float2(1, along), MIN_ROUGHNESS * MIN_ROUGHNESS);
 }
 
-/// Smith's height-correlated masking and shadowing for GGX, with the BRDF's 1 / (4 n.l n.v) folded in.
-float visibilitySmithGGX(float n_dot_v, float n_dot_l, float alpha) {
-    float a2 = alpha * alpha;
-    float v = n_dot_l * sqrt(n_dot_v * n_dot_v * (1 - a2) + a2);
-    float l = n_dot_v * sqrt(n_dot_l * n_dot_l * (1 - a2) + a2);
-    return 0.5 / (v + l);
+/// `distributionGGX` with a width along x and one along y (Heitz 2014), for unit `h` in the surface's own frame, z up.
+float distributionGGX(float3 h, float2 alpha) {
+    float3 to = float3(h.xy / alpha, h.z);
+    float d = dot(to, to);
+    return 1 / (PI * alpha.x * alpha.y * d * d);
+}
+
+/// `visibilitySmithGGX` with two widths, for unit `v` and `l` in the surface's own frame.
+float visibilitySmithGGX(float3 v, float3 l, float2 alpha) {
+    return 0.5 / (l.z * length(float3(alpha * v.xy, v.z)) + v.z * length(float3(alpha * l.xy, l.z)));
 }
 
 float3 fresnelSchlick(float v_dot_h, float3 f0) {
@@ -93,6 +104,10 @@ Surface materialSurface<T : ITextures>(Material m, float3 place, out float mask,
     float3 n = normalize(normal) * (back ? -1.0 : 1.0);
     o.round = n;
     o.bend = 0;
+    // A leaf whose red map says how much light gets through where: its veins let less by, and stand out from its lower side.
+    bool veined = isLeaf(m) && m.glow.w > 0;
+    float4 under = veined && back ? underOf(m) : float4(1);
+    float relief = m.normal_scale * under.w;
     float normalSpread = 0;
     if (m.normal_texture != 0) {
         // Normal maps keep x and y (BC5 has no third channel); z is what makes the normal unit length.
@@ -100,9 +115,9 @@ Surface materialSurface<T : ITextures>(Material m, float3 place, out float mask,
         // Probe the same material inside its pixel footprint, avoiding derivatives across visibility IDs.
         float2 stepUV = dot(uv_dx,uv_dx)>dot(uv_dy,uv_dy) ? uv_dx : uv_dy;
         float2 neighbourXY = shiftedTexel(shift, m.normal_texture,0,n0,n1,n2,n3,s,uv+0.5*stepUV,uv_dx,uv_dy).xy*2-1;
-        float2 variation = (neighbourXY - xy)*m.normal_scale;
+        float2 variation = (neighbourXY - xy)*relief;
         normalSpread = min(0.046,0.13*dot(variation,variation));
-        float3 t = float3(xy * m.normal_scale, sqrt(saturate(1 - dot(xy, xy))));
+        float3 t = float3(xy * relief, sqrt(saturate(1 - dot(xy, xy))));
         float3 dp_dy_perp = cross(p_dy, n);
         float3 dp_dx_perp = cross(n, p_dx);
         float3 tangent = dp_dy_perp * uv_dx.x + dp_dx_perp * uv_dy.x;
@@ -117,13 +132,20 @@ Surface materialSurface<T : ITextures>(Material m, float3 place, out float mask,
     mask = mr.r;
     o.position = position;
     o.normal = n;
+    along_u = cross(p_dy, o.round) * uv_dx.x + cross(o.round, p_dx) * uv_dy.x;
     o.base_color = base.rgb;
     o.metallic = saturate(mr.b * m.metallic_factor);
     o.roughness = clamp(mr.g * m.roughness_factor, MIN_ROUGHNESS, 1);
     o.roughness = min(1,sqrt(sqrt(pow(o.roughness,4) + normalSpread)));
     o.foliage = isLeaf(m);
+    o.veined = veined;
     o.cloth = m.two_sided == 2;
-    o.through = m.through;
+    // The map holds 0.8 where as much gets through as `Material.through` says.
+    o.through = m.through * (veined ? mask * 1.25 : 1);
+    if (veined) {
+        o.base_color *= 1 + (under.rgb - 1) * (1 + 2 * saturate(1.6 - 2 * mask));
+        o.through /= under.rgb;
+    }
     // The triangle's plane, which the position's derivatives lie in; the normal where they are parallel.
     float3 g = cross(p_dx, p_dy);
     o.geo = dot(g, g) > 1e-30 ? normalize(g) : n;
@@ -153,11 +175,78 @@ void wetGround(inout Surface s) {
 #endif
 
 #ifdef WIND
-/// Where the surface shaded stands without wind, which the resolve sets: the sun's cascades and the indirect light are
-/// drawn still, so a swaying leaf looks its light up there and keeps it. What stands still sees them move (shadow.slang).
-/// The grass, which casts into neither, is lit where it is drawn.
+/// Where the surface shaded stands without wind, and where it stood when its shadow map was drawn, which the resolve sets:
+/// what sways looks the sun up there. The grass, which casts no shadow, is lit where it is drawn.
 static float3 wind_rest = 0;
+static float3 wind_stood = 0;
 static bool wind_rested = false;
+#endif
+
+#ifdef WEATHER
+static const float GRAIN = 0.0035; // radius of the largest, metres
+static const float GRAIN_CELL = 0.0084; // each has one at most
+static const float GRAIN_MOST = 0.196; // of level ground that they hide where each has: their mean area over the cell's
+
+/// The weather's fresh snow on what looks up: grains that lie apart, each a ball half sunk, so they hide the more of the
+/// ground the flatter one looks along it. Where they are smaller than a pixel, as many of the pixels are whiter as have one.
+void snowOn(inout Surface s, float3 eye) {
+    float3 p = s.position;
+#ifdef WIND
+    if (wind_rested) p = wind_rest;
+#endif
+    // The less there is of it, the more it lies in patches, with next to none between them; 3.3 is 1 over their mean.
+    float drift = 3.3 * smoothstep(0.4, 0.8, 0.7 * valueNoise(p.xz / 2.4, 4096, 71) + 0.3 * valueNoise(p.xz / 0.4, 4096, 72));
+    drift = lerp(drift, 1, smoothstep(0.02, 0.06, sky.snow.x));
+    float share = min(sky.snow.x * drift * smoothstep(0.35, 0.85, s.normal.y) * (s.foliage ? 0.2 : 1), GRAIN_MOST);
+    if (share <= 0) return;
+    float3 to = eye - s.position;
+    float away = length(to);
+    float3 v = to / away;
+    float slope = max(dot(s.normal, v), 0.06);
+    float cover = 1 - pow(1 - share, (1 + slope) / (2 * slope));
+    float3 n = s.normal;
+    float pixel = 2 * away / (shadow.screen.y * length(sky.view_proj[1].xyz));
+    float near = 1 - smoothstep(0.6, 1.6, pixel / GRAIN);
+    if (near < 1) {
+        // Cells about a pixel wide, whiter the fewer of them have any.
+        float level = log2(max(pixel / GRAIN_CELL, 1));
+        float found = 0;
+        for (int k = 0; k < 2; k++) {
+            float wide = exp2(floor(level) + k);
+            float have = min(share / GRAIN_MOST * wide * wide, 1);
+            if (hash01(uint2(int2(floor(p.xz / (GRAIN_CELL * wide))) + (1 << 20)), 77 + k) < have)
+                found += min(cover / have, 1) * (k == 0 ? 1 - frac(level) : frac(level));
+        }
+        cover = found;
+    }
+    if (near > 0) {
+        float best = 0;
+        int2 cell = int2(floor(p.xz / GRAIN_CELL));
+        for (int i = 0; i < 9; i++) {
+            int2 c = cell + int2(i % 3, i / 3) - 1;
+            uint2 id = uint2(c + (1 << 20));
+            if (hash01(id, 73) * GRAIN_MOST >= share) continue;
+            float size = hash01(id, 74);
+            float r = GRAIN * (0.35 + 0.65 * size * size);
+            float3 lump = float3(hash01(id, 79), hash01(id, 80), hash01(id, 81)) * 2 - 1;
+            float2 at = (float2(c) + float2(hash01(id, 75), hash01(id, 76))) * GRAIN_CELL - p.xz;
+            // From its middle to where the way to the eye passes it closest.
+            float3 q = v * max(at.x * v.x + at.y * v.z, 0) - float3(at.x, 0, at.y);
+            r *= 0.8 + 0.25 * sin(5 * dot(q / r, lump) + 6 * lump.x);
+            float wide = max(r, 0.5 * pixel);
+            float hides = saturate((wide - length(q)) / pixel + 0.5) * (r * r) / (wide * wide);
+            if (hides <= best) continue;
+            best = hides;
+            n = normalize(q + v * sqrt(max(r * r - dot(q, q), 1e-9)));
+        }
+        cover = lerp(cover, best, near);
+        n = normalize(lerp(s.normal, n, near));
+    }
+    s.base_color = lerp(s.base_color, float3(0.80, 0.82, 0.86), cover);
+    s.roughness = lerp(s.roughness, 0.7, cover);
+    s.metallic *= 1 - cover;
+    s.normal = normalize(lerp(s.normal, n, cover));
+}
 #endif
 
 // The same tilted layers continue through exposed terrain and rock meshes.
@@ -243,14 +332,10 @@ float sprayLight(float3 local, float height, uint seed) {
     return lerp(0.17, 1.80, smoothstep(-0.40, 0.52, top)) * lerp(0.62, 1.06, gap);
 }
 
-// A thin sheet passes a broad backlight lobe and a narrow forward peak, in its own colour: `through` as `Material.through`.
-// Use the same response for individual leaves and aggregate normals.
-float3 leafSun(float3 colour, float nl, float viewSun, float3 through = 1) {
-    float forward = pow(saturate(viewSun), 6);
-    float3 transmission = lerp(colour, sqrt(saturate(colour)), 0.22 * forward);
-    float grazing = 1 - abs(nl);
-    return colour * (max(nl, 0) + 0.10 * grazing * grazing)
-        + transmission * through * (max(-nl, 0) * (USUALLY_THROUGH + 0.18 * forward));
+/// What a leaf of `colour` sends on of the sun on its one side or its other, the same every way: `through` as
+/// `Material.through`. Its gloss is not in it.
+float3 leafSun(float3 colour, float nl, float3 through) {
+    return colour * (max(nl, 0) + through * (USUALLY_THROUGH * max(-nl, 0)));
 }
 
 // Estimate how much of the crown above this point catches sun. The
@@ -358,7 +443,7 @@ float3 visibleNormal(SggxBasis b, float u1, float u2) {
 
 /// Where `world` falls across the view, 0 to 1.
 float2 screenUv(float3 world) {
-    float4 clip = mul(sky.view_proj, float4(world, 1));
+    float4 clip = projected(sky.view_proj, sky.eye.xyz, world);
     return float2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5);
 }
 
@@ -376,6 +461,7 @@ struct Light {
 struct Around {
     float3 light; // irradiance from the sky and what stands around, for foliage and cloth on both sides together
     float3 open; // the open sky's as far as the surface sees it, for reflections
+    float front; // the share of `light` on foliage that falls on the side seen, bumps and all: half where it is not known
 };
 
 /// Surfaces too small to see apart, in a voxel or a far crown: `albedo` and `roughness` are linear, and the weighted
@@ -391,6 +477,12 @@ struct Far {
     uint seed; // shifts samples
     float beyond; // as `answer`'s
     float crown;
+
+    /// Which way what of it shows towards unit `v` faces, on the whole.
+    float3 facing(float3 v) {
+        float3x3 m = float3x3(md.x, mo.x, mo.y, mo.x, md.y, mo.z, mo.y, mo.z, md.z);
+        return normalize(rotate(q, mul(m, rotate(conjugate(q), v))) + 1e-4 * v);
+    }
 };
 
 /// How a surface answers light, as radiance towards unit `v`, its highlights times `gloss`. The engine finds the light and
@@ -399,6 +491,13 @@ interface ISurface {
     /// Before anything is asked about a mesh's surface `s` of material `m`: `mask` is the red of its roughness texture and
     /// `smooth` its normal without the normal map. For what a package keeps of the material or changes in `s`.
     static void prepare(inout Surface s, Material m, float mask, float3 smooth) {}
+
+    /// Then, of a mesh with hairs: light from unit `w` meets `hairs.w + dot(hairs.xyz, w)` of them on its way, none where that is
+    /// below 0 (src/render/hairs.zig). Of any other mesh it means nothing.
+    static void among(float4 hairs) {}
+
+    /// And of a mesh that bends, how much larger the surface is than at rest, in powers of two (`drawnOut`).
+    static void strained(inout Surface s, float much) {}
 
     /// Whether light from behind `s` matters to it, as to a leaf or a curtain.
     static bool lightBehind(Surface s) { return s.foliage || s.cloth; }
@@ -413,6 +512,10 @@ interface ISurface {
     /// for a package's own passes. More would tell the anti-aliasing that it is water, or blurred; between 1/2 and 1, hair.
     static float apart() { return 1; }
 
+    /// The share of what it mirrors that is its own image, found along its own ways where reflections stand beside the light; the
+    /// rest is the light about it. Must be 0 where `mirrors` in shaders/gi.slang looks for none.
+    static float polish(float roughness) { return 1 - smoothstep(0.2, 0.45, roughness); }
+
     /// To one light, asked only where the surface faces it or `lightBehind` says so.
     static float3 respond(Surface s, Light light, float3 v, float gloss);
 
@@ -422,14 +525,14 @@ interface ISurface {
     /// To all of it, for what is too far off to draw as surfaces. By default one surface facing as those seen do on
     /// average: a wall's own way, a crown's towards the eye.
     static float3 respondFar(Far f, float3 v) {
-        float3x3 m = float3x3(f.md.x, f.mo.x, f.mo.y, f.mo.x, f.md.y, f.mo.z, f.mo.y, f.mo.z, f.md.z);
         Surface s;
         s.position = f.position;
-        s.normal = normalize(rotate(f.q, mul(m, rotate(conjugate(f.q), v))) + 1e-4 * v);
+        s.normal = f.facing(v);
         s.base_color = f.albedo;
         s.metallic = 0;
         s.roughness = max(f.roughness, MIN_ROUGHNESS);
         s.foliage = f.md.x + f.md.y + f.md.z > 0.75; // half for solid surfaces, 1 for thin ones
+        s.veined = false;
         s.cloth = false;
         s.through = 1;
         s.geo = sky.sun_direction.xyz;
@@ -463,12 +566,12 @@ float3 inFold(float open, float3 albedo) {
 /// and within a crown as `crown` says (`crownExposure`). `ground_light` is for grass, which is lit as the ground it stands
 /// on. Past the last shadow cascade, `beyond` is the share of the sun that gets through.
 float3 answer<A : ISurface>(Surface s, float2 uv, float3 v, float gloss, float2 contact, float crown, bool ground_light, float beyond = 1) {
-    // The gather sees the current silhouette. Only the cached shadows use rest positions.
+    // The gather sees the current silhouette. Only the shadow maps are older.
     float3 at = s.position;
     float2 at_uv = uv;
 #ifdef WIND
     if (wind_rested) {
-        at = wind_rest;
+        at = wind_stood;
         at_uv = screenUv(at);
     }
 #endif
@@ -479,13 +582,16 @@ float3 answer<A : ISurface>(Surface s, float2 uv, float3 v, float gloss, float2 
     if (dot(n, sky.sun_direction.xyz) > 0 || A.lightBehind(s)) {
         Light sun = { sky.sun_direction.xyz, 0, sunVisibilityUv(at + sky.sun_direction.xyz * A.sunReach(s), s.geo, at_uv, cascade) * contact.x };
         if (cascade == CASCADES) sun.seen *= beyond;
-        sun.open = sky.sun_illuminance.rgb;
-        sun.colour = sky.sun_illuminance.rgb * sun.seen * cascadeTint(cascade) * crown;
+        sun.open = sunOn(s.position);
+        sun.colour = sun.open * sun.seen * cascadeTint(cascade) * crown;
         sent = A.respond(s, sun, v, gloss);
     }
+    if (shadow.show == SHOW_DIRECT) return sent;
     Around a;
     a.open = skyIrradiance(n);
     a.light = s.foliage || s.cloth ? a.open + skyIrradiance(-n) : a.open;
+    // What is gathered below is of both sides together and without the bumps: it falls on them as the open sky's light does.
+    a.front = ground_light ? 0.5 : dot(a.open, 1) / max(dot(a.light, 1), 1e-6);
     // How far it was rays that found the light, now or when it was baked, which meet the leaves about it: else those are
     // guessed at.
     float met = gi.on == 3 ? raysFind(gi, length(s.position - sky.eye.xyz)) : shadow.baked;
@@ -495,13 +601,18 @@ float3 answer<A : ISurface>(Surface s, float2 uv, float3 v, float gloss, float2 
         // Blades and leaves stand off the plane their light was gathered on.
         float4 found = giOn(s.position, uv, leaf || s.cloth, s.foliage ? 0 : s.geo, gi.on == 3 ? s.bend : 0);
         float3 e = found.rgb;
+        if (leaf && gi.on == 3) {
+            // By the pixels that 2 cm take: the light was gathered for the bare triangle, and up close the folds of its mesh would show.
+            float shows = 0.01 * gi.scene.y * length(sky.view_proj[1].xyz) / max(length(s.position - sky.eye.xyz), 1e-3);
+            if (shows > 2) e *= lerp(1, giTurned(s.position, uv, float3x3(s.geo, n, n), found, true).x, smoothstep(2, 4, shows));
+        }
         float kept = giKept(e, a.light);
         a.light = leaf && met < 1 ? e * lerp(passedOn(s.base_color * (1 - s.metallic), kept), 1, met) : e;
         a.open *= kept;
         float folded = A.folds() ? contact.y : 1;
         // With reflections of its own a smooth surface mirrors those and a rough one the light about it.
         if (gi.on >= 2 && !leaf) {
-            float smooth = 1 - smoothstep(0.2, 0.45, s.roughness - 0.1 * s.metallic);
+            float smooth = A.polish(s.roughness - 0.1 * s.metallic);
             if (s.cloth) a.open = 0.5 * e;
             else if (s.foliage) a.open = e;
             else {
@@ -536,6 +647,11 @@ float3 answer<A : ISurface>(Surface s, float2 uv, float3 v, float gloss, float2 
             a.open = lerp(a.open, open * folded, shadow.baked);
         }
     }
+    if (PLUMES) {
+        float4 cloud = fromVeil(at);
+        a.light = a.light * cloud.a + cloud.rgb;
+        a.open = a.open * cloud.a + cloud.rgb;
+    }
     if (s.foliage && met < 1) {
         float3 inside = sqrt(crown);
         if (shadow.count > 0) inside = leafIndirect(inside, crownLight(at, cascade, beyond));
@@ -543,7 +659,7 @@ float3 answer<A : ISurface>(Surface s, float2 uv, float3 v, float gloss, float2 
         a.light *= inside;
         a.open *= inside;
     }
-    return sent + A.respondAround(s, a, v, gloss);
+    return (shadow.show == SHOW_INDIRECT ? 0 : sent) + A.respondAround(s, a, v, gloss);
 }
 
 /// The lights that stand about, besides the sun: asked for one at a time, and each answered by the surface part.
@@ -565,6 +681,13 @@ interface IAir {
 
     /// What lies before the sky along `dir`, where the sky does not count it itself.
     static float4 beyond(float3 dir) { return float4(0, 0, 0, 1); }
+}
+
+/// What is seen where nothing stands in front, by whoever looks straight at it. Light on things and what they mirror
+/// come from sky.slang's tables whoever does this.
+interface ISky {
+    /// The radiance from along unit `dir`, the air before it counted in but for `IAir.beyond`.
+    static float3 behind(float3 dir);
 }
 
 /// `colour` from behind `air`.

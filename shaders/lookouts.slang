@@ -137,12 +137,15 @@ void cs_place(uint3 id : SV_DispatchThreadID) {
         float3 local;
         if (o.far == 0 && (slot == 0 || first.far > 0) && choose(tile, slot > 0, first, px, local)) {
             float3 n = surfaceNormal(depth, view, px, local);
+            // As the light on hair is gathered (`ofHair` in shaders/gi.slang).
+            uint what = ids.Load(int3(px, 0));
+            if (what < VOXEL_BASE && isHair(materials[materialIndex(clusters[draws[what >> 7].cluster & CLUSTER_MASK])])) n = -normalize(local);
             o.at = view.eye.xyz + local;
             o.far = length(local);
             o.facing = packUnit(n);
             o.before = 0;
             o.count = 1;
-            float4 clip = mul(params.last_view_proj, float4(o.at - params.last_eye.xyz, 1));
+            float4 clip = projected(params.last_view_proj, 0, o.at - params.last_eye.xyz);
             if (params.history != 0 && clip.w > 0) {
                 float2 at = (clip.xy / clip.w * float2(0.5, -0.5) + 0.5) * params.scene / side - 0.5;
                 float best = 0;
@@ -243,9 +246,9 @@ void cs_look(uint3 id : SV_DispatchThreadID) {
             ray.light = roomLight(kept, rooms, q, -front, -d).rgb * (0.5 / PI);
             continue;
         }
-        float4 clip = mul(params.last_view_proj, float4(q - params.last_eye.xyz, 1));
+        float4 clip = projected(params.last_view_proj, 0, q - params.last_eye.xyz);
         float2 uv = clip.xy / clip.w * float2(0.5, -0.5) + 0.5;
-        if (params.history != 0 && clip.w > 0 && all(uv > 0) && all(uv < 1)) ray.light = last_lit.Load(int3(int2(uv * params.scene), 0)).rgb;
+        if (params.history == 1 && clip.w > 0 && all(uv > 0) && all(uv < 1)) ray.light = last_lit.Load(int3(int2(uv * params.scene), 0)).rgb;
     }
     // Out of the cell the surface itself lies in, and of those that what stands beside it fills but the picture sees past:
     // towards the eye, since that way is open for certain. Along the normal it could come out behind a door.

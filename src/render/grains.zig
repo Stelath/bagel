@@ -35,6 +35,8 @@ pub const Kind = struct {
     /// Seconds it is in the air at most, and lies before it is gone; 0 and it goes as it comes to rest.
     flies: f32 = 6,
     lies: f32 = 10,
+    /// Where there is no air and nothing has weight, as in orbit: it goes straight on.
+    adrift: bool = false,
 };
 
 /// Grains thrown this frame.
@@ -69,7 +71,7 @@ pub const Solid = struct {
     spin: math.Vec3 = @splat(0),
 };
 
-pub const max_kinds = 8;
+pub const max_kinds = 16;
 pub const max_sources = 64;
 pub const max_solids = 64;
 const max_births = 65536;
@@ -84,7 +86,7 @@ const veil_side = 2048;
 pub const Grain = extern struct { at: [3]f32, form: u32, flight: [2]u32, seed: u32, mass: f32 };
 pub const Landing = extern struct { at: [3]f32, mass: f32, velocity: [3]f32, kind: u32 };
 const LargeGrain = extern struct { lanes: [8][4]f32 };
-const KindRow = extern struct { colour: [4]f32 = @splat(0), look: [4]f32 = @splat(0), touch: [4]f32 = @splat(0), first: u32 = 0, count: u32 = 0, many: f32 = 1, pad: u32 = 0 };
+const KindRow = extern struct { colour: [4]f32 = @splat(0), look: [4]f32 = @splat(0), touch: [4]f32 = @splat(0), first: u32 = 0, count: u32 = 0, many: f32 = 1, adrift: u32 = 0 };
 pub const SourceRow = extern struct { at: [4]f32, along: [4]f32, moved: [4]f32, velocity: [4]f32, size: [2]f32, kind: u32, first: u32, count: u32, seed: u32, pad: [2]u32 = @splat(0) };
 pub const SolidRow = extern struct {
     at: [4]f32,
@@ -114,7 +116,8 @@ pub const Flight = extern struct {
     stamp: u32 = 1,
     /// 1 to count those about into the seventh word of the tally.
     count: u32 = 0,
-    pad: u32 = 0,
+    /// How high the loose ground is under the eye, or as high as can be where none was laid.
+    ground: f32 = std.math.floatMax(f32),
 };
 
 pub const Grains = struct {
@@ -202,6 +205,7 @@ pub const Grains = struct {
                 .look = .{ k.forward, k.glint, k.flies, k.lies },
                 .touch = .{ k.bounce, k.friction, k.apart[0], k.apart[1] },
                 .many = k.many,
+                .adrift = @intFromBool(k.adrift),
                 .first = flight.total,
                 .count = k.count,
             };
@@ -214,7 +218,7 @@ pub const Grains = struct {
         const source_rows = try d.createBuffer(.{ .size = max_sources * @sizeOf(SourceRow), .usage = storage });
         const grains = try d.createBuffer(.{ .size = @as(u64, @max(1, flight.total)) * @sizeOf(Grain), .usage = storage });
         const births = try d.createBuffer(.{ .size = max_births * @sizeOf(Grain), .usage = storage });
-        const tally = try d.createBuffer(.{ .size = 64, .usage = .{ .storage = true, .indirect = true, .copy_src = true, .copy_dst = true } });
+        const tally = try d.createBuffer(.{ .size = 4 * (8 + max_kinds), .usage = .{ .storage = true, .indirect = true, .copy_src = true, .copy_dst = true } });
         const born = try compute(d, @embedFile("shaders/grainborn"), 64, &.{ .uniform, .storage, .storage, .storage, .storage });
         const empty = try compute(d, @embedFile("shaders/grainempty"), 64, &.{ .uniform, .storage });
         const draw_bindings = [_]gpu.Binding{ .uniform, .uniform, .uniform, .texture, .storage, .storage, .storage, .storage, .storage, .storage, .uniform, .texture, .texture, .sampler, .storage };
@@ -344,6 +348,7 @@ pub const Grains = struct {
         f.sources = self.source_count;
         f.solids = self.solid_count;
         f.stamp +%= 1;
+        f.ground = if (r.pack) |*p| p.height(view.lod.eye[0], view.lod.eye[2]) else std.math.floatMax(f32);
         const seen = self.seen;
         const depth = if (r.targets) |t| t.depth else return;
         f.known = @intFromBool(self.before != null and seen != null and std.meta.eql(seen.?.depth, depth));
@@ -368,9 +373,10 @@ pub const Grains = struct {
         f.born = 0;
     }
 
-    /// Lays them over `picture`, the frame's at the surface's size, before what `depth` shows of the scene, `size` pixels
-    /// of it. What it returns is good until the next frame.
-    pub fn draw(self: *Grains, d: *gpu.Device, frame: *gpu.Frame, r: *render.Renderer, view: render.View, picture: gpu.Texture, depth: gpu.Texture, size: [2]u32, weather: bool) !gpu.Texture {
+    /// Lays them over `picture`, the frame's at the surface's size, before what `scene` shows, `size` pixels
+    /// of it, or `cloud` where a thick one hides that. What it returns is good until the next frame.
+    pub fn draw(self: *Grains, d: *gpu.Device, frame: *gpu.Frame, r: *render.Renderer, view: render.View, picture: gpu.Texture, scene: gpu.Texture, cloud: ?gpu.Texture, size: [2]u32, weather: bool) !gpu.Texture {
+        const depth = cloud orelse scene;
         const out = d.size();
         const f = &self.flight;
         const now = viewOf(view, out);
@@ -420,7 +426,7 @@ pub const Grains = struct {
         pass.draw(3, 1);
         pass.end();
         for ([_][]const u8{ "grains clear", "grains clear", "grains draw", "grains large", "grains large", "grains lay" }) |name| r.label(name);
-        self.keep(view, out, depth, size);
+        self.keep(view, out, scene, size);
         f.fresh = 0;
         return c.picture;
     }
@@ -459,7 +465,7 @@ fn groups(threads: u32, size: u32) u32 {
 }
 
 /// `view` over the whole surface, without the anti-aliasing's shift.
-fn viewOf(view: render.View, out: [2]u32) shared.View {
+pub fn viewOf(view: render.View, out: [2]u32) shared.View {
     var v = std.mem.zeroes(shared.View);
     v.view_proj = @bitCast(view.unjittered);
     v.eye = vec4(view.lod.eye, 0);
