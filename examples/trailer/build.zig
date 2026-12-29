@@ -23,6 +23,8 @@ pub fn build(b: *std.Build) void {
             while (files.next(io) catch null) |file| if (std.mem.endsWith(u8, file.name, ".glb")) {
                 var mesh: bagel.MeshSource = .{ .name = b.dupe(file.name[0 .. file.name.len - 4]), .source = .{ .cwd_relative = b.pathJoin(&.{ folder, file.name }) } };
                 if (std.mem.eql(u8, mesh.name, "crack")) mesh.materials = ours(b, &.{ "lichen_rock", "lichen_rock_dark", "packed_snow", "settled_snow" }, 4096);
+                if (std.mem.eql(u8, mesh.name, "fly_crags")) mesh.materials = ours(b, &.{ "cliff_rock", "cliff_rock_mossy", "cliff_rock_dark" }, 2048);
+                if (std.mem.eql(u8, mesh.name, "fly_road")) mesh.materials = ours(b, &.{ "cliff_rock", "cliff_rock_mossy", "cliff_rock_dark", "hewn_granite" }, 2048);
                 meshes.append(b.allocator, mesh) catch @panic("OOM");
             };
         } else |_| std.debug.print("-Dassets: no {s}, so every shot is plain shapes\n", .{folder});
