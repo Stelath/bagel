@@ -100,9 +100,9 @@ bool behind(float2 lo, float2 hi, float near_w) {
 }
 
 #ifdef WIND
-/// The most of BRANCH that a far voxel goes by its boughs and twigs (`farStir`), whose waves reach 1.4 along each axis, and by the
+/// The most of BRANCH that a far voxel goes by its boughs and twigs (`farStir`), whose three waves reach 1.92 together, and by the
 /// crown's sway at the edge of a wide crown: `windOffsetAt`'s as BRANCH_MOST has it, and 0.15 for its turn's second order.
-static const float FAR_STIRS = (FAR_BOUGH.y + FAR_TWIG.y) * 2.42 + FAR_BOUGH.z + FAR_TWIG.z;
+static const float FAR_STIRS = (FAR_BOUGH.y + FAR_TWIG.y) * 1.92 + FAR_BOUGH.z + FAR_TWIG.z;
 static const float FAR_SWAY = 1.15 * 1.53 * LIMB_SWAY;
 #endif
 
