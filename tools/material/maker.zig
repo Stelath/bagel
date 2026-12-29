@@ -5,6 +5,7 @@ const std = @import("std");
 const fields = @import("field.zig");
 const noises = @import("noise.zig");
 const patterns = @import("pattern.zig");
+const breaks = @import("joint.zig");
 const surfaces = @import("surface.zig");
 const growths = @import("growth.zig");
 
@@ -53,6 +54,7 @@ pub const Maker = struct {
     pub const weave = patterns.weave;
     pub const scatter = patterns.scatter;
     pub const patches = patterns.patches;
+    pub const joints = breaks.joints;
     pub const scale = fields.scale;
     pub const bend = fields.bend;
     pub const blur = fields.blur;

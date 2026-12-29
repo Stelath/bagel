@@ -25,14 +25,14 @@ def load(folder, name):
     return out
 
 
-def picture(folder, name, dye, size=2048, shine=1.0, uv=None):
+def picture(folder, name, dye, size=2048, shine=1.0, skins=()):
     """Its material, with `dye` over its colour, which is linear, and what lies open to the sky, 0 to 1; `shine` times as rough, and smoother still where it is light, which is where it has been broken last.
-    `uv`, of points a few millimetres apart: only the part of its pictures that they use counts for `dye`, so that what is laid has the colour asked for, and not the whole sheet of it."""
+    `skins`, (uv, triangles) of each mesh that is laid: only the part of its pictures that they use counts for `dye`, so that what is laid has the colour asked for, and not the whole sheet of it."""
     import glob
     tex = lambda what: (lambda f: cv2.resize(cv2.imread(f[0])[..., ::-1], (size, size), interpolation=cv2.INTER_AREA) if f else None)(glob.glob(f'{folder}/{name}/textures/*_{what}_*')); c = tex('diff').astype(F) / 255; arm = tex('arm'); rough = tex('rough') if arm is None else arm
     c = np.where(c < 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4); sky = np.ones(c.shape[:2], F) if arm is None else arm[..., 0] / F(255)
-    if uv is not None:
-        used = np.zeros((size, size), np.uint8); at = np.clip((uv % 1 * size).astype(int), 0, size - 1); used[at[:, 1], at[:, 0]] = 1; used = cv2.dilate(used, np.ones((13, 13), np.uint8)) > 0; c[~used] = c[used].mean(0); sky = np.where(used, sky, sky[used].mean())
+    if skins:
+        used = np.zeros((size, size), np.uint8); at = np.concatenate([uv[t] for uv, t in skins]) * size; few = at.reshape(-1, 2).astype(int) % size; used[few[:, 1], few[:, 0]] = 1; [cv2.fillConvexPoly(used, q, 1) for q in at[np.ptp(at, axis=1).max(1) > 8].round().astype(np.int32)]; used = cv2.dilate(used, np.ones((13, 13), np.uint8)) > 0; c[~used] = c[used].mean(0); sky = np.where(used, sky, sky[used].mean())
     light = c.mean(-1); light = np.clip(light / light.mean(), 0.3, 2.2); r = np.zeros_like(rough); r[..., 1] = np.clip(rough[..., 1] * (shine * light ** (-0.35 * (shine < 1))), 105, 250)
     return {'color': glb.png(glb.srgb(np.clip(dye(c, sky), 0.004, 0.8))), 'normal': glb.png(tex('nor_gl')), 'rough': glb.png(r)}
 

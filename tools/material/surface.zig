@@ -23,6 +23,9 @@ pub const Surface = struct {
     /// How much of its finish (`pub const finish` of its file) a texel has, 0 to 1: where paint is still glossy, where a
     /// crack glows. Null for all of it everywhere.
     finish: ?Field = null,
+    /// Metres. For a material whose height also shapes a mesh: what is wider than this the mesh shows, and the normal map
+    /// has only the rest. 0 where the mesh has none of it.
+    shaped: f32 = 0,
 };
 
 /// One material over another: `top` where `mask` is 1, `under` where it is 0. Either may come from another file's `make`.
@@ -86,12 +89,17 @@ pub fn images(m: Maker, s: Surface) !Images {
         @field(out, name) = grey;
     };
     const texel = m.texel();
+    const fine = try m.field();
+    @memcpy(fine, s.height);
+    if (s.shaped > 0) for (fine, try m.blur(s.height, s.shaped)) |*f, wide| {
+        f.* -= wide;
+    };
     for (0..m.side) |y| for (0..m.side) |x| {
         const i = y * m.side + x;
         const row = y * m.side;
-        const h = s.height[i];
-        const right = slopeOf(h - s.height[row + (x + m.side - 1) % m.side], s.height[row + (x + 1) % m.side] - h, texel[0]);
-        const up = slopeOf(h - s.height[(y + 1) % m.side * m.side + x], s.height[(y + m.side - 1) % m.side * m.side + x] - h, texel[1]);
+        const h = fine[i];
+        const right = slopeOf(h - fine[row + (x + m.side - 1) % m.side], fine[row + (x + 1) % m.side] - h, texel[0]);
+        const up = slopeOf(h - fine[(y + 1) % m.side * m.side + x], fine[(y + m.side - 1) % m.side * m.side + x] - h, texel[1]);
         const slope = Color{ -right, -up, 1 };
         const normal = slope / @as(Color, @splat(@sqrt(@reduce(.Add, slope * slope))));
         inline for (0..3) |c| {

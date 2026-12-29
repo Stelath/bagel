@@ -31,6 +31,8 @@ pub const Scatter = patterns.Scatter;
 pub const Spot = patterns.Spot;
 pub const PatchShape = patterns.PatchShape;
 pub const Patches = patterns.Patches;
+pub const JointShape = @import("joint.zig").JointShape;
+pub const Joints = @import("joint.zig").Joints;
 pub const Crust = growths.Crust;
 pub const Crumbs = growths.Crumbs;
 pub const Moss = growths.Moss;
@@ -63,8 +65,10 @@ pub fn write(arena: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, comptime rec
     var about: baked.Made = .{ .size = recipe.size, .finish = if (@hasDecl(recipe, "finish")) recipe.finish else .{} };
     if (!about.finish.valid()) return error.InvalidFinish;
     const m: Maker = .{ .gpa = arena, .side = texels, .size = recipe.size };
-    const made = try images(m, try recipe.make(m));
+    const surface = try recipe.make(m);
+    const made = try images(m, surface);
     about.relief = made.relief;
+    about.shaped = surface.shaped;
     try dir.writeFile(io, .{ .sub_path = "height.png", .data = try png16(arena, made.height) });
     inline for (.{ "color", "normal", "roughness", "metal", "finish" }) |name| {
         if (@as(?[]u8, @field(made, name))) |image| try dir.writeFile(io, .{ .sub_path = name ++ ".png", .data = try png(arena, image) });
@@ -139,6 +143,23 @@ test "every pattern repeats with the tile, whatever its shape and theirs" {
         try expectTiles(spread.inside, 128);
         try expectTiles((try m.weave(.{ .size = .{ 0.5 * size[0], 0.5 * size[1] }, .over = 3, .under = 2, .seed = 4 })).crest, 128);
     }
+}
+
+test "rock is one block between its joints, and an edge of the tile is none" {
+    var t: Try = .{ .arena = .init(std.testing.allocator) };
+    defer t.arena.deinit();
+    const m = t.maker(256, .{ 2, 2 });
+    const n = try m.noise(.{ .size = .{ 0.5, 0.5 }, .seed = 3 });
+    const j = try m.joints(.{ .size = .{ 0.7, 0.5 }, .seed = 5, .lean = 0.5, .bend = .{ .x = try m.scale(n, 0.02), .y = try m.scale(n, -0.02) } });
+    var blocks: std.AutoHashMap(u32, void) = .init(t.arena.allocator());
+    for (0..256) |y| for (0..256) |x| {
+        const i = y * 256 + x;
+        try blocks.put(@bitCast(j.id[i]), {});
+        for ([_]usize{ y * 256 + (x + 1) % 256, (y + 1) % 256 * 256 + x }) |next| {
+            if (j.id[i] != j.id[next]) try std.testing.expect(@min(j.edge[i], j.edge[next]) < 2.0 / 256.0) else try std.testing.expect(@abs(j.out[i] - j.out[next]) < 0.02);
+        }
+    };
+    try std.testing.expect(blocks.count() > 40 and blocks.count() < 200);
 }
 
 test "noise has mean 0 and spread 1, the same for a seed and another for another, and at any size of image" {

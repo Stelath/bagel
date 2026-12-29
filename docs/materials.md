@@ -28,6 +28,7 @@ A field is one number for each texel, so anything that looks at one texel at a t
 | `noise` | Smooth random bumps, mean 0 and spread 1. Unequal sizes make streaks and fibres; `octaves` add finer layers. |
 | `cells` | Irregular pieces, as plates, stones or cracked mud: `inside`, 0 on the border and about 1 in the middle, and a random number and a slope for each. |
 | `tiles` | Bricks, planks, slabs, with each row shifted or not, in herringbone or as hexagons: metres to the `edge`, and the same random number and slope. |
+| `joints` | Rock broken along straight cracks, of which the younger end at the older: metres to the nearest `edge`, how far it is `open`, and how far each block stands `out`. |
 | `weave` | Threads over and under each other: linen, denim, baskets. |
 | `scatter` | Strews leaves, pebbles or scratches, everywhere or where a field lets them: calls a `draw` of yours for every texel under each. |
 | `patches` | Patches of many sizes with gaps between them, or the larger lying on the smaller: stones in a bed, blots, puddles. Metres `inside`, a random number, and where in it a texel lies. |
@@ -68,6 +69,6 @@ For machines, `material.machine` ([tools/material/machine.zig](../tools/material
 
 ## What it does not do
 
-Height shapes a mesh when it is made, not as it is drawn. Nothing in a material moves or changes as the game runs, but for its finish. A material is made in seconds, on one core, when it or the kit has changed.
+Height shapes a mesh when it is made, not as it is drawn; `Surface.shaped` then keeps out of the normal map what the mesh already shows. Nothing in a material moves or changes as the game runs, but for its finish. A material is made in seconds, on one core, when it or the kit has changed.
 
 [examples/materials](../examples/materials/README.md) shows a material in the engine's light, beside a scan if you have one.
