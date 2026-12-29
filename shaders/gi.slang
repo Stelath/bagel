@@ -491,7 +491,7 @@ bool looksFrom(int2 px, out float3 local, out float3 n, out bool leaf, out bool 
     if (sunken(local)) return false;
     uint id = ids.Load(int3(px, 0));
     n = isGrass(id) ? float3(0, 1, 0) : NORMAL(depth, view, px, local);
-    leaf = id >= VOXEL_BASE && id != TERRAIN_ID && !isGrass(id);
+    leaf = ofSplat(id);
     if (id < VOXEL_BASE) {
         Material m = materials[materialIndex(clusters[draws[id >> 7].cluster & CLUSTER_MASK])];
         cloth = m.two_sided == 2;
@@ -1151,7 +1151,7 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
     // Grass takes the light of the ground it stands on: its blades are too thin for the depth's normal.
     if (isGrass(id)) n = float3(0, 1, 0);
     // Voxel splats are lit as foliage, both sides.
-    bool foliage = id >= VOXEL_BASE && id != TERRAIN_ID && !isGrass(id);
+    bool foliage = ofSplat(id);
     bool cloth = false;
     if (id < VOXEL_BASE) {
         Material m = materials[materialIndex(clusters[draws[id >> 7].cluster & CLUSTER_MASK])];
