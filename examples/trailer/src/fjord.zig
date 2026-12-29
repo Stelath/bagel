@@ -106,7 +106,7 @@ fn onFly(right: f32, z: f32) V {
 
 /// Real plants beside that road, as assets/surveyed.py's `planted` has them stand.
 fn heath(s: *Stage) !void {
-    try s.plant(&.{ .{ "turf", "turf_other" }, .{ "turf_rusty", "turf_rusty_other" }, .{ "birch_shoot", "birch_shoot_other" } }, &stands);
+    try s.plant(&.{ .{ "turf", "turf_other" }, .{ "turf_rusty", "turf_rusty_other" }, .{ "birch_shoot", "birch_shoot_other" }, .{ "heather", "heather_other" } }, &stands);
 }
 const stands align(4) = @embedFile("heath").*;
 
