@@ -14,8 +14,8 @@ pub const finish: material.Finish = .{ .vary = 1.5, .specular = 0.3 };
 
 /// The dust that lies on it, the earth inside, and what the iron that dyes it makes of the stones, which are of the same rock.
 pub const Soil = struct {
-    dust: material.Color = .{ 0.312, 0.176, 0.091 },
-    earth: material.Color = .{ 0.222, 0.124, 0.064 },
+    dust: material.Color = .{ 0.268, 0.152, 0.080 },
+    earth: material.Color = .{ 0.196, 0.110, 0.057 },
     rust: material.Color = .{ 1.25, 0.90, 0.60 },
 };
 

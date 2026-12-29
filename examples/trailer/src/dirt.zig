@@ -158,7 +158,7 @@ pub fn dirtEdge(s: *Stage) !void {
 /// Up an ochre ridge below a cliff on a downhill bike.
 pub fn ochreRidge(s: *Stage) !void {
     // Broken heaps of cloud with the sun half behind one, drifted to where the reel's stand.
-    s.sun(12, 60, .{ .cloud_cover = 0.55, .cloud_depth = 30, .cloud_height = 1300, .cloud_thickness = 1500, .cloud_size = 1.4, .cirrus = 0.9, .wind_speed = 1 });
+    s.sun(12, 60, .{ .cloud_cover = 0.52, .cloud_depth = 70, .cloud_height = 1300, .cloud_thickness = 2200, .cloud_size = 2.6, .cirrus = 0.6, .wind_speed = 1 });
     s.environment.seconds = 29_000;
     s.environment.lens.shutter = 1.0 / 100.0; // as the ground beside him is smeared in the reel
     s.environment.exposure -= 0.9;
