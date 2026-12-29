@@ -314,6 +314,7 @@ struct Face {
     float in_from; // metres from the lip's edge
     float2 mark; // which water it is
     float across; // units along the wave, as `inWave` has them
+    float age; // and how old the wave is there
     float2x2 lies; // metres on the face, along it and along the crest, that a metre of still water along x, and along y, has come to
 };
 
@@ -371,6 +372,7 @@ Face faceAt(float3 p, float pixel, bool through = false) {
     float2 of_across = float2((marked(p + e * across).x - marked(p - e * across).x) / (2 * e), dot(across, crest));
     o.mark = m;
     o.across = q.x;
+    o.age = q.z;
     float drawn = max(length(float2(of_along.x, of_across.x)), 0.1);
     float turns = of_along.x * of_across.y - of_along.y * of_across.x;
     turns = (turns < 0 ? -1 : 1) * max(abs(turns), 0.1);
@@ -504,7 +506,7 @@ float3 within(float3 p, float3 ray, Face face, float pixel, uint steps, uint loo
         // Where the sheet is full of bubbles it is as white as the sky behind it, in clouds that its fall draws out.
         float2 lain = float2(face.in_from, face.mark.y);
         float cloudy = smoothstep(0.42, 0.72, 0.5 * noises(speckle, repeating, lain / float2(0.75, 0.4) + 1.7).x + 0.3 * noises(speckle, repeating, lain / float2(0.2, 0.11) + 5.1).y + 0.2 * noises(speckle, repeating, lain / float2(0.05, 0.03) + 9.4).z);
-        lit = lerp(lit, 1.3 * luminance(behind) * float3(0.98, 1.02, 1.12), 0.9 * cloudy * smoothstep(0.1, 0.6, face.in_from) * face.torn);
+        lit = lerp(lit, 1.3 * luminance(behind) * float3(0.98, 1.02, 1.12), 0.9 * cloudy * smoothstep(80, 110, face.age) * smoothstep(0.1, 0.6, face.in_from) * face.torn);
         lit *= (1 + wrinkled) / PI;
         // In a sheet that is thinner than its bubbles are apart that way leads along it to them.
         float3 more = lerp(light / max(1 - exp(-lost * path), 0.1), lerp(lit, behind / PI * (1 + wrinkled), face.film), max(back.torn, back.film) * smoothstep(0.6, 0.2, path));
