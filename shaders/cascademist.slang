@@ -1,6 +1,7 @@
 // Integrate extinction and incident sunlight only as far as the first visible surface. The normal camera
 // history resolves the jittered, half-size march. The fourth channel is transmittance.
-// With DIMS it is how thick the spray is, in cells half as large as the grid's: what stands between a place and the light is read there.
+// With DIMS it is how thick the spray is, in cells half as large as the grid's: what stands between a place and the light is read there. And
+// what the grid itself holds, spread out a little.
 import shared;
 import sky;
 import cascade;
@@ -24,6 +25,9 @@ Texture3D<float4> dims;
 Texture2D<float4> heaps;
 float heap(float3 p) { return billow(heaps,linearClamp,p); }
 
+#ifndef DEEP
+#define DEEP 0
+#endif
 /// What one metre of the thickest spray dims.
 static const float THICK=0.2;
 
@@ -90,14 +94,23 @@ float3 shotUp(float3 p,float size) {
     return o;
 }
 
+/// What the grid holds, from four places about it: read once, thin haze would show the cells.
+float2 spread(float3 uv) {
+#ifdef DIMS
+    float2 held=0;
+    [unroll] for(int k=0;k<4;k++) held+=0.25*light.SampleLevel(linearClamp,uv+1.5*(float3(k==0||k==1,k==0||k==2,k==0||k==3)-0.5)/float3(BOX),0).xw;
+    return held;
+#else
+    return dims.SampleLevel(linearClamp,uv,0).yz;
+#endif
+}
+
 /// The spray at `p`: how much of it there is in the grid's cells, with its edges worn into billows that go with it. `shot` is `shotUp` there.
 float spray(float3 p,float3 drift,out float3 shot) {
     shot=float3(0,0.5,99);
     float3 uv=airUv(b,p);
     if(any(uv<0) || any(uv>1)) return 0;
-    // From four places about it: read once, thin haze would show the cells.
-    float2 held=0;
-    [unroll] for(int k=0;k<4;k++) held+=0.25*light.SampleLevel(linearClamp,uv+1.5*(float3(k==0||k==1,k==0||k==2,k==0||k==3)-0.5)/float3(BOX),0).xw;
+    float2 held=spread(uv);
     float3 q=p+drift;
     // Fine spray before the falling water, in wisps: the rolls of the bank would cut it off at their edge.
     float wisps=held.y<0.01 ? 0 : 0.45*held.y*saturate(2.8*heap(q*float3(1,0.35,1)/21)-0.75);
@@ -142,11 +155,11 @@ float spray(float3 p,float3 drift) { float3 shot; return spray(p,drift,shot); }
 #ifdef DIMS
 [shader("compute")]
 [numthreads(64,1,1)]
-void cs_main(uint3 id:SV_DispatchThreadID) {
-    // Frames that share a step do every so many layers each.
-    uint3 size=2*BOX, c=uint3(id.x%size.x,id.x/size.x%size.y,uint(b.take.x)*(id.x/(size.x*size.y))+uint(b.take.y));
+void cs_main(uint3 lot:SV_GroupID,uint within:SV_GroupIndex) {
+    uint3 c=blocked(lot.x,within,uint3(8,8,1),2*BOX);
+    c.z=uint(b.take.x)*c.z+uint(b.take.y); // frames that share a step do every so many layers each
     float3 p=corner(b)+0.5*(float3(c)+0.5)*b.grid.z;
-    dims.Store(c,p.y<b.pool.x-b.grid.z ? 0 : spray(p,drifting(b)*b.pool.z));
+    dims.Store(c,p.y<b.pool.x-b.grid.z ? 0 : float4(spray(p,drifting(b)*b.pool.z),spread(airUv(b,p)),0));
 }
 #else
 /// The same as the light meets it, metres off.
@@ -160,6 +173,9 @@ void cs_main(uint3 lot:SV_GroupID,uint own:SV_GroupIndex) {
     uint each=b.take.x>1 ? 2 : 1;
     uint2 few=(size+each-1)/each, to=tiled(lot.x,own,few), c=min(each*to+(each>1 ? uint2(quarter(b)) : uint2(0)),size-1);
     if(any(to>=few)) return;
+#ifdef GONEM
+    if(to.x>0) return;
+#endif
     float2 screen=float2(c)+0.5, pixel=min(2*screen,view.size-0.5);
     float3 ray=viewRay(view,pixel);
     float3 origin=view.eye.xyz;
@@ -195,7 +211,7 @@ void cs_main(uint3 lot:SV_GroupID,uint own:SV_GroupIndex) {
     [loop] for(float distance=j*step;distance<end && tr>0.01;distance+=goes) {
         float3 p=origin+distance*ray, shot;
         float here=spray(p,drift,shot);
-        goes=clamp(shot.z,least,step); // up to the face of what is shot up, or that would show the steps as bands
+        goes=clamp(shot.z,tr>DEEP ? least : 2*least,step); // up to the face of what is shot up, or that would show the steps as bands
         here*=lerp(saturate(1-(distance-at)/deep),1,open_way);
         if(here<0.003) continue;
         float4 data=light.SampleLevel(linearClamp,airUv(b,p),0);

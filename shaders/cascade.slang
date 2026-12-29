@@ -13,6 +13,7 @@ struct Basin {
     float4 turn; // xy which of every four pixels the falling water is marched through this frame, zw how far the frame is drawn off its pixels
     float4x4 was; // the last frame's view, drawn on its pixels; all 0 for none
     float4 round_; // a step of the parcels, which some frames share: xy the cells it is counted into, as weft; z the clock it ends at, w how long it is
+    float4 sight; // the first and the last of the cells along the rim that can be in sight while they are used: xy of those the step is counted into, zw of those that are there. The others are left as they were
     float4 take; // x how many frames share it, y which of them this is, z how long ago the falling water stood as its cells have it, w 1 where the spray is marched beside the falling water and has the last frame's
 };
 /// Which of every four pixels the spray is marched through this frame.
@@ -142,6 +143,11 @@ static const float TORN=900;
 /// The texel that thread `within` of lot `lot` works on, eight by eight to a lot: rays side by side meet the same water, and wait less for each other. It may
 /// lie outside `size`.
 uint2 tiled(uint lot,uint within,uint2 size) { uint wide=(size.x+7)/8; return 8*uint2(lot%wide,lot/wide)+uint2(within%8,within/8); }
+/// The cell of a grid that thread `within` of lot `lot` works on, where a lot has a block of them: neighbours all round read much the same.
+uint3 blocked(uint lot,uint within,uint3 block,uint3 size) {
+    uint3 n=size/block;
+    return block*uint3(lot%n.x,lot/n.x%n.y,lot/(n.x*n.y))+uint3(within%block.x,within/block.x%block.y,within/(block.x*block.y));
+}
 float weaveRow(Basin b) { return (sqrt(b.rim.w-b.pool.x+2*ABOVE)-sqrt(ABOVE))/float(WEAVE.y); }
 /// How thick a cell is.
 float weaveDeep(float3 q) { return 0.04*(1+0.75*fallen(q)); }

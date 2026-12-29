@@ -38,6 +38,9 @@ float heap(float3 p) { return billow(heaps,linearClamp,p); }
 #ifndef REST
 #define REST 0
 #endif
+#ifndef OUT
+#define OUT 0.17
+#endif
 #ifndef NEAR
 #define NEAR 0 // 1: the first two stretches at once
 #endif
@@ -215,9 +218,10 @@ float3 through(float3 q,float2 n,out float slant) {
 #ifdef SHINE
 [shader("compute")]
 [numthreads(64,1,1)]
-void cs_main(uint3 id:SV_DispatchThreadID) {
-    uint3 size=WEAVE/4, c=uint3(id.x%size.x,id.x/size.x%size.y,id.x/(size.x*size.y));
+void cs_main(uint3 lot:SV_GroupID,uint within:SV_GroupIndex) {
+    uint3 c=blocked(lot.x,within,uint3(8,2,4),WEAVE/4);
     float3 at=4*(float3(c)+0.5);
+    if(at.x+4<b.sight.z || at.x-4>b.sight.w) return;
     float row=at.y*weaveRow(b)+sqrt(ABOVE), slant;
     float3 q=float3(b.weft.x+FINEST*WIDENS*sinh((at.x-b.weft.y)/WIDENS),row*row-2*ABOVE,0);
     q.z=(at.z-BEFORE)*weaveDeep(q)+b.pool.y*fallen(q);
@@ -235,6 +239,9 @@ void cs_main(uint3 lot:SV_GroupID,uint within:SV_GroupIndex) {
     uint2 size=(uint2(view.size)+each-1)/each;
     uint2 c=tiled(lot.x,within,size);
     if(any(c>=size)) return;
+#ifdef GONEW
+    if(c.x>0) return;
+#endif
     float2 pixel=min(each*float2(c)+b.turn.xy+0.5,view.size-0.5);
     float3 ray=viewRay(view,pixel), origin=view.eye.xyz;
     float along=dot(ray,view.ray_z.xyz);
@@ -281,15 +288,20 @@ void cs_main(uint3 lot:SV_GroupID,uint within:SV_GroupIndex) {
         // Little of what lies deeper in is seen: longer steps do.
         float step=max(0.07,0.004*t)*(tr>0.4 ? 1 : 2);
         covers=t/view.proj_px;
-#ifdef PARCELS
+#if defined(PARCELS) && defined(CHEAP)
+        float3 raw=wovenAt(q);
+        float2 held=any(raw<0) || any(raw>1) ? 0 : cloth.SampleLevel(linearClamp,raw,0);
+        float here=0;
+        if(held.x>=0.0005*CHEAP) { much=beaten(q); here=dense(q,other); }
+#elif defined(PARCELS)
         much=beaten(q);
-#endif
-#ifdef PARCELS
         float here=dense(q,other); // what is about it, only where it is lit
 #else
         float here=dense(q,lump);
 #endif
-#ifdef PARCELS
+#if defined(PARCELS) && defined(CHEAP)
+        float thin=(0.4+fallen(q))*held.y;
+#elif defined(PARCELS)
         float thin=veil(q);
 #else
         const float thin=0;
@@ -322,7 +334,11 @@ void cs_main(uint3 lot:SV_GroupID,uint within:SV_GroupIndex) {
         // Deeper in, where little of it is still seen, it is lit as just before.
         // Lit anew once what has been seen since, this step with it, counts for something.
         float alpha=1-exp(-(THICK*here+thin)*step);
-        if(anew || (tr>0.4 && since+tr*alpha>=SHARE)) {
+        bool due=anew || (tr>0.4 && since+tr*alpha>=SHARE);
+#ifdef ALONG
+        due=due || (tr>0.4 && since+tr*alpha>=ALONG*SHARE && WaveActiveAnyTrue(due));
+#endif
+        if(due) {
             since=0;
             anew=false;
 #ifdef PARCELS
@@ -373,7 +389,8 @@ void cs_main(uint3 lot:SV_GroupID,uint within:SV_GroupIndex) {
             float3 sunny=sunlight*reached*(0.22*facing*exp(-1.1*shade)+0.16*exp(-0.15*shade));
 #ifdef PARCELS
             // Thrown on from drop to drop, light gets deeper than it came straight.
-            float3 cell=wovenAt(q);
+            // From a little before the water: a cell holds what lies deeper in as well.
+            float3 cell=wovenAt(q)+float3(0,0,OUT/20.0);
             float4 four=ways.SampleLevel(linearClamp,cell,0), last=rest.SampleLevel(linearClamp,cell,0);
 #ifdef WHOLE
             four=float4(before(q,OPEN[0],3,3,6),before(q,OPEN[1],3,3,6),before(q,OPEN[2],3,3,6),before(q,OPEN[3],3,3,6)); last=float4(before(q,OPEN[4],3,3,6),before(q,across,6,2,6),0,0);

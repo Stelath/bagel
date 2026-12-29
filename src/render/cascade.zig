@@ -3,6 +3,7 @@
 const std = @import("std");
 const gpu = @import("../gpu.zig");
 const render = @import("renderer.zig");
+const math = @import("../math/math.zig");
 const Sea = @import("sea.zig").Sea;
 const Liquid = @import("liquid.zig").Liquid;
 const flow = @import("flow.zig");
@@ -115,6 +116,35 @@ pub const Settings = struct {
     }
 
     /// The angle at which the simulated water starts, for a viewer at (x,z): a little before them, and all of it on the rim.
+    /// The first and the last of the cells along the rim, as `weft` has them, that an eye may see something of before they are made anew, twice a
+    /// fifteenth of a second at most. `ray` as `render.View` has it, `origin` as `begins`.
+    /// shortcut: a turn faster than 170 degrees a second shows water at its edge as it stood when last seen, widen `turning` for one.
+    fn sight(c: Settings, level: f32, origin: f32, weft: [2]f32, eye: @Vector(3, f32), ray: [3]@Vector(3, f32)) [2]f32 {
+        const turning = 0.2;
+        const about = 3.5; // metres that what dims the light and what is flung out may be off
+        const wide = std.math.atan(math.length(ray[0] + ray[1])) + turning;
+        const from = std.math.degreesToRadians(c.from);
+        const sweep = std.math.degreesToRadians(c.sweep);
+        const every: f32 = 48;
+        var range = [2]f32{ weave.extent[0], 0 };
+        var cell: f32 = 0;
+        while (cell <= weave.extent[0]) : (cell += every) {
+            const a = origin - weave.begins(weft, cell) / c.radius;
+            const u = @mod(from - a, std.math.tau) / sweep;
+            const lip_at = c.lip(if (u > 0.5 + std.math.pi / sweep) 0 else u);
+            for (0..12) |k| {
+                const down = (c.crest - level) * @as(f32, @floatFromInt(k)) / 11;
+                const out = lip_at - c.speed * @sqrt(2 * down / 9.81);
+                const way = @Vector(3, f32){ c.centre[0] + out * @cos(a), c.crest - down, c.centre[1] + out * @sin(a) } - eye;
+                const far = math.length(way);
+                if (far > about and std.math.acos(std.math.clamp(math.dot(way, ray[2]) / far, -1, 1)) > wide + std.math.asin(about / far)) continue;
+                range = .{ @min(range[0], cell - every), @max(range[1], cell + every) };
+                break;
+            }
+        }
+        return range;
+    }
+
     fn begins(c: Settings, eye: [2]f32, level: f32, seconds: f32) f32 {
         const from = std.math.degreesToRadians(c.from);
         const sweep = std.math.degreesToRadians(c.sweep);
@@ -124,6 +154,18 @@ pub const Settings = struct {
         return from - std.math.clamp(along - 0.18, 0, @max(0, sweep - across));
     }
 };
+
+test "the cells in sight are those before the eye" {
+    const c: Settings = .{ .centre = .{ 0, 0 }, .crest = 50, .radius = 150, .speed = 4 };
+    const eye = @Vector(3, f32){ 130, 45, 0 };
+    const origin = c.begins(.{ eye[0], eye[2] }, 0, try c.flight(0));
+    // Beside the rim, looking along it one way and the other.
+    const weft = weave.spread(origin * c.radius, 0);
+    const on = c.sight(0, origin, weft, eye, render.View.init(.{ 16, 9 }, eye, eye - @Vector(3, f32){ 0, 0, 1 }, 1, 0.1).ray);
+    const back = c.sight(0, origin, weft, eye, render.View.init(.{ 16, 9 }, eye, eye + @Vector(3, f32){ 0, 0, 1 }, 1, 0.1).ray);
+    try std.testing.expect(on[0] > weft[1] and on[1] > on[0]);
+    try std.testing.expect(back[1] < weft[1] and back[1] > back[0]);
+}
 
 test "a cascade lands inside the rim before opposing jets cross" {
     const c: Settings = .{ .centre = .{ 0, 0 }, .crest = 19.62, .radius = 10, .speed = 4 };
@@ -236,6 +278,7 @@ pub const Uniform = extern struct {
     turn: [4]f32,
     was: [4][4]f32,
     round: [4]f32,
+    sight: [4]f32,
     take: [4]f32,
 };
 /// Which of every four pixels the falling water is marched through, frame by frame. Where frames share a step the rows change places every other
@@ -273,6 +316,8 @@ pub const Cascade = struct {
     /// The cells that the parcels' step under way is counted into, the clock it ends at and how long it is; how many frames share it and
     /// how many of them have been; and the clock of the cells that are there.
     round: [2]f32 = undefined,
+    /// Which of them can be in sight, and of those that are there.
+    sight: [2][2]f32 = undefined,
     until: f64 = 0,
     lasts: f32 = 0,
     takes: u32 = 1,
@@ -415,7 +460,7 @@ pub const Cascade = struct {
         for ([_]gpu.Buffer{ self.uniform, self.shots, self.drops, self.deposits, self.projection.buffer }) |b| d.destroyBuffer(b);
     }
 
-    pub fn advance(self: *Cascade, r: *render.Renderer, frame: *gpu.Frame, c: Settings, eye: @Vector(3, f32), look: @Vector(3, f32), level: f32, wind: [2]f32, seconds: f64, sun: @Vector(3, f32), size: [2]u32, scene: gpu.Texture, depth: gpu.Texture, t: Sea.Target) !void {
+    pub fn advance(self: *Cascade, r: *render.Renderer, frame: *gpu.Frame, c: Settings, eye: @Vector(3, f32), ray: [3]@Vector(3, f32), level: f32, wind: [2]f32, seconds: f64, sun: @Vector(3, f32), size: [2]u32, scene: gpu.Texture, depth: gpu.Texture, t: Sea.Target) !void {
         const d = r.device;
         const sea = &r.water.?.sea.?;
         const anew = self.fog == null;
@@ -499,7 +544,7 @@ pub const Cascade = struct {
         // Where the rim is nearest the eye, as the jet's metres have it, and whether it looks along it.
         const from = [2]f32{ eye[0] - c.centre[0], eye[2] - c.centre[1] };
         const aside = self.origin - std.math.atan2(from[1], from[0]);
-        const weft = weave.spread((aside - std.math.tau * @round(aside / std.math.tau)) * c.radius, (look[0] * from[1] - look[2] * from[0]) / @max(1e-3, std.math.hypot(from[0], from[1])));
+        const weft = weave.spread((aside - std.math.tau * @round(aside / std.math.tau)) * c.radius, (ray[2][0] * from[1] - ray[2][2] * from[0]) / @max(1e-3, std.math.hypot(from[0], from[1])));
         if (reset) self.weft = weft;
         // The parcels step some thirty times a second, however many frames share a step: it ends with the last of them.
         if (reset) self.take = 0;
@@ -508,6 +553,7 @@ pub const Cascade = struct {
             // What frames have counted together is made cells of now, and is what they count beside until the next.
             if (shared and !reset) {
                 self.weft = self.round;
+                self.sight[1] = self.sight[0];
                 self.stood = self.until;
             }
             self.takes = if (reset or self.weave == null) 1 else sharers(dt);
@@ -515,11 +561,13 @@ pub const Cascade = struct {
             self.until = @max(self.stood, seconds + @as(f64, dt) * @as(f64, @floatFromInt(self.takes - 1)));
             self.lasts = @floatCast(@min(self.until - self.stood, 0.05));
             self.round = weft;
+            self.sight[0] = c.sight(level, self.origin, weft, eye, ray);
         }
         const take = self.take;
         const was = self.weft;
         if (self.takes == 1) {
             self.weft = self.round;
+            self.sight[1] = self.sight[0];
             self.stood = self.until;
         }
         self.take = (take + 1) % self.takes;
@@ -543,6 +591,7 @@ pub const Cascade = struct {
             .turn = (if (self.each == 1) turns[0] else turns[if (self.takes > 1) self.count % 8 else self.count % 4]) ++ r.taa.jitter(),
             .was = if (reset or anew) @splat(@splat(0)) else if (r.taa.last) |last| @bitCast(last) else @splat(@splat(0)),
             .round = self.round ++ .{ @as(f32, @floatCast(@mod(self.until, 4096))), self.lasts },
+            .sight = self.sight[0] ++ self.sight[1],
             .take = .{ @floatFromInt(self.takes), @floatFromInt(take), @floatCast(std.math.clamp(seconds - self.stood, 0, 0.05)), if (self.beside) 1 else 0 },
         };
         self.count +%= 1;

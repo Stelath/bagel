@@ -6,7 +6,7 @@ const Renderer = @import("renderer.zig").Renderer;
 const flow = @import("flow.zig");
 const R = gpu.Resource;
 
-const extent = [3]u32{ 3072, 360, 80 };
+pub const extent = [3]u32{ 3072, 360, 80 };
 const cells = extent[0] * extent[1] * extent[2];
 /// Those that are four times as large.
 pub const wide = cells / 64;
@@ -20,6 +20,11 @@ const stretch = 1 << 16;
 /// `ahead`, from 1 along the rim to -1 back.
 pub fn spread(along: f32, ahead: f32) [2]f32 {
     return .{ along, extent[0] * (0.5 - 0.32 * std.math.clamp(ahead, -1, 1)) };
+}
+
+/// Where along the rim cell `c` begins, for finest cells as `spread` has them.
+pub fn begins(weft: [2]f32, c: f32) f32 {
+    return weft[0] + finest * widens * std.math.sinh((c - weft[1]) / widens);
 }
 
 /// How many of the parcels' `lots` the frames before `take` have. The first of a step has a quarter of all less than an even share's worth

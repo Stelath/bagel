@@ -56,7 +56,10 @@ void born(inout Parcel p,uint i,float age,float now) {
 
 // The parcels of a lot are close together: what they add to a cell is summed up among them first, as the card's memory takes such sums one
 // after the other. A cell whose place in the lot's list another has taken gets them straight.
-static const uint LIST=2048;
+#ifndef DEEPS
+#define DEEPS 15
+#endif
+static const uint LIST=64*(DEEPS+1); // twice as many or half cost .5 ms a step more
 static const uint COARSE=256;
 static const uint NONE=0xffffffff;
 groupshared uint cells[LIST];
@@ -69,7 +72,7 @@ void add(uint3 c,uint counts,bool flying) {
     uint3 size=WEAVE/4;
     uint i=flying ? c.x+size.x*(c.y+size.y*c.z) : weaveIndex(c);
     uint key=flying ? 0x80000000|i : i, was;
-    uint at=((c.x&7)|((c.y&7)<<3)|((c.z&31)<<6))^(flying ? 0x5a5 : 0);
+    uint at=((c.x&7)|((c.y&7)<<3)|((c.z&DEEPS)<<6))^(flying ? 0x5a5&(LIST-1) : 0);
     InterlockedCompareExchange(cells[at],NONE,key,was);
     if(was==NONE || was==key) { InterlockedAdd(sums[at],counts); return; }
     if(flying) torn[i].add(counts); else water[i].add(counts);
@@ -146,15 +149,16 @@ void cs_main(uint3 lot:SV_GroupID,uint within:SV_GroupIndex) {
         float3 at=weaveAt(b,b.round_,p.at.xyz);
         if(all(at>=1) && all(at<float3(WEAVE)-1)) {
             float counts=p.at.w*COUNTED;
-            shove(uint3(at)/2,uint(4*counts),int3(4*counts*p.velocity.xyz));
+            shove(uint3(at)/2,uint(4*counts),int3(4*counts*p.velocity.xyz)); // what moves them is needed everywhere
+            bool seen=at.x>=b.sight.x && at.x<=b.sight.y;
             float3 centre=at-0.5, f=frac(centre);
-            [unroll] for(uint k=0;k<8;k++) {
+            if(seen) [unroll] for(uint k=0;k<8;k++) {
                 uint3 delta=uint3(k&1,(k>>1)&1,k>>2);
                 float3 w=lerp(1-f,f,float3(delta));
                 add(uint3(centre)+delta,uint(counts*w.x*w.y*w.z+0.5),false);
             }
             float3 large=at/4-0.5, g=frac(large);
-            if(loose>0) [unroll] for(uint k=0;k<8;k++) {
+            if(seen && loose>0) [unroll] for(uint k=0;k<8;k++) {
                 uint3 delta=uint3(k&1,(k>>1)&1,k>>2);
                 float3 w=lerp(1-g,g,float3(delta));
                 add(min(uint3(max(large,0))+delta,WEAVE/4-1),uint(counts*loose*w.x*w.y*w.z+0.5),true);
