@@ -41,7 +41,9 @@ Point vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     float2 moved = 0;
     if (share > 0) {
         height = lerp(height, live_shape.SampleLevel(shore_sampler, liveUv(live, xz), 0).r, share);
-        moved = share * liveLean(live_flow.SampleLevel(shore_sampler, liveUv(live, xz), 0).rg, height - m.g, live.cell);
+        // Interpolate the same limited shifts as the parcels, especially where the flow reverses.
+        if (THROWN && live.lively == 2) moved = share * live_way.SampleLevel(shore_sampler, liveUv(live, xz), 0).rg;
+        else moved = share * liveLean(live_flow.SampleLevel(shore_sampler, liveUv(live, xz), 0).rg, height - m.g, live.cell);
         Lip lip = lipAt<THROWN>(live, live_shape, live_way, shore_sampler, xz, -m.ba, m.g, spacing);
         height += share * lip.raised;
         moved += share * lip.moved;

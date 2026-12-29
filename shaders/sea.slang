@@ -168,12 +168,13 @@ float4 noises(float2 p) {
 }
 
 #ifdef THROWS
-/// The layers below the surface and on it, evened out over half a metre about `uv` of their map.
+/// Submerged layers and surface coverage, averaged over half a metre around `uv`.
 float2 layersAbout(float2 uv) {
     float2 sum = 0;
     [unroll] for (int i = 0; i < 8; i++) {
         float2 off = i < 4 ? 0.13 * float2(i < 2 ? i * 2 - 1 : 0, i < 2 ? 0 : i * 2 - 5) : 0.21 * float2((i & 1) * 2 - 1, (i & 2) - 1);
-        sum += live_foam.SampleLevel(sky_sampler, uv + off / LIVE_WINDOW, 0).rg / 8;
+        float2 layers = live_foam.SampleLevel(sky_sampler, uv + off / LIVE_WINDOW, 0).rg;
+        sum += float2(layers.x, hides(layers.y)) / 8;
     }
     return sum;
 }
@@ -247,8 +248,9 @@ Froth frothLaid(float2 p, float2 to, float pixel, float along) {
     float steep = max(length(grows), 0.01);
     o.inward = grows / steep;
     o.behind = deep / steep;
-    // Past the front the nets are still those of the wash before: there it goes by the water behind it.
-    float2 inside = uv + o.inward * max(0.2 - o.behind, 0) * step(-0.25, o.behind) / LIVE_WINDOW;
+    // Keep the entire 1.5-cell stencil in the advancing wash. Blend back to the old pattern on the sand.
+    float2 offset = o.inward * max(4 * live.cell - o.behind, 0) * smoothstep(-0.3, -0.1, o.behind);
+    float2 inside = uv + offset / LIVE_WINDOW;
     float4 ways = live_nets.SampleLevel(sky_sampler, inside, 0);
     float first = frothShare(live.shore.x, noises(p / 1.7).x);
     // Foam is drawn out along the way it drifts.
@@ -261,9 +263,9 @@ Froth frothLaid(float2 p, float2 to, float pixel, float along) {
     float film = live_flow.SampleLevel(sky_sampler, uv, 0).b;
     o.left = smoothstep(0.02, 0.3, film) * saturate(2 * found);
     o.sunk = 1 - smoothstep(0.65, 0.92, film);
-    found = -log(max(1 - found, 0.002)) / 0.6;
-    // It goes by how much lies about it, or every fleck would show by itself. The air in the water is no froth: `milk` shows that.
+    // Average coverage before converting back to layers, so dense rafts leave gaps between them.
     found = lerp(found, layersAbout(uv).y, 0.75);
+    found = -log(max(1 - found, 0.002)) / 0.6;
     o.amount = frothOf(found);
     o.piled = 0.03 * smoothstep(-0.25, 0.3, -dot(flow.rg, o.inward)) * smoothstep(-2.4, -1.4, o.amount);
     float4 sides[4];
@@ -279,6 +281,8 @@ Froth frothLaid(float2 p, float2 to, float pixel, float along) {
         * (1 - smoothstep(0.3, 0.8, float2(length(bend.xy), length(bend.zw)) / (1.5 * live.cell)));
     o.shows = float3(float2(first, 1 - first) * whole, 0);
     o.shows.z = 1 - o.shows.x - o.shows.y;
+    // Several points on the wash can read the same wet sample. Restore the drift at each point.
+    ways = foamDisplacement(ways, along_x, along_z, -offset, 3 * live.cell);
     o.rest[0] = p - ways.xy;
     o.rest[1] = p - ways.zw;
     o.rest[2] = p;
@@ -675,12 +679,11 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
     if (far > 0) slope += to * (far * FAR_GROUPS * rough * groups(to, away, pixel, level_along));
     // Read the suspended bubbles independently of the foam. Deep beds see only the aerated upper layer.
     if (live.lively != 0 && share > 0) {
-        float2 layers = live_foam.SampleLevel(sky_sampler, liveUv(live, from), 0).rg;
 #ifdef THROWS
-        // Under fresh froth the water is milky for some way about it.
-        layers = layersAbout(liveUv(live, from));
-        air = 1 - (1 - air) * exp(-dot(layers, float2(0.8, 0.12)));
+        // Only submerged flecks make a haze. Fresh air forms moving clouds below, and surfaced flecks have their own cover.
+        air = 1 - exp(-0.8 * layersAbout(liveUv(live, from)).x);
 #else
+        float2 layers = live_foam.SampleLevel(sky_sampler, liveUv(live, from), 0).rg;
         air = 1 - (1 - air) * exp(-dot(layers, float2(0.8, 0.18)));
 #endif
     }
@@ -773,16 +776,17 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
 #ifdef THROWS
     Froth over = {};
     if (share > 0) over = frothLaid(from, to, pixel, along);
-    // Where the water is just being churned it tears the sheet that lay on it.
-    over.amount -= 1.5 * smoothstep(0.1, 0.6, fresh);
+    // Preserve the layer in shallow wash where flecks cannot sink.
+    over.amount -= 1.5 * smoothstep(0.1, 0.6, fresh) * smoothstep(0.03, 0.2, s.height - m.g);
     // A face as steep as this has its own roll before it, white and mostly in the sun, which lights it from below.
     float3 all_round = around + 0.2 * (sun * saturate(l.y) + around) * smoothstep(0.2, 0.6, length(rise));
     // The eddies in water that has just broken lift its surface by their speed squared over twice the pull of the earth, some centimetres,
     // until they have died down (Brocchini and Peregrine 2001). Froth lies on that in lumps.
     float2 heaved = rise;
-    // By the front of a wash what goes with the water is still that of the wash before.
-    float churned = share * smoothstep(0.08, 0.6, s.foam) * (1 - smoothstep(0.03, 0.09, pixel)) * smoothstep(0.2, 1, over.behind);
-    if (churned > 0.01 && over.amount > -2.5) {
+    // A thin wash cannot support the full relief, even where the bed is almost level.
+    float churned = share * smoothstep(0.05, 0.55, fresh + 0.18 * s.foam) * (1 - smoothstep(0.03, 0.09, pixel)) * smoothstep(0, 4 * BULGES, deep);
+    churned *= smoothstep(-2.5, -1, over.amount);
+    if (churned > 0.01) {
         static const float E = 0.012;
         float3 bulge = 0;
         [loop] for (uint b = 0; b < 2; b++) if (over.shows[b] > 0.01) {
@@ -824,8 +828,8 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
     if (share < 1) foam = foamOn(from, drift, water.time, foamAmount(s.foam, ring, -1), pixel / sqrt(max(dot(n, v), 0.05)));
 #ifdef THROWS
     FrothSeen froth_ = { 0, float3(0), 1, 1, 0, 0 };
-    // It lies over the ripples.
-    if (share > 0) froth_ = seeFroth(speckle, band_sampler, over, heaved, normalize(float3(-heaved.x, 1, -heaved.y)), v, pixel, l, sun, all_round);
+    // Only the mesh slope moves the ray through the foam. The small eddies tilt its lighting.
+    if (share > 0) froth_ = seeFroth(speckle, band_sampler, over, rise, normalize(float3(-heaved.x, 1, -heaved.y)), v, pixel, l, sun, all_round);
     foam.cover *= 1 - share;
     reflected = lerp(reflected, froth_.light, share * froth_.rims);
     glint *= 1 - share * froth_.rims;

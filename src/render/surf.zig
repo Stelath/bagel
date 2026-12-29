@@ -63,7 +63,7 @@ pub const Surf = struct {
         const rolls = try d.createTexture(map);
         const moves = try d.createTexture(map);
         const clamp = try d.createSampler(.{ .address_mode = .clamp_to_edge });
-        const all = [_]gpu.Binding{ .uniform, .uniform, .storage, .storage, .storage, .storage, .storage, .storage, .storage, .texture, .texture, .texture, .sampler, .texture, .sampler };
+        const all = [_]gpu.Binding{ .uniform, .uniform, .storage, .storage, .storage, .storage, .storage, .storage, .storage, .texture, .texture, .texture, .sampler, .texture, .sampler, .texture };
         const codes = [passes][]const u8{
             @embedFile("shaders/surfbricks_reset"),
             @embedFile("shaders/surfparcel_crests"),
@@ -85,7 +85,7 @@ pub const Surf = struct {
         for (&self.pipelines, codes, own, 0..) |*p, code, layout, i| {
             p.* = try d.createComputePipeline(.{ .module = try d.createShaderModule(code), .entry = "cs_main", .workgroup_size = if (i == 0 or i == 6) 1 else 256, .bindings = layout });
             for (&self.groups, live.states) |*g, state| {
-                const whole = [_]R{ u, l, .{ .buffer = parcels }, .{ .buffer = bricks }, .{ .buffer = water }, .{ .buffer = push }, .{ .buffer = tally }, .{ .buffer = crests }, .{ .buffer = state }, .{ .texture = live.shape }, .{ .texture = live.flow }, .{ .texture = rolls }, .{ .sampler = clamp }, .{ .texture = sea.speckle }, .{ .sampler = sea.bands_sampler } };
+                const whole = [_]R{ u, l, .{ .buffer = parcels }, .{ .buffer = bricks }, .{ .buffer = water }, .{ .buffer = push }, .{ .buffer = tally }, .{ .buffer = crests }, .{ .buffer = state }, .{ .texture = live.shape }, .{ .texture = live.flow }, .{ .texture = rolls }, .{ .sampler = clamp }, .{ .texture = sea.speckle }, .{ .sampler = sea.bands_sampler }, .{ .texture = live.way } };
                 const bound: []const R = switch (i) {
                     0, 6 => &.{.{ .buffer = tally }},
                     1 => &.{ u, l, .{ .buffer = state }, .{ .texture = live.shape }, .{ .texture = live.way }, .{ .texture = live.flow }, .{ .texture = sea.shore_map }, .{ .sampler = clamp }, .{ .buffer = crests }, .{ .buffer = tally }, .{ .texture = rolls }, .{ .texture = moves } },

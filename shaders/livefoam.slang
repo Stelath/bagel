@@ -32,8 +32,6 @@ static const float3 DRIVE = float3(0.24, 0.2, 0.11);
 /// The same where white water rolls at 1 m/s, and the more the faster: a roller's cross-section grows as the square of its
 /// wave's height (Svendsen 1984), so what it leaves on each metre it runs over grows as the height, as the water's speed does.
 static const float LEFT = 4;
-/// How many more bubbles deep than one the froth is that white water leaves.
-static const float DEEP = 4;
 /// Sizes in metres of the eddies that breaking leaves in the water, and their speed as a share of a long wave's: 0.1 m/s each
 /// way where waves are half a metre high, as drifters in the surf show (Spydell and Feddersen 2009).
 static const float2 EDDY = float2(3.2, 1.3);
@@ -80,20 +78,21 @@ float2 eddies(float2 p, float t) {
     return sum;
 }
 
-void lay(Fleck f, uint id, bool submerged) {
+void lay(Fleck f, uint id) {
     // Laid over the nine texels about it.
     float2 p = (f.at - live.corner) / LIVE_WINDOW * float(live.foam_side) - 0.5;
     int2 middle = int2(floor(p + 0.5));
     if (any(middle < 1) || any(middle > int(live.foam_side) - 2)) return;
     float size = lerp(0.65, 1.1, frac(float(id) * 0.618034));
-    float much = 300 * lerp(0.3, 1, frac(float(id) * 0.754878)) * saturate(f.life / 1.2) * (submerged ? 1 : saturate(0.4 + 4 * f.age));
-    // What white water leaves is froth many bubbles deep, which drains within seconds to one.
-    if (THROWN && !submerged) much *= 1 + DEEP * exp(-f.age / 2);
+    float much = 300 * lerp(0.3, 1, frac(float(id) * 0.754878)) * saturate(f.life / 1.2);
+    float2 layers = THROWN ? fleckLayers(f.age) : (f.age < 0 ? float2(1, 0) : float2(0, saturate(0.4 + 4 * f.age)));
     [unroll] for (int j = 0; j < 9; j++) {
         int2 at = middle + int2(j % 3, j / 3) - 1;
         float2 off = float2(at) - p;
-        uint n = uint(much * exp(-dot(off, off) / (2 * size * size)));
-        if (n > 0) laid[2 * (uint(at.y) * live.foam_side + uint(at.x)) + (submerged ? 0 : 1)].add(n);
+        uint2 n = uint2((much * layers) * exp(-dot(off, off) / (2 * size * size)));
+        uint index = 2 * (uint(at.y) * live.foam_side + uint(at.x));
+        if (n.x > 0) laid[index].add(n.x);
+        if (n.y > 0) laid[index + 1].add(n.y);
     }
 }
 
@@ -156,7 +155,7 @@ void cs_flecks(uint3 id : SV_DispatchThreadID) {
     f.age += dt;
     if (f.age < 0 && deep > LIVE_THIN) {
         f.at += flow * dt;
-        lay(f, id.x, true);
+        lay(f, id.x);
         flecks[id.x] = f;
         return;
     }
@@ -191,5 +190,5 @@ void cs_flecks(uint3 id : SV_DispatchThreadID) {
     flecks[id.x] = f;
     if (f.life <= 0) return;
 
-    lay(f, id.x, false);
+    lay(f, id.x);
 }

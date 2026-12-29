@@ -168,7 +168,8 @@ float2 thickness(Texture2D<float4> speckle, SamplerState repeating, Froth f, flo
         // Round outward, with notches between. By where it lies and not by the patterns: where one takes over from another its edge would jump.
         float2 at = f.rest[2] + off;
         float2 round = 2 * float2(noises(speckle, repeating, at / 0.47 + 4).x, noises(speckle, repeating, at / 0.19).y) - 1;
-        lobes = float2(dot(float2(0.24, 0.06), sqrt(round * round + 0.06) - 0.46), noises(speckle, repeating, at / 0.27 + 1).z);
+        // Keep the offset's slope below one so the moving edge cannot fold back on itself.
+        lobes = float2(dot(float2(0.055, 0.016), sqrt(round * round + 0.06) - 0.46), noises(speckle, repeating, at / 0.27 + 1).z);
     }
     // Patterns together are as rough as one.
     lumps *= rsqrt(max(dot(f.shows, f.shows), 1e-3));
@@ -273,6 +274,18 @@ FrothSeen seeFroth(Texture2D<float4> speckle, SamplerState repeating, Froth f, f
     o.open = lerp(0.85, exp(-2 * deeper), near);
     o.sun = lerp(0.75, exp(-shade / 0.03), near);
     float layers = t / BUBBLE;
+    // Small openings travel with the sheet and close as the bubble layers build up.
+    const float2 scales = float2(0.025, 0.011);
+    float2 fine = smoothstep(0, 0.45, f.behind) * (1 - smoothstep(0.2, 0.5, f.size / scales));
+    if (fine.x > 0 && layers > 0) {
+        float2 grain = 0;
+        [unroll] for (uint i = 0; i < 3; i++) if (f.shows[i] > 0.01) {
+            float2 p = f.rest[i] + f.bent[i] + off;
+            grain += f.shows[i] * (float2(noises(speckle, repeating, p / scales.x).w, noises(speckle, repeating, p / scales.y).z) - 0.5);
+        }
+        float gaps = dot(fine, grain) * rsqrt(max(dot(f.shows, f.shows), 1e-3));
+        layers *= max(0, 1 + 2.1 * gaps / (1 + 0.18 * layers));
+    }
     float film = 0.36;
     float single = (1 - smoothstep(0.0015, 0.0035, pixel)) * saturate(1.5 - length(slope));
     if (single > 0) {

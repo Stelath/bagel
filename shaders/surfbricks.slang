@@ -96,7 +96,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     // Where parcels lie on all sides they stand for more than there are, and it is closed froth, a third of it water. Its
     // surface is as rough as they lie.
     float mean=about(float3(c)+0.5,int(side));
-    cover=max(cover,0.3*smoothstep(0.004,0.012,mean)*smoothstep(0.012,0.028,0.55*mean+0.45*share));
+    cover=max(cover,0.3*smoothstep(0.004,0.012,mean)*smoothstep(0.008,0.032,share));
     pool.Store(poolSlot(brick)*RIMMED+uint3(texel),cover);
 }
 #endif

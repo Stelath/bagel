@@ -127,15 +127,20 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float holds=ROLLER*saturate(age.y*LIVE_THROW/(GROWS*sqrt(high/9.81)));
     float over=u>=1 ? 0 : age.x*high*min(holds*high/(0.8*reach),MOST)*sqrt(nose*(2-nose))*(1-tail)*(1-tail)*lerp(1,rolledOver(age.y),lip.much);
     over*=smoothstep(0.06,0.15,high)*lerp(0.35,1.65,smoothstep(0.2,0.8,lumps));
-    rolls.Store(c,float4(over,high,front*way));
-    moves.Store(c,float4(lerp(flow,front*way,smoothstep(0,0.05,over)),0,0));
-
     LiveCell w=cells[id.x];
     // In patches: a crest does not break alike all along.
     float patch=smoothstep(0.25,0.6,valueNoise(xz/(4*live.shore.z+0.2)+live.shore.x*0.7,4096,141));
+    // A steep crest spills in patches above the toe while water still shows between them.
+    float face=(here-low)/high, falling=smoothstep(0.08,0.25,(here-topAt(xz+0.36*way))/0.36);
+    float spill=smoothstep(0.6,0.9,face)*falling;
+    float cap=smoothstep(0.2,0.8,face)*falling*rolledOver(w.curl)*smoothstep(0.05,0.35,w.air)*smoothstep(0.05,0.15,w.h);
+    over=max(over,0.12*high*cap*patch*smoothstep(0.38,0.74,lumps));
+    rolls.Store(c,float4(over,high,front*way));
+    moves.Store(c,float4(lerp(flow,front*way,smoothstep(0,0.05,over)),0,0));
+
     float most=w.h<0.05 ? 0 : ROLLS*patch*sqrt(9.81*high)*smoothstep(0.05,0.35,w.air)*smoothstep(0.04,0.12,high)*live.cell*live.cell;
     // It splashes up mostly where the roll lies, for there the water goes in; a little comes off the crest.
-    float splash=0.1*most*rolledOver(w.curl)*(smoothstep(0.02,0.08,over)+0.2*smoothstep(0.6,0.9,(here-low)/high)*smoothstep(0.08,0.25,(here-topAt(xz+0.36*way))/0.36));
+    float splash=0.1*most*rolledOver(w.curl)*(smoothstep(0.02,0.08,over)+spill);
     // Thrown from the lip's edge, where one is drawn.
     float edge=0.1*most*lip.much*smoothstep(LIP_EDGE-0.2,LIP_EDGE-0.1,lip.along)*(1-smoothstep(LIP_EDGE,LIP_EDGE+0.1,lip.along));
     float rate=max(splash,edge);
@@ -173,6 +178,7 @@ Texture2D<float4> rolls; // LIST's
 SamplerState linearClamp;
 Texture2D<float4> noise;
 SamplerState wrap;
+Texture2D<float4> beaten; // fs_way's lean, air and curl
 
 float4 rough(float2 q) { float2 f=frac(q); return noise.SampleLevel(wrap,(floor(q)+f*f*(3-2*f)+0.5)/256,0)-0.5; }
 /// Turbulence of a metre in the three directions, which `q` is of a place and a time.
@@ -180,6 +186,13 @@ float4 eddy(float3 q) { float f=frac(q.z); float2 uv=q.xy+floor(q.z)*float2(37,1
 
 /// How fast a front runs over water `deep` metres deep that goes at `fast` in it (as shaders/livestep.slang takes its curl along).
 float frontSpeed(float deep,float fast) { return min(sqrt(9.81*deep)+0.5*fast,2.5*fast); }
+
+/// New parcels enter the same circulation as the ones already on the face.
+float3 rollMotion(float2 uv,float4 roll,float y,float2 rise,float3 churn) {
+    float2 way=roll.ba/max(length(roll.ba),1e-3), along=way*live.cell/LIVE_WINDOW;
+    float thins=(rolls.SampleLevel(linearClamp,uv+along,0).r-rolls.SampleLevel(linearClamp,uv-along,0).r)/(2*live.cell);
+    return float3(roll.b,0,roll.a)+rollTurn(roll.rg,way,y,dot(rise,way),thins,churn);
+}
 
 /// What the eight cells about `q` hold: how it goes there, and the share of the place that is water.
 float4 thereAt(int3 q) {
@@ -237,14 +250,21 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         v-=dragged(v-0.4*float3(live.wind.x,0,live.wind.y),flies,dt);
         v.y-=9.81*dt;
         at+=dt*v;
-        // Water under it lifts it, and takes it along at the front's own speed.
-        float2 uv=liveUv(live,at.xz);
+        // Parcels fly in world space. Undo the grid's lean to meet the same face they left.
+        float2 place=liveUv(live,at.xz), uv=place;
+        float scale=liveShare(live,at.xz)/LIVE_WINDOW;
+        // Opposing currents at the toe need more than one correction.
+        [loop] for(int j=0;j<5;j++) {
+            float2 previous=uv;
+            uv=place-scale*beaten.SampleLevel(linearClamp,uv,0).rg;
+            if(all(abs(uv-previous)<LEAST/(8*LIVE_WINDOW))) break;
+        }
         float top=shape.SampleLevel(linearClamp,uv,0).r+live.map.z;
         float age=p.velocity.w+dt, goes=0;
         float4 roll=rolls.SampleLevel(linearClamp,uv,0);
         if(at.y<top+roll.r) {
             float2 flow=speed.SampleLevel(linearClamp,uv,0).rg;
-            int2 c=int2((at.xz-live.corner)/live.cell);
+            int2 c=int2(uv*live.side);
             LiveCell under=cells[liveAt(clamp(c,0,int(live.side)-1),live.side)];
             // On a front that breaks it goes on as fast as that does, and so stays before it; behind, with the water.
             float breaks=smoothstep(0.08,0.4,under.air), fast=length(flow);
@@ -261,9 +281,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             // it, and none is lost on the way. It is borne up there.
             float inside=smoothstep(0,2*LEAST,roll.r);
             if(inside>0) {
-                float front=length(roll.ba), y=saturate((at.y-top)/roll.r);
-                float2 way=roll.ba/max(front,1e-3), along=way*live.cell/LIVE_WINDOW;
-                float thins=(rolls.SampleLevel(linearClamp,uv+along,0).r-rolls.SampleLevel(linearClamp,uv-along,0).r)/(2*live.cell);
+                float y=saturate((at.y-top)/roll.r);
                 float3 churn=0;
                 float size=0.5*live.shore.z+0.05;
                 [unroll] for(int k=0;k<2;k++) {
@@ -271,10 +289,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
                     churn+=(1-abs(2*f-1))*eddy(float3((at.xz-roll.ba*0.8*(f-0.5))/size,at.y/size+now*2.5+31*k)).xyz;
                 }
                 churn=float3(0.8,1.6,0.8)*churn+0.6*stir;
-                // The thinner it lies the slower: at full speed all of it would be flung out over the crest where it ends.
-                float rounds=sqrt(9.81*roll.g);
-                rounds*=saturate(roll.r/(0.3*roll.g));
-                with=lerp(with,float3(roll.b,9.81/14,roll.a)+rounds*(float3((2*y-1)*way.x,y*y*thins-(1-2*y)*dot(rise,way),(2*y-1)*way.y)+churn),inside);
+                with=lerp(with,rollMotion(uv,roll,y,rise,churn)+float3(0,9.81/14,0),inside);
             }
             v=lerp(with,v,exp(-14*dt));
             at.y=max(at.y,lerp(top,at.y,exp(-20*dt)));
@@ -296,17 +311,21 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     uint2 c=uint2(crest.x%live.side,crest.x/live.side);
     LiveCell w=cells[crest.x];
     float2 at=live.corner+(float2(c)+float2(hash01(key,2),hash01(key,3)))*live.cell;
-    float here=shape.SampleLevel(linearClamp,liveUv(live,at),0).r+live.map.z;
-    float4 roll=rolls.SampleLevel(linearClamp,liveUv(live,at),0);
+    float2 uv=liveUv(live,at);
+    float3 localShape=shape.SampleLevel(linearClamp,uv,0).rgb;
+    float here=localShape.r+live.map.z;
+    float4 roll=rolls.SampleLevel(linearClamp,uv,0);
+    at+=liveShare(live,at)*beaten.SampleLevel(linearClamp,uv,0).rg;
     float high=roll.g;
     float much=parcelAt(surf,length(float3(at.x,here,at.y)-surf.eye.xyz));
     // Either the roll takes it in, where it still has room, or it is thrown.
     float chance=hash01(key,4)*max(idle,1)*much/(dt*many)-f16tof32(crest.z&0xffff);
     if(chance>=asfloat(crest.y)) return;
     if(chance<0) {
-        p.at=float4(at.x,here+hash01(key,6)*roll.r,at.y,much);
+        float y=hash01(key,6);
+        p.at=float4(at.x,here+y*roll.r,at.y,much);
         if(thereAt(int3(floor((p.at.xyz-surf.corner.xyz)/cell))).w>=FILLED) return;
-        p.velocity=float4(roll.b,0,roll.a,1e-4);
+        p.velocity=float4(rollMotion(uv,roll,y,localShape.gb,float3(0)),1e-4);
         parcels[id.x]=p;
         return;
     }

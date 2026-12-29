@@ -58,12 +58,30 @@ float frothShare(float t, float apart) {
     return smoothstep(0.1, 0.4, min(since, 1 - since) + 0.1 * (apart - 0.5));
 }
 
+/// Continue both drift fields from the wet sample to the shading point, using the same slopes as the texture stretch.
+float4 foamDisplacement(float4 wet, float4 across, float4 along, float2 offset, float spacing) {
+    return wet + (offset.x * across + offset.y * along) / spacing;
+}
+
+/// Motion relative to a breaking front. The top runs ahead, the bottom returns, and each follows its own slope.
+float3 rollTurn(float2 heights, float2 way, float y, float rise, float thins, float3 churn) {
+    float speed = sqrt(9.81 * heights.y) * saturate(heights.x / max(0.3 * heights.y, 1e-5));
+    float shear = 2 * y - 1;
+    return speed * (float3(shear * way.x, shear * rise + y * y * thins, shear * way.y) + churn);
+}
+
 /// A fleck of foam (shaders/livefoam.slang). Mirrored by `live.Fleck` in src/render/live.zig.
 struct Fleck {
     float2 at; // world x and z
     float life; // seconds it has left among others; below 0 for none
     float age; // seconds at the surface, negative while a bubble is rising
 };
+
+/// A fleck of white water surfaces over a quarter second, then drains from five layers to one.
+float2 fleckLayers(float age) {
+    float risen = smoothstep(0, 0.25, age);
+    return float2(1 - risen, risen * (1 + 4 * exp(-max(age, 0) / 2)));
+}
 
 /// A clump of drops in the air (shaders/livespray.slang). Mirrored by `live.Clump` in src/render/live.zig.
 struct Clump {

@@ -407,6 +407,16 @@ pub const WaterTest = struct {
                 const lean = std.math.hypot(got[5][0], got[5][1]);
                 self.report(@abs(x[0] - 0.0316) < 1e-5 and @abs(x[1] - 0.0222) < 1e-5 and x[0] == z[1] and x[1] == z[0] and x[2] == 0 and z[2] == 0, "water (w2): slope variance rotates with a 10 m/s wind", .{});
                 self.report(lean > 0 and lean < 0.125 / @sqrt(8.0), "water (w2): fast current leans {d:.4} m without folding a 0.125 m cell", .{lean});
+                var rises = got[7][0] == 1 and got[8][1] == 0 and got[23][0] == 0 and got[23][1] > 4 and got[63][1] < got[23][1];
+                for (got[7..23], got[8..24]) |a, b| {
+                    rises = rises and b[0] <= a[0] and a[0] - b[0] < 0.11 and @abs(b[1] - a[1]) < 0.5;
+                }
+                self.report(rises, "water (w2): bubbles surface by less than half a foam layer per frame at 60 Hz, then drain", .{});
+                self.report(got[7][2] < 1e-5, "water (w2): a wet sample offset from the front preserves both linear foam patterns", .{});
+                const turn: f32 = @sqrt(9.81 * @as(f32, 0.25));
+                const rolls = @abs(got[8][2] + turn) < 1e-5 and @abs(got[9][2] - turn) < 1e-5 and
+                    @abs(got[10][2] + 0.75 * turn) < 1e-5 and got[11][2] == 0;
+                self.report(rolls, "water (w2): the top moves ahead and down, the base returns, and an empty roll adds no speed", .{});
                 self.next();
             },
             .bare => {

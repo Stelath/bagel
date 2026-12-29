@@ -78,11 +78,12 @@ float4 fs_flow(float4 position : SV_Position) : SV_Target {
     return float4(u, c.film, c.damp);
 }
 
-/// rg `LiveCell.way`, b its air, a its curl.
+/// rg the grid's lean for white water, otherwise `LiveCell.way`. b its air, a its curl.
 [shader("fragment")]
 float4 fs_way(float4 position : SV_Position) : SV_Target {
-    LiveCell c = cells[liveAt(int2(position.xy), live.side)];
-    return float4(c.way, c.air, c.curl);
+    int2 at = int2(position.xy);
+    LiveCell c = cells[liveAt(at, live.side)];
+    return float4(live.lively == 2 ? lean(at) : c.way, c.air, c.curl);
 }
 
 /// rg `LiveCell.net_a`, ba its `net_b`.
