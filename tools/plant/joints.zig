@@ -20,6 +20,9 @@ const near = 0.1;
 /// Metres past which a limb that bears others is too stiff to swing by itself and bends with the stem it is on. Were it a bough,
 /// a handful of them would carry a crown's leaves, and all on one would go together.
 const stiff = 5;
+/// Metres up to which a limb that hangs on a bough is a twig, whatever hangs on it: the clump of leaves that one sees swing as one.
+/// The shoots further out are too short to swing to be seen, and with them alone the clump would go stiffly with its bough.
+const clump = 1.5;
 
 const Limb = struct {
     axis: plant.Axis,
@@ -70,17 +73,19 @@ const Limbs = struct {
         return found;
     }
 
-    /// The feet of the twig and the bough that what is on limb `i` hangs on: the first limb off the stem is a bough.
+    /// The feet of the twig and the bough that what is on limb `i` hangs on: the first limb off the stem is a bough, and the first
+    /// no longer than `clump` from there on a twig, or else the last. What is between them goes along with the bough.
     fn feet(l: Limbs, i: u32) [2][4]f32 {
-        var twig = i;
-        while (l.all[twig].cover) twig = l.all[twig].on.?;
-        if (l.all[twig].stem) return .{ none, none };
-        var bough = twig;
+        var bough = i;
+        while (l.all[bough].cover) bough = l.all[bough].on.?;
+        if (l.all[bough].stem) return .{ none, none };
+        var twig: ?u32 = if (l.all[bough].bears) null else bough;
         while (l.all[bough].on) |on| {
             if (l.all[on].stem) break;
+            if (l.all[bough].long <= clump and !l.all[bough].cover) twig = bough;
             bough = on;
         }
-        return .{ if (twig == bough or l.all[twig].bears) none else l.foot(twig), l.foot(bough) };
+        return .{ if (twig == null or twig == bough) none else l.foot(twig.?), l.foot(bough) };
     }
 
     fn foot(l: Limbs, i: u32) [4]f32 {
@@ -185,10 +190,11 @@ test "a leaf hangs on its twig, that on its bough, and the bough on a trunk that
     try std.testing.expectEqual([3][4]f32{ none, none, none }, j[moss]);
     try std.testing.expectEqual([3][4]f32{ none, none, .{ 0, 2, 0, j[first[0]][2][3] } }, j[first[0]]);
     try std.testing.expectApproxEqAbs(2, j[first[0]][2][3], 1e-3);
-    // The branch between them goes along with the bough, the twig has its own foot too, and the leaf all three.
-    try std.testing.expectEqual(j[first[0]], j[first[1]]);
-    try std.testing.expectApproxEqAbs(1, j[first[2]][1][0], 1e-3);
-    try std.testing.expectApproxEqAbs(0.4, j[first[2]][1][3], 1e-3);
+    // The branch of a metre on it has its own foot too, what is on that goes along with it, and the leaf has all three.
+    try std.testing.expectApproxEqAbs(1, j[first[1]][1][0], 1e-3);
+    try std.testing.expectApproxEqAbs(1, j[first[1]][1][3], 1e-3);
+    try std.testing.expectEqual(j[first[0]][2], j[first[1]][2]);
+    try std.testing.expectEqual(j[first[1]], j[first[2]]);
     try std.testing.expectEqual(j[first[2]][1..3].*, j[first[3]][1..3].*);
     try std.testing.expectEqual(1, j[first[3]][0][3]);
     try std.testing.expectApproxEqAbs(1.2, j[first[3]][0][0], 1e-3);
@@ -197,6 +203,15 @@ test "a leaf hangs on its twig, that on its bough, and the bough on a trunk that
     _ = try Draw.bough(&q, @splat(0));
     try std.testing.expectApproxEqAbs(2, (try of(gpa, q.mesh, q.grown.items, true, &.{})).?[0][2][3], 1e-3);
     try std.testing.expectEqual(null, try of(gpa, q.mesh, &.{}, false, &.{}));
+    // A branch longer than a clump goes along with the bough, and it is the twig on it that turns.
+    const from: u32 = @intCast(q.mesh.positions.items.len);
+    const branch = try Draw.limbOf(&q, .{ 1.5, 0, 0 }, .{ 0, 0, 1 }, clump + 0.5, 0.012);
+    const twig: u32 = @intCast(q.mesh.positions.items.len);
+    _ = try Draw.limbOf(&q, branch.at(0.5), .{ 1, 0, 0 }, 0.4, 0.004);
+    const long = (try of(gpa, q.mesh, q.grown.items, true, &.{})).?;
+    try std.testing.expectEqual(long[0], long[from]);
+    try std.testing.expectApproxEqAbs(0.4, long[twig][1][3], 1e-3);
+    try std.testing.expectEqual(long[0][2], long[twig][2]);
     // A limb too long to swing by itself bends with the trunk, and what grows on it are the boughs.
     var r: plant.Plant = try .init(gpa, random.random(), .{ .bark = plant.Bark(.{ .texels = 64 }), .leaf = plant.Leaf(.{ .texels = 64 }) });
     _ = try Draw.limbOf(&r, @splat(0), plant.up, 8, 0.1);
