@@ -74,7 +74,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     }
     float high=top-low;
     float2 flow=speed.SampleLevel(linearClamp,uvAt(xz),0).rg;
-    if(high<0.06) {
+    if(high<0.03) {
         rolls.Store(c,0);
         moves.Store(c,float4(flow,0,0));
         return;
@@ -130,7 +130,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float reach=AHEAD*high+FACE*max((behind_.x-behind_.y)/0.6,0.6*high), u=(behind_.x+AHEAD*high)/reach, nose=saturate(u/0.4), tail=saturate((u-0.4)/0.6);
     float holds=ROLLER*saturate(age.y*throwLasts(live)/(GROWS*sqrt(high/9.81)));
     float over=u>=1 ? 0 : age.x*high*min(holds*high/(0.8*reach),MOST)*sqrt(nose*(2-nose))*(1-tail)*(1-tail)*lerp(1,rolledOver(age.y),lip.much);
-    over*=smoothstep(0.06,0.15,high)*lerp(0.55,1.4,smoothstep(0.2,0.8,lumps));
+    over*=smoothstep(0.03,0.08,high)*lerp(0.55,1.4,smoothstep(0.2,0.8,lumps));
     // Toward the ends of the stretch that breaks it grows lower, or it would stop like a cut-off log.
     float ends=0;
     [unroll] for(int k=0;k<4;k++) ends+=0.25*smoothstep(0.05,0.35,beaten.SampleLevel(linearClamp,uvAt(crest+(k<2 ? 0.6 : 1.3)*((k&1)!=0 ? high : -high)*float2(-way.y,way.x)),0).b);

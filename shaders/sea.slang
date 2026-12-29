@@ -783,6 +783,8 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
     float churned = share * smoothstep(0.05, 0.55, fresh + 0.25 * s.foam) * (1 - smoothstep(0.03, 0.09, pixel)) * smoothstep(0, 2 * BULGES, deep);
     churned *= smoothstep(-2.5, -1, over.amount);
     if (churned > 0.01) over.heaves = BULGES * churned;
+    // Froth that a front pushes before itself is as lumpy as it is thick, however thin the water. Its edge stays where it is: there it starts from nothing.
+    over.heaves = max(over.heaves, 1.2 * share * over.piled * smoothstep(0.03, 0.12, over.behind) * (1 - smoothstep(0.2, 0.6, over.behind)) * (1 - smoothstep(0.03, 0.09, pixel)));
     // Froth beats bubbles into the first hands of water, which take no light and send much of it back: two streams through a
     // layer 20 deep, where one ray in seven is turned. Milk, tinted by the water it goes through.
     // A sixth of the first hands under a breaking crest is air, in bubbles about a millimetre large (Deane and Stokes 2002): so many metres of
