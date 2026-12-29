@@ -100,8 +100,8 @@ static inline FarLevel loadFarLevel(device const uint4* voxels, uint i) {
 
 // How the wind moves far voxels, as shaders/shared.slang, whose comments say why, with what shaders/windstand.slang left.
 constant float FAR_PIECE = 1.2f;
-constant float3 FAR_BOUGH = float3(2.2, 0.2, 0.2);
-constant float3 FAR_TWIG = float3(5, 0.1, 0);
+constant float3 FAR_BOUGH = float3(2.2, 0.23, 0.23);
+constant float3 FAR_TWIG = float3(5, 0.17, 0);
 
 static inline float4 beatIn(Wind w, device const Instance* instances, uint kind, uint seed) {
     uint i = seed % BEATS;
@@ -137,12 +137,14 @@ static inline float3 farOffset(Wind w, device const Instance* instances, WindAt 
     WindJoint j = {};
     j.limb = gives * LIMB_SWAY;
     j.limb *= shown(a, j.limb);
-    if (j.limb > 0) {
+    if (r.y > 0) {
         uint seed = windHash(a.seed + 1);
         j.sway = beatIn(w, instances, 4, seed).xyz;
         j.turned = beatIn(w, instances, 5, seed).xyz;
     }
-    return windOffsetAt(w, a, r, j, m) + strength * (farStir(w, instances, a, gives, FAR_BOUGH, 2, piece) + farStir(w, instances, a, gives, FAR_TWIG, 1, piece));
+    float held = puffAt(piece, j.sway, j.turned);
+    j.limb *= held;
+    return windOffsetAt(w, a, r, j, m) + strength * held * (farStir(w, instances, a, gives, FAR_BOUGH, 2, piece) + farStir(w, instances, a, gives, FAR_TWIG, 1, piece));
 }
 
 constant uint BAYER[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
