@@ -251,6 +251,17 @@ Froth frothLaid(float2 p, float2 to, float pixel, float along) {
     // Keep the entire 1.5-cell stencil in the advancing wash. Blend back to the old pattern on the sand.
     float2 offset = o.inward * max(4 * live.cell - o.behind, 0) * smoothstep(-0.3, -0.1, o.behind);
     float2 inside = uv + offset / LIVE_WINDOW;
+    // The rim lies where the water ends. One depth over one slope puts that now here, now there as the front takes in cell after cell; how much of
+    // the way across it is wet goes evenly. Only the rim goes by it: the pattern is read as before, or its stencil would run onto dry sand.
+    float edge = saturate(dot(o.inward, o.inward)) * (1 - smoothstep(0.025, 0.08, abs(deep)));
+    if (edge > 0) {
+        float wet = 0;
+        [unroll] for (int k = 0; k < 8; k++) {
+            float2 q = p + o.inward * ((float(k) - 3.5) * live.cell);
+            wet += smoothstep(-0.012, 0.024, live_shape.SampleLevel(sky_sampler, liveUv(live, q), 0).r - shore_map.SampleLevel(sky_sampler, mapUv(sea, q), 0).g);
+        }
+        o.behind = lerp(o.behind, (wet - 4) * live.cell, edge);
+    }
     float4 ways = live_nets.SampleLevel(sky_sampler, inside, 0);
     float first = frothShare(live.shore.x, noises(p / 1.7).x);
     // Foam is drawn out along the way it drifts.
@@ -290,17 +301,13 @@ Froth frothLaid(float2 p, float2 to, float pixel, float along) {
     o.drawn[1] = float2x2(bent_b[1].y, -bent_b[0].y, -bent_b[1].x, bent_b[0].x) / max(determinant(bent_b), 0.05);
     o.drawn[2] = float2x2(1, 0, 0, 1);
     o.size = sqrt(pixel * along);
+    o.heaves = 0;
+    o.veil = 0;
     return o;
 }
 
 /// Metres that the water a breaking wave has churned bulges at most.
-static const float BULGES = 0.06;
-
-/// How high it bulges at `rest`, a place that goes with it: round on top, with creases between.
-float bulging(float2 rest) {
-    float3 a = 2 * float3(noises(rest / 0.21 + 2.3).x, noises(rest / 0.105 + 5.1).y, noises(rest / 0.055 + 0.7).z) - 1;
-    return dot(sqrt(a * a + 0.015), float3(1, 0.6, 0.35));
-}
+static const float BULGES = 0.1;
 
 /// The share of its light that is left to what lies under it.
 float3 leftUnder(FrothSeen seen, float3 sun, float3 around) {
@@ -649,7 +656,9 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
     // The short waves ride the moving surface. Transfer only the slope power a pixel resolves
     // out of the reflection lobe. Both bands use the same filter at all viewing distances.
 
-    float air = live.lively != 0 && share > 0 ? live_way.SampleLevel(sky_sampler, liveUv(live, from), 0).b : 0;
+    float2 broken = live.lively != 0 && share > 0 ? live_way.SampleLevel(sky_sampler, liveUv(live, from), 0).ba : 0;
+    // No air is under a lip that has not landed yet.
+    float air = broken.x * (THROWN ? lerp(0.1, 1, rolledOver(broken.y)) : 1);
     float fresh = air;
     float churn = lerp(smoothstep(0, 0.35, s.foam), smoothstep(0, 0.6, air), share) * thin * sea.grid.w;
     float footprint = length(float2(pixel, along * steep)) * 0.7071;
@@ -782,22 +791,10 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
     float3 all_round = around + 0.2 * (sun * saturate(l.y) + around) * smoothstep(0.2, 0.6, length(rise));
     // The eddies in water that has just broken lift its surface by their speed squared over twice the pull of the earth, some centimetres,
     // until they have died down (Brocchini and Peregrine 2001). Froth lies on that in lumps.
-    float2 heaved = rise;
     // A thin wash cannot support the full relief, even where the bed is almost level.
-    float churned = share * smoothstep(0.05, 0.55, fresh + 0.18 * s.foam) * (1 - smoothstep(0.03, 0.09, pixel)) * smoothstep(0, 4 * BULGES, deep);
+    float churned = share * smoothstep(0.05, 0.55, fresh + 0.25 * s.foam) * (1 - smoothstep(0.03, 0.09, pixel)) * smoothstep(0, 2 * BULGES, deep);
     churned *= smoothstep(-2.5, -1, over.amount);
-    if (churned > 0.01) {
-        static const float E = 0.012;
-        float3 bulge = 0;
-        [loop] for (uint b = 0; b < 2; b++) if (over.shows[b] > 0.01) {
-            float2 q = over.rest[b];
-            float here = bulging(q);
-            bulge += over.shows[b] * float3(here, bulging(q + float2(E, 0)) - here, bulging(q + float2(0, E)) - here);
-        }
-        heaved += BULGES * churned * bulge.yz / E;
-        // The creases see less of the sky.
-        all_round *= lerp(1, smoothstep(0, 0.9, bulge.x), 0.5 * churned);
-    }
+    if (churned > 0.01) over.heaves = BULGES * churned;
     // Froth beats bubbles into the first hands of water, which take no light and send much of it back: two streams through a
     // layer 20 deep, where one ray in seven is turned. Milk, tinted by the water it goes through.
     // A sixth of the first hands under a breaking crest is air, in bubbles about a millimetre large (Deane and Stokes 2002): so many metres of
@@ -829,7 +826,7 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
 #ifdef THROWS
     FrothSeen froth_ = { 0, float3(0), 1, 1, 0, 0 };
     // Only the mesh slope moves the ray through the foam. The small eddies tilt its lighting.
-    if (share > 0) froth_ = seeFroth(speckle, band_sampler, over, rise, normalize(float3(-heaved.x, 1, -heaved.y)), v, pixel, l, sun, all_round);
+    if (share > 0) froth_ = seeFroth(speckle, band_sampler, over, rise, normalize(float3(-rise.x, 1, -rise.y)), v, pixel, l, sun, all_round);
     foam.cover *= 1 - share;
     reflected = lerp(reflected, froth_.light, share * froth_.rims);
     glint *= 1 - share * froth_.rims;

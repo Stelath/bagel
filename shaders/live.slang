@@ -126,6 +126,10 @@ uint liveAt(int2 c, uint side) {
 
 /// Seconds a breaking crest takes to throw its lip over and land it.
 static const float LIVE_THROW = 0.5;
+/// The same where the sea throws white water: as long as water falls from a crest 1.6 swells over its trough, as high as they break.
+float throwLasts(Live live) {
+    return live.lively == 2 ? clamp(sqrt(2 * 1.6 * live.shore.z / 9.81), 0.2, 2 * LIVE_THROW) : LIVE_THROW;
+}
 
 /// The bed's height where a post stands, metres: past any wave.
 static const float LIVE_POST = 1000;

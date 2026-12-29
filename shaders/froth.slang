@@ -49,6 +49,8 @@ struct Froth {
     float size; // metres that a pixel covers: hollows smaller than a few of them are evened out
     float2 bent[3]; // how far its hollows are shifted here, so that they lie in no rows; `strewn` works it out
     float wide; // and how much more or less of it there is than round about
+    float heaves; // metres that the churned water under it bulges by, 0 where it is calm
+    float veil; // how far its bubbles have drained away here, 0 to about 1.5; `strewn` works it out
 };
 
 /// The amount that hides as much as so many layers of flecks do, strewn as chance has it. Fitted. However many there are, it lies in ridges
@@ -62,6 +64,21 @@ float frothOf(float layers) {
 /// apart, and does not draw them out themselves: only what is larger is.
 static const float DRIFT = 0.6;
 static const float PATCH = 0.15;
+
+/// Metres across the eddies that lift churned water.
+static const float4 EDDIES = float4(0.34, 0.15, 0.065, 0.028);
+/// How high it bulges at `rest`, a place that goes with it, by those that `seen` says a pixel can show: round on top, with creases between.
+float bulging(Texture2D<float4> speckle, SamplerState repeating, float2 rest, float4 seen) {
+    float4 a = 2 * float4(noises(speckle, repeating, rest / EDDIES.x + 2.3).x, noises(speckle, repeating, rest / EDDIES.y + 5.1).y, noises(speckle, repeating, rest / EDDIES.z + 0.7).z, noises(speckle, repeating, rest / EDDIES.w + 9.2).w) - 1;
+    return dot(sqrt(a * a + 0.012), seen * float4(1, 0.6, 0.4, 0.22));
+}
+/// The same `off` metres from the place that `f` is told for, in metres.
+float bulged(Texture2D<float4> speckle, SamplerState repeating, Froth f, float2 off) {
+    if (f.heaves <= 0) return 0;
+    float o = 0;
+    [loop] for (uint b = 0; b < 2; b++) if (f.shows[b] > 0.01) o += f.shows[b] * bulging(speckle, repeating, f.rest[b] + off, 1 - smoothstep(0.15, 0.5, f.size / EDDIES));
+    return f.heaves * o;
+}
 
 /// 1 for each size of hollows that a pixel of `size` metres can show, 0 for those it evens out.
 float4 shown(float size) {
@@ -105,6 +122,7 @@ float clumps(Texture2D<float4> speckle, float2 p, float share, float2 along) {
 /// How `f` lies in the large: openings a metre or two wide, which grow as it thins until laces are all there is between them.
 void strewn(Texture2D<float4> speckle, SamplerState repeating, inout Froth f) {
     f.wide = 0;
+    f.veil = 0;
     [unroll] for (uint i = 0; i < 3; i++) {
         f.bent[i] = 0;
         if (f.shows[i] <= 0.01) continue;
@@ -113,6 +131,9 @@ void strewn(Texture2D<float4> speckle, SamplerState repeating, inout Froth f) {
         f.bent[i] = 0.22 * b.xy;
         float2 q = f.rest[i] + 0.5 * a.xy + 0.3 * b.xy;
         f.wide += f.shows[i] * (1.2 * a.z + 0.8 * b.z - 2.5 * (bubbles(speckle, mul(TURNED[0], q), 2.1, 17, 0.55) - 0.355) - 1.3 * (bubbles(speckle, mul(TURNED[1], q), 0.8, 41, 0.55) - 0.355));
+        // It stands thick along lines that join, and has drained to a film between them.
+        float2 films = float2(bubbles(speckle, mul(TURNED[2], q), 0.52, 53, 0.55), bubbles(speckle, mul(TURNED[3], q + 0.12 * b.zw), 0.21, 71, 0.5));
+        f.veil += f.shows[i] * dot(lerp(films, 0.355, smoothstep(0.15, 0.5, f.size / float2(0.52, 0.21))), float2(1, 0.6));
     }
     f.wide *= rsqrt(max(dot(f.shows, f.shows), 1e-3));
     // However thick it lies, it keeps its hollows.
@@ -224,15 +245,15 @@ FrothSeen seeFroth(Texture2D<float4> speckle, SamplerState repeating, Froth f, f
     // Close by it stands up from what it lies on: down the ray until that runs into it.
     float2 off = 0;
     float relief = STANDS * (1 - smoothstep(0.004, 0.008, pixel));
-    if (relief > 0) {
-        static const uint STEPS = 8;
+    if (relief > 0 || f.heaves > 0) {
+        static const uint STEPS = 10;
         float2 to = v.xz / max(v.y - dot(rise, v.xz), 0.12); // metres along for one up
-        float high = most * relief;
+        float high = most * relief + 1.5 * f.heaves;
         float over = high;
         float h = high;
         [loop] for (uint i = 1; i <= STEPS; i++) {
             float next = high * (1 - float(i) / STEPS);
-            float gap = next - relief * thickness(speckle, repeating, f, to * next, 3).x;
+            float gap = next - (relief > 0 ? relief * thickness(speckle, repeating, f, to * next, 3).x : 0) - bulged(speckle, repeating, f, to * next);
             if (gap <= 0) {
                 h = lerp(h, next, saturate(over / max(over - gap, 1e-6)));
                 break;
@@ -273,7 +294,27 @@ FrothSeen seeFroth(Texture2D<float4> speckle, SamplerState repeating, Froth f, f
     slope *= near;
     o.open = lerp(0.85, exp(-2 * deeper), near);
     o.sun = lerp(0.75, exp(-shade / 0.03), near);
+    if (f.heaves > 0) {
+        // The bulges stand before one another, before the sun and before the sky.
+        float here = bulged(speckle, repeating, f, off), wide = max(0.008, 0.6 * pixel);
+        slope += (float2(bulged(speckle, repeating, f, off + float2(wide, 0)), bulged(speckle, repeating, f, off + float2(0, wide))) - here) / wide;
+        float2 sunward = normalize(l.xz + 1e-6);
+        float climbs = max(l.y, 0.02) / max(length(l.xz), 1e-3), hidden = 0, sunk = 0;
+        [unroll] for (uint i = 0; i < 4; i++) {
+            float reach = 0.02 * float(1 << i);
+            hidden = max(hidden, saturate((bulged(speckle, repeating, f, off + reach * sunward) - here - reach * climbs) / (0.004 + 0.12 * reach)));
+        }
+        [unroll] for (uint i = 0; i < 3; i++) {
+            float2 way = float2(cos(2.094 * float(i) + 0.2), sin(2.094 * float(i) + 0.2));
+            sunk += max(bulged(speckle, repeating, f, off + 0.045 * way) - here, 0) / (3 * 0.045);
+        }
+        o.sun *= 1 - 0.85 * hidden;
+        o.open *= exp(-1.6 * sunk);
+    }
     float layers = t / BUBBLE;
+    // New foam is thick all over, and so is the rim that a wash pushes before itself.
+    float drained = exp(-lerp(2.4, 0.9, saturate(f.heaves / 0.05)) * f.veil * smoothstep(0.05, 0.4, f.behind));
+    layers *= drained;
     // Small openings travel with the sheet and close as the bubble layers build up.
     const float2 scales = float2(0.025, 0.011);
     float2 fine = smoothstep(0, 0.45, f.behind) * (1 - smoothstep(0.2, 0.5, f.size / scales));
@@ -296,7 +337,7 @@ FrothSeen seeFroth(Texture2D<float4> speckle, SamplerState repeating, Froth f, f
     layers *= max(1 - 1.8 * (film - 0.36) / (1 + 0.22 * layers), 0.05);
     // Fitted: what hollows and ridges cover together that a pixel evens out.
     float gone = dot(1 - shown(f.size), VARIES) / dot(1, VARIES);
-    o.cover = lerp(layers / (layers + 2.2), 0.76 / (1 + exp(-2.7 * (there.y + 0.9))), gone);
+    o.cover = lerp(layers / (layers + 2.2), 0.76 / (1 + exp(-2.7 * (there.y + 0.9))) * 1.2 * drained / (drained + 0.2), gone);
     float3 up = normalize(n - float3(slope.x, 0, slope.y));
     // Thrown on from bubble to bubble, light goes some way round a ridge.
     float facing = saturate((dot(up, l) + 0.2) / 1.44);

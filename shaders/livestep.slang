@@ -6,6 +6,7 @@
 // (after Kennedy et al. 2000, "Boussinesq Modeling of Wave Transformation, Breaking, and Runup"), and the foam rides on.
 import shared;
 import live;
+import livelip;
 
 ConstantBuffer<Live> live;
 StructuredBuffer<LiveCell> from; // and past the last cell, in h, the steps taken this frame
@@ -266,18 +267,26 @@ void cs_step(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint loca
     float curl = 0;
     if (live.lively != 0) {
         float fast = length(u);
-        float2 back = float2(c) - ratio * smoothstep(0.05, 0.25, fast) * (sqrt(G * o.h) + fast) * u / max(fast, 1e-3);
-        int2 b = int2(floor(back));
-        float2 part = back - float2(b);
-        [unroll] for (int k = 0; k < 4; k++) curl += ((k & 1) != 0 ? part.x : 1 - part.x) * ((k >> 1) != 0 ? part.y : 1 - part.y) * from[liveAt(clamp(b + int2(k & 1, k >> 1), 0, int(live.side) - 1), live.side)].curl;
+        // The slowest and the fastest that a crest here may run: with one speed alone it leaves its own age behind, or that runs out before it, and
+        // it begins to throw again and again but never lands.
+        [loop] for (int i = 0; i < (live.lively == 2 ? 2 : 1); i++) {
+            float2 back = float2(c) - ratio * smoothstep(0.05, 0.25, fast) * (i == 0 ? sqrt(G * o.h) + fast : 0.8 * sqrt(G * o.h)) * u / max(fast, 1e-3);
+            int2 b = int2(floor(back));
+            float2 part = back - float2(b);
+            float was_ = 0;
+            [unroll] for (int k = 0; k < 4; k++) was_ += ((k & 1) != 0 ? part.x : 1 - part.x) * ((k >> 1) != 0 ? part.y : 1 - part.y) * from[liveAt(clamp(b + int2(k & 1, k >> 1), 0, int(live.side) - 1), live.side)].curl;
+            curl = max(curl, was_);
+        }
     }
     // Calm water forgets it and does not age meanwhile, or it would keep some for good and throw a lip wherever it is steep.
     if (o.air < 0.05 && breaking <= 0) curl *= exp(-live.step / 0.15);
-    else if (curl > 0.02 || breaking > 0.3) curl += live.step / LIVE_THROW;
+    else if (curl > 0.02 || breaking > 0.3) curl += live.step / throwLasts(live);
     o.curl = min(curl, 30);
     // Thick foam falls together within a second or two, the lace it leaves lasts.
     float foam = white.x * exp(-live.step * lerp(0.15, 1.1, smoothstep(0.15, 0.6, white.x)));
-    o.foam = saturate(foam + (1 - foam) * max(4 * o.air, 6 * breaking) * live.step);
+    // Where a crest throws its lip the face stays clear until that has landed, but for a little at its edge.
+    float landed = live.lively == 2 ? lerp(0.1, 1, rolledOver(o.curl)) : 1;
+    o.foam = saturate(foam + (1 - foam) * landed * max(4 * o.air, 6 * breaking) * live.step);
 
     if (stream.w > 0) {
         float k = live.step / STREAM;

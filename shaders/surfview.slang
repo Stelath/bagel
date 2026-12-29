@@ -68,8 +68,12 @@ float4 fs_main(float4 position:SV_Position):SV_Target {
     float3 keeps=exp(-5*surf.drops.x/(1.5*0.15)*medium.absorption.rgb);
     [loop] for(int i=0;i<400 && t<end && tr>0.02;i++) {
         float3 q=(eye+t*ray-surf.corner.xyz)/cell;
-        if(brickOf(q)==0) {
-            float3 to=(floor(q/BRICK)+float3(ray>0))*BRICK;
+        int3 place=int3(floor(q/BRICK));
+        uint side=uint(surf.eye.w);
+        bool inside=all(place>=0) && all(place<int3(side,TALL,side));
+        if(!inside || bricks[brickAt(uint3(place),side)]==0) {
+            float wide=inside && bricks[blockOf(uint3(place),side)]==0 ? BRICK*BLOCK : BRICK;
+            float3 to=(floor(q/wide)+float3(ray>0))*wide;
             float3 left=(to-q)*cell/ray;
             t+=max(min(left.x,min(left.y,left.z)),0)+0.05*cell;
             continue;
@@ -92,7 +96,12 @@ float4 fs_main(float4 position:SV_Position):SV_Target {
             [unroll] for(int k=0;k<4;k++) sees+=0.25*exp(-0.22*before(at,normalize(float3(k==0 ? 1 : k==1 ? -1 : 0,0.9,k==2 ? 1 : k==3 ? -1 : 0)),0.3));
             // The deeper light has been thrown about, the more of the water's colour it has.
             float3 colour=pow(keeps,1+2*(1-sees));
-            float3 light=colour*(sunlight*thrownThrough(shade,ahead)+open*(0.25+0.75*sees));
+            // How its lumps face the sun and the sky, by where the water thins fastest, over what a pixel shows.
+            float e=max(2.5,1.5*t/(view.proj_px*cell));
+            float3 thins=float3(wet(at-float3(e,0,0))-wet(at+float3(e,0,0)),wet(at-float3(0,e,0))-wet(at+float3(0,e,0)),wet(at-float3(0,0,e))-wet(at+float3(0,0,e)));
+            float3 face=thins/(length(thins)+0.3*share+1e-4);
+            float facing=saturate(0.4+0.6*dot(face,sun));
+            float3 light=colour*(sunlight*(0.42*facing*exp(-shade)+min(ahead,1.5)*exp(-3*shade)+0.26*exp(-0.22*shade)+0.12*exp(-0.04*shade))+open*(0.15+0.85*sees)*(0.75+0.25*face.y));
             float alpha=1-exp(-dims(share)*step);
             total+=tr*alpha*light;
             tr*=1-alpha;

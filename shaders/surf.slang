@@ -14,6 +14,8 @@ static const uint3 POOL = uint3(128, 32, 32);
 static const uint BRICKS=POOL.x*POOL.y*POOL.z;
 /// Bricks upwards in the window.
 static const uint TALL = 48;
+/// Bricks a side of a block. Whether any brick in one is wanted is told behind the bricks themselves, so that a sightline crosses empty air fast.
+static const uint BLOCK = 8;
 /// Slots of `tally`: bricks in use, crests that throw, parcels at rest; then three arguments for each indirect dispatch.
 static const uint USED=0, CRESTS=1, IDLE=2, IDLE_WAS=3, CLEARS=4, SLOTS = 16;
 /// The share of the place that is water in the roll before a wave: as much as closes it.
@@ -34,6 +36,8 @@ struct Flying {
 };
 
 uint brickAt(uint3 c,uint side) { return c.x+side*(c.z+side*c.y); }
+/// Where it is told of the block that brick `c` lies in.
+uint blockOf(uint3 c,uint side) { return side*side*TALL+brickAt(c/BLOCK,side/BLOCK); }
 /// Which cell of a brick `c` is, counted over all of them.
 uint withinBrick(uint3 c) { c%=BRICK; return c.x+BRICK*(c.y+BRICK*c.z); }
 uint3 poolSlot(uint brick) { return uint3(brick%POOL.x,brick/POOL.x%POOL.y,brick/(POOL.x*POOL.y)); }

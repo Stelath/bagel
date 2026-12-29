@@ -17,6 +17,8 @@ const brick = 8;
 const finer = 2;
 const pool = [3]u32{ 128, 32, 32 };
 const tall = 48;
+/// Bricks a side of a block, which is told of behind the bricks.
+const block = 8;
 const held = pool[0] * pool[1] * pool[2] * brick * brick * brick;
 /// Words of its `tally`, and where each indirect dispatch's three are, in bytes.
 const slots = 16;
@@ -32,6 +34,11 @@ const Uniform = extern struct { corner: [4]f32, clock: [4]f32, eye: [4]f32, drop
 const passes = 12;
 /// What the list of times calls them.
 const names = [passes][]const u8{ "roll tally", "roll crests", "roll parcels", "roll bricks cleared", "roll marks", "roll numbers", "roll counts", "roll water cleared", "roll push cleared", "roll parcels counted", "roll heaps", "roll bricks filled" };
+
+/// Words that `places` bricks take with their blocks, in fours.
+fn withBlocks(places: u32) u32 {
+    return std.mem.alignForward(u32, places + places / (block * block * block), 4);
+}
 
 pub const Surf = struct {
     count: u32,
@@ -54,7 +61,7 @@ pub const Surf = struct {
     pub fn init(d: *gpu.Device, sea: *const Sea, live: *const Live, count: u32) !Surf {
         const places = live.detail.side * live.detail.side * finer * finer * tall;
         const uniform = try d.createBuffer(.{ .size = @sizeOf(Uniform), .usage = .{ .uniform = true, .copy_dst = true } });
-        const sizes = [8]u64{ @as(u64, count) * parcel_bytes, places * 4, held * 4, held / 8 * 16, slots * 4, live.detail.side * live.detail.side / 4 * 16, pool[0] * pool[1] * pool[2] * 4, pool[0] * pool[1] * pool[2] * 8 * 4 };
+        const sizes = [8]u64{ @as(u64, count) * parcel_bytes, withBlocks(places) * 4, held * 4, held / 8 * 16, slots * 4, live.detail.side * live.detail.side / 4 * 16, pool[0] * pool[1] * pool[2] * 4, pool[0] * pool[1] * pool[2] * 8 * 4 };
         var buffers: [8]gpu.Buffer = undefined;
         for (&buffers, sizes) |*b, size| b.* = try d.createBuffer(.{ .size = size, .usage = .{ .storage = true, .indirect = size == slots * 4 } });
         const parcels, const bricks, const water, const push, const tally, const crests, const lie, const heaps = buffers;
@@ -137,7 +144,7 @@ pub const Surf = struct {
         self.last = seconds;
         r.device.writeBuffer(self.uniform, 0, std.mem.asBytes(&u));
         const cells = live.detail.side * live.detail.side;
-        const counts = [passes]?u32{ 1, cells, self.count, cells * fine * fine * tall / 4, self.count, cells * fine * fine * tall, 1, null, null, self.count, null, null };
+        const counts = [passes]?u32{ 1, cells, self.count, withBlocks(cells * fine * fine * tall) / 4, self.count, cells * fine * fine * tall, 1, null, null, self.count, null, null };
         var indirect: u64 = at_clears;
         for (self.pipelines, self.groups[live.current], counts, names, 0..) |pipeline, group, count, name, i| {
             if (count) |n| {
@@ -168,5 +175,5 @@ pub const Surf = struct {
 };
 
 test "shaders repeat these constants" {
-    try @import("shared.zig").expectMirrored("surf.slang", .{ .{ "BRICK", brick }, .{ "POOL", pool }, .{ "TALL", tall }, .{ "SLOTS", slots } });
+    try @import("shared.zig").expectMirrored("surf.slang", .{ .{ "BRICK", brick }, .{ "POOL", pool }, .{ "TALL", tall }, .{ "BLOCK", block }, .{ "SLOTS", slots } });
 }

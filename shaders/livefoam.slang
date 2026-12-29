@@ -5,6 +5,7 @@
 // each into `laid`, of which shaders/livelay.slang makes a map for whatever draws water.
 import shared;
 import live;
+import livelip;
 
 ConstantBuffer<Live> live;
 StructuredBuffer<LiveCell> cells; // shaders/livestep.slang's, with its count past the last
@@ -113,7 +114,8 @@ void cs_flecks(uint3 id : SV_DispatchThreadID) {
         bool landed = impact.age < 0 && random(seed) < 0.35;
         float air = cells[i].air;
         float chance = BORN * dt * air * air;
-        if (THROWN) chance = LEFT * dt * smoothstep(0.05, 0.35, air) * length(float2(cells[i].qx, cells[i].qz)) / max(cells[i].h, 0.01);
+        // A lip that has not landed yet leaves none.
+        if (THROWN) chance = LEFT * dt * rolledOver(cells[i].curl) * smoothstep(0.05, 0.35, air) * length(float2(cells[i].qx, cells[i].qz)) / max(cells[i].h, 0.01);
         if (!landed && (cells[i].h < 0.01 || random(seed) >= chance)) {
             if (f.life < 0) return;
             f.life = -1;
