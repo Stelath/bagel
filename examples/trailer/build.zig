@@ -149,7 +149,7 @@ const of_ours = [_]struct { []const u8, []const []const u8 }{
     .{ "tower", &.{"lichen_rock_dark"} },
     .{ "fly_crags", &.{ "cliff_rock", "cliff_rock_mossy", "cliff_rock_dark" } },
     .{ "fly_road", &.{ "cliff_rock", "cliff_rock_mossy", "cliff_rock_dark", "split_rock", "hewn_granite" } },
-    .{ "gorge", &.{"heath_rust"} },
+    .{ "gorge", &.{ "heath_rust", "slab_gneiss", "green_sward", "river_gravel" } },
     .{ "train_garden", &.{"rotten_wood"} },
     .{ "train_ground", &.{"bark_mulch"} },
     .{ "pass_mid", &.{ "cliff_rock", "heath_rust" } },

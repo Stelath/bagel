@@ -296,11 +296,12 @@ pub fn gorgeDrop(s: *Stage) !void {
     light(s, -42, 47);
     s.environment.exposure -= 1.6;
     s.turns = &.{};
-    s.keys = &.{ .{ .pitch = 6 }, .{ .frame = 24, .at = .{ 0, -0.4, 0 }, .pitch = 18 }, .{ .frame = 43, .at = .{ 0, -4, 0 }, .pitch = 98 }, .{ .frame = 62, .at = .{ 0, -14, 0 }, .pitch = 212, .yaw = 14 }, .{ .frame = 80, .at = .{ 0, -27, 0 }, .pitch = 238, .yaw = 22 }, .{ .frame = 108, .at = .{ 0, -55, 0 }, .pitch = 254, .yaw = 26 }, .{ .frame = 140, .at = .{ 0, -92, 0 }, .pitch = 264, .yaw = 28 } };
+    // He lets go at frame 20 and falls as fast as things do.
+    s.keys = &.{ .{ .pitch = 6 }, .{ .frame = 19, .pitch = 10 }, .{ .frame = 29, .at = .{ 0, -0.44, 0 }, .pitch = 27 }, .{ .frame = 39, .at = .{ 0, -1.97, 0 }, .pitch = 45 }, .{ .frame = 49, .at = .{ 0, -4.58, 0 }, .pitch = 118, .yaw = 6 }, .{ .frame = 59, .at = .{ 0, -8.28, 0 }, .pitch = 186, .yaw = 14 }, .{ .frame = 69, .at = .{ 0, -13.07, 0 }, .pitch = 227, .yaw = 20 }, .{ .frame = 79, .at = .{ 0, -18.95, 0 }, .pitch = 237, .yaw = 22 }, .{ .frame = 94, .at = .{ 0, -29.81, 0 }, .pitch = 243, .yaw = 24 }, .{ .frame = 109, .at = .{ 0, -43.13, 0 }, .pitch = 243, .yaw = 26 }, .{ .frame = 124, .at = .{ 0, -58.89, 0 }, .pitch = 243, .yaw = 27 }, .{ .frame = 140, .at = .{ 0, -78.40, 0 }, .pitch = 244, .yaw = 28 } };
     // The same land, flooded, from another place in it: that place, and the way from there that is ahead.
-    const spot: V = .{ 1352, 449, -55 };
+    const spot: V = .{ 1352, 649, -55 }; // `OUTLOOK` of assets/fjord.py
     const turn = turned(96.2, 0, 0);
-    s.sea = .{ .level = -450, .wind_speed = 2, .swell = 0 };
+    s.sea = .{ .level = -650, .wind_speed = 2, .swell = 0 };
     if (!try land(s, .{ .position = -math.rotate(turn, spot), .scale = 1, .rotation = turn })) return;
     const summit = numbers()[1..4];
     inline for (.{ "pass_mid", "summit_mid" }, .{ -spot, V{ summit[0], summit[2], summit[1] } - spot }) |name, off| _ = try s.use(name, .ground, .{ .position = math.rotate(turn, off), .scale = 1, .rotation = turn });
@@ -314,7 +315,7 @@ pub fn gorgeDrop(s: *Stage) !void {
             const e = st.eye(t);
             // He falls with the eye, which soon looks past him.
             const hang = stage.times(turned(3 * @sin(t / 8), -30 * smooth(42, 24, t), 0), turned(180, 0, 180));
-            const eyes = V{ 0, e.at[1] - 0.06 + 0.58 * smooth(24, 42, t) + 3 * smooth(50, 66, t), -0.40 + 0.20 * smooth(24, 42, t) + 3 * smooth(50, 66, t) };
+            const eyes = V{ 0, e.at[1] - 0.06 + 0.58 * smooth(24, 42, t) + 3 * smooth(50, 66, t) + 60 * smooth(66, 80, t), -0.40 + 0.20 * smooth(24, 42, t) + 3 * smooth(50, 66, t) };
             try st.put(st.movers[0], .{ .position = eyes - math.rotate(hang, V{ 0, 1.632, -0.118 }), .scale = 1, .rotation = hang });
         }
     }.move;
