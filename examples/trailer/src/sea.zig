@@ -106,7 +106,7 @@ fn barrel(s: *Stage, bright: bool, wave: bagel.WorldSea.Plunge) void {
 /// sky from what is in the tube, and light it as the wave does. Those over it are the brighter, for the roof they stand for reaches farther.
 /// Metres to the left of where the lip comes down, over the still sea, and a side, for `brightBarrel`'s wave.
 /// shortcut: right for a sun behind the wall, let the wave itself be met by the rays of the light when a shot has another or shows its shade.
-const WALL = .{ .off = [_]f32{ 6.38, 2.7 }, .high = [_]f32{ 1.41, 5.5 }, .side = 3.15, .many = 3, .light = V{ 900, 5500, 4200 }, .over = V{ 2200, 13200, 10100 } };
+const WALL = .{ .off = [_]f32{ 6.38, 2.7 }, .high = [_]f32{ 1.41, 5.5 }, .side = 3.15, .many = 3, .light = V{ 900, 5500, 4200 }, .over = V{ 1500, 9000, 5500 } };
 var walled: ?usize = null;
 
 /// What he sees of himself and his board: where each part is under the lens, frame by frame, x right, y up and -z ahead of it.
