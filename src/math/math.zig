@@ -102,6 +102,16 @@ pub fn frustumPlanes(view_proj: Mat4) [6]Vec4 {
     return planes;
 }
 
+pub fn hash(x: u32, y: u32, salt: u32) f32 {
+    var h = x *% 0x8da6b343 ^ y *% 0xd8163841 ^ salt *% 0xcb1ab31f;
+    h ^= h >> 16;
+    h *%= 0x7feb352d;
+    h ^= h >> 15;
+    h *%= 0x846ca68b;
+    h ^= h >> 16;
+    return @as(f32, @floatFromInt(h >> 8)) / 16777216;
+}
+
 const expectApprox = std.testing.expectApproxEqAbs;
 
 test "rotate by a quarter turn about Y" {

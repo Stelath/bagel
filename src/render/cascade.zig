@@ -209,7 +209,7 @@ pub const Shot = extern struct {
     _pad: f32 = 0,
 };
 
-const chance = @import("../audio/air.zig").hash;
+const chance = math.hash;
 
 test "what a fall shoots up begins at its foot, rises without a jump, stays below its lip and keeps no beat" {
     try @import("shared.zig").expectMirrored("cascade.slang", .{.{ "STRETCH_SHOTS", stretch_shots }});

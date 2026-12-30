@@ -4,7 +4,9 @@
 const std = @import("std");
 const mixer = @import("mixer.zig");
 const Ground = @import("world_format").Ground;
-const Vec3 = @import("../math/math.zig").Vec3;
+const math = @import("../math/math.zig");
+const Vec3 = math.Vec3;
+const hash = math.hash;
 
 /// The octaves around 63, 125, 250, 500, 1000, 2000, 4000, 8000 and 16000 Hz.
 pub const octaves = 9;
@@ -151,18 +153,6 @@ pub fn smooth(a: f32, b: f32, x: f32) f32 {
     return t * t * (3 - 2 * t);
 }
 
-/// `hash01` of shaders/shared.slang.
-pub fn hash(x: u32, y: u32, salt: u32) f32 {
-    var h = x *% 0x8da6b343 ^ y *% 0xd8163841 ^ salt *% 0xcb1ab31f;
-    h ^= h >> 16;
-    h *%= 0x7feb352d;
-    h ^= h >> 15;
-    h *%= 0x846ca68b;
-    h ^= h >> 16;
-    return @as(f32, @floatFromInt(h >> 8)) / 16777216;
-}
-
-/// Its `valueNoise`, which the plants' gusts (`salt` 3) and the shore's waves are read from.
 pub fn field(x: f64, y: f64, period: u32, salt: u32) f32 {
     const s: f32 = @floatCast(x - @floor(x));
     const t: f32 = @floatCast(y - @floor(y));
