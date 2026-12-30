@@ -37,6 +37,11 @@ float4 carried(int3 c, float3 back) {
     return now;
 }
 
+static const float DRIES=0.025;
+static const float WINDWARD=0.75;
+static const float LEEWARD=0.03;
+static const float OPEN_WIND=3;
+
 [shader("compute")]
 [numthreads(64,1,1)]
 void cs_main(uint3 id:SV_DispatchThreadID) {
@@ -50,12 +55,12 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float h=p.y-b.pool.x;
     float high=b.rim.w-b.pool.x;
     bool start=b.sun.w>0;
-    float dt=b.lap.w;
+    float dt=b.lap_lasts;
     // Where the rim ends, so does its spray.
     float along=frac((b.arc.x-atan2(dir.y,dir.x))/6.283185)*6.283185;
     float wall=1-smoothstep(0,0.3,along>b.arc.y ? min(along-b.arc.y,6.283185-along) : 0);
     float hit=exp(-d*d/28)*wall;
-    float t=b.lap.z;
+    float t=b.lap_ends;
     float3 q=p+drifting(b)*t;
     float4 n=eddy(noise,wrap,q*0.096);
     float4 m=eddy(noise,wrap,q*0.205+1.2*n.xyz);
@@ -123,15 +128,15 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             state.xz=lerp(state.xz,quick*throws,foot);
             state.w=max(lerp(state.w,0.06+3*strong*strong,foot),state.w);
             if(h<42*size && d>-6*size && d<42*size && wall>0) {
-                int at=int(alongRim(b,offset)*b.weft_was.z);
-                [loop] for(int i=max(at-2,0)*int(ALIVE);i<(min(at+2,int(b.weft_was.z)-1)+1)*int(ALIVE);i++) {
-                    if(shots[i].thick<=0) { i|=int(ALIVE)-1; continue; }
+                int at=int(alongRim(b,offset)*b.shot_stretches);
+                [loop] for(int i=max(at-2,0)*int(STRETCH_SHOTS);i<(min(at+2,int(b.shot_stretches)-1)+1)*int(STRETCH_SHOTS);i++) {
+                    if(shots[i].thick<=0) { i=lastShotOfStretch(i); continue; }
                     Shot s=shots[i];
-                    if(s.since>1.2) continue;
+                    if(s.since_apart>1.2) continue;
                     float3 x=p-s.head, stem=s.root-s.head;
                     float low=saturate(dot(x,stem)/max(dot(stem,stem),0.001)), deep=s.wide*lerp(1,0.5,low)-length(x-low*stem);
                     float has=wall*smoothstep(-0.5*b.grid.z,0.5*b.grid.z,deep), takes=has*(1-exp(-15*dt));
-                    state.xz-=dir*takes*(quick*lerp(12,5,s.young)+dot(state.xz,dir));
+                    state.xz-=dir*takes*(quick*lerp(12,5,s.whole)+dot(state.xz,dir));
                     state.w=max(state.w,0.05*has*s.thick);
                 }
             }
@@ -143,7 +148,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             state.xyz=lerp(state.xyz,float3(b.arc.z,0,b.arc.w)*(0.6+0.4*smoothstep(25,75,high_)),loose*blown);
             state.w*=lerp(1,exp(-dt*(lerp(0.05,1,smoothstep(0.03,0.3,state.w))/(1.8*quick)+(c.y==4 ? 0.8/b.grid.z : 0))),loose);
             float down=dot(offset,b.arc.zw)/(max(length(b.arc.zw),0.1)*b.rim.z);
-            state.w=max(state.w-loose*dt*0.025*lerp(lerp(0.75,0.03,smoothstep(-0.5,0.5,down)),3,smoothstep(0.85,1.15,h/high))/quick,0);
+            state.w=max(state.w-loose*dt*DRIES*lerp(lerp(WINDWARD,LEEWARD,smoothstep(-0.5,0.5,down)),OPEN_WIND,smoothstep(0.85,1.15,h/high))/quick,0);
         }
         uint j=id.x*5;
         float mass=float(deposit[j])/32;

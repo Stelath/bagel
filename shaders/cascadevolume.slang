@@ -58,10 +58,10 @@ float lumps(float3 q,float size,float tall,float up=0) {
 #ifdef PARCELS
 float3 wovenAt(float3 q) {
 #ifdef SHINE
-    return weaveAt(b,b.weft,q)/WEAVE;
+    return weaveAt(b,b.weft.xy,q)/WEAVE;
 #endif
-    float age=fallen(q), then=max(age-b.take.z,0);
-    return weaveAt(b,b.weft,float3(q.x,q.y>0 ? 4.905*then*then : q.y,q.z-b.pool.y*(age-then)))/WEAVE;
+    float age=fallen(q), then=max(age-b.cells_age,0);
+    return weaveAt(b,b.weft.xy,float3(q.x,q.y>0 ? 4.905*then*then : q.y,q.z-b.pool.y*(age-then)))/WEAVE;
 }
 /// How much of a place is water, and `about` it.
 float wet(float3 q,out float about) {
@@ -208,7 +208,7 @@ float3 through(float3 q,float2 n,out float slant) {
 void cs_main(uint3 lot:SV_GroupID,uint within:SV_GroupIndex) {
     uint3 c=blocked(lot.x,within,uint3(8,2,4),WEAVE/4);
     float3 at=4*(float3(c)+0.5);
-    if(at.x+4<b.sight.z || at.x-4>b.sight.w) return;
+    if(at.x+4<b.sight_standing.x || at.x-4>b.sight_standing.y) return;
     float row=at.y*weaveRow(b)+sqrt(ABOVE), slant;
     float3 q=float3(b.weft.x+FINEST*WIDENS*sinh((at.x-b.weft.y)/WIDENS),row*row-2*ABOVE,0);
     q.z=(at.z-BEFORE)*weaveDeep(q)+b.pool.y*fallen(q);

@@ -49,30 +49,30 @@ float billows(float3 p,float3 speed,float size) {
     return min(0.5+sum*rsqrt(all),0.8); // or a billow would stand where there is no spray
 }
 
-float thrown(float3 p,float foot,float size) {
+float footBillows(float3 p,float foot,float size) {
     float3 q=float3(alongRim(b,p.xz-b.rim.xy)*b.arc.y*b.rim.z/size,(p.y-b.pool.x)/size-6*(1-exp(-max(foot,0)/8)),foot-10*b.pool.z/sqrt(size))/1.6;
     return min(0.68*heap(q/30)+0.28*heap(q.zxy/12)+0.04*(fine ? heap(q.yzx/5) : 0.5),0.8);
 }
 
 float3 shotUp(float3 p,float size) {
     float2 off=p.xz-b.rim.xy;
-    float u=alongRim(b,off), many=b.weft_was.z, all=0, sum=0;
+    float u=alongRim(b,off), many=b.shot_stretches, all=0, sum=0;
     float3 o=float3(0,0.5,99);
     if(u>1 || p.y>b.pool.x+36*size) return o;
     int at=int(u*many);
-    [loop] for(int i=max(at-2,0)*int(ALIVE);i<(min(at+2,int(many)-1)+1)*int(ALIVE);i++) {
-        if(shots[i].thick<=0) { i|=int(ALIVE)-1; continue; }
+    [loop] for(int i=max(at-2,0)*int(STRETCH_SHOTS);i<(min(at+2,int(many)-1)+1)*int(STRETCH_SHOTS);i++) {
+        if(shots[i].thick<=0) { i=lastShotOfStretch(i); continue; }
         Shot s=shots[i];
         float3 x=p-s.head, stem=s.root-s.head;
         float low=saturate(dot(x,stem)/max(dot(stem,stem),0.001)), far=length(x-low*stem);
-        float tip=1-0.6*s.young*saturate(x.y/s.wide), round=s.wide*tip, neck=s.wide*lerp(0.8,0.4,low);
-        float head=1-length(x)/round, below=(1-far/neck)*lerp(1,0.6,low)*(1-smoothstep(0.2,1.2,s.since)*saturate(3*low));
+        float tip=1-0.6*s.whole*saturate(x.y/s.wide), round=s.wide*tip, neck=s.wide*lerp(0.8,0.4,low);
+        float head=1-length(x)/round, below=(1-far/neck)*lerp(1,0.6,low)*(1-smoothstep(0.2,1.2,s.since_apart)*saturate(3*low));
         float deep=max(head,below);
         o.z=min(o.z,max(min(length(x)-1.6*s.wide,far-1.6*neck),0));
         if(deep<-0.6) continue;
         float held=min(saturate(0.5+0.8*deep),0.95)*s.thick;
         float3 way=normalize(-stem), q=x/s.wide+s.seed*float3(1,1.7,0.6);
-        float n=0.5+lerp(0.55,0.75,s.young)*(lerp(heap(q/2.2),heap((q-0.75*dot(x/s.wide,way)*way)/0.8),0.6*s.young)-0.5);
+        float n=0.5+lerp(0.55,0.75,s.whole)*(lerp(heap(q/2.2),heap((q-0.75*dot(x/s.wide,way)*way)/0.8),0.6*s.whole)-0.5);
         if(fine) n+=0.4*(0.65*heap(q.zxy/0.7)+0.35*heap(q.yzx/0.3)-0.5);
         float share=held*held;
         o.x=1-(1-o.x)*(1-held);
@@ -113,7 +113,7 @@ float spray(float3 p,float3 drift,out float3 shot) {
         old=lerp(old,plain,0.7*(1-smoothstep(0.2,1,plain)));
         float foot=(lipAt(b,alongRim(b,off))-b.grid.y*b.pool.y-length(off))/size, fresh=(1-smoothstep(8,35,foot))*(1-smoothstep(0.45,0.75,(p.y-b.pool.x)/(54*size)));
         float haze=min(old,0.3*(1-smoothstep(16,32,foot))*(1-smoothstep(0.25,0.55,(p.y-b.pool.x)/(54*size))));
-        if(fresh>0) n=lerp(n,thrown(p,foot,size),saturate(5*fresh));
+        if(fresh>0) n=lerp(n,footBillows(p,foot,size),saturate(5*fresh));
         float bank=within(plain), share=shot.x/max(shot.x+bank,0.001), body=1-(1-bank)*(1-shot.x);
         n=lerp(n,shot.y,share);
         fresh=max(fresh,share);
@@ -137,7 +137,7 @@ float spray(float3 p,float3 drift) { float3 shot; return spray(p,drift,shot); }
 [numthreads(64,1,1)]
 void cs_main(uint3 lot:SV_GroupID,uint within:SV_GroupIndex) {
     uint3 c=blocked(lot.x,within,uint3(8,8,1),2*BOX);
-    c.z=uint(b.take.x)*c.z+uint(b.take.y);
+    c.z=uint(b.takes)*c.z+uint(b.take);
     float3 p=corner(b)+0.5*(float3(c)+0.5)*b.grid.z;
     dims.Store(c,p.y<b.pool.x-b.grid.z ? 0 : float4(spray(p,drifting(b)*b.pool.z),spread(airUv(b,p)),0));
 }
@@ -148,7 +148,7 @@ float dimmed(float3 p) { float3 uv=airUv(b,p); return any(uv<0) || any(uv>1) ? 0
 [numthreads(64,1,1)]
 void cs_main(uint3 lot:SV_GroupID,uint own:SV_GroupIndex) {
     uint2 size=(uint2(view.size)+1)/2;
-    uint each=b.take.x>1 ? 2 : 1;
+    uint each=b.takes>1 ? 2 : 1;
     uint2 few=(size+each-1)/each, to=tiled(lot.x,own,few), c=min(each*to+(each>1 ? uint2(quarter(b)) : uint2(0)),size-1);
     if(any(to>=few)) return;
     float2 screen=float2(c)+0.5, pixel=min(2*screen,view.size-0.5);
@@ -157,15 +157,15 @@ void cs_main(uint3 lot:SV_GroupID,uint own:SV_GroupIndex) {
     int3 px=int3(int2(pixel),0);
     float end=min(3*b.rim.z,view.near/max(1e-6,depth.Load(px)*dot(ray,view.ray_z.xyz)));
     // As far as the falling water, where that hides what is behind it.
-    int3 near=int3(b.take.w>0 ? int2(c) : int2(2*c/uint(b.weft.w)),0);
-    if(b.take.w>0) {
+    int3 near=int3(b.spray_beside>0 ? int2(c) : int2(2*c/uint(b.weft.w)),0);
+    if(b.spray_beside>0) {
         float before=far.Load(near).x;
         float4 clip=mul(b.was,float4(origin+(before>0 ? before : 1e4)*ray,1));
         float2 uv=clip.xy/max(clip.w,1e-6)*float2(0.5,-0.5)+0.5;
         if(clip.w>0 && all(uv>=0) && all(uv<1)) near.xy=int2(uv*view.size/2);
     }
     float at=far.Load(near).x;
-    float deep=14*(b.rim.w-b.pool.x)/54, open_way=at>0 ? smoothstep(0.3,0.9,b.take.w>0 ? far.Load(near).y : body.Load(near).a) : 1;
+    float deep=14*(b.rim.w-b.pool.x)/54, open_way=at>0 ? smoothstep(0.3,0.9,b.spray_beside>0 ? far.Load(near).y : body.Load(near).a) : 1;
     if(at>0) end=lerp(min(end,at+deep),end,open_way);
     float plane=ray.y<0 ? b.pool.x : b.rim.w+lerp(6,0.6*(b.rim.w-b.pool.x),b.clear.w);
     end=min(end,(plane-origin.y)/(ray.y<0 ? min(ray.y,-0.0001) : max(ray.y,0.0001)));
@@ -196,7 +196,6 @@ void cs_main(uint3 lot:SV_GroupID,uint own:SV_GroupIndex) {
         // The first throws keep to the sun's way. Spray takes next to nothing of the light it throws on, so that much of it
         // comes through a deep bank, from everywhere: that the grid has (shaders/cascadebounce.slang).
         float2 many=glow.SampleLevel(linearClamp,airUv(b,p),0).xy;
-        // Where the air is left to itself, one lobe stands for all throws: only the turned share of the way dims it.
         float sun=lerp(0.25*dot(phase,float3(1,0.7,0.5)*exp(-shade*float3(1,0.35,0.12)))+many.x,1.4*PI*hgPhase(0.7,towards)*exp(-0.15*shade)+0.6*(1/(1+0.11*shade)-exp(-0.15*shade)),loose);
         float3 lit=sunlight*sun+open*many.y;
         // However often it was thrown, more light leaves a billow on the sun's side. The nearer the falling water, the more of

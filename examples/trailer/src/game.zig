@@ -13,7 +13,7 @@ var frame: f32 = 0;
 var runs = true;
 /// Set by `--film`: every update is a frame.
 var stepped = false;
-var slices: f32 = 1;
+var pictures_a_frame: f32 = 1;
 /// Frames of `--run-up` still to go.
 var early: f32 = 0;
 /// Whether the shot shown has loose snow.
@@ -81,7 +81,7 @@ pub fn option(name: []const u8, value: []const u8) !bool {
         return true;
     }
     if (std.mem.eql(u8, name, "--slices")) {
-        slices = try std.fmt.parseFloat(f32, value);
+        pictures_a_frame = try std.fmt.parseFloat(f32, value);
         return true;
     }
     if (!std.mem.eql(u8, name, "--film")) return false;
@@ -113,16 +113,16 @@ pub fn update(app: *bagel.App, dt: f32) !void {
     if (app.bench_view) |v| if (dt == 0 and !stepped) {
         if (v >= 1000 + shots.frames or v >= shots.all.len and v < 1000) return error.InvalidView;
         frame = @floatFromInt(if (v < 1000) shots.all[v].from else v - 1000);
-        app.frame_seconds = 1.0 / (shots.rate * slices);
+        app.frame_seconds = 1.0 / (shots.rate * pictures_a_frame);
     };
     if (once(&app.input, .space)) runs = !runs;
     const now = shots.at(frame);
     if (once(&app.input, .right)) frame = @floatFromInt(shots.end(now) % shots.frames);
     if (once(&app.input, .left)) frame = @floatFromInt(shots.all[now -| 1].from);
     if (stepped) {
-        app.frame_seconds = 1.0 / (shots.rate * slices);
+        app.frame_seconds = 1.0 / (shots.rate * pictures_a_frame);
         if (dt > 0 or app.input.fresh.count() > 0) {
-            if (early > 0) early -= 1 / slices else frame += 1 / slices;
+            if (early > 0) early -= 1 / pictures_a_frame else frame += 1 / pictures_a_frame;
         }
     } else if (runs) frame += dt * shots.rate;
     // The benchmark of a shot is of that shot alone.

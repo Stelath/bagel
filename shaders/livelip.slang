@@ -33,8 +33,8 @@ static const float LIP_APART = 4;
 static const float LIP_ALONG = 26;
 
 /// How far the crest at `at` is in throwing its lip, in throws: it lands at 1.
-float lipPhase<let LONG : bool>(Live live, float2 at, float curl) {
-    return LONG ? curl : fmod(live.shore.x / LIVE_THROW + LIP_APART * valueNoise(at / LIP_ALONG, 4096, 113), LIP_AGAIN);
+float lipPhase(Live live, float2 at) {
+    return fmod(live.shore.x / LIVE_THROW + LIP_APART * valueNoise(at / LIP_ALONG, 4096, 113), LIP_AGAIN);
 }
 
 float rolledOver(float curl) { return smoothstep(0.8, 1.3, curl); }
@@ -113,7 +113,7 @@ Lip lipAt<let LONG : bool>(Live live, Texture2D<float4> shape, Texture2D<float4>
     // It falls the way its face looks. Where two crests run together that is along the wave, and nothing is thrown.
     float2 fall = -shape.SampleLevel(linear, liveUv(live, at + landward * (0.5 * wide)), 0).gb;
     broken *= smoothstep(0.7, 0.9, dot(fall, landward) / max(length(fall), 1e-4));
-    curl = lipPhase<LONG>(live, at, curl);
+    if (!LONG) curl = lipPhase(live, at);
     // The edge grows ragged as it goes; the throw itself starts evenly.
     float ragged = 0.3 * (valueNoise(at / 0.7, 4096, 111) - 0.5) + 0.12 * (valueNoise(at / 0.25, 4096, 112) - 0.5);
     if (LONG) ragged *= smoothstep(0.25, 0.6, high);

@@ -8,11 +8,11 @@ const R = gpu.Resource;
 
 pub const extent = [3]u32{ 3072, 360, 80 };
 const cells = extent[0] * extent[1] * extent[2];
-pub const wide = cells / 64;
+pub const wide_cells = cells / 64;
 /// Metres across that the finest cells are, and how many from them they are half as wide again.
 const finest = 0.06;
 const widens = 860.0;
-const stretch = 1 << 16;
+const stretch_parcels = 1 << 16;
 
 /// Where along the rim the finest cells are for an eye that is `along` it, and how many lie before them, for a look that goes
 /// `ahead`, from 1 along the rim to -1 back.
@@ -52,7 +52,7 @@ pub const Weave = struct {
     groups: [8]gpu.BindGroup,
 
     pub fn init(d: *gpu.Device, parcel_count: u32, uniform: gpu.Buffer, clamp: gpu.Sampler, noise: [2]R) !Weave {
-        const count = std.mem.alignForward(u32, parcel_count, stretch);
+        const count = std.mem.alignForward(u32, parcel_count, stretch_parcels);
         const parcels = try d.createBuffer(.{ .size = @as(u64, count) * 32, .usage = .{ .storage = true } });
         errdefer d.destroyBuffer(parcels);
         const water = try d.createBuffer(.{ .size = cells * 4, .usage = .{ .storage = true } });
@@ -126,7 +126,7 @@ pub const Weave = struct {
 };
 
 test "shaders repeat these constants" {
-    try @import("shared.zig").expectMirrored("cascade.slang", .{ .{ "WEAVE", extent }, .{ "FINEST", finest }, .{ "WIDENS", widens }, .{ "STRETCH", stretch } });
+    try @import("shared.zig").expectMirrored("cascade.slang", .{ .{ "WEAVE", extent }, .{ "FINEST", finest }, .{ "WIDENS", widens }, .{ "STRETCH_PARCELS", stretch_parcels } });
 }
 
 test "the finest cells lie next to the eye, and most of the rest where it looks" {

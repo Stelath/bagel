@@ -70,7 +70,7 @@ void cs_spray(uint3 id : SV_DispatchThreadID) {
         float drop = here - bed[before] - cells[before].h;
         float2 at = live.corner + (float2(cell) + float2(random(seed), random(seed))) * live.cell;
         // Most of it where the lip has just landed. It comes in bursts, each a throw of its own.
-        float phase = lipPhase<THROWN>(live, at, w.curl);
+        float phase = THROWN ? w.curl : lipPhase(live, at);
         float lands = smoothstep(0.7, 1, phase) * (1 - smoothstep(1.2, 2, phase));
         float burst = smoothstep(0.4, 0.85, valueNoise(at / 0.45 + t * 1.7, 4096, 131));
         float chance = 5 * smoothstep(0.05, 0.25, drop) * w.air * smoothstep(0.4, 1.2, fast) * lerp(0.05, 1, lands) * burst;

@@ -33,7 +33,7 @@ void land(float3 q,float3 v,float mass) {
 [shader("compute")]
 [numthreads(64,1,1)]
 void cs_main(uint3 id:SV_DispatchThreadID) {
-    float dt=b.lap.w;
+    float dt=b.lap_lasts;
     float cell=spacing(b);
     float height=b.rim.w-b.pool.x;
     bool fresh=b.sun.w>0;
@@ -45,12 +45,12 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float3 uv=jetUv(b,q);
     if(fresh || any(uv<0.01) || any(uv>0.99) || age>b.grid.y+0.5) {
         // Stratify the initial history so a cut does not have to wait a flight time to fill.
-        uint2 key=uint2(id.x,uint(b.lap.z*91));
+        uint2 key=uint2(id.x,uint(b.lap_ends*91));
         age=hash01(key,2)*(fresh ? b.grid.y : dt);
         float x=(float(id.x%384)+hash01(key,1))*cell;
         float arc=(b.arc.x-b.grid.w)*b.rim.z+x;
         float u=arc/(b.rim.z*b.arc.y);
-        float release=b.lap.z-age;
+        float release=b.lap_ends-age;
         float2 channel=shelf(noise,wrap,arc);
         float4 pulse=rough(noise,wrap,float2(arc*0.72,release*2.0));
         float4 inlet=fresh ? float4(1-channel.x,b.pool.y-0.65*channel.x,0,0) :
@@ -72,7 +72,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             v=lerp(flip,projected.xyz/raw.w,0.075);
         }
         v.y+=9.81*dt;
-        float4 curl=eddy(noise,wrap,q*0.83+float3(0.2,-0.85,0.1)*b.lap.z);
+        float4 curl=eddy(noise,wrap,q*0.83+float3(0.2,-0.85,0.1)*b.lap_ends);
         v+=dt*float3(1.8*curl.y,0.55*curl.z,1.45*curl.x);
         // In thin streams the colour-field gradient pulls the free edge back toward connected liquid.
         if(raw.w<2.5) {

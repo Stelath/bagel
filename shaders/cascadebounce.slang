@@ -1,5 +1,5 @@
 // Light thrown on many times in the spray, on the spray's own grid. Each frame hands it on once more between places a free
-// path apart, short ways and long ones by turns, so that it has settled within half a second. x what reaches a place of the
+// path apart, so that it has settled within half a second. x what reaches a place of the
 // sun, y of the sky, as shares of what falls on the open pool.
 import cascade;
 ConstantBuffer<Basin> b;
@@ -22,7 +22,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float2 old=before.Load(int4(int3(c),0)).xy;
     if(!all(old>=0 && old<4)) old=0; // before the first frame it holds anything
     float sun=exp(-TURNS*here.y);
-    float reach=b.grid.z*(b.turn.x+b.turn.y==0 || b.take.x>1 ? 2 : (b.turn.x==b.turn.y ? 11 : 5));
+    float reach=b.grid.z*(b.turn.x+b.turn.y==0 || b.takes>1 ? 2 : (b.turn.x==b.turn.y ? 11 : 5));
     // Spray left to itself stands many times denser, and there light gets no further than about a free path between throws.
     float most=lerp(1,8,b.clear.w);
     if(b.clear.w>0) reach=min(reach,max(b.grid.z,1.5/(TURNS*max(2.6*here.x,1e-3))));
@@ -45,5 +45,5 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             sum+=open;
         }
     }
-    after.Store(c,float4(lerp(old,min(sum/6,1.5),1-pow(0.75,1/b.take.x)),0,0));
+    after.Store(c,float4(lerp(old,min(sum/6,1.5),1-pow(0.75,1/b.takes)),0,0));
 }

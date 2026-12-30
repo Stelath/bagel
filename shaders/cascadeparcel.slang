@@ -18,7 +18,7 @@ RWStructuredBuffer<Atomic<uint>> torn; // of what flies alone, in cells four tim
 /// that as many leave in one moment as in the next.
 static const float TURN=1.3;
 float phased(uint i) {
-    return frac((float(i%STRETCH)+256*hash01(uint2(i,0),1))/STRETCH+hash01(uint2(i/STRETCH,0),9));
+    return frac((float(i%STRETCH_PARCELS)+256*hash01(uint2(i,0),1))/STRETCH_PARCELS+hash01(uint2(i/STRETCH_PARCELS,0),9));
 }
 
 /// Turbulence `wide` metres across that comes down the river to the lip at `along` it, `then` seconds.
@@ -26,8 +26,8 @@ float4 whirl(float along,float then,float wide,float row) { return rough(noise,w
 
 void born(inout Parcel p,uint i,float age,float now) {
     uint2 key=uint2(i,asuint(now));
-    float cell=(float(i/STRETCH)+hash01(key,2))*STRETCH/b.weft.z*WEAVE.x-b.lap.y;
-    float along=b.lap.x+FINEST*WIDENS*sinh(cell/WIDENS);
+    float cell=(float(i/STRETCH_PARCELS)+hash01(key,2))*STRETCH_PARCELS/b.weft.z*WEAVE.x-b.lap_weft.y;
+    float along=b.lap_weft.x+FINEST*WIDENS*sinh(cell/WIDENS);
     float then=now-age, deep=hash01(key,3);
     // Shelves of rock stay; what the river brings goes by, the smaller the sooner, and the sheet breaks across into waves
     // that come many times a second: drawn out by the fall, they are what is as high as wide further down.
@@ -58,15 +58,23 @@ groupshared uint cells[LIST];
 groupshared uint sums[LIST];
 groupshared uint coarse[COARSE];
 groupshared uint much[COARSE*4];
-void add(uint3 c,uint counts,bool flying) {
-    if(counts==0) return;
-    uint3 size=WEAVE/4;
-    uint i=flying ? c.x+size.x*(c.y+size.y*c.z) : weaveIndex(c);
-    uint key=flying ? 0x80000000|i : i, was;
-    uint at=((c.x&7)|((c.y&7)<<3)|((c.z&15)<<6))^(flying ? 0x1a5 : 0);
+static const uint TORN_KEY=0x80000000;
+uint placeOf(uint3 c) { return (c.x&7)|((c.y&7)<<3)|((c.z&15)<<6); }
+bool summed(uint at,uint key,uint counts) {
+    uint was;
     InterlockedCompareExchange(cells[at],NONE,key,was);
-    if(was==NONE || was==key) { InterlockedAdd(sums[at],counts); return; }
-    if(flying) torn[i].add(counts); else water[i].add(counts);
+    if(was!=NONE && was!=key) return false;
+    InterlockedAdd(sums[at],counts);
+    return true;
+}
+void addWater(uint3 c,uint counts) {
+    uint i=weaveIndex(c);
+    if(counts>0 && !summed(placeOf(c),i,counts)) water[i].add(counts);
+}
+void addTorn(uint3 c,uint counts) {
+    uint3 size=WEAVE/4;
+    uint i=c.x+size.x*(c.y+size.y*c.z);
+    if(counts>0 && !summed(placeOf(c)^0x1a5,TORN_KEY|i,counts)) torn[i].add(counts);
 }
 void shove(uint3 c,uint counts,int3 momentum) {
     uint k=c.x+WEAVE.x/2*(c.y+WEAVE.y/2*c.z);
@@ -81,19 +89,19 @@ bool step(uint i,out Parcel p,out float loose) {
     loose=0;
     p=(Parcel)0;
     if(i>=uint(b.weft.z)) return false;
-    float dt=b.lap.w, turn=TURN*b.grid.y, phase=b.lap.z/turn+phased(i);
+    float dt=b.lap_lasts, turn=TURN*b.grid.y, phase=b.lap_ends/turn+phased(i);
     p=parcels[i];
     float3 q=p.at.xyz, v=p.velocity.xyz;
 #ifdef START
     // After a cut: as they would fall without meeting, one fall ago. The steps up to now follow at once (src/render/weave.zig).
     float before=dt*ceil(1.2*b.grid.y/dt);
-    born(p,i,turn*frac(phase-before/turn),b.lap.z-before);
+    born(p,i,turn*frac(phase-before/turn),b.lap_ends-before);
     bool falls=false;
 #else
     // Its own age is its clock, so that many steps can be made in one frame.
     float since=p.velocity.w+dt;
     bool falls=since<turn;
-    if(!falls) { since-=turn; born(p,i,since,b.lap.z-turn*(frac(phase-since/turn+1e-3)-1e-3)); }
+    if(!falls) { since-=turn; born(p,i,since,b.lap_ends-turn*(frac(phase-since/turn+1e-3)-1e-3)); }
     else if(q.y>b.rim.w-b.pool.x) { parcels[i].velocity.w=since; return false; } // waits for its turn
 #endif
     if(falls) {
@@ -114,7 +122,7 @@ bool step(uint i,out Parcel p,out float loose) {
         float flies=alone(there,sets);
         loose=flies*flies;
         v-=dragged(v-0.5*float3(0,9.81*p.velocity.w,b.pool.y),flies,dt);
-        v+=dt*5*flies*eddy(noise,wrap,float3(q.x,q.y-5*b.lap.z,q.z)*0.9).xyz;
+        v+=dt*5*flies*eddy(noise,wrap,float3(q.x,q.y-5*b.lap_ends,q.z)*0.9).xyz;
         q+=dt*v;
         q.y+=4.905*dt*dt;
         v.y+=9.81*dt;
@@ -135,24 +143,24 @@ void cs_main(uint3 lot:SV_GroupID,uint within:SV_GroupIndex) {
     GroupMemoryBarrierWithGroupSync();
     Parcel p;
     float loose;
-    uint i=256*(lot.x+begun(uint(b.weft.z)/256,uint(b.take.y),uint(b.take.x)))+within;
+    uint i=256*(lot.x+begun(uint(b.weft.z)/256,uint(b.take),uint(b.takes)))+within;
     if(step(i,p,loose)) {
-        float3 at=weaveAt(b,b.lap,p.at.xyz);
+        float3 at=weaveAt(b,b.lap_weft,p.at.xyz);
         if(all(at>=1) && all(at<float3(WEAVE)-1)) {
             float counts=p.at.w*COUNTED;
             shove(uint3(at)/2,uint(4*counts),int3(4*counts*p.velocity.xyz));
-            bool seen=at.x>=b.sight.x && at.x<=b.sight.y;
+            bool seen=at.x>=b.sight_counted.x && at.x<=b.sight_counted.y;
             float3 centre=at-0.5, f=frac(centre);
             if(seen) [unroll] for(uint k=0;k<8;k++) {
                 uint3 delta=uint3(k&1,(k>>1)&1,k>>2);
                 float3 w=lerp(1-f,f,float3(delta));
-                add(uint3(centre)+delta,uint(counts*w.x*w.y*w.z+0.5),false);
+                addWater(uint3(centre)+delta,uint(counts*w.x*w.y*w.z+0.5));
             }
             float3 large=at/4-0.5;
-            if(seen && loose>0) add(min(uint3(max(large,0)+float3(hash01(uint2(i,0),11),hash01(uint2(i,0),12),hash01(uint2(i,0),13))),WEAVE/4-1),uint(counts*loose+0.5),true);
+            if(seen && loose>0) addTorn(min(uint3(max(large,0)+float3(hash01(uint2(i,0),11),hash01(uint2(i,0),12),hash01(uint2(i,0),13))),WEAVE/4-1),uint(counts*loose+0.5));
         }
     }
     GroupMemoryBarrierWithGroupSync();
-    for(n=within;n<LIST;n+=256) if(sums[n]>0) { uint i=cells[n]; if(i>=0x80000000) torn[i&0x7fffffff].add(sums[n]); else water[i].add(sums[n]); }
+    for(n=within;n<LIST;n+=256) if(sums[n]>0) { uint i=cells[n]; if(i>=TORN_KEY) torn[i^TORN_KEY].add(sums[n]); else water[i].add(sums[n]); }
     if(coarse[within]!=NONE) [unroll] for(uint k=0;k<4;k++) push[4*coarse[within]+k].add(much[4*within+k]);
 }

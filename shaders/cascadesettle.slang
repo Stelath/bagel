@@ -42,7 +42,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     uint2 p=uint2(id.x%size.x,id.x/size.x);
     if(p.y>=size.y) return;
 #ifdef HAZE
-    float each=b.take.x>1 ? 2 : 1;
+    float each=b.takes>1 ? 2 : 1;
 #else
     float each=b.weft.w;
 #endif

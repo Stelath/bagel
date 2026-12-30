@@ -8,15 +8,23 @@ struct Basin {
     float4 foam; // what light keeps of itself each time it is thrown on, in water full of air; w cubic metres over a metre of the rim a second
     float4 clear; // and in water that the fall has beaten none into yet; w 1 where the air is left to itself, or 0
     float4 weft; // the falling water's own cells: x where along the rim they are finest, in the jet's metres, y how many lie before it, z how many parcels there are, w how many pixels wide those are that it is marched through
-    float4 weft_was; // xy the last frame's
+    float2 weft_was; // the last frame's
+    float shot_stretches;
+    float spray_quarter;
     float4 bends[16]; // how far the rim stands out beyond its radius, metres, at 64 even steps along it
     float4 turn; // xy which of every four pixels the falling water is marched through this frame, zw how far the frame is drawn off its pixels
     float4x4 was; // the last frame's view, drawn on its pixels; all 0 for none
-    float4 lap;
-    float4 sight;
-    float4 take;
+    float2 lap_weft;
+    float lap_ends;
+    float lap_lasts;
+    float2 sight_counted;
+    float2 sight_standing;
+    float takes;
+    float take;
+    float cells_age;
+    float spray_beside;
 };
-float2 quarter(Basin b) { uint i=uint(b.weft_was.w); return float2(i==1 || i==2,i==1 || i==3); }
+float2 quarter(Basin b) { uint i=uint(b.spray_quarter); return float2(i==1 || i==2,i==1 || i==3); }
 struct Parcel {
     float4 at; // xyz, diameter in mm (negative for entrained air)
     float4 velocity; // xyz, remaining life
@@ -26,9 +34,10 @@ struct Shot {
     float wide;
     float3 root;
     float thick;
-    float young, since, seed, up;
+    float whole, since_apart, seed, _pad;
 };
-static const uint ALIVE = 4;
+static const uint STRETCH_SHOTS = 4;
+int lastShotOfStretch(int i) { return i|(int(STRETCH_SHOTS)-1); }
 static const uint3 BOX = uint3(128,40,128);
 static const uint GLASS = 128*40*128*5;
 float2 radial(Basin b, float u) {
@@ -133,8 +142,8 @@ static const float BEFORE=33; // how many lie behind the sheet
 static const float COUNTED=16777216;
 /// Water above the crest still has cells, up to here.
 static const float ABOVE=1.5;
-static const uint STRETCH = 65536;
-static const float TORN=900;
+static const uint STRETCH_PARCELS = 65536;
+static const float TORN_DIMS_A_METRE=900;
 uint2 tiled(uint lot,uint within,uint2 size) { uint wide=(size.x+7)/8; return 8*uint2(lot%wide,lot/wide)+uint2(within%8,within/8); }
 uint3 blocked(uint lot,uint within,uint3 block,uint3 size) {
     uint3 n=size/block;
@@ -143,12 +152,12 @@ uint3 blocked(uint lot,uint within,uint3 block,uint3 size) {
 float weaveRow(Basin b) { return (sqrt(b.rim.w-b.pool.x+2*ABOVE)-sqrt(ABOVE))/float(WEAVE.y); }
 /// How thick a cell is.
 float weaveDeep(float3 q) { return 0.04*(1+0.75*fallen(q)); }
-float3 weaveSize(Basin b,float4 weft,float3 q) {
+float3 weaveSize(Basin b,float2 weft,float3 q) {
     float off=(q.x-weft.x)/(FINEST*WIDENS);
     return float3(FINEST*sqrt(1+off*off),2*sqrt(max(q.y,-ABOVE)+2*ABOVE)*weaveRow(b),weaveDeep(q));
 }
 /// Where `q` lies among the cells; cell i goes from i to i+1.
-float3 weaveAt(Basin b,float4 weft,float3 q) {
+float3 weaveAt(Basin b,float2 weft,float3 q) {
     float off=(q.x-weft.x)/(FINEST*WIDENS);
     return float3(weft.y+WIDENS*sign(off)*log(abs(off)+sqrt(1+off*off)),
         (sqrt(max(q.y,-ABOVE)+2*ABOVE)-sqrt(ABOVE))/weaveRow(b),

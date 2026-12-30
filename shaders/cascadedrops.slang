@@ -19,14 +19,14 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     uint i=id.x;
     float dt=b.pool.w;
     bool start=b.sun.w>0;
-    bool once=b.take.y==0;
+    bool opens_step=b.take==0;
     Parcel p = drops[i];
     uint2 seed = uint2(i,uint(b.pool.z*127));
     // Spread evenly along a lip some hundred metres long, few would fall where one can see them. So every other one falls near
     // the viewer, and the water and the air know nothing of it; the rest count double for them.
     bool shown=(i&1)==0;
     if(start || p.velocity.w<=0) {
-        if(!start && !once) return;
+        if(!start && !opens_step) return;
         float u=hash01(seed,1);
         if(shown) {
             float2 off=view.eye.xz-b.rim.xy;
@@ -102,8 +102,8 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     pos+=dt*v;
     float3 cell=(pos-corner(b))/b.grid.z;
     if(shown) {
-        if(once && diameter<0.24 && p.at.w>0) p.velocity.w=0;
-    } else if(once && all(cell>=0) && all(cell<float3(BOX))) {
+        if(opens_step && diameter<0.24 && p.at.w>0) p.velocity.w=0;
+    } else if(opens_step && all(cell>=0) && all(cell<float3(BOX))) {
         uint3 c=uint3(cell);
         uint j=5*(c.x+128*(c.y+40*c.z));
         float weight=2*clamp(diameter*diameter*diameter,0.02,16);

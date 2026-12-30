@@ -20,7 +20,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float much=float(counts[4*id.x]);
     float3 way=float3(asint(uint3(counts[4*id.x+1],counts[4*id.x+2],counts[4*id.x+3])));
     float off=(2*c.x+1-b.weft.y)/WIDENS, row=(2*c.y+1)*weaveRow(b)+sqrt(ABOVE);
-    float3 cell=weaveSize(b,b.weft,float3(b.weft.x+FINEST*WIDENS*sinh(off),row*row-2*ABOVE,0));
+    float3 cell=weaveSize(b,b.weft.xy,float3(b.weft.x+FINEST*WIDENS*sinh(off),row*row-2*ABOVE,0));
     veer.Store(c,float4(much>0 ? way/much : 0,much/(4*COUNTED*8*cell.x*cell.y*cell.z)));
 }
 #else
@@ -39,17 +39,17 @@ float at(int3 c) { c=clamp(c,0,int3(SIZE)-1); return float(counts[c.x+SIZE.x*(c.
 [numthreads(256,1,1)]
 void cs_main(uint3 id:SV_DispatchThreadID) {
     int3 c=int3(id.x%SIZE.x,id.x/SIZE.x%SIZE.y,id.x/(SIZE.x*SIZE.y));
-    if((c.x+1)*int(WIDE)<b.sight.z || c.x*int(WIDE)>b.sight.w) return;
+    if((c.x+1)*int(WIDE)<b.sight_standing.x || c.x*int(WIDE)>b.sight_standing.y) return;
     // Smoother along the fall and through it: a surface that slants across the rows would show them as steps.
     float sum=0.07*(at(c+int3(1,0,0))+at(c-int3(1,0,0))-2*at(c));
     [unroll] for(int k=0;k<9;k++) { int2 to=int2(k%3,k/3)-1; sum+=(to.x==0 ? 0.5 : 0.25)*(to.y==0 ? 0.5 : 0.25)*at(c+int3(0,to)); }
     float off=((c.x+0.5)*WIDE-b.weft.y)/WIDENS, row=(c.y+0.5)*WIDE*weaveRow(b)+sqrt(ABOVE);
-    float3 cell=WIDE*weaveSize(b,b.weft,float3(b.weft.x+FINEST*WIDENS*sinh(off),row*row-2*ABOVE,0));
+    float3 cell=WIDE*weaveSize(b,b.weft.xy,float3(b.weft.x+FINEST*WIDENS*sinh(off),row*row-2*ABOVE,0));
     float here=sum/(COUNTED*cell.x*cell.y*cell.z);
 #ifdef VEIL
     cloth[uint3(c)]=here;
 #else
-    cloth.Store(uint3(c),float2(here,TORN*torn.SampleLevel(linearClamp,(float3(c)+0.5)/float3(SIZE),0)));
+    cloth.Store(uint3(c),float2(here,TORN_DIMS_A_METRE*torn.SampleLevel(linearClamp,(float3(c)+0.5)/float3(SIZE),0)));
 #endif
 }
 #endif
