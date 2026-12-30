@@ -1,5 +1,3 @@
-//! A metal flange whose coat has been heated through: rust brown, orange and slate in patches, rubbed bright on its edges.
-
 const material = @import("material");
 const smooth = material.smooth;
 

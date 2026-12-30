@@ -1,13 +1,10 @@
-// The waves of cloud too short for planetweather.slang's maps, a volume filled once (src/render/planet.zig) that tiles on every
-// side: Perlin's gradient noise with lumps of a quarter of it in red, an eighth, a sixteenth and a thirty-second in alpha, a half
-// their middle and a sixth their spread.
 import shared;
 
 static const uint VOLUME = 128;
 
 [format("rgba16f")] WTexture3D<float4> volume;
 
-/// Three even numbers from 0 to 1 for a lattice point (Jarzynski and Olano 2020, "Hash Functions for GPU Rendering", pcg3d).
+/// Jarzynski and Olano 2020, "Hash Functions for GPU Rendering", pcg3d.
 float3 scatter(uint3 v, uint salt) {
     v = (v + salt * uint3(97, 57, 131)) * 1664525u + 1013904223u;
     v.x += v.y * v.z;
@@ -20,7 +17,6 @@ float3 scatter(uint3 v, uint salt) {
     return float3(v) * 2.3283064e-10;
 }
 
-/// Perlin's gradient noise, -1 to 1 at the outside.
 float gradient(float3 at, uint period, uint salt) {
     float3 u = at * period;
     int3 cell = int3(floor(u));

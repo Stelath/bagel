@@ -1,5 +1,3 @@
-//! Grass that a dry summer has bleached to straw, matted down, little else in it.
-
 const material = @import("material");
 const rust = @import("heath_rust.zig");
 

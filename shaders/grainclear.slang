@@ -1,4 +1,3 @@
-// Empties what shaders/graindraw.slang laid the last time, in the tiles it reached.
 import shared;
 import grain;
 

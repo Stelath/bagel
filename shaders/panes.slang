@@ -1,8 +1,3 @@
-// Panes of glass (src/render/panes.zig), drawn over the shaded scene from the farthest to the nearest. What a pane mirrors
-// and what lights the dirt on it change little across it, so rays for both leave the corners of a coarse grid and the
-// picture blends between them; the sun on the dirt is looked up where it is drawn. What they mirror that is also in the
-// picture is taken from the last one, in a pass of its own before the scene is shaded (vs_mirror, fs_mirror); where the device
-// traces rays, each pixel's own finds all of it (fs_panes in shaders/gi.slang).
 import shared;
 import sky;
 import shadow;
@@ -16,11 +11,11 @@ import rooms;
 ConstantBuffer<View> view;
 StructuredBuffer<Pane> panes;
 #ifdef MIRROR
-Texture2D<float4> last_lit; // the last picture
+Texture2D<float4> last_lit;
 Texture2D<float> depth;
 #else
-Texture2D<float4> dirt; // its colour, and in alpha its cover
-Texture2D<float4> seen; // fs_mirror's
+Texture2D<float4> dirt;
+Texture2D<float4> seen;
 #endif
 #ifdef ROOMS
 ConstantBuffer<Rooms> rooms;
@@ -44,12 +39,9 @@ MirrorOut vs_mirror(uint vid : SV_VertexID) {
 }
 
 static const uint MIRROR_STEPS = 28;
-/// How far a mirrored ray looks, and its first step, in metres.
 static const float MIRROR_FAR = 60;
 static const float MIRROR_NEAR = 0.15;
 
-/// How far `at`, from the eye, lies behind what the picture shows there, in metres along the view, and where that is on
-/// screen; far in front outside of it.
 float behindShown(float3 at, out float2 uv) {
     float4 clip = projectRelative(view, at);
     uv = clip.xy / clip.w * float2(0.5, -0.5) + 0.5;
@@ -57,12 +49,9 @@ float behindShown(float3 at, out float2 uv) {
     return clip.w - view.near / max(depth.Load(int3(int2(uv * view.size), 0)), 1e-7);
 }
 
-/// What a pane mirrors, where the picture shows it: a ray stepped through the depth buffer in growing steps, then halved
-/// to where it goes in. In alpha how far to trust it.
 [shader("fragment")]
 float4 fs_mirror(MirrorOut input) : SV_Target {
     float2 px = input.position.xy * 2;
-    // The pane itself hidden.
     if (view.near / input.position.z > view.near / max(depth.Load(int3(int2(px), 0)), 1e-7) + 0.02) discard;
     if (gi.history != 1) return 0;
     Pane p = panes[input.pane];
@@ -75,7 +64,6 @@ float4 fs_mirror(MirrorOut input) : SV_Target {
     float2 uv;
     for (uint i = 0; i < MIRROR_STEPS; i++) {
         float over = behindShown(local + d * t, uv);
-        // Behind it by less than the step went: it was there.
         if (over > 0 && over < 1.5 * (t - last) + 0.1) {
             float lo = last;
             float hi = t;
@@ -98,14 +86,10 @@ float4 fs_mirror(MirrorOut input) : SV_Target {
     return 0;
 }
 #else
-/// Mirrored in src/render/panes.zig.
 static const uint GRID = 8;
-/// Of what dirt scatters, the share that goes on through.
 static const float THROUGH = 0.65;
-/// Rays for the light on each side.
 static const uint RAYS = 8;
 
-/// The light that comes to `p` along `-d`.
 float3 arriving(float3 p, float3 d) {
 #ifdef ROOMS
     Kept kept;
@@ -138,7 +122,7 @@ struct PaneOut {
     float3 world : WORLD;
     float2 uv : UV;
     float3 mirrored : MIRRORED;
-    float3 scattered : SCATTERED; // by dirt that covers all and is white, but for the sun
+    float3 scattered : SCATTERED;
     nointerpolation uint pane : PANE;
 };
 
@@ -158,7 +142,6 @@ PaneOut vs_main(uint vid : SV_VertexID) {
 #else
     float clear = 0;
 #endif
-    // From inside the pane's edge, out of the frame about it.
     float3 from = p.corner.xyz + lerp(0.12, 0.88, at.x) * p.across.xyz + lerp(0.12, 0.88, at.y) * p.up.xyz;
     o.mirrored = arriving(from + clear * n, reflect(normalize(o.world - view.eye.xyz), n));
     o.scattered = p.across.w > 0 ? ((1 - THROUGH) * lightOn(from + clear * n, n) + THROUGH * lightOn(from - clear * n, -n)) / PI : 0;
@@ -166,7 +149,6 @@ PaneOut vs_main(uint vid : SV_VertexID) {
     return o;
 }
 
-/// The same with what is about it, as the pane is drawn in full.
 float4 mirroredAt(float2 px) {
     float2 at = px * 0.5 - 0.5;
     float2 f = frac(at);

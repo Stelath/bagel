@@ -51,12 +51,10 @@ jobs:
           [ "${sum%% *}" = "$SHA256" ] || { echo "SHA-256 mismatch: $sum"; exit 1; }
           if [ "$EXT" = zip ]; then 7z x -bd "zig.$EXT" > /dev/null; else tar -xJf "zig.$EXT"; fi
           echo "$RUNNER_TEMP/$ZIG" >> "$GITHUB_PATH"
-          # One cache location on every OS, so the cache step below can name it.
           echo "ZIG_GLOBAL_CACHE_DIR=$RUNNER_TEMP/zig-cache" >> "$GITHUB_ENV"
 
       - uses: actions/cache@v4
         with:
-          # p/ holds the downloaded package archives.
           path: ${{ runner.temp }}/zig-cache/p
           key: zig-pkg-${{ runner.os }}-${{ hashFiles('**/build.zig.zon') }}
 

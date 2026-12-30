@@ -1,22 +1,14 @@
-//! The stand-in ground sets, generated on the build machine: for each layer of the game's ground, four tiling
-//! 512x512 PNGs (base colour, normal, roughness, height) that bagel's ground bake reads as it reads scanned
-//! surfaces. Each layer's mean colour is the flat colour the ground had before it had textures, so the hills
-//! look as they did from afar. Usage: ground <output folder>; writes `<layer>_<map>.png`.
-
 const std = @import("std");
 
 const side = 512;
 
-/// One layer: its look in linear colour, the metres a tile covers, how deep its relief is.
 pub const Layer = struct {
     name: []const u8,
     metres: f32,
-    /// The mean linear base colour, and the colours its noise runs between around it.
     mean: [3]f32,
     dark: [3]f32,
     light: [3]f32,
     roughness: f32,
-    /// Metres from the lowest to the highest point of the relief, for the normal map.
     relief: f32,
     pattern: Pattern,
 };
@@ -53,7 +45,6 @@ pub fn main(init: std.process.Init) !void {
     }
 }
 
-/// The layer's four images, RGBA, `side` square, in `maps` order.
 pub fn generate(gpa: std.mem.Allocator, l: Layer) ![4][]u8 {
     const height = try gpa.alloc(f32, side * side);
     defer gpa.free(height);
@@ -72,7 +63,6 @@ pub fn generate(gpa: std.mem.Allocator, l: Layer) ![4][]u8 {
     };
     var images: [4][]u8 = undefined;
     for (&images) |*image| image.* = try gpa.alloc(u8, side * side * 4);
-    // Colour in linear, scaled per channel to the layer's mean.
     const colour = try gpa.alloc([3]f32, side * side);
     defer gpa.free(colour);
     var sum: [3]f64 = @splat(0);
@@ -86,7 +76,7 @@ pub fn generate(gpa: std.mem.Allocator, l: Layer) ![4][]u8 {
         const h = (height[i] - lo) / (hi - lo);
         for (0..3) |c| images[0][i * 4 + c] = srgb(colour[i][c] * l.mean[c] / @as(f32, @floatCast(sum[c] / (side * side))));
         images[0][i * 4 + 3] = 255;
-        // Central differences in metres, wrapping; up the image is minus a row, as the glTF normal map's green.
+        // Up the image is minus a row, as the glTF normal map's green.
         const right = (height[y * side + (x + 1) % side] - lo) / (hi - lo);
         const left = (height[y * side + (x + side - 1) % side] - lo) / (hi - lo);
         const down = (height[((y + 1) % side) * side + x] - lo) / (hi - lo);
@@ -103,17 +93,14 @@ pub fn generate(gpa: std.mem.Allocator, l: Layer) ![4][]u8 {
     return images;
 }
 
-/// Height and tone (0 dark to 1 light) of `p` at (u, v) in the tile, 0 to 1, repeating.
 fn pattern(p: Pattern, u: f32, v: f32) [2]f32 {
     return switch (p) {
         .leaves => leaves: {
-            // Overlapping leaves: cells whose nearest feature point is a leaf, each with its own tone.
             const c = cells(u, v, 22, 1);
             const n = fbm(u, v, 8, 1, 4, 11);
             break :leaves .{ smooth(0, 0.5, c.f2 - c.f1) * 0.7 + 0.3 * n, 0.6 * c.id + 0.4 * n };
         },
         .blades => blades: {
-            // Grass: fine streaks stretched along one direction, over soft clumps.
             const s = fbm(u, v, 64, 8, 3, 21);
             const n = fbm(u, v, 6, 1, 4, 22);
             break :blades .{ 0.6 * s + 0.4 * n, 0.5 * s + 0.5 * n };
@@ -124,14 +111,12 @@ fn pattern(p: Pattern, u: f32, v: f32) [2]f32 {
             break :moss .{ 0.5 * (1 - c.f1 * 1.6) + 0.5 * n, 0.3 * c.id + 0.7 * n };
         },
         .slabs => slabs: {
-            // Slabs of rock between cracks, rough on top.
             const c = cells(u, v, 6, 41);
             const n = fbm(u, v, 16, 1, 5, 42);
             const crack = smooth(0, 0.08, c.f2 - c.f1);
             break :slabs .{ crack * (0.6 + 0.2 * c.id) + 0.25 * n, 0.25 + 0.35 * crack * c.id + 0.4 * n };
         },
         .pebbles => pebbles: {
-            // Rounded stones packed together, each a dome of its own tone.
             const c = cells(u, v, 14, 51);
             const n = fbm(u, v, 32, 1, 3, 52);
             const dome = @sqrt(@max(0, 1 - std.math.pow(f32, c.f1 / @max(c.f2, 1e-4) * 1.25, 2)));
@@ -158,7 +143,6 @@ fn unit(h: u32) f32 {
     return @as(f32, @floatFromInt(h >> 8)) / (1 << 24);
 }
 
-/// Value noise of `period` cells across the tile and `period / stretch` down it, 0 to 1.
 fn value(u: f32, v: f32, period: u32, stretch: u32, seed: u32) f32 {
     const x = u * @as(f32, @floatFromInt(period));
     const y = v * @as(f32, @floatFromInt(period / stretch));
@@ -193,8 +177,6 @@ pub fn fbm(u: f32, v: f32, period: u32, stretch: u32, octaves: u32, seed: u32) f
     return sum / norm;
 }
 
-/// Worley noise of `period` cells across the tile: the nearest and second nearest feature points, in cells, and
-/// the nearest's own value, 0 to 1.
 fn cells(u: f32, v: f32, period: u32, seed: u32) struct { f1: f32, f2: f32, id: f32 } {
     const fp: f32 = @floatFromInt(period);
     const x = u * fp;
@@ -233,7 +215,6 @@ pub fn srgb(l0: f32) u8 {
     return unorm(if (l <= 0.0031308) l * 12.92 else 1.055 * std.math.pow(f32, l, 1.0 / 2.4) - 0.055);
 }
 
-/// An RGBA PNG of a square `rgba`, its image data in stored (uncompressed) deflate blocks.
 pub fn png(gpa: std.mem.Allocator, rgba: []const u8) ![]u8 {
     const width: u32 = @intCast(std.math.sqrt(rgba.len / 4));
     var raw: std.ArrayList(u8) = .empty;
@@ -288,7 +269,6 @@ test "each layer tiles, keeps its mean colour and spans its whole height range" 
             m.* += linear(images[0][i * 4 + c]);
         };
         for (mean, l.mean) |m, want| try std.testing.expectApproxEqAbs(want, @as(f32, @floatCast(m / (side * side))), 0.004);
-        // Across the tile's edge the height steps no more than it does between any two neighbours inside.
         var inside: u16 = 0;
         var edge: u16 = 0;
         var lo: u8 = 255;

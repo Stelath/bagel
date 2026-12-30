@@ -1,4 +1,3 @@
-// The calls of NVIDIA's NGX that take more than Zig sees of its headers. What the images hold belongs to the engine.
 #include <vulkan/vulkan.h>
 #include <cstdio>
 #include <cstdlib>
@@ -12,7 +11,6 @@
 static const char project[] = "9f3df7c0-f2b1-4cd7-8945-faab2fd78f48";
 static const char engine[] = "1";
 
-// Which of them, as `Kind` in dlss.zig.
 enum Kind { SUPER_RESOLUTION, RAY_RECONSTRUCTION, FRAME_GENERATION };
 static const NVSDK_NGX_Feature features[] = {NVSDK_NGX_Feature_SuperSampling, NVSDK_NGX_Feature_RayReconstruction, NVSDK_NGX_Feature_FrameGeneration};
 static const char *const available[] = {NVSDK_NGX_Parameter_SuperSampling_Available, NVSDK_NGX_Parameter_SuperSamplingDenoising_Available, NVSDK_NGX_Parameter_FrameGeneration_Available};
@@ -56,7 +54,6 @@ extern "C" void dlss_close(Dlss *s) {
     std::free(s);
 }
 
-// `shown` is the finished picture's format, for Frame Generation alone.
 extern "C" Dlss *dlss_open(VkInstance instance, VkPhysicalDevice physical, VkDevice device, PFN_vkGetInstanceProcAddr get, Kind kind,
                            VkCommandBuffer commands, const uint32_t size[2], const uint32_t out[2], VkFormat shown) {
     auto s = static_cast<Dlss *>(std::calloc(1, sizeof(Dlss)));
@@ -118,7 +115,6 @@ static void images_of(const Dlss *s, int count, const VkImage images[], const Vk
     }
 }
 
-// Colour, depth, motion, what is written and the exposure, in this order.
 extern "C" bool dlss_draw(Dlss *s, VkCommandBuffer commands, const VkImage images[5], const VkImageView views[5],
                           const float jitter[2], bool reset, float milliseconds) {
     NVSDK_NGX_Resource_VK r[5];
@@ -138,7 +134,6 @@ extern "C" bool dlss_draw(Dlss *s, VkCommandBuffer commands, const VkImage image
     return did("evaluate", NGX_VULKAN_EVALUATE_DLSS_EXT(commands, s->handle, s->parameters, &e));
 }
 
-// The same, then what the surfaces scatter, what they mirror, and their normals with the roughness in alpha.
 extern "C" bool dlss_rays_draw(Dlss *s, VkCommandBuffer commands, const VkImage images[8], const VkImageView views[8],
                                const float jitter[2], bool reset, float milliseconds) {
     NVSDK_NGX_Resource_VK r[8];
@@ -166,7 +161,6 @@ struct Camera {
     float near, fov_y;
 };
 
-// The finished picture, depth, motion, the picture half way from the last one to it and, if there is one, the glass's bend.
 extern "C" bool dlss_frames_draw(Dlss *s, VkCommandBuffer commands, const VkImage images[5], const VkImageView views[5],
                                  const Camera *camera, bool reset) {
     NVSDK_NGX_Resource_VK r[4];
@@ -181,7 +175,7 @@ extern "C" bool dlss_frames_draw(Dlss *s, VkCommandBuffer commands, const VkImag
         bent = NVSDK_NGX_Create_ImageView_Resource_VK(views[4], images[4], {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}, VK_FORMAT_R16G16B16A16_SFLOAT, (s->out[0] + 1) / 2, (s->out[1] + 1) / 2, false);
         e.pBidirectionalDistortionField = &bent;
     }
-    // NGX multiplies rows by matrices whose rows lie together in memory: Bagel's columns, which do.
+    // NGX multiplies rows by matrices whose rows lie together in memory.
     const float y = std::tan(camera->fov_y / 2), x = y * s->out[0] / s->out[1], n = camera->near;
     float to_clip[4][4] = {{1 / x}, {0, 1 / y}, {0, 0, 0, -1}, {0, 0, n, 0}};
     float from_clip[4][4] = {{x}, {0, y}, {0, 0, 0, 1 / n}, {0, 0, -1, 0}};
@@ -198,9 +192,9 @@ extern "C" bool dlss_frames_draw(Dlss *s, VkCommandBuffer commands, const VkImag
     std::memcpy(o.cameraRight, camera->axes[0], sizeof camera->eye);
     std::memcpy(o.cameraUp, camera->axes[1], sizeof camera->eye);
     std::memcpy(o.cameraFwd, camera->axes[2], sizeof camera->eye);
-    o.motionVectorsInvalidValue = 1e9f; // All are valid, 0 too.
+    o.motionVectorsInvalidValue = 1e9f;
     o.cameraNear = n;
-    o.cameraFar = 1e6f; // There is none.
+    o.cameraFar = 1e6f;
     o.cameraFOV = camera->fov_y;
     o.cameraAspectRatio = x / y;
     o.depthInverted = true;

@@ -1,26 +1,14 @@
-//! The renderer's parts that a game can hand to a package, and what it is told to do when two packages want the same
-//! one. Only the build reads this (`addGame` in build.zig): the choice becomes a line of each shader's source, so a frame
-//! never makes it. The parts from `rebuild` on are chosen as the game starts instead (src/steps.zig).
 const std = @import("std");
 
 pub const Part = enum {
-    /// How a material answers light: a struct that conforms to `ISurface` in shaders/lighting.slang.
     surface,
-    /// What lies between a surface and the camera, as haze, fog and shafts of light: one that conforms to `IAir` there.
     air,
-    /// What lights there are besides the sun: one that conforms to `ILights` there.
     lights,
-    /// Where a material's textures are read: one that conforms to `ITextures` there.
     textures,
-    /// What is seen where nothing stands in front: one that conforms to `ISky` there.
     sky,
-    /// What makes the steady picture of the surface's size from the one drawn: a `Step` in Zig, in place of the engine's
-    /// temporal anti-aliasing.
     rebuild,
-    /// What makes pictures to show between two drawn ones: a `Step` in Zig. The engine has none of its own.
     between,
 
-    /// Whether a line of the shaders' source chooses it.
     pub fn shades(part: Part) bool {
         return part != .rebuild and part != .between;
     }
@@ -28,65 +16,43 @@ pub const Part = enum {
 
 pub const Gpu = enum { metal, vulkan, webgpu };
 
-/// What a package's module is made for.
 pub const Kit = struct { target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, gpu: Gpu };
 
 pub const Package = struct {
     part: Part,
-    /// The struct in `module` that does the part.
     name: []const u8,
-    /// The Slang or Zig file's name without its extension.
     module: []const u8,
-    /// The game's own file; null for one of the engine's, in shaders/.
     file: ?std.Build.LazyPath = null,
-    /// For a `Step` that takes more than `file`, as a vendor's library does: its Zig module, or null where it cannot be built,
-    /// because the system is another or the library is not there. Not called for the browser.
     make: ?*const fn (*std.Build, Kit) ?*std.Build.Module = null,
-    /// Whether it leaves the light under skin to the renderer (src/render/skin.zig).
     spreads: bool = false,
-    /// Whether it draws a whole planet: shaders/planet.slang's textures and `Environment.planet` are then bound for it.
     planet: bool = false,
-    /// As its `Step.raw`: the game then gets the shaders that leave light its grain and draw the guides.
     raw: bool = false,
 };
 
-/// What becomes of a part when more than one of a game's packages does it. Without a word from the game, the build stops.
 pub const Clashes = struct {
-    /// `last` takes the last in the game's list.
     surface: enum { refuse, last } = .refuse,
-    /// `stack` keeps them all, each in front of the one before it in the list.
     air: enum { refuse, last, stack } = .refuse,
     lights: enum { refuse, last } = .refuse,
     textures: enum { refuse, last } = .refuse,
     sky: enum { refuse, last } = .refuse,
-    /// `first` takes the first in the game's list that runs on the graphics card there is.
     rebuild: enum { refuse, first } = .refuse,
     between: enum { refuse, first } = .refuse,
 };
 
 pub const realistic: Package = .{ .part = .surface, .name = "Realistic", .module = "realistic" };
 pub const haze: Package = .{ .part = .air, .name = "Haze", .module = "haze" };
-/// Dusty air in the boxes of `Environment.dust`, to stack on `haze`: shafts of sun, and motes in them.
 pub const dust: Package = .{ .part = .air, .name = "Dusty", .module = "dust" };
 pub const daylight: Package = .{ .part = .lights, .name = "Daylight", .module = "daylight" };
-/// The lamps of `Environment.lamps`.
 pub const lamps: Package = .{ .part = .lights, .name = "Lamps", .module = "lamps" };
-/// Light in two flat bands, as a cartoon's.
 pub const cel: Package = .{ .part = .surface, .name = "Cel", .module = "cel" };
-/// `realistic` and, where a material's `Finish` asks for them, clear coats, cloth, skin, thin sheets and glow.
 pub const layered: Package = .{ .part = .surface, .name = "LayeredRealistic", .module = "layered" };
-/// `layered` and people: skin that light spreads under, over the picture as far as over the skin, and hair lit along itself.
 pub const people: Package = .{ .part = .surface, .name = "RealisticPeople", .module = "people", .spreads = true };
 pub const plain: Package = .{ .part = .textures, .name = "Plain", .module = "plain" };
-/// Textures that do not show their repeat, where a material's `Finish.vary` asks for it.
 pub const varied: Package = .{ .part = .textures, .name = "Varied", .module = "varied" };
-/// The sky over flat land, with its weather.
 pub const dome: Package = .{ .part = .sky, .name = "Dome", .module = "dome" };
-/// `Environment.planet` from any height: its air, sea and clouds, down to the edge and past it.
 pub const planet: Package = .{ .part = .sky, .name = "WholePlanet", .module = "planet", .planet = true };
 pub const all = [_]Package{ realistic, haze, dust, daylight, lamps, cel, layered, people, plain, varied, dome, planet };
 
-/// The first two of `use` that do the same part where the game has not said what that should mean.
 pub fn clash(use: []const Package, clashes: Clashes) ?[2]Package {
     for (use, 0..) |a, i| for (use[i + 1 ..]) |b| {
         if (a.part != b.part) continue;
@@ -104,8 +70,6 @@ pub fn clash(use: []const Package, clashes: Clashes) ?[2]Package {
     return null;
 }
 
-/// The Slang module `parts`, which gives shaders/shading.slang the parts of a game that uses `use`: the engine's own
-/// where no package does one. Asserts that nothing clashes.
 pub fn source(arena: std.mem.Allocator, use: []const Package, clashes: Clashes) ![]const u8 {
     std.debug.assert(clash(use, clashes) == null);
     var out: std.Io.Writer.Allocating = .init(arena);
@@ -131,7 +95,6 @@ pub fn source(arena: std.mem.Allocator, use: []const Package, clashes: Clashes) 
     return out.written();
 }
 
-/// The Zig module `packages`, which gives src/steps.zig those of `use` that do a step.
 pub fn steps(arena: std.mem.Allocator, use: []const Package) ![]const u8 {
     var out: std.Io.Writer.Allocating = .init(arena);
     const w = &out.writer;

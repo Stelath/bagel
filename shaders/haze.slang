@@ -1,12 +1,9 @@
-// The engine's own air, the part `air` when a game picks no other: the sky's haze with the weather's fog and mist
-// (sky.slang), and the sun's shafts through them (mist.slang).
 import shared;
 import sky;
 import shadow;
 import lighting;
 
 struct Haze : IAir {
-    /// The sun is followed along the near part of the sightline. Beyond the cascades the air has the mean light.
     static float4 between(float3 world, float2 uv) {
 #if defined(WEATHER) && !defined(MEAN_CLOUDS)
         if (sky.fog_shadow_range > 0 && shadow.count > 0) {

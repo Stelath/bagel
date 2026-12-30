@@ -1,6 +1,3 @@
-// Grains that come down on loose ground lie on it from then on (src/render/pack.zig): those that go under its surface unseen,
-// and with LANDED those that came to rest where the picture shows it (shaders/grainfly.slang). Each leaves a heap of what it
-// weighs, which slides out from there.
 import shared;
 import grain;
 import pack;
@@ -21,9 +18,8 @@ RWStructuredBuffer<Grain> grains;
 float topAt(int2 cell) { return shape.Load(int3(cell & (PACK_SIDE - 1), 0)).x; }
 
 void lay(float3 at, float mass, GrainKind k, uint seed) {
-    // What stands for many lies as wide as those had drifted.
     float spread = min(0.5 * wideOf(k, 0.5), 0.05);
-    float room = mass / (k.many > 1 ? pack.weighs : max(pack.weighs, k.colour.w)); // a clod keeps its own
+    float room = mass / (k.many > 1 ? pack.weighs : max(pack.weighs, k.colour.w));
     float wide = max(pow(room / 2.09, 1.0 / 3.0), spread);
     int n = min(int(wide / pack.cell), 5);
     int2 c = int2(floor(at.xz / pack.cell));
@@ -54,7 +50,6 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     Landing l = landings[id.x];
     int2 cell = int2(floor(l.at.xz / pack.cell));
     if (l.mass <= 0 || !inSquare(pack, cell)) return;
-    // And not on what stands on it.
     if (abs(l.at.y - laidAt(heights, pack, l.at.xz).x - topAt(cell)) < 0.06) lay(l.at, l.mass, flight.kinds[l.kind], id.x * 7919u ^ pack.frame);
 #else
     if (id.x >= flight.total) return;

@@ -1,6 +1,3 @@
-//! A path through a wood, wet red-brown earth trodden flat: shallow dents that hold the damp, needles pressed into it, and
-//! pale flecks of bleached leaf and small stones.
-
 const material = @import("material");
 const litter = @import("litter_floor.zig");
 const smooth = material.smooth;
@@ -22,7 +19,6 @@ pub fn make(m: material.Maker) !material.Surface {
     for (dents, steps.inside, steps.id) |*d, in, id| d.* = smooth(0, 0.035, in) * (0.3 + 0.7 * id);
     const out = try m.surface();
     for (out.height, out.color, out.roughness, try m.blur(dents, 0.012), across, crumbs, grain) |*h, *c, *r, d, a, k, g| {
-        // Trodden flat where a foot stood, crumbly between.
         const loose = 1 - 0.75 * d;
         h.* = -0.010 * d + 0.0020 * a + loose * (0.0012 * k + 0.0003 * g);
         const wet = smooth(-0.4, 1, 1.6 * d - 0.5 * a);
@@ -31,14 +27,12 @@ pub fn make(m: material.Maker) !material.Surface {
     }
     m.scatter(.{ .density = 1600, .size = .{ 0.020, 0.0026 }, .smallest = 0.6, .seed = 10 }, litter.Needle{ .s = out, .bed = try m.blur(out.height, 0.004), .bright = 0.45 });
 
-    // The flecks come in drifts.
     const drift = try m.noise(.{ .size = .{ 0.4, 0.4 }, .seed = 6, .octaves = 3 });
     for (drift) |*v| v.* = smooth(-1.6, 1.4, v.*);
     const flecks = try m.patches(.{ .density = 60, .size = .{ 0.030, 0.020 }, .smallest = 0.17, .fine = 2.2, .corners = 0.7, .where = drift, .bend = .{ .x = try m.scale(crumbs, 0.0010), .y = try m.scale(grain, 0.0006) }, .seed = 20 });
     for (flecks.inside, flecks.id, flecks.half, crumbs, grain, 0..) |in, id, half, k, g, i| {
         const cover = smooth(0, 0.0006, in);
         if (cover == 0) continue;
-        // One in three is a stone, the rest scraps of leaf, browner and half sunk.
         const stone = id > 0.67;
         const dirt = smooth(0.2, 1.6, k + (if (stone) @as(f32, 0) else 0.5));
         const pale: material.Color = if (stone) .{ 0.27, 0.255, 0.24 } else .{ 0.28, 0.215, 0.165 };

@@ -1,6 +1,3 @@
-//! What makes a shirt of a cut cloth (wear.zig): a collar, the strip its snaps are on, and two pockets, each laid on the cloth as
-//! that hangs.
-
 const std = @import("std");
 const material = @import("material");
 const vec = material.space;
@@ -12,13 +9,10 @@ const splat = vec.splat;
 const smooth = vec.smooth;
 const Follow = material.Follow;
 
-/// Where it is closed up to, metres over the eyes of one of size 1.
 pub const top = -0.243;
 
 pub const Trim = struct { cloth: Surface, buttons: Surface };
 
-/// For `hung`, which `sewn` says of where each of its first points was before it hung; `quads` are how many of its own it has, before
-/// those of its hems.
 pub fn shirt(gpa: std.mem.Allocator, hung: Surface, sewn: []const V, quads: usize, eyes: V, tile: f32) !Trim {
     const w: Worn = try .init(gpa, hung, sewn, quads);
     const large = wear.size(eyes);
@@ -37,14 +31,12 @@ pub fn shirt(gpa: std.mem.Allocator, hung: Surface, sewn: []const V, quads: usiz
         const size = [2]f32{ 0.130 * large, 0.140 * large };
         try cloth.append(gpa, try w.patch(gpa, corner, size, .{ 72, 76 }, tile, struct {
             fn at(u: f32, v: f32) V {
-                // Its lower corners are cut off.
                 return .{ 0.5 + (u - 0.5) * (1 - 0.14 * smooth(0.86, 1, v)), v, 0.0012 };
             }
         }.at));
         const flap = corner + V{ -0.002, 0.006, 0 };
         try cloth.append(gpa, try w.patch(gpa, flap, .{ size[0] + 0.004, 0.052 * large }, .{ 76, 32 }, tile, struct {
             fn at(u: f32, v: f32) V {
-                // Longest in the middle, in a point.
                 const x = @abs(2 * u - 1);
                 return .{ u, v * (0.76 + 0.24 * smooth(0.75, 0, x)), 0.0030 + 0.0012 * v };
             }
@@ -55,14 +47,12 @@ pub fn shirt(gpa: std.mem.Allocator, hung: Surface, sewn: []const V, quads: usiz
     return .{ .cloth = try joined(gpa, cloth.items), .buttons = try joined(gpa, buttons.items) };
 }
 
-/// A garment as it hangs, found by where its cloth was as it was sewn.
 const Worn = struct {
     const cell = 0.02;
     hung: Surface,
     sewn: []const V,
     outer: usize,
     cells: std.AutoHashMapUnmanaged([3]i32, std.ArrayList(u32)) = .empty,
-    /// The quads each point is in.
     about: []std.ArrayList(u32),
 
     const Spot = struct { p: V, n: V, follow: ?Follow };
@@ -84,7 +74,6 @@ const Worn = struct {
         const c = key(p);
         var best: u32 = 0;
         var least: f32 = 1e9;
-        // Further out until something is there, and once more: what is near may lie past a cell's edge.
         var reach: i32 = 1;
         while (reach < 12) : (reach += 1) {
             var x = -reach;
@@ -105,13 +94,11 @@ const Worn = struct {
         }
         return best;
     }
-    /// The place on the cloth, as sewn, straight behind `p` or before it.
     fn on(w: Worn, p: V) V {
         var out = p;
         for (0..4) |_| out[2] = w.sewn[w.nearest(out)][2];
         return out;
     }
-    /// Where the cloth that was at `p` hangs.
     fn at(w: Worn, p: V) Spot {
         const near = w.nearest(p);
         var best: Spot = .{ .p = w.hung.points[near], .n = w.hung.normals[near], .follow = if (w.hung.follows.len > 0) w.hung.follows[near] else null };
@@ -145,8 +132,6 @@ const Worn = struct {
         return best;
     }
 
-    /// A piece of cloth `size` metres wide and high sewn on it down from `corner`, its edges turned under and stitched. `shape` says
-    /// where each of its places, 0 to 1 across and down, is instead, and how many metres it stands off.
     fn patch(w: Worn, gpa: std.mem.Allocator, corner: V, size: [2]f32, n: [2]usize, tile: f32, shape: fn (f32, f32) V) !Surface {
         const s = try grid(gpa, n, .{ size[0] / tile, size[1] / tile }, w.hung.follows.len > 0);
         for (s.points, 0..) |*p, i| {
@@ -163,7 +148,6 @@ const Worn = struct {
     }
 };
 
-/// A flat net of `n` quads whose image is `size` tiles large; row by row from the top left, facing him who looks at it.
 pub fn grid(gpa: std.mem.Allocator, n: [2]usize, size: [2]f32, bends: bool) !Surface {
     const quads = try gpa.alloc([4]u32, n[0] * n[1]);
     const uvs = try gpa.alloc([4][2]f32, quads.len);
@@ -181,7 +165,6 @@ pub fn grid(gpa: std.mem.Allocator, n: [2]usize, size: [2]f32, bends: bool) !Sur
     return .{ .points = points, .regions = &.{}, .follows = if (bends) try gpa.alloc(Follow, points.len) else &.{}, .quads = quads, .uvs = uvs };
 }
 
-/// A press stud, its middle `high` metres over the cloth's.
 fn snap(gpa: std.mem.Allocator, spot: Worn.Spot, high: f32) !Surface {
     const profile = [_][2]f32{ .{ 0, 0.0026 }, .{ 0.0026, 0.0024 }, .{ 0.0042, 0.0015 }, .{ 0.0048, 0.0006 }, .{ 0.0054, 0.0011 }, .{ 0.0062, 0.0009 }, .{ 0.0066, -0.0010 } };
     const s = try grid(gpa, .{ 28, profile.len - 1 }, .{ 1, 1 }, spot.follow != null);
@@ -196,9 +179,7 @@ fn snap(gpa: std.mem.Allocator, spot: Worn.Spot, high: f32) !Surface {
     return s;
 }
 
-/// Stands up round the neck, folds over and lies on the shirt, open in front, where it ends in points.
 fn collar(gpa: std.mem.Allocator, w: Worn, eyes: V, tile: f32) !Surface {
-    // The neck's edge of the shirt, by the turn about the neck from his front.
     const Rim = struct {
         turn: f32,
         i: u32,
@@ -219,7 +200,6 @@ fn collar(gpa: std.mem.Allocator, w: Worn, eyes: V, tile: f32) !Surface {
     if (rim.items.len < 8) return error.NoNeck;
     std.mem.sort(Rim, rim.items, {}, Rim.less);
     middle /= splat(@as(f32, @floatFromInt(rim.items.len)));
-    // The neck's own way up is square to its edge's ring.
     var up: V = @splat(0);
     for (rim.items, 0..) |r, k| up += vec.cross(w.hung.points[r.i] - middle, w.hung.points[rim.items[(k + 1) % rim.items.len].i] - middle);
     up = vec.unit(up);
@@ -231,7 +211,6 @@ fn collar(gpa: std.mem.Allocator, w: Worn, eyes: V, tile: f32) !Surface {
         const u = @as(f32, @floatFromInt(x)) / @as(f32, @floatFromInt(n[0]));
         const turn = std.math.lerp(0.20, std.math.tau - 0.20, u);
         const front = @min(u, 1 - u);
-        // Evened out over a few centimetres.
         var base: V = @splat(0);
         var shares: f32 = 0;
         var near: Rim = rim.items[0];
@@ -249,7 +228,6 @@ fn collar(gpa: std.mem.Allocator, w: Worn, eyes: V, tile: f32) !Surface {
         const stand = std.math.lerp(0.020, 0.032, smooth(0, 0.3, front));
         const fold = base + up * splat(stand) + out * splat(0.004);
         const long = std.math.lerp(0.074, 0.050, smooth(0, 0.22, front));
-        // It lands on the shirt, the points drawn to the front.
         var end = fold + out * splat(0.80 * long) - up * splat(0.60 * long) + along * splat(0.016 * smooth(0.12, 0, front));
         for (0..3) |_| if (under.near(end)) |i| {
             end += under.of.normals[i] * splat(0.0032 - vec.dot(end - under.of.points[i], under.of.normals[i]));

@@ -1,5 +1,3 @@
-//! Woven glass cloth, coated and matt, as thermal blankets are covered with; its folds are the mesh's.
-
 const material = @import("material");
 
 pub const size = .{ 0.4, 0.4 };

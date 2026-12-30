@@ -1,4 +1,3 @@
-//! Forest scene setup. The engine owns rendering, streaming and the frame loop.
 const bagel = @import("bagel");
 const reserve = @import("reference.zig");
 const camera = @import("camera.zig");
@@ -6,34 +5,24 @@ const sound = @import("sound.zig");
 
 pub const update = camera.update;
 
-/// Called by the entry point once a frame of a run with sound, after the camera has moved.
 pub fn listen(app: *bagel.App, dt: f32) void {
     sound.update(app, camera.walking, dt);
 }
 
-/// Trees and shrubs draw from their instances nearer than this, past about 440 m as voxels, and over the engine's
-/// 100 m band after it, which the regions kept loaded reach to and no further; past it trees draw from the world's
-/// canopy maps (tools/world/canopy.zig).
 const handover = 1000;
 const world_radius = handover + 100;
-/// With `--without canopy`: every region loaded, so instances draw to the horizon.
 const horizon_radius = 12_000;
 
 pub fn init(app: *bagel.App) !void {
     const world = try app.openWorld(if (app.canopy) world_radius else horizon_radius);
     const reference = world.populated("pasture_oak");
-    // Set by films of trees in a storm: at 20 m/s a crown goes some 20 cm as a whole and its boughs as far again against it.
     const broad: @FieldType(bagel.WorldKind, "wind") = .{ .wood = .{ .bend = 1, .branch = 3.5 }, .foliage = .{ .bend = 1, .branch = 3.5, .flutter = 1 } };
     const kinds = [_]bagel.WorldKind{
         .{ .kind = "broadleaf", .mesh = "tree", .wind = broad },
-        // Needles flutter less than leaves, and the trunk is stiffer.
         .{ .kind = "conifer", .mesh = "conifer", .wind = .{ .wood = .{ .bend = 0.8, .branch = 0.7 }, .foliage = .{ .bend = 0.8, .branch = 0.7, .flutter = 0.5 } } },
-        // The bend grows with height squared, so a bush a metre or two tall needs more of it to be seen to move.
         .{ .kind = "shrub", .mesh = "shrub", .wind = .{ .wood = .{ .bend = 6, .branch = 3 }, .foliage = .{ .bend = 6, .branch = 3, .flutter = 1.5 } } },
         .{ .kind = "fern", .mesh = "fern", .minimum_px = 4, .wind = .{ .wood = .{ .bend = 6, .branch = 3 }, .foliage = .{ .bend = 6, .branch = 3, .flutter = 1.5 } } },
         .{ .kind = "stump", .mesh = "stump", .minimum_px = 4 },
-        // Rocks stay clusters at every distance: as voxels their outline blocks against the sky, and their
-        // clusters cover very few pixels out at the horizon.
         .{ .kind = "rock", .mesh = "rock", .switch_px = 1e-6, .minimum_px = 3.5 },
         .{ .kind = "beech", .mesh = "beech", .wind = broad },
         .{ .kind = "birch", .mesh = "birch", .wind = broad },
@@ -59,7 +48,6 @@ pub fn init(app: *bagel.App) !void {
     };
     try app.drawWorld(.{
         .kinds = used[0..count],
-        // The ground sets build.zig bakes, each over the weight map the world tool writes for it (tools/world/cover.zig).
         .ground = &.{
             .{ .set = "litter", .map = "ground_litter", .relief = 0.026, .varied = !reference, .blades = if (reference) .{ .rosettes = true, .density = 14, .height = 0.185, .colour = .{ 0.056, 0.138, 0.026 } } else null },
             .{ .set = "meadow", .map = "ground_meadow", .flowers = "density_flowers", .blades = if (reference) .{ .mixed = true, .density = 640, .height = 0.45, .colour = .{ 0.064, 0.138, 0.0120 } } else .{ .density = 400, .height = 0.35, .colour = .{ 0.085, 0.175, 0.026 } } },
@@ -68,14 +56,11 @@ pub fn init(app: *bagel.App) !void {
             .{ .set = "pebbles", .map = "ground_pebbles", .excludes_grass = true, .relief = 0.054 },
         },
         .canopy = if (app.canopy) .{ .shape = "canopy_shape", .look = "canopy_look", .handover = handover } else null,
-        // A clear stream stained a little by the forest: the water's trial's values (docs/plan.md, milestone 13).
         .water = .{ .absorption = .{ 0.9, 0.35, 0.25 }, .scattering = .{ 0.04, 0.05, 0.05 } },
     });
     app.environment.exposure_compensation = 0.72;
     app.environment.tone_curve = .agx_contrast;
-    // Place the weather layers relative to the lowest terrain.
     app.environment.weather.fog_base += world.index.low;
-    // Summer visibility. Preserve the cloudless path and the dense fog presets.
     const sky = &app.environment.weather;
     if (sky.fog_density == 0 and sky.cloud_cover > 0) {
         sky.fog_density = 0.000035;
@@ -93,7 +78,6 @@ pub fn init(app: *bagel.App) !void {
         app.setEffects(.{ .screen_bounce = true, .irradiance_volume = true, .fine_casters = true, .voxel_switch_px = 28, .grass_range = 2.4 });
         app.environment.tree_height = 15;
         app.environment.far_ridges = 1050;
-        // A clearer noon blue than the standard air's, which AgX turns towards violet.
         app.environment.atmosphere.rayleigh_scattering[1] = 15.4e-6;
         app.environment.atmosphere.rayleigh_scattering[2] = 37e-6;
         app.environment.ground_albedo = .{ 0.155, 0.185, 0.096 };
@@ -106,7 +90,6 @@ pub fn init(app: *bagel.App) !void {
             sky.fog_density = 0.00011;
             sky.fog_shadow_range = 58;
             sky.fog_falloff = 700;
-            // Here in their drift the clouds leave the meadow, the cliff and the bank in the sun.
             app.environment.seconds = 337560;
         }
         sky.cloud_thickness = 320;

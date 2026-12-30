@@ -1,36 +1,21 @@
-//! Baked light, and the scene it is baked from: the two files between a game, the baker (tools/light) and the renderer
-//! (bakedlight.zig). Little-endian, no imports beyond std: the build makes this file its own module, `@import("light")`.
-//!
-//! The light is points in the air near surfaces. Level 0 is a box of cells four spacings a side; each level after it a box
-//! twice as far out, with twice the spacing (four times for the first). A cell some surface passes through holds a brick, 5
-//! points a side, those on its faces the same as its neighbours'; others are left to the next level, whose cells hold bricks
-//! wherever a finer cell has none. So a place is found in a step or two, as in Unreal's volumetric lightmaps.
-//!
-//! A point holds the light on six faces turned along the axes there and against them, as Valve's ambient cube does (McTaggart
-//! 2004, "Half-Life 2 / Valve Source Shading"): beside a wall two bands of spherical harmonics, as large, are a third off.
-//! The sun's and the lamps' own light is not in it, only what bounces.
+//! Bricks as in Unreal's volumetric lightmaps, six faces as in Valve's ambient cube (McTaggart 2004, "Half-Life 2 / Valve
+//! Source Shading").
 
 const std = @import("std");
 
 pub const V = @Vector(3, f32);
-/// Lux and candela in one of the numbers here: the renderer's `light_unit`.
 pub const unit = 1024;
 pub const max_levels = 6;
-/// Points a side of a brick, and in all.
 pub const side = 5;
 pub const brick_points = side * side * side;
 
-/// As the renderer's.
 pub const Instance = extern struct { position: [3]f32, scale: f32, rotation: [4]f32 };
-/// `Environment.Lamp`; `spread` is the cosine, below -1 for one that shines all round.
 pub const Lamp = extern struct { position: [3]f32, radius: f32, light: [3]f32, reach: f32, facing: [3]f32, spread: f32 };
 
-/// What the light was made for: the sun, the clouds and `Environment.sky_light`.
 pub const Lit = extern struct { sun: [3]f32, clouds: [2]f32, sky_light: f32 };
 
 pub const sky_size = [2]u32{ 128, 64 };
 
-/// The way texel `i` of the sky looks: rows from straight up to straight down.
 pub fn skyWay(i: usize) V {
     const x = (@as(f32, @floatFromInt(i % sky_size[0])) + 0.5) / sky_size[0] * std.math.tau;
     const y = (@as(f32, @floatFromInt(i / sky_size[0])) + 0.5) / sky_size[1] * std.math.pi;
@@ -39,16 +24,12 @@ pub fn skyWay(i: usize) V {
 
 pub const Scene = struct {
     lit: Lit,
-    /// Illuminance facing the sun, in the renderer's units, as everything here.
     sun: [3]f32,
-    /// Mean tint of leaves (`Environment.foliage_variation`).
     leaf: [3]f32,
     sky: []align(1) const [3]f32,
     lamps: []align(1) const Lamp,
-    /// Into `names`, one per instance.
     meshes: []align(1) const u32,
     instances: []align(1) const Instance,
-    /// Each ended by a zero.
     names: []const u8,
 
     const magic = "BGLS0001".*;
@@ -92,23 +73,16 @@ const Reader = struct {
     }
 };
 
-/// 32 bytes; mirrored by shaders/shared.slang.
 pub const Level = extern struct {
-    /// The corner of cell (0, 0, 0).
     origin: [3]f32,
-    /// Metres between points.
     spacing: f32,
-    /// Cells.
     dims: [3]u32,
-    /// In `Light.cells`.
     first: u32,
 
-    /// Metres a cell is wide.
     pub fn cell(l: Level) f32 {
         return l.spacing * (side - 1);
     }
 
-    /// The first and the last cell between `lo` and `hi`; null outside.
     pub fn range(l: Level, lo: V, hi: V) ?struct { [3]u32, [3]u32 } {
         var from: [3]u32 = undefined;
         var to: [3]u32 = undefined;
@@ -129,7 +103,6 @@ pub const Level = extern struct {
         return std.math.clamp(p, o, o + size * splat(0.9999));
     }
 
-    /// How much of the light at `p` this level gives: all but by its edge, where it goes over to the next.
     pub fn inside(l: Level, p: V) f32 {
         var share: f32 = 1;
         inline for (0..3) |k| {
@@ -140,11 +113,9 @@ pub const Level = extern struct {
     }
 };
 
-/// 24 bytes: irradiance, packed, on faces turned to +x, -x, +y, -y, +z and -z.
 pub const Point = extern struct {
     faces: [6]u32 = @splat(solid),
 
-    /// The first of a point inside something solid, which tells nothing.
     pub const solid = std.math.maxInt(u32);
 
     pub fn of(faces: [6]V) Point {
@@ -157,9 +128,7 @@ pub const Point = extern struct {
 pub const Light = struct {
     lit: Lit,
     levels: []align(1) const Level,
-    /// By level, then x, y, z: 0 for none, else one more than the brick's index.
     cells: []align(1) const u32,
-    /// `brick_points` a brick, x fastest.
     points: []align(1) const Point,
 
     const magic = "BGLL0002".*;
@@ -172,7 +141,6 @@ pub const Light = struct {
         try w.writeAll(std.mem.sliceAsBytes(l.points));
     }
 
-    /// Checked so that no lookup reads out of bounds.
     pub fn read(bytes: []const u8) error{InvalidLight}!Light {
         if (bytes.len < @sizeOf(Head)) return error.InvalidLight;
         const h = std.mem.bytesToValue(Head, bytes[0..@sizeOf(Head)]);
@@ -194,14 +162,12 @@ pub const Light = struct {
         return l;
     }
 
-    /// The light on a face at `p` turned to unit `n`; shaders/bakedlight.slang does the same. Null where there is none.
     pub fn on(l: Light, p: V, n: V) ?V {
         var sum: V = @splat(0);
         var left: f32 = 1;
         for (l.levels, 1..) |level, i| {
             var at = p + n * splat(@min(lift * level.spacing, most_lift));
             const last = i == l.levels.len;
-            // Past the last it is as at its edge.
             if (last) at = level.nearest(at);
             const share = if (last) left else level.inside(at) * left;
             if (share <= 0) continue;
@@ -220,7 +186,6 @@ pub const Light = struct {
         const which = l.cells[level.first + (cell[2] * level.dims[1] + cell[1]) * level.dims[0] + cell[0]];
         if (which == 0) return null;
         const f = q - V{ @floatFromInt(cell[0] * 4), @floatFromInt(cell[1] * 4), @floatFromInt(cell[2] * 4) };
-        // Of the six faces the three this one is turned to, by how much.
         const sides = [3]usize{ if (n[0] < 0) 1 else 0, if (n[1] < 0) 3 else 2, if (n[2] < 0) 5 else 4 };
         var sum: V = @splat(0);
         var total: f32 = 0;
@@ -237,7 +202,6 @@ pub const Light = struct {
             }
             const point = &l.points[(which - 1) * brick_points + i];
             if (point.faces[0] == Point.solid) continue;
-            // Points behind the face tell little of the light before it, and those close before it the most.
             const over = dot(to, n) + lift;
             const before = std.math.clamp((over + 0.25) / 0.35, 0, 1);
             w = (w + 1e-4) * (0.01 + before * before * (3 - 2 * before)) / (0.3 + @max(over, 0));
@@ -248,7 +212,6 @@ pub const Light = struct {
     }
 };
 
-/// Off a face, in spacings and at most in metres, the light on it is looked up.
 pub const lift = 0.35;
 pub const most_lift = 0.15;
 

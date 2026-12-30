@@ -1,11 +1,3 @@
-//! Loose matter: up to a million grains of snow, dust, sand, gravel or spray in the air and lying about, each its own
-//! size, weight and drag, moved and drawn on the GPU alone. A game names its kinds and throws them from sources
-//! (`throwGrains`); a shader bears more by laying them in `births`. They fly by the air's drag on them, are carried by
-//! the wind, bounce, slide and come to rest on the solids the game names and on what the last frame's depth shows
-//! (shaders/grainfly.slang), and what lands is listed in `landings` for whoever takes it up. They are drawn over the
-//! finished picture, before the lens, by adding up what each hides and sends of light (shaders/graindraw.slang).
-//! Without grains about, a frame costs what it did.
-
 const std = @import("std");
 const gpu = @import("../gpu.zig");
 const math = @import("../math/math.zig");
@@ -15,58 +7,38 @@ const Flow = @import("flow.zig").Flow;
 const Environment = @import("environment.zig").Environment;
 
 pub const Kind = struct {
-    /// The most there are of it at a time; the oldest make room. How many of the fine ones are thrown follows the quality.
     count: u32,
-    /// The share of light it sends on, linear.
     colour: [3]f32,
-    /// Kilograms a cubic metre: 917 for ice, 200 to 400 for a clod of snow, 2600 for sand.
     density: f32,
-    /// The share of the sun's light that passes on forwards, as through ice, drops and thin dust: they flare against it.
     forward: f32 = 0,
-    /// How strongly its faces flash in the sun, about 1 for ice crystals.
     glint: f32 = 0,
     bounce: f32 = 0.1,
-    /// Of its slide against the way it is pressed: loose snow stays on slopes up to 0.7.
     friction: f32 = 0.6,
-    /// How many grains each stands for, that drift apart as a puff of dust or fine powder: metres round it at birth, and as
-    /// many more for each root of a second.
     many: f32 = 1,
     apart: [2]f32 = .{ 0, 0 },
-    /// Seconds it is in the air at most, and lies before it is gone; 0 and it goes as it comes to rest.
     flies: f32 = 6,
     lies: f32 = 10,
-    /// Where there is no air and nothing has weight, as in orbit: it goes straight on.
     adrift: bool = false,
 };
 
-/// Grains thrown this frame.
 pub const Source = struct {
-    /// Into the kinds `drawGrains` was given.
     kind: u32 = 0,
     count: u32,
     at: math.Vec3,
-    /// From `at` to either end of the edge they come off.
     along: math.Vec3 = @splat(0),
-    /// Metres round about it.
     round: f32 = 0,
-    /// The way it has gone since the last frame, all along which they come off.
     moved: math.Vec3 = @splat(0),
-    /// Metres a second, and as much again any way at random.
     velocity: math.Vec3 = @splat(0),
     scatter: f32 = 0,
-    /// Radii in metres, the smallest far the most.
     size: [2]f32,
-    /// 0 for an even flow, 1 for one torn into clots and fingers.
     uneven: f32 = 0.6,
 };
 
-/// A box, its edges rounded by `radius`, that grains meet; a ball where `half` is nothing.
 pub const Solid = struct {
     at: math.Vec3,
     half: math.Vec3 = @splat(0),
     radius: f32 = 0,
     turn: math.Quat = .{ 0, 0, 0, 1 },
-    /// Metres and radians a second, over the way it came since the last frame.
     velocity: math.Vec3 = @splat(0),
     spin: math.Vec3 = @splat(0),
 };
@@ -82,7 +54,6 @@ const tile = 16;
 const words = 5;
 const veil_side = 2048;
 
-/// Mirror shaders/grain.slang.
 pub const Grain = extern struct { at: [3]f32, form: u32, flight: [2]u32, seed: u32, mass: f32 };
 pub const Landing = extern struct { at: [3]f32, mass: f32, velocity: [3]f32, kind: u32 };
 const LargeGrain = extern struct { lanes: [8][4]f32 };
@@ -114,32 +85,23 @@ pub const Flight = extern struct {
     known: u32 = 0,
     fresh: u32 = 1,
     stamp: u32 = 1,
-    /// 1 to count those about into the seventh word of the tally.
     count: u32 = 0,
-    /// How high the loose ground is under the eye, or as high as can be where none was laid.
     ground: f32 = std.math.floatMax(f32),
 };
 
 pub const Grains = struct {
     flight: Flight = .{},
-    /// `Loose.grains` in pack.zig.
     detail: f32 = 1,
-    /// The air they fly in.
     flow: Flow,
-    /// Seconds each kind may be about.
     lasts: f32 = 0,
     sources: [max_sources]SourceRow = undefined,
     source_count: u32 = 0,
     solids: [max_solids]SolidRow = undefined,
     solid_count: u32 = 0,
-    /// Of `flight.time`, till when there may be grains about.
     until: f32 = 0,
-    /// Set by whoever bears grains on the GPU, for as long as it may.
     fed: bool = false,
     thrown: u32 = 0,
-    /// The last frame's view, for its depth and the way things went.
     before: ?shared.View = null,
-    /// The depth it left, which goes with the targets.
     seen: ?struct { depth: gpu.Texture, size: [2]u32 } = null,
 
     uniform: gpu.Buffer,
@@ -148,8 +110,6 @@ pub const Grains = struct {
     source_rows: gpu.Buffer,
     solid_rows: gpu.Buffer,
     grains: gpu.Buffer,
-    /// What shaders ask to be born the next frame, counted in the tally's first word, and what has landed in this one,
-    /// counted in its second (shaders/grain.slang).
     births: gpu.Buffer,
     landings: gpu.Buffer,
     tally: gpu.Buffer,
@@ -160,11 +120,9 @@ pub const Grains = struct {
     empty: gpu.ComputePipeline,
     fly: gpu.ComputePipeline,
     clear: gpu.ComputePipeline,
-    /// Without and with weather.
     draw_pipelines: [2]gpu.ComputePipeline,
     front: gpu.ComputePipeline,
     large_pipeline: gpu.ComputePipeline,
-    /// How thick they lie before the sun, a texel of a square across its way.
     veil: gpu.Buffer,
     veil_pipeline: gpu.ComputePipeline,
     veil_group: gpu.BindGroup,
@@ -174,7 +132,6 @@ pub const Grains = struct {
     fly_group: ?gpu.BindGroup = null,
     canvas: ?Canvas = null,
 
-    /// For one size of the surface.
     const Canvas = struct {
         size: [2]u32,
         tiles: [2]u32,
@@ -183,7 +140,6 @@ pub const Grains = struct {
         clear: gpu.BindGroup,
         picture: gpu.Texture,
         lay: @import("lens.zig").Lens.Groups = .{},
-        /// For one depth of the scene.
         depth: ?gpu.Texture = null,
         draw: [2]gpu.BindGroup = undefined,
         front: gpu.BindGroup = undefined,
@@ -228,7 +184,6 @@ pub const Grains = struct {
             p.* = try @import("flow.zig").compute(d, @embedFile("shaders/graindraw" ++ suffix), &draw_bindings, sky_bindings);
         }
         var flow: Flow = try .init(d, sky_bindings);
-        // shortcut: what hangs has one colour, that of the first kind that drifts apart; give each cell its own once two do at once.
         for (kinds) |k| if (k.apart[0] > 0) {
             flow.row.colour = k.colour ++ .{k.forward};
             break;
@@ -280,7 +235,6 @@ pub const Grains = struct {
         self.flow.deinit(d);
     }
 
-    /// Past `max_sources` a frame the rest are left out.
     pub fn throw(self: *Grains, s: Source) void {
         if (s.count == 0 or self.source_count == max_sources) return;
         const count: u32 = if (s.size[1] < fine) @intFromFloat(@ceil(@as(f32, @floatFromInt(s.count)) * self.detail)) else s.count;
@@ -301,19 +255,16 @@ pub const Grains = struct {
         self.until = self.flight.time + self.lasts;
     }
 
-    /// In place of any before; past `max_solids` the rest are left out.
     pub fn setSolids(self: *Grains, solids: []const Solid) void {
         self.solid_count = @min(solids.len, max_solids);
         for (solids[0..self.solid_count], self.solids[0..self.solid_count]) |s, *row| row.* = .of(s);
     }
 
-    /// Away with all there are and what hangs in the air, from the next frame on.
     pub fn sweep(self: *Grains) void {
         self.flight.fresh |= 1;
         self.flow.row.fresh = 1;
     }
 
-    /// As if none had ever been about.
     pub fn restart(self: *Grains) void {
         self.sweep();
         self.forget();
@@ -322,7 +273,6 @@ pub const Grains = struct {
         self.thrown = 0;
     }
 
-    /// Another part of the renderer may bear some this frame.
     pub fn keepUp(self: *Grains) void {
         self.until = self.flight.time + self.lasts;
     }
@@ -331,13 +281,11 @@ pub const Grains = struct {
         return self.fed or self.flight.time < self.until;
     }
 
-    /// The last frame's view and depth, when they are not kept up.
     pub fn forget(self: *Grains) void {
         self.before = null;
         self.seen = null;
     }
 
-    /// Bears and moves them, at a frame's start, against the depth the last one left. `label` names passes.
     pub fn move(self: *Grains, d: *gpu.Device, frame: *gpu.Frame, r: *render.Renderer, view: render.View, e: Environment, shutter_open: f32) !void {
         const f = &self.flight;
         f.seconds = @min(r.frame_seconds, 0.05);
@@ -373,8 +321,6 @@ pub const Grains = struct {
         f.born = 0;
     }
 
-    /// Lays them over `picture`, the frame's at the surface's size, before what `scene` shows, `size` pixels
-    /// of it, or `cloud` where a thick one hides that. What it returns is good until the next frame.
     pub fn draw(self: *Grains, d: *gpu.Device, frame: *gpu.Frame, r: *render.Renderer, view: render.View, picture: gpu.Texture, scene: gpu.Texture, cloud: ?gpu.Texture, size: [2]u32, weather: bool) !gpu.Texture {
         const depth = cloud orelse scene;
         const out = d.size();
@@ -445,10 +391,8 @@ fn run(frame: *gpu.Frame, pipeline: gpu.ComputePipeline, group: gpu.BindGroup, c
     pass.end();
 }
 
-/// Metres of radius under which grains are fewer and wider at a lower quality.
 const fine = 0.005;
 
-/// Radii that cover as much when there are `detail` times as many.
 pub fn sized(size: [2]f32, detail: f32) [2]f32 {
     if (size[1] >= fine) return size;
     const wider = 1 / @sqrt(detail);
@@ -464,7 +408,6 @@ fn groups(threads: u32, size: u32) u32 {
     return (threads + size - 1) / size;
 }
 
-/// `view` over the whole surface, without the anti-aliasing's shift.
 pub fn viewOf(view: render.View, out: [2]u32) shared.View {
     var v = std.mem.zeroes(shared.View);
     v.view_proj = @bitCast(view.unjittered);
@@ -482,7 +425,6 @@ fn vec4(v: math.Vec3, w: f32) [4]f32 {
     return .{ v[0], v[1], v[2], w };
 }
 
-/// `dragOn` in shaders/grain.slang.
 fn dragOn(radius: f32, density: f32, rush: f32) f32 {
     const across = 2 * radius;
     const reynolds = @max(rush * across / 1.33e-5, 1e-3);
@@ -491,7 +433,6 @@ fn dragOn(radius: f32, density: f32, rush: f32) f32 {
 }
 
 test "grains fall as fast as they do in still air" {
-    // Radius in metres, density, metres a second: a fine ice crystal, a drizzle drop, a rain drop and a clod of snow.
     for ([_][3]f32{ .{ 25e-6, 917, 0.066 }, .{ 100e-6, 1000, 0.72 }, .{ 1e-3, 1000, 6.5 }, .{ 0.02, 300, 16.6 } }) |c| {
         var v: f32 = 0;
         for (0..600) |_| v = (v + 9.81 / 60.0) / (1 + dragOn(c[0], c[1], v) / 60.0);

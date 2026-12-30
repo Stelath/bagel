@@ -1,6 +1,3 @@
-//! The oak of dry mountain sides, which comes up as a clump of thin, crooked stems from one root: twice a man's height, bare
-//! below, with deeply cut leaves in tufts at the top.
-
 const plant = @import("plant");
 const oak = @import("oak.zig");
 

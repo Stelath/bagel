@@ -1,8 +1,3 @@
-// The visibility pass: draws one pair list of shaders/select.slang, writing depth and one id per pixel (see
-// NO_ID). Each pair is one instance of 384 indices that count from 0; the vertex shader pulls the pair, its
-// cluster, the index and the vertex from storage buffers. Only the alpha-tested lists read a texture, and keep only
-// their share of the ordered dither when the pair is in the band where the instance turns to voxels. Built again with
-// WIND, whose vertex shader moves each vertex in the wind (`windOffset`) and reads the materials for it.
 import shared;
 
 ConstantBuffer<View> view;
@@ -12,10 +7,7 @@ StructuredBuffer<Cluster> clusters;
 StructuredBuffer<Pair> draws;
 StructuredBuffer<uint> indices;
 StructuredBuffer<Vertex> vertices;
-// Last, because only fs_alpha reads them: the opaque pipelines bind the bindings above alone, and the materials too with
-// WIND and for the shadows.
 StructuredBuffer<Material> materials;
-// The base colours' arrays by size class (sRGB).
 Texture2DArray<float4> b0, b1, b2, b3;
 SamplerState material_sampler;
 
@@ -39,7 +31,6 @@ VsOutOpaque vs_opaque(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     o.id = pair << 7 | vid / 3;
     Pair p = draws[pair];
     Cluster cl = clusters[p.cluster & CLUSTER_MASK];
-    // Every pair draws the most indices a cluster can have; the unused tail clip-rejects before setup.
     if (vid >= triangleCount(cl) * 3) return o;
     Instance inst = instances[p.instance];
     Vertex v = standing(cl, vertices[indices[cl.index_offset + vid]]);
@@ -82,7 +73,7 @@ VsOutAlpha vs_alpha(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
 
 struct VsOutShadow {
     float4 position : SV_Position;
-    nointerpolation uint gives : GIVES; // to the wind
+    nointerpolation uint gives : GIVES;
 };
 
 [shader("vertex")]
@@ -104,8 +95,7 @@ VsOutShadow vs_shadow(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     return o;
 }
 
-/// The alpha test's cutoff at `pixel`: the material's, or with `view.frame` set, hashed by pixel and frame within half
-/// its distance to 0 or 1 of it, so the edges of what passes resolve to coverage over frames (Wyman and McGuire 2017).
+/// Wyman and McGuire 2017.
 float cutoffAt(float cutoff, uint2 pixel) {
     if (view.frame == 0 || cutoff <= 0) return cutoff;
     uint h = pixel.x * 0x8da6b343u ^ pixel.y * 0xd8163841u ^ view.frame * 0xcb1ab31fu;
@@ -128,15 +118,12 @@ uint fs_alpha(VsOutAlpha input) : SV_Target {
     if ((bayer(px) ^ view.dither) < (input.mat_dither >> 24)) discard;
     Material m = materials[input.mat_dither & 0xffffffu];
     float4 base = materialTexel(m.base_color_texture, 1, b0, b1, b2, b3, material_sampler, input.uv, ddx(input.uv), ddy(input.uv));
-    // Projection jitter already samples the leaf outline. Limit stochastic
-    // coverage changes on backlit foliage with nearly constant mip alpha.
     float threshold = cutoffAt(m.alpha_cutoff, px);
     if (m.two_sided != 0) threshold = lerp(m.alpha_cutoff, threshold, 0.18);
     if (base.a * m.base_color_factor.a < threshold) discard;
     return input.id;
 }
 
-/// The sun's shadow maps (src/render/shadow.zig): depth only.
 [shader("fragment")]
 float fs_shadow(VsOutShadow input) : SV_Depth {
     return shadowDepth(input.position.z, input.gives != 0);

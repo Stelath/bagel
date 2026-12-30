@@ -1,6 +1,3 @@
-//! An old evergreen oak of a dry coast: a few long limbs that wind out low from a short trunk, bare for most of their length,
-//! and small leaves in loose tufts at their ends with the sky between them.
-
 const plant = @import("plant");
 
 pub const materials = .{

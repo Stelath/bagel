@@ -1,8 +1,3 @@
-// Metal 3 mesh shader for the visibility pass (Apple Silicon M1+): one 64-thread mesh threadgroup per selected
-// (instance, cluster) pair. Transforms each unique cluster vertex once (2x-4.7x reuse vs non-indexed pull),
-// hoists wind evaluation once per cluster, and performs conservative per-triangle frustum, backface, and
-// sub-pixel culling before rasterization.
-
 struct View {
     float4x4 view_proj;
     float4 planes[6];
@@ -35,7 +30,7 @@ struct List {
 };
 
 struct Instance {
-    float4 pos_scale; // xyz position, w scale
+    float4 pos_scale;
     float4 rotation;
 };
 
@@ -61,8 +56,8 @@ struct Meshlet {
 };
 
 struct Vertex {
-    float4 pos_u; // xyz position, w u
-    float4 norm_v; // xyz normal, w v
+    float4 pos_u;
+    float4 norm_v;
     uint4 joints;
 };
 
@@ -78,7 +73,7 @@ struct Material {
     uint two_sided;
     float4 through;
     float4 wind;
-    float4 finish[5]; // for the shading alone
+    float4 finish[5];
 };
 
 struct DrawArgs {
@@ -107,7 +102,6 @@ static inline uint bayer(uint2 p) {
 }
 
 static inline bool triangleVisible(float4 c0, float4 c1, float4 c2, float2 size, bool cull_back) {
-    // Exact 6-plane clip-space frustum rejection (conservative when crossing w=0).
     if ((c0.x < -c0.w && c1.x < -c1.w && c2.x < -c2.w) ||
         (c0.x >  c0.w && c1.x >  c1.w && c2.x >  c2.w) ||
         (c0.y < -c0.w && c1.y < -c1.w && c2.y < -c2.w) ||
@@ -418,8 +412,6 @@ uint fs_alpha(
     float2 dx = dfdx(in.uv);
     float2 dy = dfdy(in.uv);
     float4 base = sampleBase(m.base_color_texture, in.uv, dx, dy, b0, b1, b2, b3, material_sampler);
-    // Projection jitter already samples the leaf outline. Limit stochastic
-    // coverage changes on backlit foliage with nearly constant mip alpha.
     float threshold = cutoffAt(view, m.alpha_cutoff, px);
     if (m.two_sided != 0) threshold = mix(m.alpha_cutoff, threshold, 0.18f);
     if (base.a * m.base_color_factor.a < threshold) discard_fragment();

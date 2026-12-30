@@ -1,6 +1,3 @@
-// A cartoon's planet: a flat blue ball with flat white clouds, day and dusk and night in three tones, and its air as two
-// rings. It asks the engine's planet (shaders/planet.slang) where the ground, the clouds and the sun are, and paints them
-// its own way.
 import shared;
 import sky;
 import air;

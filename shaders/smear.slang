@@ -1,25 +1,21 @@
-// Motion blur (src/render/lens.zig), over the anti-aliased picture: each pixel gathers along the fastest motion near it,
-// from what itself moves that far and from what shows behind it, so that a thing in motion spreads over its edges and one
-// at rest stays sharp (McGuire et al. 2012, "A Reconstruction Filter for Plausible Motion Blur").
+// McGuire et al. 2012, "A Reconstruction Filter for Plausible Motion Blur".
 import shared;
 
 ConstantBuffer<Lens> lens;
-Texture2D<float2> motion; // this frame's to the last's, in the scene's pixels
+Texture2D<float2> motion;
 #ifdef TILES
 RWStructuredBuffer<float2> tiles;
 #else
-Texture2D<float> depth; // the scene's, reversed: near over the distance
+Texture2D<float> depth;
 StructuredBuffer<float2> tiles;
 Texture2D<float4> picture;
 #endif
 
-/// Half the way a point moves while the shutter is open, in the scene's pixels, `lens.bend.w` at most.
 float2 half(int2 p) {
     float2 m = motion.Load(int3(p, 0)) * lens.bend.z / 2;
     return m * min(1, lens.bend.w / max(length(m), 1e-4));
 }
 
-/// Tiles are as wide as the furthest smear, so none reaches past the next.
 int2 tileCount(int side) {
     int2 size;
     motion.GetDimensions(size.x, size.y);
@@ -27,7 +23,6 @@ int2 tileCount(int side) {
 }
 
 #ifdef TILES
-/// The longest smear in each tile.
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void cs_main(uint3 id : SV_DispatchThreadID) {
@@ -54,7 +49,6 @@ float4 vs_main(uint vid : SV_VertexID) : SV_Position {
     return fullScreen(vid);
 }
 
-/// 1 where what lies at depth `a` is before `b` or as far, 0 where it is a twentieth of the way behind.
 float before(float a, float b) {
     return saturate(1 + (a - b) / max(0.05 * max(a, b), 1e-6));
 }
@@ -80,7 +74,6 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     if (reach < 0.5) return own;
     int2 at = min(int2(p), size - 1);
     float d = depth.Load(int3(at, 0));
-    // Its own way as the mean about it: the picture is smooth across a hair's width where the motion is not.
     float moves = 0;
     for (int k = 0; k < 9; k++) moves += length(half(clamp(at + int2(k % 3, k / 3) - 1, 0, size - 1))) / 9;
     moves = max(moves, 0.5);
@@ -93,7 +86,6 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
         float e = depth.Load(int3(there, 0));
         float away = abs(along) * reach;
         float its = max(length(half(there)), 0.5);
-        // It moves over this pixel; this one moves off it; or both go together.
         float w = before(e, d) * saturate(1 - away / its) + before(d, e) * saturate(1 - away / moves)
                 + 2 * (1 - smoothstep(0.95 * its, 1.05 * its, away)) * (1 - smoothstep(0.95 * moves, 1.05 * moves, away));
         sum += float4(picture.Load(int3(min(int2(q / scale), out_size - 1), 0)).rgb, 1) * w;

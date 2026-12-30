@@ -1,4 +1,3 @@
-//! Works out the plunging wave (src/render/breaker.zig) on the build machine: seconds that no game has to wait for.
 const std = @import("std");
 const breaker = @import("breaker");
 

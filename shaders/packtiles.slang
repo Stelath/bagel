@@ -1,5 +1,3 @@
-// Which tiles of loose ground wake (src/render/pack.zig): those that come into the square, those a solid is about to touch,
-// and those that still move. With LIST, those and their neighbours make the list the other shaders go through.
 import shared;
 import grain;
 import pack;
@@ -7,8 +5,8 @@ import pack;
 ConstantBuffer<Pack> pack;
 #ifdef LIST
 StructuredBuffer<uint> stirred;
-RWStructuredBuffer<uint> runs; // of a slot, 0 or one over its place in the list
-RWStructuredBuffer<uint> list; // slots, the top bit for one new to the square
+RWStructuredBuffer<uint> runs;
+RWStructuredBuffer<uint> list;
 RWStructuredBuffer<Atomic<uint>> args;
 
 [shader("compute")]
@@ -31,9 +29,9 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
 #else
 Texture2D<float> heights;
 StructuredBuffer<GrainSolid> solids;
-RWStructuredBuffer<int2> places; // the tile of the world each slot holds
-RWStructuredBuffer<uint> lively; // the frame until which a slot moves
-RWStructuredBuffer<uint> stirred; // bit 0 moves, bit 1 new to the square
+RWStructuredBuffer<int2> places;
+RWStructuredBuffer<uint> lively;
+RWStructuredBuffer<uint> stirred;
 RWStructuredBuffer<uint> fallen;
 
 [shader("compute")]
@@ -45,7 +43,6 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     places[slot] = tile;
     if (comes) {
         lively[slot] = 0;
-        // Now, before others of this frame throw onto it.
         for (uint k = 0; k < PACK_IN_TILE; k++) fallen[slot * PACK_IN_TILE + k] = 0;
     }
     float side = pack.cell * float(PACK_TILE);
@@ -56,7 +53,6 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
         float3 at = s.at.xyz - 0.5 * swept;
         float3 reach = abs(rotate(s.turn, float3(s.half.x, 0, 0))) + abs(rotate(s.turn, float3(0, s.half.y, 0))) + abs(rotate(s.turn, float3(0, 0, s.half.z))) + s.at.w + 0.12 + 0.5 * abs(swept);
         if (any(abs(middle - at.xz) > reach.xz + 0.5 * side)) continue;
-        // What is piled up stands higher than what was laid.
         if (at.y - reach.y < laidAt(heights, pack, middle).x + 0.6) lively[slot] = max(lively[slot], pack.frame + 2);
     }
     stirred[slot] = (lively[slot] >= pack.frame ? 1 : 0) | (comes ? 2 : 0);

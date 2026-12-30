@@ -1,5 +1,3 @@
-// Separable 128² inverse FFT. Material-space coordinates stretch with the jet. The two complex
-// spectra carry surface elevation and its time derivative for crest breakup.
 import shared;
 import cascade;
 ConstantBuffer<Basin> b;
@@ -18,7 +16,7 @@ float4 spectrum(uint2 c) {
     if(w<0.01) return 0;
     float omega=sqrt(9.81*w+0.000074*w*w*w);
     float phase=2*PI*hash01(c,17)-b.pool.z*omega;
-    // Directional Phillips spectrum, rejecting both waves larger than the patch and sub-pixel modes.
+    // Phillips spectrum.
     float gaussian=sqrt(-2*log(max(0.00001,hash01(c,38))));
     float amplitude=gaussian*exp(-29/(w*w)-0.00016*w*w)*(0.17+0.83*pow(saturate(k.y/w),2))/(w*w);
     float2 h=amplitude*float2(cos(phase),sin(phase));

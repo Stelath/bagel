@@ -1,6 +1,3 @@
-//! A length sawn from a trunk, for a pile beside a path: `-Dage` for a thin or a thick one, `-Dwilt` for how much snow
-//! lies on it.
-
 const std = @import("std");
 const plant = @import("plant");
 const material = @import("material");
@@ -50,14 +47,12 @@ pub fn sawn(p: *plant.Plant) !plant.Axis {
     return trunk;
 }
 
-/// Splits what is drawn down its length: all that stood above the split lies in it, bare wood.
 pub fn split(p: *plant.Plant) !void {
     const Face = struct {
         high: f32,
         phase: f32,
 
         fn at(f: @This(), x: f32, z: f32) f32 {
-            // It follows the fibres, which run along x.
             return f.high + 0.012 * @sin(3 * x + f.phase) + 0.003 * @sin(70 * z + 2 * @sin(5 * x + f.phase)) + 0.0015 * @sin(190 * z + 3 * @sin(4 * x));
         }
 

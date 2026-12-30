@@ -1,18 +1,12 @@
-//! What moves somebody made by tools/person: the file `<name>.rig` beside the baked mesh. The mesh goes with the points of the
-//! net it was made from, which are few enough to be moved by joints and by the shapes of a face every frame (rig.slang). It
-//! all lies as the person was baked, in the mesh's own space.
-
 const std = @import("std");
 
 pub const magic = "BRIG".*;
 pub const version: u32 = 2;
 
-/// The model's joints. Arms and legs follow the same order: collar bone, shoulder, elbow, wrist and four for each finger from
-/// the thumb on; hip, knee, ankle, ball of the foot.
 pub const joints = 64;
 pub const Bone = enum(u32) { hips = 0, belly = 1, waist = 2, chest = 3, neck = 4, head = 5, left_eye = 6, right_eye = 7, right_arm = 8, left_arm = 32, right_leg = 56, left_leg = 60, _ };
 
-/// What a face can do, by the names OpenXR gives it, `l` its own left; then the chest's breath. 0 for not at all, 1 for all the way.
+/// By the names OpenXR gives it.
 pub const Shape = enum(u16) {
     brow_lowerer_l,
     brow_lowerer_r,
@@ -91,32 +85,21 @@ pub const Header = extern struct {
     version: u32 = version,
     points: u32,
     deltas: u32,
-    /// How many of the net's points hairs stand on: those have moves of their own, after the net's and the eyes', that turn a hair and
-    /// do not draw it out.
     hairs: u32 = 0,
     joint: [joints]Joint,
-    /// Left and right: the middle, then how far the white is from there.
     eyes: [2][4]f32,
 };
-/// Where it lies, the way he was turned there from standing, as rows, and the joint it hangs on, -1 for none.
 pub const Joint = extern struct { place: [3]f32, parent: i32, turn: [9]f32 };
 
-/// One of the net's points; 32 bytes, the layout the shader reads.
 pub const Point = extern struct {
     rest: [3]f32,
-    /// Of its deltas; they end where the next point's begin.
     first: u32,
-    /// Points beside it, two across it one way and two the other.
     beside: [4]u16,
     bones: [4]u8,
-    /// Of each bone, 255 together.
     shares: [4]u8,
 };
-/// Where a shape at 1 takes a point; 8 bytes, the layout the shader reads.
 pub const Delta = extern struct { shape: u16, by: [3]f16 };
 
-/// Slices into the file's bytes. `points` has one more than the header counts, which only ends the last one's deltas, and after it
-/// one for each that hairs stand on, whose `first` is its number.
 pub const Rig = struct {
     header: Header,
     points: []align(1) const Point,
@@ -149,7 +132,6 @@ pub const Rig = struct {
     }
 };
 
-/// A small one for tests: two points on two joints, the second a metre over the first, and one shape that moves the second.
 pub const tiny: Rig = .{
     .header = .{ .points = 2, .deltas = 1, .eyes = @splat(.{ 0, 9, 0, 0.0146 }), .joint = blk: {
         var all: [joints]Joint = @splat(.{ .place = .{ 0, 1, 0 }, .parent = 0, .turn = .{ 1, 0, 0, 0, 1, 0, 0, 0, 1 } });
@@ -172,7 +154,6 @@ test "a rig is read as it was written, and one cut short or out of bounds is ref
     try std.testing.expectEqual(tiny.header, back.header);
     try std.testing.expectEqual(tiny.deltas[0], back.deltas[0]);
     try std.testing.expectError(error.InvalidRig, Rig.read(bytes[0 .. bytes.len - 1]));
-    // The first point's first bone.
     bytes[@sizeOf(Header) + @offsetOf(Point, "bones")] = joints;
     try std.testing.expectError(error.InvalidRig, Rig.read(bytes));
 }

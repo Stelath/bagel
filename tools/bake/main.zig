@@ -1,18 +1,3 @@
-//! `bake [options] <input> <output> [depfile]`: bakes a mesh into the engine's clustered LOD format
-//! (src/render/baked.zig). The input is glTF 2.0 (`.gltf` or `.glb`) with its materials and PNG or JPEG
-//! textures, or OBJ as one untextured material. Runs on the build machine, called by a project's build;
-//! the depfile lists every file read, so the build bakes again when any of them changes.
-//!
-//! Options, each before the input:
-//!   --node NAME              glTF: only this node and its children, standing at the origin (see gltf.Options.node)
-//!   --alpha MATERIAL=IMAGE   glTF: a greyscale PNG or JPEG becomes the alpha of the material's base colour; repeatable
-//!   --material MATERIAL=FOLDER  glTF: the folder's color.png, normal.png and roughness.png become the material's textures; repeatable
-//!   --materials FOLDER       glTF: the same for every material of the file, from the folder of its name in this one
-//!   --max-texture-size N     textures larger than N are halved until they fit (default 4096)
-//!   --triangle-budget N      a mesh of more triangles is simplified to about N before its hierarchy is built
-//!   --foliage-error X        foliage clusters' errors are divided by X, so they draw coarser sooner (default 1.5)
-//!   --wood-error X           the other materials' cluster errors are divided by X (default 1)
-
 const std = @import("std");
 const baked = @import("baked");
 const bake = @import("bake.zig");
@@ -40,7 +25,6 @@ pub fn main(init: std.process.Init) !u8 {
         } else if (std.mem.eql(u8, name, "--materials")) {
             options.made_in = value;
         } else if (std.mem.eql(u8, name, "--alpha") or std.mem.eql(u8, name, "--material")) {
-            // The first '=' splits, so the path may hold one.
             const split = std.mem.indexOfScalar(u8, value, '=') orelse {
                 std.debug.print("bake: {s} {s}: not MATERIAL=PATH\n", .{ name, value });
                 return 2;
@@ -142,7 +126,6 @@ pub fn main(init: std.process.Init) !u8 {
     const seconds = @as(f64, @floatFromInt(start.untilNow(io, .awake).toNanoseconds())) / 1e9;
     const textures = m.texture_data.len + m.textures.len * @sizeOf(baked.Texture);
     const voxel_bytes = m.voxel_levels.len * @sizeOf(baked.VoxelLevel) + m.bricks.len * @sizeOf(baked.Brick) + m.voxels.len * @sizeOf(baked.Voxel);
-    // To stdout, which a build keeps quiet; stderr output makes zig build report the step as a failed command.
     var buffer: [1024]u8 = undefined;
     var stdout = std.Io.File.stdout().writerStreaming(io, &buffer);
     const w = &stdout.interface;
@@ -185,7 +168,6 @@ pub fn main(init: std.process.Init) !u8 {
         try w.print(" {d:.0}%", .{c.share * 100});
         if (k + 1 == result.coverage.len or result.coverage[k + 1].material != c.material) try w.writeByte('\n');
     }
-    // Warnings go to stdout too: a build reports any stderr output as a failed command.
     for (result.coverage) |c| if (c.share < 0.85) try w.print("  warning: {s}{s}{s} material {d} {s} level {d} covers {d:.0}% of the area its full detail covers\n", .{
         std.fs.path.basename(path),                                              if (options.node != null) " node " else "", options.node orelse "", c.material,
         if (c.material < material_names.len) material_names[c.material] else "", c.level,                                    c.share * 100,
@@ -195,7 +177,6 @@ pub fn main(init: std.process.Init) !u8 {
     return 0;
 }
 
-/// `path` as a make rule writes it: spaces escaped.
 fn escape(arena: std.mem.Allocator, path: []const u8) []const u8 {
     return std.mem.replaceOwned(u8, arena, path, " ", "\\ ") catch path;
 }

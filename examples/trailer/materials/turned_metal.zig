@@ -1,5 +1,3 @@
-//! Metal faced on a lathe and gone dull: fine rings about the image's corners.
-
 const std = @import("std");
 const material = @import("material");
 

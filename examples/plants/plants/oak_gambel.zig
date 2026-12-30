@@ -1,11 +1,8 @@
-//! A small oak of dry mountain country, twice a man's height: crooked dark stems, bare to the chest, under a crown one sees the sky through.
-
 const plant = @import("plant");
 const oak = @import("oak.zig");
 
 const leaf = blk: {
     var l = oak.leaf;
-    // Thick leaves of a dry country: half the light of thin ones comes through, and not as yellow.
     l.through = .{ 0.32, 0.42, 0.20 };
     l.tones = &.{
         .{ .young = .{ 0.046, 0.074, 0.038 }, .old = .{ 0.068, 0.100, 0.050 } },

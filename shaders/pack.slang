@@ -1,51 +1,39 @@
-// Loose ground that is ploughed, pressed, piled up and slides (src/render/pack.zig): what its shaders share; no globals.
-// Two squares of cells go with the eye, each cell always at the same place in them, whatever part of the world it stands
-// for: a fine one that moves, and a coarse one that keeps what happened further off. Matter is counted in whole units of
-// height, so that none is lost as it goes from cell to cell.
 import shared;
 
 static const int PACK_SIDE = 2048;
 static const int PACK_TILE = 16;
 static const int PACK_TILES = 128;
 static const uint PACK_IN_TILE = 256;
-/// Fine cells along a coarse one.
 static const int PACK_FAR = 4;
-/// Metres of height.
 static const float PACK_UNIT = 1.0 / 16000;
-/// Parts of a unit that what falls on a cell is counted in.
 static const uint PACK_PART = 256;
-/// Tiles that can slide at once.
 static const uint PACK_MOVING = 4096;
 
-/// A kind of grain that flies off as it is ploughed.
 struct PackFlyer {
     uint kind;
-    float part; // of what is ploughed aside
-    float2 size; // radii in metres, smallest and largest
+    float part;
+    float2 size;
 };
 
-/// Mirrored by `Row` in src/render/pack.zig.
 struct Pack {
-    float4 ground; // xy world x and z of the first height, z metres between them, w one over that
-    float4 look; // rgb the share of light it sends on, w its roughness
-    float4 ways; // x the slope loose matter stays on, y the one settled matter does, z the share that packs down when pressed, w metres down to the firm ground
-    int2 corner; // the fine square's first tile
-    uint2 size; // heights along x and z
+    float4 ground;
+    float4 look;
+    float4 ways;
+    int2 corner;
+    uint2 size;
     uint solids;
     float seconds;
-    uint frame; // from 1
-    uint fresh; // 1 to begin with it all undisturbed
-    float uneven; // metres its undisturbed surface goes up and down over a few centimetres
-    float weighs; // kilograms a cubic metre of it, loose
+    uint frame;
+    uint fresh;
+    float uneven;
+    float weighs;
     uint flyers;
-    float cell; // metres along a fine cell, by the quality
+    float cell;
     PackFlyer flies[4];
-    float detail; // grains thrown for each that a card in the middle throws
+    float detail;
     uint _pad0, _pad1, _pad2;
 };
 
-/// A cell: the top of what is settled over the undisturbed surface, units, and how much lies loose on it; then how broken up
-/// it is and how pressed.
 struct Heap {
     int firm;
     uint loose;
@@ -74,13 +62,11 @@ bool inSquare(Pack p, int2 cell) {
     return all(t >= 0) && all(t < PACK_TILES);
 }
 
-/// Which of the places that share a coarse cell it holds.
 float farTag(int2 far_cell) {
     int2 k = far_cell >> 11;
     return float(((k.x * 31 + k.y * 57) & 1023) + 1);
 }
 
-/// The weights of a cubic B-spline at `f` between its middle two points, and of its slope.
 float4 splineAt(float f) {
     float g = 1 - f;
     return float4(g * g * g, 4 - 6 * f * f + 3 * f * f * f, 4 - 6 * g * g + 3 * g * g * g, f * f * f) / 6;
@@ -90,7 +76,6 @@ float4 splineSlope(float f) {
     return float4(-g * g, 3 * f * f - 4 * f, 4 * g - 3 * g * g, f * f) / 2;
 }
 
-/// The undisturbed surface at `xz`, metres: x its height, yz its slope along x and z.
 float3 laidAt(Texture2D<float> heights, Pack p, float2 xz) {
     float2 at = clamp((xz - p.ground.xy) * p.ground.w, 0, float2(p.size) - 1);
     int2 c = int2(floor(at));
@@ -106,13 +91,12 @@ float3 laidAt(Texture2D<float> heights, Pack p, float2 xz) {
     return float3(sum.x, sum.yz * p.ground.w);
 }
 
-/// What has become of the surface at a place.
 struct Lie {
-    float height; // metres over the undisturbed surface
-    float2 slope; // of that along x and z
+    float height;
+    float2 slope;
     float churned;
     float pressed;
-    float loose; // metres of loose matter
+    float loose;
 };
 
 Lie readLie(Texture2D<float4> shape, float2 xz, float cell, bool far) {
@@ -144,7 +128,6 @@ Lie readLie(Texture2D<float4> shape, float2 xz, float cell, bool far) {
     return l;
 }
 
-/// 1 in the fine square, 0 from its edge on.
 float inFine(Pack p, float2 xz) {
     float2 d = abs(xz / (p.cell * float(PACK_SIDE)) - (float2(p.corner) / float(PACK_TILES) + 0.5));
     return smoothstep(0.495, 0.44, max(d.x, d.y));

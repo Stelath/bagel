@@ -1,5 +1,3 @@
-//! A young spruce where a wood ends, 9 m high at its full age here: green to the ground, its boughs close.
-
 const plant = @import("plant");
 const spruce = @import("spruce.zig");
 

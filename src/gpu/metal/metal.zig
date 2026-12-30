@@ -1,5 +1,3 @@
-//! Metal backend, called through the Objective-C runtime. Implements the interface in src/gpu.zig.
-
 const std = @import("std");
 const sdl = @import("sdl");
 const gpu = @import("../../gpu.zig");
@@ -35,7 +33,7 @@ fn Cls(comptime name: [:0]const u8) type {
     };
 }
 
-// shortcut: arm64 only (no objc_msgSend_stret/_fpret variants), add them if Intel Macs matter.
+// arm64 only: no objc_msgSend_stret/_fpret variants.
 pub fn msg(comptime R: type, obj: Id, comptime sel: [:0]const u8, args: anytype) R {
     const arg_types = @typeInfo(@TypeOf(args)).@"struct".field_types;
     const params = [_]type{ Id, Id } ++ arg_types[0..arg_types.len].*;
@@ -92,22 +90,15 @@ const utf8: usize = 4;
 /// Shader buffers take indices 0..n, so the vertex buffer sits at the top of Metal's 31 slots.
 const vertex_buffer_index = 30;
 const max_bindings = 40;
-/// Passes a frame is timed by, one command buffer each; the rest share the last one.
 const max_timed_passes = 128;
-/// Frames overlapped between CPU and GPU.
 const max_frames = 2;
-/// Per-frame staging ring for dynamic `writeBuffer` copies (4 MB).
 const frame_staging_size = 4 * 1024 * 1024;
 const max_pending_copies = 64;
 
 pub const Buffer = Id;
 pub const Texture = Id;
-/// An MTLSamplerState.
 pub const Sampler = Id;
-/// An MTLLibrary.
 pub const ShaderModule = Id;
-/// `depth` always tests and writes nothing for a pipeline without depth state. Depth bias is encoder state, so
-/// `setPipeline` sets it.
 pub const RenderPipeline = struct { state: Id, depth: Id, cull: usize, bias: f32, slope_bias: f32, mesh: bool = false, workgroup_size: usize = 64 };
 pub const ComputePipeline = struct { state: Id, workgroup_size: usize };
 pub const RayScene = struct {};
@@ -129,51 +120,37 @@ const PendingCopy = struct {
 };
 
 pub const Device = struct {
-    /// Both null on an offscreen device.
     view: sdl.SDL_MetalView,
     layer: Id,
-    /// Offscreen, the texture frames are drawn into, rebuilt by `beginFrame` when the size changes.
     target: Texture = null,
-    /// Whether the last frame was shown by `Frame.presentAfter`: the next is drawn into `target` too, since the layer has three
-    /// images in all, and one held from the frame's beginning would keep the card waiting for the screen.
+    /// The layer has three images in all, and one held from the frame's beginning would keep the card waiting for the
+    /// screen.
     pairs: bool = false,
     device: Id,
     queue: Id,
-    /// An NSMutableArray holding the one reference to every object created through the interface.
     owned: Id,
     width: u32,
     height: u32,
-    /// Ring of in-flight frames and their staging buffers.
     slots: [max_frames]FrameSlot = @splat(.{}),
     slot_index: usize = 0,
-    /// True once `slots[slot_index]` has been waited on and reset for the upcoming frame.
     slot_ready: bool = false,
-    /// Command buffer of the frame currently being recorded, and any open blit encoder batching `writeBuffer`.
     active_cmd: Id = null,
     active_blit: Id = null,
-    /// Small `writeBuffer` copies recorded between frames, flushed at the start of `beginFrame`.
     pending_copies: [max_pending_copies]PendingCopy = undefined,
     pending_copy_count: usize = 0,
-    /// Shared upload staging buffer for `writeTexture` and large one-shot `writeBuffer` uploads.
     upload_staging: Id = null,
     upload_staging_size: usize = 0,
-    /// Host-visible copy target for readbacks.
     staging: Id = null,
     staging_size: usize = 0,
-    /// The frame whose readback is not yet returned, retained, and its length.
     pending: Id = null,
     pending_len: usize = 0,
-    /// GPU seconds of a finished frame not yet returned by `gpuTime`.
     time: ?f64 = null,
-    /// While `timePasses` is on, each pass is its own command buffer: the frame in flight's, retained, and the
-    /// times of the last finished one not yet returned by `passTimes`.
     timing: bool = false,
     pass_cmds: [max_timed_passes]Id = undefined,
     pass_count: usize = 0,
     pass_times: [max_timed_passes]f64 = undefined,
     pass_times_len: ?usize = null,
 
-    // No errdefer cleanup: a failed init ends the program.
     pub fn init(window: ?*sdl.SDL_Window) !Device {
         const pool = objc_autoreleasePoolPush();
         defer objc_autoreleasePoolPop(pool);
@@ -197,7 +174,6 @@ pub const Device = struct {
         msg(void, self.layer, "setDevice:", .{device});
         msg(void, self.layer, "setPixelFormat:", .{pixel_bgra8_unorm});
         msg(void, self.layer, "setDrawableSize:", .{CGSize{ .w = @floatFromInt(w), .h = @floatFromInt(h) }});
-        // The drawable must allow blits so readPixels can copy it.
         msg(void, self.layer, "setFramebufferOnly:", .{false});
         self.width = @intCast(w);
         self.height = @intCast(h);
@@ -229,7 +205,7 @@ pub const Device = struct {
         return .{ self.width, self.height };
     }
 
-    /// The layer takes the size in `beginFrame`, which also restores it whenever SDL resets the layer to the window's size.
+    /// SDL resets the layer to the window's size.
     pub fn resize(self: *Device, width: u32, height: u32) void {
         self.width = width;
         self.height = height;
@@ -244,7 +220,6 @@ pub const Device = struct {
         return !gpu.compressed(format) or msg(bool, self.device, "supportsBCTextureCompression", .{});
     }
 
-    /// shortcut: Metal's own ray tracing is not used yet; add it for the chips that have it in hardware, from Apple9 on.
     pub fn supportsRays(_: *const Device) bool {
         return false;
     }
@@ -275,11 +250,9 @@ pub const Device = struct {
                 msg(void, blit, "copyFromBuffer:sourceOffset:toBuffer:destinationOffset:size:", .{ slot.staging, head, buffer, dst_off, data.len });
                 return;
             }
-            // Large upload (e.g. buildStream inside frame 0): run synchronously before active_cmd commits.
             self.uploadBufferSync(buffer, dst_off, data);
             return;
         }
-        // Outside a frame: batch small writes (such as applyWorld) into the upcoming frame's staging ring.
         if (data.len <= 512 * 1024 and self.pending_copy_count < max_pending_copies) {
             self.ensureSlotReady();
             const slot = &self.slots[self.slot_index];
@@ -324,18 +297,16 @@ pub const Device = struct {
     }
 
     pub fn writeTexture(self: *Device, texture: Texture, level: u32, layer: u32, data: []const u8) void {
-        // The active blit encoder must outlive this call, so use the frame's pool.
         const pool = if (self.active_cmd == null) objc_autoreleasePoolPush() else null;
         defer if (pool != null) objc_autoreleasePoolPop(pool);
         const w = @max(1, msg(usize, texture, "width", .{}) >> @intCast(level));
         const h = @max(1, msg(usize, texture, "height", .{}) >> @intCast(level));
         const format = msg(usize, texture, "pixelFormat", .{});
-        // A compressed level is copied a row of 4x4 blocks at a time.
         const compressed = format >= pixel_bc5_rg_unorm and format <= pixel_bc7_rgba_unorm_srgb;
         const rows = if (compressed) (h + 3) / 4 else h;
         const row = data.len / rows;
         std.debug.assert(data.len == rows * row and row % (if (compressed) (w + 3) / 4 else w) == 0);
-        // Batch in-frame mip uploads with geometry. Metal retains their sources through completion.
+        // Metal retains their sources through completion.
         const slot = &self.slots[self.slot_index];
         const offset = if (self.active_cmd != null) self.stageOffset(slot, data.len, 256) else null;
         const staged = offset != null;
@@ -362,13 +333,11 @@ pub const Device = struct {
         msg(void, cmd, "waitUntilCompleted", .{});
     }
 
-    /// As `destroyTexture`.
     pub fn destroyBuffer(self: *Device, buffer: Buffer) void {
         self.flushPendingSync();
         msg(void, self.owned, "removeObjectIdenticalTo:", .{buffer});
     }
 
-    /// Command buffers retain what they use, so a frame in flight keeps the texture alive.
     pub fn destroyTexture(self: *Device, texture: Texture) void {
         msg(void, self.owned, "removeObjectIdenticalTo:", .{texture});
     }
@@ -377,7 +346,6 @@ pub const Device = struct {
         return msg(usize, self.owned, "count", .{});
     }
 
-    /// As `destroyTexture`.
     pub fn freeSince(self: *Device, place: usize) void {
         self.flushPendingSync();
         while (self.mark() > place) msg(void, self.owned, "removeLastObject", .{});
@@ -403,7 +371,7 @@ pub const Device = struct {
         return self.own(msg(Id, self.device, "newSamplerStateWithDescriptor:", .{d}) orelse return error.MetalSampler);
     }
 
-    /// `code` is Metal shading language source, compiled here because precompiling needs full Xcode.
+    /// Compiled here because precompiling needs full Xcode.
     pub fn createShaderModule(self: *Device, embedded: []const u8) !ShaderModule {
         const code = try gpu.shaderCode(embedded);
         const pool = objc_autoreleasePoolPush();
@@ -514,7 +482,6 @@ pub const Device = struct {
         return .{ .state = self.own(state), .workgroup_size = desc.workgroup_size };
     }
 
-    /// Metal binds resources straight to indices, so a bind group is only the list.
     pub fn createBindGroup(self: *Device, pipeline: anytype, resources: []const gpu.Resource) !BindGroup {
         _ = .{ self, pipeline };
         if (resources.len > max_bindings) return error.TooManyBindings;
@@ -550,7 +517,7 @@ pub const Device = struct {
         const pool = objc_autoreleasePoolPush();
         const drawable = msg(Id, self.layer, "nextDrawable", .{}) orelse {
             objc_autoreleasePoolPop(pool);
-            return null; // window hidden or minimised
+            return null;
         };
         const cmd = msg(Id, self.queue, "commandBuffer", .{});
         self.active_cmd = cmd;
@@ -558,12 +525,11 @@ pub const Device = struct {
         return .{ .device = self, .pool = pool, .drawable = drawable, .texture = msg(Id, drawable, "texture", .{}), .cmd = cmd };
     }
 
-    /// Copies `texture` onto the window's next image, to be shown once that is done and the image before it has been up for `seconds`.
     fn show(self: *Device, texture: Texture, seconds: f64) void {
         const pool = objc_autoreleasePoolPush();
         defer objc_autoreleasePoolPop(pool);
         const drawable = msg(Id, self.layer, "nextDrawable", .{}) orelse {
-            self.pairs = false; // hidden or minimised, which `beginFrame` has to notice
+            self.pairs = false;
             return;
         };
         const cmd = msg(Id, self.queue, "commandBuffer", .{});
@@ -599,7 +565,6 @@ pub const Device = struct {
         self.timing = on;
     }
 
-    /// How many frames before the last one begun `passTimes` tells of.
     pub const pass_lag = 1;
 
     pub fn passTimes(self: *Device) ?[]const f64 {
@@ -608,7 +573,6 @@ pub const Device = struct {
         return self.pass_times[0..len];
     }
 
-    /// The last frame's pass times, once `waitAll` has seen its last command buffer finish, so all of them have.
     fn collectPassTimes(self: *Device) void {
         if (self.pass_count == 0) return;
         const cmds = self.pass_cmds[0..self.pass_count];
@@ -619,10 +583,8 @@ pub const Device = struct {
         self.pass_count = 0;
     }
 
-    /// Waits for `slots[slot_index]` (the frame from `max_frames` ago) to finish and collects its GPU time.
     fn ensureSlotReady(self: *Device) void {
         if (self.slot_ready) return;
-        // Timed frames all use this slot and leave it no `cmd`: the last one may still be copying from the page begun again here.
         if (self.timing) self.waitAll();
         const slot = &self.slots[self.slot_index];
         if (slot.cmd != null) {
@@ -651,8 +613,6 @@ pub const Device = struct {
         if (self.pass_count > 0) msg(void, self.pass_cmds[self.pass_count - 1], "waitUntilCompleted", .{});
     }
 
-    // A full staging page used to force a synchronous submission per remaining mip.
-    // The active command buffer retains previous pages until the copies complete.
     fn stageOffset(self: *Device, slot: *FrameSlot, len: usize, alignment: usize) ?usize {
         if (len > frame_staging_size / 2) return null;
         const head = std.mem.alignForward(usize, slot.staging_head, alignment);
@@ -735,17 +695,15 @@ pub const Device = struct {
         return obj;
     }
 
-    /// Returns the readback staging buffer, grown to at least `len` bytes.
     fn stagingFor(self: *Device, len: usize) Id {
         if (self.staging_size < len) {
-            release(self.staging); // a frame still copying into it keeps it alive
+            release(self.staging);
             self.staging = msg(Id, self.device, "newBufferWithLength:options:", .{ len, storage_shared });
             self.staging_size = len;
         }
         return self.staging;
     }
 
-    /// Returns the upload staging buffer, grown to at least `len` bytes.
     fn uploadStagingFor(self: *Device, len: usize) Id {
         if (self.upload_staging_size < len) {
             release(self.upload_staging);
@@ -759,13 +717,10 @@ pub const Device = struct {
 pub const Frame = struct {
     device: *Device,
     pool: Id,
-    /// Null on an offscreen device.
     drawable: Id,
-    /// The image this frame draws to: the drawable's texture, or `Device.target`.
     texture: Id,
     cmd: Id,
     read: union(enum) { none, pixels, texture: Texture, buffer: struct { buffer: Buffer, offset: usize, size: usize } } = .none,
-    /// Whether `cmd` holds a pass yet.
     begun: bool = false,
 
     pub fn beginRaw(self: *Frame) RawPass {
@@ -782,7 +737,6 @@ pub const Frame = struct {
         return .{ .enc = msg(Id, self.cmd, "computeCommandEncoder", .{}) };
     }
 
-    /// While the device times passes, commits the command buffer holding the last pass and starts another.
     fn split(self: *Frame) void {
         const d = self.device;
         defer self.begun = true;
@@ -847,18 +801,14 @@ pub const Frame = struct {
         if (self.drawable == null) d.show(self.texture, 0);
     }
 
-    /// Instead of `present`: shows `made` as soon as the frame is drawn and the frame's own picture `seconds` later. The first of
-    /// such frames is shown alone.
     pub fn presentAfter(self: *Frame, made: Texture, seconds: f64) void {
         self.finish();
         const d = self.device;
         if (!d.pairs) {
             d.pairs = d.layer != null;
-            // Copied into from now on, not drawn into.
             if (d.pairs) msg(void, d.layer, "setFramebufferOnly:", .{false});
             return;
         }
-        // The card is at work on the frame by now, so nothing is lost by waiting here for the screen to give its images back.
         d.show(made, 0);
         d.show(self.texture, seconds);
     }
@@ -892,7 +842,6 @@ pub const Frame = struct {
         }
         if (self.drawable != null) msg(void, self.cmd, "presentDrawable:", .{self.drawable});
         if (d.timing) {
-            // The next beginFrame takes this frame's times, total included.
             self.commitTimed();
         } else {
             msg(void, self.cmd, "commit", .{});
@@ -907,7 +856,6 @@ pub const Frame = struct {
     }
 };
 
-/// Metal keeps what passes share in order by itself.
 pub const RawPass = struct {
     commands: Id,
 
@@ -1012,7 +960,6 @@ fn function(library: Id, name: [:0]const u8) !Id {
 }
 
 /// Slang's Metal output numbers buffers, textures and samplers separately, each in declaration order.
-/// `stages` holds, per shader stage, the selectors that bind a buffer, a texture and a sampler.
 fn bind(enc: Id, group: BindGroup, comptime stages: []const [3][:0]const u8) void {
     var slots: [4]usize = @splat(0);
     for (group.resources[0..group.len]) |resource| {
@@ -1021,7 +968,7 @@ fn bind(enc: Id, group: BindGroup, comptime stages: []const [3][:0]const u8) voi
             .buffer => |b| msg(void, enc, s[0], .{ b, @as(usize, 0), slots[kind] }),
             .texture => |t| msg(void, enc, s[1], .{ t, slots[kind] }),
             .sampler => |x| msg(void, enc, s[2], .{ x, slots[kind] }),
-            .rays => unreachable, // no scene of them can be made
+            .rays => unreachable,
         };
         slots[kind] += 1;
     }

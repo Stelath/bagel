@@ -1,12 +1,4 @@
-"""Grows the plants of the headland and the dune, and what the tide left on the sand. Only the bark's grain comes from a
-scan, Poly Haven's bark_brown_02 (CC0) under <assets>/polyhaven/textures, and without it the bark is painted too.
-
-    blender --background --factory-startup --python-exit-code 1 --python grow_plants.py -- "<assets>/converted/places" [model...]
-
-Writes <model>.glb, each with the one texture they share: a cell for every kind of part, painted across it and from its
-base to its tip. Everything is masked with nothing to cut and two-sided, which is what the engine lights as leaves; only
-wood is not. Z is up here and metres are real.
-"""
+# The bark's grain is Poly Haven's bark_brown_02 (CC0).
 
 import math
 import os
@@ -17,8 +9,6 @@ import numpy as np
 
 SIZE, COLUMNS, ROWS = 1024, 8, 4
 UP = np.array([0.0, 0.0, 1.0])
-# sRGB at the base, the middle and the tip, then the colour of the midrib and how strongly it and the side veins show.
-# A cell's neighbours are like it, so that the small mips stay clean.
 CELLS = {
     "leaf": ((40, 66, 16), (104, 140, 36), (166, 184, 72), (158, 174, 86), 0.5),
     "leaf_low": ((20, 36, 12), (50, 78, 25), (84, 114, 40), (90, 116, 52), 0.4),
@@ -46,13 +36,11 @@ CELLS = {
     "reed_grey": ((92, 82, 68), (112, 101, 84), (98, 88, 72), (76, 68, 56), 0.5),
 }
 NAMES = list(CELLS)
-# Each material is simplified by itself, so the petals keep their share of the picture however far off they are.
 MATERIALS = ("places_leaf", "places_petal", "places_wood")
 PART = {"petal": 1, "petal_pale": 1, "petal_deep": 1, "wood": 2, "bark": 2, "shade": 2, "under": 2, "boughs": 2}
 
 
 def scanned_grain(folder, h, w):
-    """How much lighter or darker than its mean each texel of the bark scan is, for one cell; None without the scan."""
     path = os.path.join(folder, "../../polyhaven/textures/bark_brown_02/bark_brown_02_diff_2k.png")
     if not os.path.exists(path):
         return None
@@ -73,7 +61,6 @@ def paint(folder):
     bark = scanned_grain(folder, h, w)
     for k, (name, (base, middle, tip, rib, strength)) in enumerate(CELLS.items()):
         c = np.stack([np.interp(t, [0, 0.5, 1], [base[i], middle[i], tip[i]]) * np.ones_like(side) for i in range(3)], 2)
-        # Side veins slant off a leaf's midrib; a petal's run along it.
         phase = side * 3.5 if 8 <= k < 16 else (t - 0.10 * side) * 11
         veins = 0.35 * np.exp(-(((phase - np.round(phase)) / 0.10) ** 2)) + np.exp(-((side / 0.07) ** 2))
         grain = np.kron(rng.normal(0, 1, (h // 4, w // 4)), np.ones((4, 4)))
@@ -99,7 +86,6 @@ def flat(turn):
 
 
 def uv(cell, across, along):
-    """`across` from -1 to 1, `along` from 0 at the base to 1."""
     k = NAMES.index(cell)
     return ((k % COLUMNS + 0.5 + 0.46 * across) / COLUMNS, (k // COLUMNS + 0.02 + 0.96 * along) / ROWS)
 
@@ -132,8 +118,6 @@ class Plant:
         self.add(points, uvs, [(k * n + s, k * n + s + 1, (k + 1) * n + s + 1, (k + 1) * n + s) for k in range(len(path) - 1) for s in range(sides)], cell)
 
     def leaf(self, root, out, rise, length, width, bend, cell, fold=0.3, segments=3, twist=0.0, along=(0, 1)):
-        """A leaf folded along its midrib: it leaves `root` towards `out`, `rise` radians above level, and turns down by
-        `bend` on its way to the tip."""
         across = np.array([-out[1], out[0], 0])
         points, uvs, faces, q = [], [], [], np.array(root, float)
         for k in range(segments + 1):
@@ -157,7 +141,6 @@ class Plant:
         self.add(points, uvs, faces + [(k - 3, k - 2, k), (k - 2, k - 1, k)], cell)
 
     def small_leaf(self, root, out, length, width, cell):
-        """A leaf of four triangles, folded along its midrib and rolled a little about it."""
         side = unit(np.cross(out, UP + 0.01) + self.rng.normal(0, 0.35, 3))
         up = np.cross(side, out)
         half, droop = side * width / 2, up * length * self.u(-0.2, 0.05)
@@ -169,7 +152,6 @@ class Plant:
         self.add(points, uvs, [(0, 1, 4), (0, 4, 2), (0, 3, 5), (0, 5, 1)], cell)
 
     def sliver(self, root, tip, width, cell, along=(0, 1)):
-        """Two crossed thin leaves in the outline of a spindle, for buds and pods."""
         way = unit(tip - root)
         a = unit(np.cross(way, (0.31, 0.95, 0.1)))
         middle = root + (tip - root) * 0.45
@@ -179,7 +161,6 @@ class Plant:
             self.add([root, middle - side, middle + side, tip], [uv(cell, 0, v[0]), uv(cell, -0.8, v[1]), uv(cell, 0.8, v[1]), uv(cell, 0, v[2])], [(0, 2, 1), (1, 2, 3)], cell)
 
     def core(self, middle, half, cell="shade"):
-        """A dark lump inside a crown, so that neither the light nor the sky shows through where its leaves are thin."""
         points, uvs = [], []
         for i in range(5):
             for k in range(9):
@@ -189,7 +170,6 @@ class Plant:
         self.add(points, uvs, [(i * 9 + k, i * 9 + k + 1, i * 9 + k + 10, i * 9 + k + 9) for i in range(4) for k in range(8)], cell)
 
     def flower(self, at, out, size, cells):
-        """Four broad petals, cupped, before four narrow dark sepals; it looks towards `out`."""
         u = self.u
         a = unit(np.cross(out, UP + 0.01))
         b = np.cross(out, a)
@@ -232,14 +212,11 @@ class Plant:
 
 
 def fireweed(g, foot, height, lean, flowers=44, pods=0, buds=30, bare=0.0):
-    """One stem. `flowers` open in a dense head, `pods` and a few last flowers under it, buds in a thin spire above; `bare`
-    is the share of the stem without leaves, at the foot, where neighbours keep the light off."""
     u = g.u
     way = flat(u(0, math.tau)) * lean
     at = lambda t: foot + UP * height * t + way * height * t * t
     g.tube([at(t) for t in np.linspace(0, 1, 7)], np.linspace(0.0048, 0.0010, 7), "stem", along=(0.05, 0.95))
     count = pods + flowers + buds
-    # Metres of stem from one pod, flower and bud to the next.
     apart = np.array([0.0052] * pods + [0.0023] * flowers + [0.0046] * buds) * u(0.85, 1.15)
     top = 1 - apart.sum() / height if count else 0.985
     turn = u(0, math.tau)
@@ -248,11 +225,9 @@ def fireweed(g, foot, height, lean, flowers=44, pods=0, buds=30, bare=0.0):
         t = bare + (top - bare) * (k + u(0, 0.8)) / leaves
         turn += 2.39996 + u(-0.25, 0.25)
         up = t / top
-        # They arch over and hang, so a stem is a feathered column; the top ones are short, steep and close together.
         long = height * 0.078 * (0.60 + 0.70 * math.sin(math.pi * min(1, 0.22 + 0.66 * up))) * u(0.8, 1.2)
         cell = "leaf_low" if up < 0.62 + u(-0.16, 0.12) else "leaf_old" if u() < 0.015 else "leaf"
         g.leaf(at(t), flat(turn), u(0.45, 0.80) + 0.5 * up ** 4, long, long * u(0.080, 0.115), u(1.1, 1.9), cell, fold=u(0.2, 0.5), segments=3)
-    # One plant's flowers are of one shade, more or less.
     cells = (("petal", "petal", "petal_pale"), ("petal", "petal_pale", "petal_deep"), ("petal", "petal_deep", "petal_deep"))[int(u(0, 3))]
     t = top
     for k in range(count):
@@ -264,7 +239,6 @@ def fireweed(g, foot, height, lean, flowers=44, pods=0, buds=30, bare=0.0):
             tip = q + unit(out * u(0.5, 1.1) + UP) * height * u(0.034, 0.050)
             g.sliver(q, tip, 0.0036, "pod")
         elif k < pods + flowers:
-            # From the oldest up: the lowest stand off the stem and hang, the youngest crowd against it.
             f = max(k - pods, 0) / max(flowers, 1)
             stalk = 0.057 * (1 - 0.66 * f ** 1.6) * u(0.40, 1.2)
             hang = -0.55 * (1 - f) ** 3 + 0.25 * f
@@ -278,7 +252,6 @@ def fireweed(g, foot, height, lean, flowers=44, pods=0, buds=30, bare=0.0):
 
 
 def stand(seed, count, radius, low, high, bloom):
-    """Stems of one root, as they stand together: `bloom` gives each one's flowers, pods and buds."""
     g = Plant(seed)
     for k in range(count):
         r = radius * math.sqrt((k + 0.5) / count)
@@ -305,7 +278,6 @@ def none(_):
 
 
 def some(*shares):
-    """A stem in full flower, late, just opening or without flowers, by their shares of a stand."""
     return lambda u: (full, late, young, none)[int(np.searchsorted(np.cumsum(shares), u()))](u)
 
 
@@ -341,7 +313,6 @@ def umbel(seed):
 
 
 def branch(g, root, way, length, radius, depth, sweep, leafy):
-    """A bough and all it carries; `sweep` is the way the sea wind has trained it."""
     u = g.u
     steps = 5 if depth > 1 else 3
     path, w = [root], unit(way)
@@ -363,7 +334,6 @@ def branch(g, root, way, length, radius, depth, sweep, leafy):
 
 
 def spray(g, root, way, long, leaves, length, width, cells, spread=0.9):
-    """A twig with leaves by turns down both sides, smaller towards its tip, and one at the end."""
     if root[2] < 0.12:
         return
     u = g.u
@@ -383,8 +353,6 @@ def spray(g, root, way, long, leaves, length, width, cells, spread=0.9):
 
 
 def scrub(seed, cells, inside, height=3.4):
-    """A dense bush of small broad evergreen leaves: rounded masses heaped up and leaning with the wind, each a head of
-    boughs that end in leafy twigs, with darker leaves and then none behind them."""
     g = Plant(seed)
     u = g.u
     masses = []
@@ -420,7 +388,6 @@ def scrub(seed, cells, inside, height=3.4):
 
 
 def plume(seed, height=3.6):
-    """A feathery evergreen: many stems fanning up, thick with short shoots of small narrow leaves."""
     g = Plant(seed)
     u = g.u
     g.core(UP * height * 0.32 + np.array([0.2, 0, 0]), np.array([0.5, 0.5, height * 0.28]))
@@ -441,7 +408,6 @@ def plume(seed, height=3.6):
 
 
 def spruce(seed, height=7.8):
-    """A dark spruce of an open coast, its boughs close together and short on the weather side."""
     g = Plant(seed)
     u = g.u
     g.tube([UP * height * t for t in np.linspace(0, 1, 9)], np.linspace(0.16, 0.012, 9), "bark", 6)
@@ -455,7 +421,6 @@ def spruce(seed, height=7.8):
         steps, q, rise, path = 6, UP * height * t, 0.25 + 0.5 * t, []
         for j in range(steps + 1):
             path.append(q)
-            # A bough sinks under its own weight and lifts again at the end.
             s = j / steps
             q = q + (out * math.cos(rise) + UP * math.sin(rise)) * long / steps
             rise += (-0.32 if s < 0.5 else 0.22) * (1 - 0.6 * t)
@@ -497,7 +462,6 @@ def stick(seed, length, radius, forks):
 
 
 def weed(seed, count, reach):
-    """A mat of dry weed and reed, flat on the sand and combed one way by the water."""
     g = Plant(seed)
     u = g.u
     for k in range(count):
@@ -513,8 +477,6 @@ def weed(seed, count, reach):
 
 
 def reeds(seed, count, long, wide):
-    """Dead stems of a salt marsh's reeds, washed up in a tangle combed one way: broken short, bent, half in the sand, with
-    the thin dry blades that came off them curled in between."""
     g = Plant(seed)
     u = g.u
     for k in range(count):
@@ -538,7 +500,6 @@ def reeds(seed, count, long, wide):
 
 
 def flecks(seed, count, reach):
-    """Bits of stem and shreds of blade strewn over the sand, most of them no longer than a fingernail."""
     g = Plant(seed)
     u = g.u
     for k in range(3 * count):
@@ -558,7 +519,6 @@ def flecks(seed, count, reach):
 
 
 def log(seed, length, height):
-    """A long low hump of old timber under a skin of dark weed."""
     g = Plant(seed)
     n, sides = 14, 11
     phase = g.u(0, 6, 8)
@@ -628,7 +588,6 @@ def main():
         texture.image = image
         links.new(texture.outputs["Color"], shader.inputs["Base Color"])
         if leaf:
-            # The exporter writes a mask for an alpha rounded to 0 or 1.
             rounded = nodes.new("ShaderNodeMath")
             rounded.operation = "ROUND"
             links.new(texture.outputs["Alpha"], rounded.inputs[0])

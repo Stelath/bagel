@@ -1,5 +1,3 @@
-//! A bush of the dry coast: many stems from one root, a dense dome of small stiff leaves.
-
 const plant = @import("plant");
 
 pub const materials = .{
@@ -33,7 +31,6 @@ pub fn make(p: *plant.Plant) !void {
     try grown(p, 13);
 }
 
-/// With so many leaves to a twig.
 pub fn grown(p: *plant.Plant, leaves: u32) !void {
     for (0..18) |i| {
         const turn = plant.golden * @as(f32, @floatFromInt(i));

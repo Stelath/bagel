@@ -1,9 +1,3 @@
-//! Falling water (shaders/falls.slang), drawn over the shaded scene before the stream's water: strands of drops that
-//! leave a lip and break up as they fall, with their spray and the mist at their foot, and sheets of water that run over
-//! whatever surface they meet. The GPU works each drop out from the time and a hash, so nothing is kept from frame to
-//! frame. The CPU leaves out strands outside the frustum and draws fewer, larger drops of those far off; the pass is
-//! skipped when nothing is left.
-
 const std = @import("std");
 const gpu = @import("../gpu.zig");
 const math = @import("../math/math.zig");
@@ -12,24 +6,15 @@ const falling = @import("world_format").falling;
 const inFrustum = @import("water.zig").inFrustum;
 const Pour = @import("live.zig").Pour;
 
-/// Water that falls from a lip.
 pub const Strand = struct {
-    /// Where its drops go (`falling.trace`).
     paths: *const falling.Paths,
-    /// Metres a second along x and z as it leaves the lip; the open side is that way.
     velocity: [2]f32,
-    /// Metres across at the lip.
     width: f32 = 0.3,
-    /// Metres a second it widens by.
     spread: f32 = 0.35,
-    /// In the air at once.
     drops: u32 = 2000,
-    /// Ropes it leaves the lip in, as its paths were traced for.
     threads: u32 = 5,
-    /// How thick the mist is where it strikes.
     mist: f32 = 0.1,
 
-    /// Where its paths end, as what falls into the live water, if there is any.
     pub fn foot(s: Strand) Pour {
         var ends: [falling.per_strand][2]f32 = undefined;
         var middle: [2]f32 = .{ 0, 0 };
@@ -44,20 +29,15 @@ pub const Strand = struct {
     }
 };
 
-/// Water running from one point to another over whatever surface lies within `width` / 2 to each side of the line and
-/// `depth` metres of it along `outward`: a veil down a rock face, or on level ground a wet hollow with standing water.
 pub const Sheet = struct {
     from: math.Vec3,
     to: math.Vec3,
-    /// Out of the surface, roughly.
     outward: math.Vec3,
     width: f32,
-    /// 0 for only wet, 1 for white all over.
     foam: f32 = 0.5,
     depth: f32 = 1.6,
 };
 
-/// shaders/falls.slang's `Falls`.
 pub const Uniform = extern struct {
     time: f32,
     strands: u32,
@@ -66,7 +46,6 @@ pub const Uniform = extern struct {
 };
 
 comptime {
-    // As shaders/falls.slang reads them: 25 rows of four a path.
     std.debug.assert(@sizeOf(falling.Path) == 25 * 16);
 }
 
@@ -78,13 +57,9 @@ const sheets_at = 4 * max_strands;
 const blocks_at = sheets_at + 4 * max_sheets;
 const paths_at = blocks_at + max_blocks;
 const sections = 12;
-/// Every drop is drawn where a metre is this many pixels or more, a share of them in proportion where it is fewer.
 const full_scale = 30.0;
-/// Seconds after which the shader's clock starts again, so that a drop's time keeps its precision.
-/// shortcut: the drops jump once each wrap, over an hour; blend two clocks if anyone sees it.
 const clock = 4096.0;
 
-/// The share of a strand's drops drawn where a metre is `px` pixels.
 fn keptShare(px: f32) f32 {
     return std.math.clamp(px / full_scale, 0.05, 1);
 }
@@ -93,25 +68,20 @@ const own_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .texture };
 
 pub const Falls = struct {
     strands: []const Strand,
-    /// The box round each strand's paths.
     bounds: [][2]math.Vec3,
     sheets: []const Sheet,
-    /// What the last `prepare` kept.
     drops: u32 = 0,
     strand_count: u32 = 0,
     sheet_count: u32 = 0,
     uniform: gpu.Buffer,
     data: gpu.Buffer,
-    /// Without and with weather (shaders/falls.slang built with WEATHER).
     pipelines: [2]Pipelines,
     mark: gpu.RenderPipeline,
 
     const Pipelines = struct { sheet: gpu.RenderPipeline, haze: gpu.RenderPipeline, drop: gpu.RenderPipeline };
 
-    /// The groups that read the scene's depth, rebuilt with the renderer's targets.
     pub const Groups = struct { sheet: gpu.BindGroup, haze: gpu.BindGroup, drop: gpu.BindGroup, mark: gpu.BindGroup };
 
-    /// Reuse the path buffer and pipelines as one scene gives way to another.
     pub fn set(self: *Falls, d: *gpu.Device, allocator: std.mem.Allocator, strands: []const Strand, sheets: []const Sheet) !void {
         var blocks: usize = 0;
         for (strands) |s| blocks += std.math.divCeil(usize, s.drops, block) catch unreachable;
@@ -132,7 +102,6 @@ pub const Falls = struct {
         self.bounds = bounds;
     }
 
-    /// `sky` is the sky's bindings, last in the pipelines.
     pub fn init(d: *gpu.Device, allocator: std.mem.Allocator, strands: []const Strand, sheets: []const Sheet, comptime sky: anytype) !Falls {
         var self: Falls = .{
             .strands = &.{},
@@ -194,7 +163,6 @@ pub const Falls = struct {
         };
     }
 
-    /// Sends what `v` may see at `seconds`; true when there is anything to draw.
     pub fn prepare(self: *Falls, d: *gpu.Device, v: lod.View, seconds: f64) bool {
         var data: [blocks_at + max_blocks][4]f32 = undefined;
         self.drops = 0;
@@ -210,7 +178,6 @@ pub const Falls = struct {
             data[4 * k ..][0..4].* = .{
                 .{ s.velocity[0], s.velocity[1], s.width, s.spread },
                 .{ s.mist, @floatFromInt(@max(s.threads, 1)), @floatFromInt(i), @floatFromInt(s.drops) },
-                // As much water in fewer drops: each covers more, in both directions.
                 .{ kept, @sqrt(1 / share), 0, 0 },
                 @splat(0),
             };
@@ -226,7 +193,6 @@ pub const Falls = struct {
             const along = line / @as(math.Vec3, @splat(length));
             const pad: math.Vec3 = @splat(s.width / 2 + s.depth);
             if (!inFrustum(@min(s.from, s.to) - pad, @max(s.from, s.to) + pad, v.planes)) continue;
-            // Square to the line.
             const outward = math.normalize(s.outward - along * @as(math.Vec3, @splat(math.dot(s.outward, along))));
             data[sheets_at + 4 * self.sheet_count ..][0..4].* = .{
                 .{ s.from[0], s.from[1], s.from[2], s.width / 2 },
@@ -263,7 +229,6 @@ pub const Falls = struct {
     }
 };
 
-/// Round every stretch of the strand's paths, and what the shader strays from them by.
 fn boundsOf(s: Strand) [2]math.Vec3 {
     var min: math.Vec3 = @splat(std.math.inf(f32));
     var max: math.Vec3 = @splat(-std.math.inf(f32));

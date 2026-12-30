@@ -1,14 +1,8 @@
-//! The self-test's checks of what compute writes besides buffers (shaders/volumeprobe.slang): one frame fills two 3D
-//! textures, adds to one of them in place, and then reads both in as many workgroups as the first pass wrote down. The
-//! `.rgba16_float` one must be filtered between its texels, the `.r32_float` one hold what the second pass left. And that a
-//! write to a buffer destroyed before the write was copied reaches nobody who has the memory next.
-
 const std = @import("std");
 const gpu = @import("../gpu.zig");
 
 const side = 8;
 const texels = side * side * side;
-/// Bytes of a buffer too large to be written along with a frame, so that it is written at once.
 const large = 4 << 20;
 
 pub const VolumeTest = struct {
@@ -52,7 +46,6 @@ pub const VolumeTest = struct {
         };
     }
 
-    /// Renders one frame. Returns null until the readback is checked, then whether the check passed.
     pub fn frame(self: *VolumeTest) !?bool {
         const d = self.device;
         if (self.passing == null) {

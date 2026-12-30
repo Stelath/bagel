@@ -1,5 +1,3 @@
-//! A leaf just fallen (oak_leaves.zig).
-
 const material = @import("material");
 const leaves = @import("oak_leaves.zig");
 

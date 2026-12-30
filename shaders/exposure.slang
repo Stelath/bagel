@@ -1,8 +1,7 @@
-// What the tone pass will multiply the light with, in a texture of one pixel: vendors' libraries ask for it (src/steps.zig).
 import shared;
 
 ConstantBuffer<Tone> tone;
-StructuredBuffer<float> adapted; // shaders/meter.slang's
+StructuredBuffer<float> adapted;
 
 [shader("vertex")]
 float4 vs_main(uint vid : SV_VertexID) : SV_Position {

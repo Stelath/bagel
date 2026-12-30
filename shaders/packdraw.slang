@@ -1,6 +1,3 @@
-// Draws loose ground (src/render/pack.zig): squares of a grid, finer the nearer, each vertex on its way to the next coarser
-// one's place before that takes over. Its look comes from its shape: hollows that hide their floors, the sun across tracks,
-// and a surface as fine as it is broken up.
 import shared;
 import sky;
 import shadow;
@@ -14,9 +11,8 @@ Texture2D<float> heights;
 Texture2D<float4> shape;
 Texture2D<float4> farther;
 SamplerState wrapped;
-StructuredBuffer<float4> nodes; // xy world x and z of the first corner, z metres between vertices, w how far off the next coarser takes over
+StructuredBuffer<float4> nodes;
 
-/// Mirrored by `quads` in src/render/pack.zig.
 static const uint QUADS = 32;
 
 struct VsOut {
@@ -38,15 +34,13 @@ VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     return o;
 }
 
-/// The terrain's id, so that the resolve leaves its pixels to fs_main and light is gathered on it as on ground.
 [shader("fragment")]
 uint fs_id(VsOut input) : SV_Target {
     return TERRAIN_ID;
 }
 
-/// Metres the grain of the surface stands up at `at`, of what is no smaller than `least` metres; broken ground is lumpy.
 float grainOf(float3 at, float churned, float pressed, float least) {
-    float2 xz = at.xz + at.y * float2(0.8, -0.6); // so that it does not stretch down walls
+    float2 xz = at.xz + at.y * float2(0.8, -0.6);
     float h = 0;
     float a = lerp(pack.uneven, max(0.012, pack.uneven), churned) * (1 - 0.75 * pressed);
     float across = 0.075;
@@ -59,7 +53,6 @@ float grainOf(float3 at, float churned, float pressed, float least) {
     return h;
 }
 
-/// Over the undisturbed surface, for what looks across the ground.
 float topAt(float2 xz) {
     return shape.SampleLevel(wrapped, xz / (pack.cell * float(PACK_SIDE)), 0).x;
 }
@@ -81,7 +74,6 @@ Shaded fs_main(VsOut input) : SV_Target {
     float lit = 1;
     float near = inFine(pack, p.xz);
     if (near > 0) {
-        // The sky over the walls about it, at two distances each way.
         float seen = 0;
         [unroll] for (uint k = 0; k < 8; k++) {
             float s, c;
@@ -119,7 +111,6 @@ Shaded fs_main(VsOut input) : SV_Target {
     s.geo = n;
     s.round = n;
     s.bend = 0;
-    // In a hollow the sun on its other walls lights it too.
     uint cascade;
     float3 thrown = 0;
     if (open < 0.98 && sun.y > 0 && shadow.show < SHOW_COLOUR) thrown = s.base_color * s.base_color / PI * sky.sun_illuminance.rgb * ((1 - open) * 0.45 * about.x * sunVisibility(p, n, cascade));

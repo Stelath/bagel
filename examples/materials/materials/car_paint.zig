@@ -1,5 +1,3 @@
-//! Metallic car paint: fine flakes at every tilt in a deep red base. The gloss over it is its clear coat.
-
 const material = @import("material");
 
 pub const size = .{ 0.5, 0.5 };

@@ -1,32 +1,4 @@
-//! Culling, clustered LOD selection and shading, written once on the GPU interface. A frame is the sky's tables
-//! that have gone stale (src/render/sky.zig), then these passes:
-//!
-//! 1. Compute. Each plain mesh's instance set is culled into its own indexed indirect draw. Every baked mesh
-//!    shares one geometry stream (vertices, indices, clusters, materials and three texture arrays), and one
-//!    dispatch sorts every baked instance by its size on screen: near ones are walked by a second dispatch,
-//!    which selects (instance, cluster) pairs and appends each to one of four pair lists by its material:
-//!    alpha-tested or not, two-sided or not. Far ones, under `far.switch_px` tall, are drawn from their mesh's
-//!    voxel form: a third dispatch sorts them into one voxel draw per voxel level. Counts go straight into the
-//!    draw arguments and never return to the CPU. This is pass one of two-pass occlusion culling (Haar and
-//!    Aaltonen 2015; Nanite): what last frame's depth pyramid, seen from last frame's camera, hides is left for
-//!    pass two.
-//! 2. Visibility. The terrain's depth and id, and the grass's (made just before, src/render/grass.zig), then one indexed indirect draw per list writes depth and a 32-bit
-//!    id per pixel: the pair in the upper 25 bits, the triangle in its cluster in the lower 7. One-sided lists
-//!    are back-face culled, and only the alpha-tested lists read a texture and discard. Voxel splats write depth
-//!    too, so they hide what is behind them in the pyramid. Over `far.band` metres past the switch an instance
-//!    draws both ways, its clusters and its voxels keeping complementary pixels of an ordered dither.
-//! 3. Occlusion, while any of it is on: a compute pass per level builds the depth pyramid from that depth; pass
-//!    two of selection tests what pass one left against it and appends what it does not hide to the far end of
-//!    the same lists; a second visibility pass draws those. Pass two's pyramid is the next frame's pass one's.
-//!    Nothing visible is missed: whatever pass one did not draw is tested against this frame's own depth.
-//! 4. Shading, into a 16-bit float target in linear scene-referred light: the resolve shades every pixel once
-//!    from its id, or gives it the sky; then plain meshes, the terrain and the splats draw forward into the same
-//!    colour and depth targets, the last two shading only the pixels they won in the visibility passes.
-//! 5. Falling water, while any of it may be seen, over the scene (src/render/falls.zig). Then water, likewise: a copy of
-//!    the scene with the water drawn over it (src/render/water.zig), which everything after reads in the scene's place.
-//!    Glass the same way over both, while there is any in view (src/render/glass.zig).
-//! 6. Tone: exposure and the tone curve, into the surface; with a lens or a grade (`Environment.lens`, `.grade`), its
-//!    variant from src/render/lens.zig, whose depth of field comes before the anti-aliasing and whose glare after it.
+//! Haar and Aaltonen 2015; Nanite.
 
 const std = @import("std");
 const gpu = @import("../gpu.zig");
@@ -73,81 +45,58 @@ pub const Vertex = @import("mesh.zig").Vertex;
 
 pub const Mesh = struct {
     vertices: []const Vertex,
-    /// Triangle list, counter-clockwise seen from outside.
     indices: []const u32,
-    /// Bounding sphere in the mesh's own space: xyz centre, w radius.
     bounds: math.Vec4,
     color: [3]f32 = @splat(0.5),
 };
 
 pub const MeshId = u32;
 
-/// Must match [numthreads] in shaders/cull.slang, shaders/select.slang and shaders/pyramid.slang.
 const workgroup_size = 64;
-/// shaders/shared.slang's RETEST_THREADS: selection's pass two is this many threads, whatever it has to test.
 pub const retest_threads = 65536;
-/// shaders/shared.slang's WALK_LANES and PART_CLUSTERS: threads of selection's walk per part of an instance, and the most
-/// clusters of one, up to 32 parts.
 const walk_lanes = 32;
 const part_clusters = 8192;
-/// Depth pyramid levels at most: enough for a surface 65536 pixels wide.
 const max_levels = 16;
 
-/// The four pair lists, by the bits of shaders/shared.slang's `listOf`: alpha-tested 2, two-sided 1.
 pub const list_count = 4;
 
-/// Pairs each list holds, 8 bytes each. Pairs past `Renderer.capacity` are dropped and counted. Ids keep 25
-/// bits for the pair's index in the four lists.
 pub const pair_capacity = 1 << 20;
 
 comptime {
     std.debug.assert(list_count * pair_capacity <= 1 << 25);
 }
 
-/// What a pixel of the id target holds where nothing was drawn; from `voxel_base` up to the terrain's, a voxel splat.
 pub const no_id = 0xffff_ffff;
 pub const voxel_base = 1 << 29;
 pub const terrain_id = 0xffff_fffe;
 pub const canopy_id = 0xffff_fffd;
 pub const grass_id = 0xf800_0000;
 
-/// Instances in the stream at most: their indices share a word with flags in selection's lists.
 pub const max_instances = 1 << 23;
-/// Far levels at most, two voxel draws each per pass.
 const max_far_levels = shared.far_slots / 2;
-/// Records in one voxel level at most: a splat's vertex index keeps 20 bits for its record and corner.
 const max_level_records = 1 << 18;
 
 pub const Far = lod.Far;
 
-/// Every pair draws this many indices, counting from 0; the visibility shader collapses those past its triangles.
 const cluster_indices = blk: {
     var indices: [baked.max_triangles * 3]u32 = undefined;
     for (&indices, 0..) |*index, i| index.* = i;
     break :blk indices;
 };
 
-/// What a frame is drawn from.
 pub const View = struct {
-    /// With the jitter of temporal anti-aliasing while it is on (`Renderer.taa`), as every pass draws.
     view_proj: math.Mat4,
-    /// Without it: for whatever must not shake with it, such as shadow cascades fitted to the view.
     unjittered: math.Mat4,
-    /// Frustum planes, eye and error threshold, in the form the CPU reference takes them.
     lod: lod.View,
-    /// The view ray through normalised device coordinates (x, y) is ray[2] + x ray[0] + y ray[1].
     ray: [3]math.Vec3,
 
-    /// From `eye` towards `target` with Y up, onto a surface of `size` pixels, at one pixel of error.
     pub fn init(size: [2]u32, eye: math.Vec3, target: math.Vec3, fov_y: f32, near: f32) View {
         return tilted(size, eye, target, .{ 0, 1, 0 }, fov_y, near);
     }
 
-    /// As `init`, with `above` up in the picture.
     pub fn tilted(size: [2]u32, eye: math.Vec3, target: math.Vec3, above: math.Vec3, fov_y: f32, near: f32) View {
         const aspect = @as(f32, @floatFromInt(size[0])) / @as(f32, @floatFromInt(size[1]));
         const view_proj = math.mul(math.perspective(fov_y, aspect, near), math.lookAt(eye, target, above));
-        // The camera's axes, as `math.lookAt` builds them.
         const forward = math.normalize(target - eye);
         const right = math.normalize(math.cross(forward, above));
         const up = math.cross(right, forward);
@@ -166,7 +115,6 @@ pub const View = struct {
         };
     }
 
-    /// `v` through a lens as `Lens.wide` says, from the bottom of the picture to its top as much as before.
     pub fn through(v: View, by: f32) View {
         if (by == 0) return v;
         const t = math.length(v.ray[1]);
@@ -182,23 +130,19 @@ pub const View = struct {
         }
         for (w.ray[0..2]) |*r| r.* *= splat(wider);
         w.lod.proj_px /= wider;
-        // Towards the picture's edge a lens under 1 draws things larger than in its middle, so they may be less coarse.
         const edge = @cos(@max(1 - by, 0) * angle);
         w.lod.threshold_px *= edge * edge;
         w.lod.planes = everywhere;
         return w;
     }
 
-    /// As it was given to `through`: the shaders' `wideOf`.
     pub fn wide(v: View) f32 {
         return v.unjittered[0][2];
     }
 };
 
-/// Planes that everything is inside of.
 pub const everywhere: [6]math.Vec4 = @splat(.{ 0, 0, 0, 1 });
 
-/// What the shaders' `throughLens` divides by for a point a metre off, `angle` off the axis and `ahead` along it.
 pub fn bent(wide: f32, angle: f32, ahead: f32) f32 {
     if (angle < 1e-3) return ahead;
     const c = 1 - wide;
@@ -211,35 +155,26 @@ test "a wide lens" {
     try std.testing.expectEqual(flat, flat.through(0));
     for ([_]f32{ 0.5, 1, 1.5 }) |by| {
         const v = flat.through(by);
-        // The top of the picture is where it was, 1.9 / 2 radians up.
         const up: math.Vec3 = .{ 0, @sin(0.95), -@cos(0.95) };
         const p = math.mulVec(v.view_proj, math.Vec4{ 3 + 5 * up[0], 2 + 5 * up[1], 1 + 5 * up[2], 1 });
         try std.testing.expectApproxEqAbs(@as(f32, 1), p[1] / (5 * bent(by, 0.95, up[2] * -1)), 1e-4);
         try std.testing.expectEqual(by, v.wide());
-        // Only the one that draws things larger towards the edge asks for finer ones.
         try std.testing.expectEqual(by < 1, v.lod.threshold_px < flat.lod.threshold_px);
-        // Near the middle it is an ordinary picture.
         try std.testing.expectApproxEqAbs(@as(f32, 1), bent(by, 0.01, @cos(0.01)), 2e-4);
     }
 }
 
-/// Shaders take light in units of this many lux (and lux per steradian), so a sunlit white surface reads about
-/// 40 and the scene's 16-bit float target holds highlights a thousand times brighter before it overflows.
 pub const light_unit = 1024;
 
-/// The material fields that name a texture, each with its arrays' format uncompressed, and its compressed format
-/// on the GPU and as baked; arrays are compressed where the device samples it and every texture in them is.
 const kinds = .{
     .{ "base_color_texture", gpu.TextureFormat.rgba8_unorm_srgb, gpu.TextureFormat.bc7_rgba_unorm_srgb, baked.Format.bc7_srgb },
     .{ "normal_texture", gpu.TextureFormat.rgba8_unorm, gpu.TextureFormat.bc5_rg_unorm, baked.Format.bc5_unorm },
     .{ "metallic_roughness_texture", gpu.TextureFormat.rgba8_unorm, gpu.TextureFormat.bc7_rgba_unorm, baked.Format.bc7_unorm },
 };
 
-/// Texture arrays per kind, one per size class, so a texture keeps its own size without padding to the largest.
-/// Four, since WebGPU lets a stage sample 16 textures: the resolve's ids, 3 kinds of 4 and the sky's 2.
+/// WebGPU lets a stage sample 16 textures.
 const size_classes = 4;
 
-/// The first texture of `mesh` the material arrays cannot hold, if any.
 pub fn unsupportedTexture(mesh: baked.Mesh) ?u32 {
     for (mesh.textures, 0..) |t, i| if (t.width != t.height or !std.math.isPowerOfTwo(t.width)) return @intCast(i);
     return null;
@@ -249,154 +184,92 @@ pub const Renderer = struct {
     device: *gpu.Device,
     cull_pipeline: gpu.ComputePipeline,
     forward_pipeline: Shading,
-    /// The forward and resolve pipelines under weather (their shaders built with WEATHER), with the same groups.
     weather_pipelines: struct { forward: Shading, resolve: Shading },
-    /// The camera's selection, visibility and resolve under wind (shaders built with WIND), made with the first frame
-    /// with wind, so a game without it compiles none; on the same groups but the opaque lists'. The sun's cascades
-    /// are drawn still.
     wind_pipelines: ?WindPipelines = null,
-    /// Selection's pass one, its walk, then pass two.
     select_pipelines: [3]gpu.ComputePipeline,
-    /// Sorts each pass's far entries into the far list.
     far_pipeline: gpu.ComputePipeline,
-    /// Splats of the visibility passes, outside the band, then in it.
     voxel_pipelines: [2]gpu.RenderPipeline,
-    /// The depth pyramid's first level, from the depth, then each further level.
     pyramid_pipelines: [2]gpu.ComputePipeline,
-    /// One per pair list.
     visibility_pipelines: [list_count]gpu.RenderPipeline,
-    /// Desktop hardware mesh shader pipelines (Metal 3 / VK_EXT_mesh_shader) when supported.
     mesh_visibility: ?[list_count]gpu.RenderPipeline = null,
     mesh_voxel: ?[2]gpu.RenderPipeline = null,
     far_slot_buffers: ?[2 * shared.far_slots]gpu.Buffer = null,
     resolve_pipeline: Shading,
     tone_pipeline: gpu.RenderPipeline,
-    /// The self-test's forward reference for the resolve: back-face culled, then not.
     reference_pipelines: [2]gpu.RenderPipeline,
-    /// `cluster_indices`, the index buffer of every pair list's draw.
     cluster_indices: gpu.Buffer,
-    /// Trilinear, repeating, anisotropic: for every material texture.
     sampler: gpu.Sampler,
-    /// `shared.View` and `shared.Tone`, rewritten each frame; one `shared.List` per list, pass one's then pass two's.
     view_buffer: gpu.Buffer,
     tone_buffer: gpu.Buffer,
     list_buffers: [2 * list_count]gpu.Buffer,
-    /// `shared.Occlusion` for selection's pass one (last frame's pyramid) and pass two (this frame's), rewritten
-    /// each frame; one `shared.PyramidLevel` per level of the pyramid.
     occlusion_buffers: [2]gpu.Buffer,
     level_buffers: [max_levels]gpu.Buffer,
-    /// Every level of the depth pyramid, grown with the surface; `pyramid_texels` it holds.
     pyramid: ?gpu.Buffer = null,
     pyramid_texels: usize = 0,
-    /// The pyramid's view once a frame has built it, until the surface changes size; pass one tests against it.
     history: ?shared.Occlusion = null,
-    /// The parts of culling switched on.
     culling: shared.Culling = .{},
     far: Far = .{},
-    /// How finely live water is worked out, from the next frame on.
     live_detail: live.Detail = .{},
-    /// Per-mesh projected diameters. Zero inherits the switch or keeps all detail.
     detail: std.ArrayList(struct { name: []const u8 = "", switch_px: f32 = 0, minimum_px: f32 = 0, mineral: bool = false, voxels: bool = true }) = .empty,
     canopy_start: f32 = 0,
-    /// Per mesh in `baked`, per material: how it moves in the wind (`setWind`).
     wind: std.ArrayList([]wind.Response) = .empty,
-    /// The wind of the last `render`, all zero for none.
     wind_now: shared.Wind = .{},
-    /// How far that went since the `render` before, `wind.way`.
     wind_went: f32 = 0,
-    /// What each pass of the last frame did, after the sky's, for `Device.passTimes`.
     pass_labels: [128][]const u8 = undefined,
     pass_count: usize = 0,
     sky: Sky,
-    /// Null until the first frame, then rebuilt whenever the surface changes size.
     targets: ?Targets = null,
     meshes: std.ArrayList(GpuMesh) = .empty,
-    /// Plain meshes' instance sets.
     sets: std.ArrayList(Set) = .empty,
-    /// Copies of every baked mesh, to build the stream from; and every baked instance with its mesh's index in `baked`.
     baked: std.ArrayList(baked.Mesh) = .empty,
     baked_instances: std.ArrayList(Instance) = .empty,
-    /// The baked mesh of each, `shared.moves` with it once it has been moved.
     instance_meshes: std.ArrayList(u32) = .empty,
-    /// Whether any has.
     moving: bool = false,
-    /// `lod.Walk.bounds` and `places` of each mesh in `baked`.
     bounds: std.ArrayList([]lod.Bounds) = .empty,
     places: std.ArrayList([]baked.Place) = .empty,
-    /// Built before the first frame and again before the frame after any baked mesh or instance is added.
-    stream: ?*Stream = null, // apart: it is most of the renderer, which a Debug build copies about as it sets up
+    stream: ?*Stream = null,
     stale: bool = true,
-    /// The largest side in texels a material texture is drawn at, a power of two; larger ones lose their finest
-    /// levels. Read when the stream is built.
     texture_size: u32 = 4096,
-    /// Pairs each list keeps this frame, at most `pair_capacity`.
     capacity: u32 = pair_capacity,
-    /// Keeps the pair lists of the last frame instead of selecting again, so frames read back one after the
-    /// other see the same lists, which selection fills in no fixed order.
     freeze: bool = false,
-    /// Shades the pair lists forward, as each fragment is rasterised, instead of through the visibility buffer;
-    /// the self-test's reference for the resolve.
     reference: bool = false,
-    /// A baked world's ground and streamed instances, from `drawWorld` on.
     terrain: ?Terrain = null,
     streamed: ?streamed.Streamed = null,
-    /// The world's forest past `far.handover`, from `drawCanopy` on.
     canopy: ?Canopy = null,
-    /// The blades of the ground layers that grow them, from `drawWorld` on; `grass.?.on` to draw them.
     grass: ?Grass = null,
-    /// The sun's shadows, and the passes that draw them.
     shadows: shadow.Settings = .{},
     cascades: shadow.Cascades,
-    /// Indirect light, and the clipmap and passes that gather it.
     gi: gi.Settings = .{},
     clipmap: gi.Clipmap,
-    /// The scene's exposure meter (`Environment.follow_scene`), on by default: `meter.on`.
     meter: Meter,
-    /// Temporal anti-aliasing and render scale, on by default: `taa.on`, `taa.scale`, and `taa.cut()` when the camera jumps.
     taa: Taa,
-    /// Made with the first frame that has a lens or a grade, so a game without either compiles none of it.
     lens: ?Lens = null,
     between: Between = .{},
-    /// Off, the environment's lens, or its grade but for the white balance, is left out, for diagnostics.
     lens_on: bool = true,
     grade_on: bool = true,
-    /// Draws one part of the picture in its place, for diagnostics.
     show: shadow.Show = .picture,
     frame_seconds: f32 = 1.0 / 60.0,
     last_wind: ?shared.Wind = null,
-    /// The world's water, from `drawWater` on: `water.on`, `water.ripples`.
     water: ?water.Water = null,
-    /// Light under skin, in a game with a package that leaves it to this.
     skin: ?skin_layer.Skin = null,
-    /// Meshes that are bent, from the first `bend` on.
     bender: ?bend_layer.Bender = null,
-    /// Glass, from the first `addGlass` on.
     glass: ?glass_layer.Layer = null,
-    /// Falling water, from `drawFalls` on.
     falls: ?falls.Falls = null,
     cascade: ?@import("cascade.zig").Cascade = null,
     surf: ?@import("surf.zig").Surf = null,
     plunge: ?@import("plunge.zig").Plunge = null,
-    /// Marks in the ground, from `drawMarks` on.
     marks: ?marks_layer.Marks = null,
-    /// Loose matter in the air and lying about, from `drawGrains` on.
     grains: ?grain_layer.Grains = null,
-    /// A thick cloud of what is thrown up fast, from `drawPlume` on.
     plume: ?plume_layer.Plume = null,
     loose: pack_layer.Loose = .{},
-    /// Loose ground, from `layPack` on.
     pack: ?pack_layer.Pack = null,
-    /// The last one taken away, whose memory the next takes over.
     spare_pack: ?pack_layer.Pack = null,
     grain_tone: ?struct { picture: gpu.Texture, group: gpu.BindGroup } = null,
-    /// Panes of glass, from `drawPanes` on.
     panes: ?pane_layer.Panes = null,
-    /// What they bind, made again with the targets and when light indoors goes on or off.
     pane_group: ?pane_layer.Panes.Group = null,
 
     const GpuMesh = union(enum) {
         plain: struct { vertices: gpu.Buffer, indices: gpu.Buffer, index_count: u32, bounds: math.Vec4, color: [3]f32 },
-        /// Into `baked`.
         baked: u32,
     };
 
@@ -405,61 +278,36 @@ pub const Renderer = struct {
         count: u32,
         camera: gpu.Buffer,
         instances: gpu.Buffer,
-        /// Visible instance indices.
         list: gpu.Buffer,
-        /// One `shared.DrawArgs`, readable with `Frame.readBuffer`.
         args: gpu.Buffer,
         cull_group: gpu.BindGroup,
         draw_group: gpu.BindGroup,
     };
 
-    /// The geometry stream of every baked mesh, and the pair lists. Its buffers stay until the device goes,
-    /// since the GPU interface frees only textures one by one.
     pub const Stream = struct {
         vertices: gpu.Buffer,
-        /// Each mesh's, counting from its first vertex in `vertices`.
         indices: gpu.Buffer,
-        /// Each mesh's, pointing into `indices` and at materials in `materials`.
         clusters: gpu.Buffer,
-        /// `shared.Selectable` per cluster, in the same order.
         selectables: gpu.Buffer,
-        /// `shared.BakedMesh` per baked mesh.
         meshes: gpu.Buffer,
         instances: gpu.Buffer,
         instance_meshes: gpu.Buffer,
         instance_count: u32,
-        /// Entries the walk list may hold past one an instance.
         more_parts: u32,
-        /// `baked.Material`s, each mesh's in turn, with texture indices turned into size classes and layers.
         materials: gpu.Buffer,
-        /// One per size class of each entry of `kinds`; a class no texture is in gets a 1x1 array.
         arrays: [kinds.len][size_classes]gpu.Texture,
-        /// The four lists, `pair_capacity` pairs apart.
         draws: gpu.Buffer,
-        /// One `shared.Counts`: a `shared.ClusterArgs` per list, pass one's then pass two's, readable with
-        /// `Frame.readBuffer`, then what pass one left for pass two.
         args: gpu.Buffer,
-        /// `instance_count` words each: the instances pass one left for pass two, its walk list and the far
-        /// entries; then the pairs pass one left for pass two, at most `list_count * pair_capacity`.
         retest: gpu.Buffer,
-        /// A `shared.FarLevel` per voxel level of every mesh drawn as voxels, then their records, then each
-        /// record's voxel, four to a 16-byte word from `far_positions`.
         voxels: gpu.Buffer,
         far_positions: u32,
-        /// Far instances sorted by voxel draw, after `shared.far_header` words saying where each draw starts.
         far_list: gpu.Buffer,
-        /// Index buffer of every voxel draw: one triangle per record.
         splat_indices: gpu.Buffer,
-        /// Records of each far level.
         far_records: [max_far_levels]u32,
-        /// Where each voxel draw's indices start in `splat_indices`.
         far_first: [2 * shared.far_slots]u32,
         far_level_count: u32,
-        /// The far list's sort for each pass, and the voxel pipelines'.
         far_groups: [2]gpu.BindGroup,
         voxel_groups: [2]gpu.BindGroup,
-        /// Pass one's lists, then pass two's; and under wind, from its first frame, the opaque lists' own, which read
-        /// the materials too.
         visibility_groups: [2 * list_count]gpu.BindGroup,
         wind_groups: ?[2 * list_count]gpu.BindGroup = null,
         stand_group: gpu.BindGroup = undefined,
@@ -472,28 +320,21 @@ pub const Renderer = struct {
         reference_groups: [2 * list_count]gpu.BindGroup,
     };
 
-    /// The resolve's without and with weather.
     const WindPipelines = struct { select: [3]gpu.ComputePipeline, visibility: [list_count]gpu.RenderPipeline, mesh_visibility: ?[list_count]gpu.RenderPipeline = null, resolve: [2]Shading, stand: gpu.ComputePipeline, last: gpu.Buffer };
 
     pub const Targets = struct {
         size: [2]u32,
-        /// Sampled by the pyramid's first level.
         depth: gpu.Texture,
-        /// `r32_uint`: the visibility pass's ids.
         ids: gpu.Texture,
-        /// `rgba16_float`: linear scene-referred light, before exposure.
         scene: gpu.Texture,
         resolve_group: gpu.BindGroup,
         tone_group: gpu.BindGroup,
         meter_group: gpu.BindGroup,
-        /// With water: its target and the groups that read it.
         water: ?water.Water.Target,
         glass: ?glass_layer.Layer.Target,
         falls: ?falls.Falls.Groups,
         skin: ?skin_layer.Skin.Target,
-        /// Selection's pass one, its walk and pass two, which read the stream and the pyramid.
         select_groups: [3]gpu.BindGroup,
-        /// The pyramid's levels at this size, and its batched 4-level compute passes.
         levels: [max_levels]shared.PyramidLevel,
         level_count: usize,
         pyramid_passes: [4]u32,
@@ -510,7 +351,6 @@ pub const Renderer = struct {
         const select = try d.createShaderModule(@embedFile("shaders/select"));
         const pyramid = try d.createShaderModule(@embedFile("shaders/pyramid"));
         const voxel = try d.createShaderModule(@embedFile("shaders/voxel"));
-        // Reversed depth: near is 1, so nearer means greater.
         const depth: gpu.DepthState = .{ .compare = .greater, .write = true };
         const forward: gpu.RenderPipelineDesc = .{
             .module = undefined,
@@ -623,18 +463,15 @@ pub const Renderer = struct {
 
     pub const select_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .storage, .storage, .storage, .storage, .storage, .storage, .storage };
 
-    /// Selection's pass one, its walk and pass two, from `module`.
     fn selectPipelines(d: *gpu.Device, module: gpu.ShaderModule, to: *[3]gpu.ComputePipeline) !void {
         for (to, [_][:0]const u8{ "cs_first", "cs_walk", "cs_second" }, 0..) |*pipeline, entry, i| pipeline.* = try d.createComputePipeline(.{
             .module = module,
             .entry = entry,
             .workgroup_size = workgroup_size,
-            // Pass one reads neither clusters nor pairs.
             .bindings = if (i == 0) select_bindings[0..8] else &select_bindings,
         });
     }
 
-    /// A visibility pipeline per list from `module`, the opaque lists' taking the first `opaque_bindings`.
     fn visibilityPipelines(d: *gpu.Device, module: gpu.ShaderModule, opaque_bindings: usize, to: *[list_count]gpu.RenderPipeline) !void {
         for (to, 0..) |*pipeline, i| {
             const alpha_tested = i & 2 != 0;
@@ -643,7 +480,6 @@ pub const Renderer = struct {
                 .vertex_entry = if (alpha_tested) "vs_alpha" else "vs_opaque",
                 .fragment_entry = if (alpha_tested) "fs_alpha" else "fs_opaque",
                 .color_format = .r32_uint,
-                // Reversed depth: near is 1, so nearer means greater.
                 .depth = .{ .compare = .greater, .write = true },
                 .cull_mode = if (i & 1 != 0) .none else .back,
                 .bindings = if (alpha_tested) &visibility_alpha_bindings else visibility_alpha_bindings[0..opaque_bindings],
@@ -672,17 +508,13 @@ pub const Renderer = struct {
         .vertex_entry = "vs_main",
         .fragment_entry = "fs_main",
         .color_format = .rgba16_float,
-        // Drawn in the pass that keeps the visibility pass's depth for the forward draws.
         .depth = .{ .compare = .always, .write = false },
         .cull_mode = .none,
         .bindings = &(resolve_bindings ++ sky_bindings),
     };
 
-    /// Whether mesh shaders draw what moves in the wind too. On an RTX 5080 they take a third longer than the vertex shader for it,
-    /// though they are quicker at what stands still. Not measured on Metal.
     const wind_meshes = @import("build_options").gpu == .metal;
 
-    /// The wind's pipelines, made with the first frame that has wind, and the stream's groups for them.
     fn windPipelines(self: *Renderer) !*const WindPipelines {
         const d = self.device;
         if (self.wind_pipelines == null) {
@@ -728,7 +560,6 @@ pub const Renderer = struct {
         return p;
     }
 
-    /// Bindings of shaders/visibility.slang; the opaque lists' pipelines take only the first ones.
     pub const visibility_alpha_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .storage, .storage, .storage, .storage, .storage } ++ @as([size_classes]gpu.Binding, @splat(.texture)) ++ [_]gpu.Binding{.sampler};
     pub const visibility_opaque_bindings = 7;
     const mesh_visibility_alpha_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .storage, .storage, .storage, .storage, .storage, .storage, .storage, .storage } ++ @as([size_classes]gpu.Binding, @splat(.texture)) ++ [_]gpu.Binding{.sampler};
@@ -739,7 +570,6 @@ pub const Renderer = struct {
     pub const resolve_bindings = [_]gpu.Binding{ .uniform, .texture, .storage, .storage, .storage, .storage, .storage, .storage, .storage, .storage } ++ material_bindings;
     pub const reference_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .storage, .storage, .storage, .storage, .storage } ++ material_bindings;
 
-    /// GPU objects belong to the device and go with `Device.deinit`.
     pub fn deinit(self: *Renderer, allocator: std.mem.Allocator) void {
         self.taa.deinit(self.device);
         self.between.deinit(self.device);
@@ -777,9 +607,6 @@ pub const Renderer = struct {
         if (self.grass) |*g| g.deinit(allocator);
     }
 
-    /// Draws `w`'s terrain, its ground blended from `layers` (see shaders/terrain.slang), and its streamed
-    /// instances with a baked mesh per kind, from the next frame on. `w` must outlive the renderer; its changes
-    /// reach the GPU through `applyWorld`.
     pub fn drawWorld(self: *Renderer, allocator: std.mem.Allocator, w: *const world.World, world_kinds: []const streamed.Kind, layers: []const terrain.Layer) !void {
         self.terrain = try .init(self.device, allocator, w.index, w.ground, layers, self.texture_size, sky_bindings, self.sky.resources());
         self.grass = try Grass.init(self.device, allocator, &self.terrain.?, layers, self.view_buffer, sky_bindings, self.sky.resources());
@@ -790,9 +617,6 @@ pub const Renderer = struct {
         self.stale = true;
     }
 
-    /// Draws the forest of the world `drawWorld` draws past `handover` metres from the eye from the world's canopy
-    /// maps `shape` and `look` (src/world/format.zig), and its instances only nearer than that and over the
-    /// `far.handover_band` past it, from the next frame on.
     pub fn drawCanopy(self: *Renderer, allocator: std.mem.Allocator, shape: []const u8, look: []const u8, handover: f32) !void {
         const t = if (self.terrain) |*t| t else return error.NoWorldDrawn;
         self.canopy = try .init(self.device, allocator, t, self.view_buffer, shape, look, sky_bindings, self.sky.resources());
@@ -808,8 +632,6 @@ pub const Renderer = struct {
         if (self.water != null) if (self.targets) |targets| try self.buildTargets(targets.size);
     }
 
-    /// Draws water of `medium` along the stream `lines` (`World.stream`) of the world `drawWorld` draws, whose
-    /// `ground` hides it from the eye, and a sea if given, from the next frame on. Both must outlive the renderer.
     pub fn drawWater(self: *Renderer, allocator: std.mem.Allocator, lines: []const world_format.StreamLine, ground: world_format.Ground, medium: water.Medium, sea: ?sea_layer.Settings) !void {
         var new: water.Water = try .init(self.device, allocator, lines, ground, &self.terrain.?, medium, if (sea) |s| try .init(self.device, allocator, ground, s, sky_bindings) else null, self.live_detail, sky_bindings);
         if (self.water) |*w| {
@@ -825,7 +647,6 @@ pub const Renderer = struct {
         if (self.targets) |t| try self.buildTargets(t.size);
     }
 
-    /// Another sea over `ground` from the next frame on, or null for none; the first adds it to whatever water there is.
     pub fn setSea(self: *Renderer, allocator: std.mem.Allocator, ground: world_format.Ground, sea: ?sea_layer.Settings) !void {
         if (self.water) |*w| if (w.sea) |*s| return s.set(self.device, allocator, sea);
         if (sea == null) return;
@@ -833,7 +654,6 @@ pub const Renderer = struct {
         try self.drawWater(allocator, lines, ground, medium, sea);
     }
 
-    /// Draws `instances` of `m` as glass from the next frame on; returns the first's number in `glass`.
     pub fn addGlass(self: *Renderer, allocator: std.mem.Allocator, m: @import("mesh.zig").Mesh, glass: glass_layer.Glass, instances: []const Instance) !glass_layer.GlassId {
         if (self.glass == null) self.glass = try .init(self.device, sky_bindings);
         const first = try self.glass.?.add(self.device, allocator, m, glass, instances);
@@ -841,7 +661,6 @@ pub const Renderer = struct {
         return first;
     }
 
-    /// Draws `strands` and `sheets` of falling water, in place of any before, from the next frame on.
     pub fn drawFalls(self: *Renderer, allocator: std.mem.Allocator, strands: []const falls.Strand, sheets: []const falls.Sheet) !void {
         if (self.falls) |*f| {
             try f.set(self.device, allocator, strands, sheets);
@@ -853,7 +672,6 @@ pub const Renderer = struct {
         self.stirWater();
     }
 
-    /// Draws `panes` of glass, in place of any before, from the next frame on; see `Panes.init` for `dirt`.
     pub fn drawPanes(self: *Renderer, allocator: std.mem.Allocator, panes: []const pane_layer.Pane, dirt: []const u8) !void {
         const new: pane_layer.Panes = try .init(self.device, allocator, panes, dirt);
         if (self.panes) |*g| g.deinit(self.device, allocator);
@@ -869,7 +687,6 @@ pub const Renderer = struct {
         self.marks = new;
     }
 
-    /// Lays loose ground in place of any before; null takes it away.
     pub fn layPack(self: *Renderer, allocator: std.mem.Allocator, desc: ?pack_layer.Desc) !void {
         if (self.pack) |p| self.spare_pack = p;
         self.pack = null;
@@ -885,15 +702,12 @@ pub const Renderer = struct {
         }
         if (self.grains) |*g| g.sweep();
         if (self.plume) |*p| p.sweep();
-        // What rays meet has changed.
         if (self.clipmap.rooms) |*x| if (x.rays) |*rays| {
             rays.deinit(allocator);
             x.rays = null;
         };
     }
 
-    /// Makes room for a plume in `box` about the camera, in place of any before; null for none. The game must ask for
-    /// `.extras = .{ .plumes = true }` in its build.
     pub fn drawPlume(self: *Renderer, box: ?plume_layer.Box) !void {
         if (comptime !@import("build_options").plumes) return error.PlumesLeftOut;
         if (self.plume) |*p| p.deinit(self.device);
@@ -901,17 +715,15 @@ pub const Renderer = struct {
         if (box) |b| self.plume = try .init(self.device, b, &sky_bindings);
     }
 
-    /// Makes room for grains of `kinds`, in place of any before.
     pub fn drawGrains(self: *Renderer, grains: []const grain_layer.Kind) !void {
         const new: grain_layer.Grains = try .init(self.device, grains, &sky_bindings);
         if (self.grains) |*g| g.deinit(self.device);
         self.grains = new;
         for ([_]*?pack_layer.Pack{ &self.pack, &self.spare_pack }) |pack| if (pack.*) |*p| {
-            p.traded = null; // it knew the old ones' buffers
+            p.traded = null;
         };
     }
 
-    /// Where the strands land in the live water they stir it.
     fn stirWater(self: *Renderer) void {
         const w = if (self.water) |*w| w else return;
         const f = if (self.falls) |*f| f else return w.live.setPours(&.{});
@@ -920,7 +732,6 @@ pub const Renderer = struct {
         w.live.setPours(pours[0..f.strands.len]);
     }
 
-    /// Uploads what one `World.update` changed, before the frame that should show it.
     pub fn applyWorld(self: *Renderer, changes: []const world.Change) void {
         const s = if (self.streamed) |*s| s else return;
         s.apply(self.device, if (self.stale) null else self.worldTarget(), changes);
@@ -942,16 +753,10 @@ pub const Renderer = struct {
         return @intCast(self.meshes.items.len - 1);
     }
 
-    /// Copies a baked mesh into the geometry stream, which is built again before the next frame. `mesh` may be
-    /// freed afterwards.
-    /// shortcut: keeps a copy of every baked mesh in memory and builds the whole stream again whenever one is
-    /// added, leaving the old buffers to the device; append into buffers with room to spare once games add
-    /// meshes while running or memory matters.
     pub fn addBakedMesh(self: *Renderer, allocator: std.mem.Allocator, mesh: baked.Mesh) !MeshId {
         if (unsupportedTexture(mesh) != null) return error.TextureNotSquarePowerOfTwo;
         var copy: baked.Mesh = .{ .bounds = mesh.bounds, .vertices = &.{}, .indices = &.{}, .clusters = &.{}, .materials = &.{}, .textures = &.{}, .texture_data = &.{}, .voxel_levels = &.{}, .bricks = &.{}, .voxels = &.{} };
         errdefer freeMesh(allocator, copy);
-        // The parts' vertices, indices and clusters follow the mesh's own, as `lod.walkOf` counts them.
         copy.vertices = try joined(allocator, baked.Vertex, mesh.vertices, mesh.part_vertices);
         const indices = try joined(allocator, u32, mesh.indices, mesh.part_indices);
         copy.indices = indices;
@@ -987,7 +792,6 @@ pub const Renderer = struct {
         try self.baked.append(allocator, copy);
         self.bounds.appendAssumeCapacity(walk.bounds);
         self.places.appendAssumeCapacity(walk.places);
-        // Voxels hold no light of their own: what glows keeps its clusters.
         self.detail.appendAssumeCapacity(.{ .switch_px = for (mesh.materials) |m| {
             if (m.finish.glows()) break -1;
         } else 0 });
@@ -997,7 +801,6 @@ pub const Renderer = struct {
         return @intCast(self.meshes.items.len - 1);
     }
 
-    /// Frees `mesh`, which has no instances any more; its id draws nothing from then on.
     pub fn removeMesh(self: *Renderer, allocator: std.mem.Allocator, mesh: MeshId) void {
         switch (self.meshes.items[mesh]) {
             .plain => |*m| {
@@ -1019,8 +822,6 @@ pub const Renderer = struct {
         }
     }
 
-    /// Has baked mesh `mesh` bent from now on, no point of it by more than `reach` metres: by `count` moves of the game's own, or
-    /// as the person `by`. The number returned is for `bender`.
     pub fn bend(self: *Renderer, allocator: std.mem.Allocator, mesh: MeshId, by: union(enum) { moves: u32, person: baked.rigged.Rig }, reach: f32) !usize {
         if (self.meshes.items[mesh] != .baked) return error.MeshNotBendable;
         const at = self.meshes.items[mesh].baked;
@@ -1030,7 +831,6 @@ pub const Renderer = struct {
             .moves => |count| try self.bender.?.add(self.device, allocator, at, m.*, count),
             .person => |rig| try self.bender.?.addPerson(self.device, allocator, at, m.*, rig),
         };
-        // shortcut: its clusters are culled by where they were baked, that much larger; spheres that go along once a body walks.
         m.bounds[3] += reach;
         for (self.bounds.items[at]) |*b| {
             b.sphere[3] += reach;
@@ -1040,12 +840,10 @@ pub const Renderer = struct {
         return index;
     }
 
-    /// Whether baked mesh `mesh` is bent.
     pub fn bends(self: *const Renderer, mesh: u32) bool {
         return if (self.bender) |*b| b.of(mesh) != null else false;
     }
 
-    /// Has the shadows and the gathered light of instance `index`, whose mesh was bent, drawn again though it stands where it did.
     pub fn stirInstance(self: *Renderer, index: usize) void {
         const at = self.baked_instances.items[index];
         const entry = &self.instance_meshes.items[index];
@@ -1057,11 +855,9 @@ pub const Renderer = struct {
             if (!self.stale) if (self.stream) |s| self.device.writeBuffer(s.instance_meshes, index * 4, std.mem.asBytes(entry));
         }
         const sphere = sphereOf(self.baked.items[mesh].bounds, at);
-        // A face goes some millimetres a frame at most.
         self.cascades.moved(.{ sphere, sphere }, 0.002, apart);
     }
 
-    /// Puts instance `index` of the baked ones at `to`; one of scale 0 is not there.
     pub fn moveInstance(self: *Renderer, index: usize, to: Instance) void {
         const at = &self.baked_instances.items[index];
         const from = at.*;
@@ -1079,32 +875,25 @@ pub const Renderer = struct {
         }
         const bounds = self.baked.items[mesh].bounds;
         const spheres = [2]math.Vec4{ sphereOf(bounds, from), sphereOf(bounds, to) };
-        // The farthest any point of it can have gone: with its centre, by its growth, and round.
         const turn = @reduce(.Add, @as(math.Vec4, from.rotation) * @as(math.Vec4, to.rotation));
         const way = math.length(math.xyz(spheres[1]) - math.xyz(spheres[0])) + @abs(spheres[1][3] - spheres[0][3]) + 2 * spheres[1][3] * @sqrt(@max(0, 1 - turn * turn));
         self.cascades.moved(spheres, way, apart);
         self.clipmap.moved(spheres, self.detail.items[mesh].voxels);
     }
 
-    /// Mesh-space sphere `b` placed by `at`.
     fn sphereOf(b: math.Vec4, at: Instance) math.Vec4 {
         const c = @as(math.Vec3, at.position) + math.rotate(at.rotation, math.Vec3{ b[0], b[1], b[2] }) * @as(math.Vec3, @splat(at.scale));
         return .{ c[0], c[1], c[2], b[3] * at.scale };
     }
 
-    /// Draws the instances of baked mesh `mesh` from voxels below `px` pixels instead of `far.switch_px`, from
-    /// when the stream is next built; 0 uses the default and -1 keeps landmark clusters.
     pub fn setSwitch(self: *Renderer, mesh: MeshId, px: f32) void {
         self.detail.items[self.meshes.items[mesh].baked].switch_px = px;
         self.stale = true;
     }
 
-    /// Moves material `material` of baked mesh `mesh` in the wind as `response`, from when the stream is next built;
-    /// `wind.Response.still` for not at all, as every material starts.
     pub fn setWind(self: *Renderer, mesh: MeshId, material: u32, response: wind.Response) void {
         const at = self.meshes.items[mesh].baked;
         var tall: f32 = 0;
-        // shortcut: a mesh made of parts keeps its vertices in their own spaces; go by its clusters when one is to be limp.
         if (response.limp > 0) for (self.baked.items[at].vertices) |v| {
             tall = @max(tall, v.position[1]);
         };
@@ -1112,15 +901,11 @@ pub const Renderer = struct {
         self.stale = true;
     }
 
-    /// Gives material `material` of baked mesh `mesh` the finish `f`, from the next frame on; cheap enough for every frame.
     pub fn setFinish(self: *Renderer, mesh: MeshId, material: u32, f: baked.Finish) void {
         const at = self.meshes.items[mesh].baked;
-        // The renderer's own copy, which `addBakedMesh` made.
         const m: *align(1) baked.Material = @constCast(&self.baked.items[at].materials[material]);
         m.finish = f;
-        // From its first light on, even while it is out: building the stream again takes longer than a lamp may flicker.
         if (f.glows() and self.detail.items[at].switch_px >= 0) self.setSwitch(mesh, -1);
-        // The stream takes it when it is next built.
         if (self.stale) return;
         const stream = self.stream orelse return;
         var index: usize = material;
@@ -1131,14 +916,11 @@ pub const Renderer = struct {
         self.device.writeBuffer(stream.materials, index * @sizeOf(shared.Material) + start, std.mem.asBytes(&to)[start..]);
     }
 
-    /// Stop submitting fine detail below its apparent diameter in scene pixels.
     pub fn setMinimum(self: *Renderer, mesh: MeshId, px: f32) void {
         self.detail.items[self.meshes.items[mesh].baked].minimum_px = px;
         self.stale = true;
     }
 
-    /// Match the whole-mesh admission rule used when packing the GPU stream.
-    /// A mesh which does not fit keeps its cluster path at every distance.
     pub fn hasFarLevels(self: *const Renderer, i: usize) bool {
         var levels: usize = 0;
         for (self.baked.items[0..i], self.detail.items[0..i]) |m, d| {
@@ -1148,14 +930,12 @@ pub const Renderer = struct {
         return count != 0 and levels + count <= max_far_levels;
     }
 
-    /// The rule by which the stream draws baked mesh `i` (into `baked`) as voxels, for the CPU references.
     pub fn farOf(self: *const Renderer, i: usize) lod.Far {
         const own = self.detail.items[i].switch_px;
         const fits = self.hasFarLevels(i);
         return .{ .landmark = own < 0, .minimum_px = self.detail.items[i].minimum_px, .switch_px = if (!fits or !(self.far.switch_px > 0)) 0 else if (own > 0) own else self.far.switch_px, .band = self.far.band, .voxel_limit_px = self.far.voxel_limit_px, .handover = self.far.handover, .handover_band = self.far.handover_band };
     }
 
-    /// Copies `instances` to the GPU, to be drawn with `mesh` every frame from the next one on.
     pub fn addInstances(self: *Renderer, allocator: std.mem.Allocator, mesh: MeshId, instances: []const Instance) !void {
         if (instances.len == 0) return error.NoInstances;
         if (self.meshes.items[mesh] == .baked) {
@@ -1182,21 +962,17 @@ pub const Renderer = struct {
         });
     }
 
-    /// Active prefix of the allocated instance buffers.
     pub fn activeCount(self: *const Renderer) u32 {
-        // Keep a single empty entry for paths that clear indirect arguments.
         const capacity_now = self.stream.?.instance_count;
         const s = if (self.streamed) |*streaming| streaming else return capacity_now;
         return @max(1, capacity_now - s.capacity() + s.activeEnd());
     }
 
-    /// Threads of selection's walk: enough to keep the GPU busy, and few enough that a frame with little to walk costs little.
     pub fn walkThreads(self: *const Renderer) u32 {
         const entries = self.activeCount() + self.stream.?.more_parts;
         return std.mem.alignForward(u32, @intCast(std.math.clamp(@as(u64, entries) * walk_lanes, workgroup_size, 1 << 21)), workgroup_size);
     }
 
-    /// Culls, selects and draws the scene, building targets and buffers on demand.
     pub fn render(self: *Renderer, allocator: std.mem.Allocator, frame: *gpu.Frame, straight: View, wanted: Environment) !void {
         var environment = wanted;
         if (!self.lens_on) environment.lens = .{};
@@ -1206,7 +982,6 @@ pub const Renderer = struct {
             environment.grade = .{};
             environment.tone_curve = .plain;
             environment.follow_scene = 0;
-            // What is not light comes out as it is.
             if (@backingInt(self.show) >= @backingInt(shadow.Show.colour) and @backingInt(self.show) <= @backingInt(shadow.Show.depth)) environment.exposure = @log2(light_unit * (1.0 / 1.2)) + environment.exposure_compensation;
         }
         const d = self.device;
@@ -1224,7 +999,6 @@ pub const Renderer = struct {
                 t.select_groups = try self.selectGroups();
             }
         }
-        // White water leaves more foam.
         var live_detail = self.live_detail;
         if (self.water) |w| if (w.sea) |s| if (s.settings.parcels > 0) {
             live_detail.flecks *= 4;
@@ -1253,7 +1027,6 @@ pub const Renderer = struct {
         self.wind_now = blows;
         const windy = wind.on(self.wind_now) and stream.instance_count > 0;
         const wind_pipelines = if (windy) try self.windPipelines() else null;
-        // Where shaders/windstand.slang leaves what this wind and the last do.
         if (windy) self.wind_now.field[3] = @floatFromInt(stream.instance_count);
         self.taa.last_wind.field[3] = self.wind_now.field[3];
         self.taa.last_wind.drift[3] = 1;
@@ -1286,7 +1059,6 @@ pub const Renderer = struct {
             .exposure = environment.exposureScale() * light_unit,
             .curve = @backingInt(environment.tone_curve),
             .follow = if (self.meter.on) environment.follow_scene else 0,
-            // A new history, as after a cut, takes the scene's reading whole, so a still frame needs no settling.
             .rate = if (self.taa.on and self.taa.last != null) Meter.rate(self.frame_seconds) else 1,
             .most = environment.follow_most,
         }));
@@ -1309,7 +1081,6 @@ pub const Renderer = struct {
                 .view_proj = @bitCast(view.view_proj),
                 .planes = @bitCast(v.planes),
                 .bounds = plain.bounds,
-                // shortcut: half alpha identifies 2048 plain sets exactly, use a dedicated ID attachment above that.
                 .color = plain.color ++ [1]f32{if (i < 2048) -@as(f32, @floatFromInt(i + 1)) else 0},
                 .eye = vec4(v.eye),
                 .instance_total = set.count,
@@ -1349,7 +1120,6 @@ pub const Renderer = struct {
 
         if (self.pack) |*p| try p.move(d, allocator, frame, self, v, self.frame_seconds, grainy);
 
-        // First of all: its passes wait for each other, and here they do so beside the last frame's end.
         const cascade = if (self.water) |*w| if (w.on and w.sea != null and w.sea.?.on) w.sea.?.settings.cascade else null else null;
         if (cascade) |c| {
             if (self.cascade == null) self.cascade = try .init(d);
@@ -1375,7 +1145,6 @@ pub const Renderer = struct {
 
         if (self.bender) |*b| b.draw(d, frame);
 
-        // Unjittered: the haze volume is rebuilt whenever the view changes.
         self.sky.update(frame, environment, unjittered, salt);
         if (wind_pipelines) |p| {
             d.writeBuffer(p.last, 0, std.mem.asBytes(&self.taa.last_wind));
@@ -1407,7 +1176,6 @@ pub const Renderer = struct {
             compute.dispatch(self.walkThreads() / workgroup_size);
             compute.end();
             self.sortFar(frame, 0);
-            // Pass two's voxel draws start after pass one's, which the resolve needs whether or not it runs.
             if (!occluding) self.sortFar(frame, 1);
         }
 
@@ -1425,7 +1193,6 @@ pub const Renderer = struct {
         if (self.pack) |*p| p.draw(&pass, null, false);
         if (self.canopy) |*c| c.draw(&pass, c.id_pipeline, c.id_group);
         if (grass) |g| g.draw(&pass, g.pipelines().id, g.id_group);
-        // Without pass two its lists are empty, or frozen; either way they draw here.
         self.drawLists(&pass, 0, if (occluding) list_count else 2 * list_count);
         self.drawFar(&pass, 0, if (occluding) 1 else 2);
         pass.end();
@@ -1461,7 +1228,6 @@ pub const Renderer = struct {
             self.label("contact");
             try g.drawContact(d, frame, &self.terrain.?, targets.depth, targets.ids, size, sky_bindings, self.sky.resources());
         }
-        // Unjittered: a cascade is kept for the region the view sees, which must not shake.
         self.clipmap.weigh(self, environment);
         try self.cascades.draw(self, frame, unjittered, environment);
         try self.clipmap.draw(allocator, self, frame, view, unjittered, environment);
@@ -1609,7 +1375,6 @@ pub const Renderer = struct {
             if (self.grain_tone == null or !std.meta.eql(self.grain_tone.?.picture, from)) self.grain_tone = .{ .picture = from, .group = try d.createBindGroup(self.tone_pipeline, &.{ .{ .buffer = self.tone_buffer }, .{ .texture = from }, .{ .buffer = self.meter.adapted } }) };
             tone_group = self.grain_tone.?.group;
         }
-        // An open shutter turns it off. Dust and smoke, drawn over the picture, do not, or it would soften as they come.
         if (self.taa.on and self.taa.open == null and !blurs)
             d.writeBuffer(self.tone_buffer, @offsetOf(shared.Tone, "regain"), std.mem.asBytes(&self.taa.worn));
         const drawn = try self.between.target(d, frame, if (self.taa.on and self.taa.fixed == null) &self.taa.picture else null);
@@ -1628,7 +1393,6 @@ pub const Renderer = struct {
         }
     }
 
-    /// Pass labels of the last `render`, one per pass it began after the sky's, for `Device.passTimes`.
     pub fn passLabels(self: *const Renderer) []const []const u8 {
         return self.pass_labels[0..self.pass_count];
     }
@@ -1639,8 +1403,6 @@ pub const Renderer = struct {
         self.pass_count += 1;
     }
 
-    /// Visibility draws of lists `from` to `to`, pass one's then pass two's. The reference path leaves the ids
-    /// empty, so the resolve gives those pixels the sky and the reference draws them forward instead.
     fn drawLists(self: *Renderer, pass: *gpu.RenderPass, from: usize, to: usize) void {
         const stream = self.stream.?;
         if (self.reference or stream.instance_count == 0) return;
@@ -1663,7 +1425,6 @@ pub const Renderer = struct {
         }
     }
 
-    /// The far list's sort for selection's pass `p`, in a pass of its own after it.
     fn sortFar(self: *Renderer, frame: *gpu.Frame, p: usize) void {
         const stream = self.stream.?;
         if (stream.far_level_count == 0 and self.mesh_visibility == null) return;
@@ -1675,7 +1436,6 @@ pub const Renderer = struct {
         compute.end();
     }
 
-    /// Voxel draws of selection's passes `from` to `to`: those outside the band, then those in it.
     fn drawFar(self: *Renderer, pass: *gpu.RenderPass, from: usize, to: usize) void {
         const stream = self.stream.?;
         if (stream.instance_count == 0 or stream.far_level_count == 0) return;
@@ -1699,7 +1459,6 @@ pub const Renderer = struct {
         }
     }
 
-    /// What selection's occlusion tests need of `view`, with this frame's pyramid.
     fn occlusionOf(self: *const Renderer, view: View, size: [2]u32, levels: []const shared.PyramidLevel) shared.Occlusion {
         const m = view.view_proj;
         var o: shared.Occlusion = .{
@@ -1725,7 +1484,6 @@ pub const Renderer = struct {
         self.dropPaneGroup();
         const d = self.device;
         if (self.cascade) |*c| c.forget(d);
-        // It reads the live water, which may be another now.
         if (self.surf) |*s| s.deinit(self.device);
         self.surf = null;
         if (self.plunge) |*p| p.forget(d);
@@ -1741,7 +1499,6 @@ pub const Renderer = struct {
         self.targets = null;
         self.history = null;
         if (self.lens) |*l| l.forget(d);
-        // Level k is ceil(size / 2^(k+1)), down to one texel.
         var levels: [max_levels]shared.PyramidLevel = undefined;
         var count: usize = 0;
         var src = size;
@@ -1755,7 +1512,6 @@ pub const Renderer = struct {
             if (dst[0] == 1 and dst[1] == 1) break;
             src = dst;
         }
-        // shortcut: the pyramid only grows, and a larger one leaves the old buffer to the device, as the stream does.
         if (texels > self.pyramid_texels) {
             self.pyramid = try d.createBuffer(.{ .size = @as(u64, texels) * 4, .usage = .{ .storage = true } });
             self.pyramid_texels = texels;
@@ -1810,7 +1566,6 @@ pub const Renderer = struct {
         self.targets = t;
     }
 
-    /// Selection's pass one, its walk and pass two, which differ in the pyramid they test against. Needs the pyramid.
     fn selectGroups(self: *Renderer) ![3]gpu.BindGroup {
         const s = self.stream.?;
         var groups: [3]gpu.BindGroup = undefined;
@@ -1839,7 +1594,6 @@ pub const Renderer = struct {
         return false;
     }
 
-    /// What shaders/skin.slang reads after the picture.
     fn skinResources(self: *const Renderer, depth: gpu.Texture, ids: gpu.Texture) [13]gpu.Resource {
         const s = self.stream.?;
         const all = self.materialResources(s);
@@ -1850,7 +1604,6 @@ pub const Renderer = struct {
         };
     }
 
-    /// Every material texture array, kind by kind, and the sampler: `material_bindings`.
     fn materialResources(self: *const Renderer, s: *const Stream) [kinds.len * size_classes + 1]gpu.Resource {
         var r: [kinds.len * size_classes + 1]gpu.Resource = undefined;
         for (0..kinds.len * size_classes) |i| r[i] = .{ .texture = s.arrays[i / size_classes][i % size_classes] };
@@ -1858,8 +1611,6 @@ pub const Renderer = struct {
         return r;
     }
 
-    /// Builds the geometry stream, its pair lists and their bind groups from every baked mesh and instance,
-    /// replacing the old ones. Empty buffers get one unused element, as the GPU interface needs.
     fn buildStream(self: *Renderer, allocator: std.mem.Allocator) !void {
         const d = self.device;
         var totals: @Vector(3, usize) = @splat(0);
@@ -1869,11 +1620,9 @@ pub const Renderer = struct {
         const indices = try d.createBuffer(.{ .size = @max(1, totals[1]) * 4, .usage = storage });
         const clusters = try d.createBuffer(.{ .size = @max(1, totals[2]) * @sizeOf(shared.Cluster), .usage = storage });
         const selectables = try d.createBuffer(.{ .size = @max(1, totals[2]) * @sizeOf(shared.Selectable), .usage = storage });
-        // One more, with no clusters, for the world's entries that draw nothing (see `worldTarget`).
         const meshes = try allocator.alloc(shared.BakedMesh, self.baked.items.len + 1);
         defer allocator.free(meshes);
         meshes[self.baked.items.len] = .{ .bounds = @splat(0), .cluster_base = 0, .cluster_count = 0 };
-        // Where each mesh starts in the vertices, indices, clusters and materials.
         var base: @Vector(4, u32) = @splat(0);
         for (self.baked.items, self.bounds.items, self.places.items, self.wind.items, meshes[0..self.baked.items.len], 0..) |m, bounds, places, responses, *gpu_mesh, number| {
             if (m.vertices.len > 0) {
@@ -1907,8 +1656,6 @@ pub const Renderer = struct {
                     .self_error = c.self_error,
                     .parent_error = c.parent_error,
                     .triangles = c.triangleCount(),
-                    // shaders/shared.slang's `listOf`.
-                    // A negative cutoff still denotes leaves for wind and motion vectors.
                     .list = @as(u32, if (material.alpha_cutoff != 0) 2 else 0) + @intFromBool(material.two_sided != 0),
                     .sphere = b.sphere,
                     .cone = b.cone,
@@ -1918,7 +1665,6 @@ pub const Renderer = struct {
             gpu_mesh.* = .{ .bounds = m.bounds, .cluster_base = base[2], .cluster_count = @intCast(m.clusters.len), .wind = wind.meshWind(responses) };
             base += @Vector(4, u32){ @intCast(m.vertices.len), @intCast(m.indices.len), @intCast(m.clusters.len), @intCast(m.materials.len) };
         }
-        // Every voxel level of the meshes drawn as voxels, their records, and each record's voxel.
         var far_levels: std.ArrayList(shared.FarLevel) = .empty;
         defer far_levels.deinit(allocator);
         var records: std.ArrayList(baked.Voxel) = .empty;
@@ -1932,7 +1678,6 @@ pub const Renderer = struct {
             gpu_mesh.switch_px = px;
             const levels = m.voxel_levels;
             if (levels.len == 0 or !detail.voxels) continue;
-            // shortcut: meshes past `max_far_levels` levels keep clusters at every distance and block no indirect light; raise FAR_SLOTS, and with it the slot's bits above INSTANCE_MASK, when games need more.
             if (far_levels.items.len + levels.len > max_far_levels) {
                 std.log.warn("mesh '{s}' has no voxel form: its {d} levels do not fit in the {d} the renderer holds ({d} used)", .{ detail.name, levels.len, max_far_levels, far_levels.items.len });
                 continue;
@@ -1957,7 +1702,6 @@ pub const Renderer = struct {
                     .switch_px = px,
                     .wind = gpu_mesh.wind,
                 });
-                // Records follow their bricks, and each brick's its mask's bits, in order.
                 const b = l.brickDims();
                 for (m.bricks[l.first_brick..][0 .. b[0] * b[1] * b[2]], 0..) |brick, i| {
                     var bits = brick.bits();
@@ -1972,9 +1716,7 @@ pub const Renderer = struct {
             std.debug.assert(positions.items.len == records.items.len);
         }
         const most_records = std.mem.max(u32, &far_records);
-        // Each voxel draw's own indices carry its slot (slot << 20), since a shader cannot read the base vertex the
-        // same way on every backend, nor the first instance in core WebGPU.
-        // shortcut: 48 bytes of indices a voxel record; one draw's would do with the slot in a uniform, if records grow large.
+        // A shader cannot read the base vertex the same way on every backend, nor the first instance in core WebGPU.
         var splat_indices: std.ArrayList(u32) = .empty;
         defer splat_indices.deinit(allocator);
         var far_first: [2 * shared.far_slots]u32 = @splat(0);
@@ -1984,7 +1726,6 @@ pub const Renderer = struct {
                 try splat_indices.appendSlice(allocator, &@as([3]u32, @as(@Vector(3, u32), .{ 0, 1, 2 }) + @as(@Vector(3, u32), @splat(@intCast(slot << 20 | 4 * r)))));
         }
         if (splat_indices.items.len == 0) try splat_indices.append(allocator, 0);
-        // The voxel buffer: far levels, records, then positions four to a record's 16 bytes.
         const voxel_bytes = try allocator.alloc(u8, (shared.far_records + records.items.len + (positions.items.len + 3) / 4) * 16);
         defer allocator.free(voxel_bytes);
         @memset(voxel_bytes, 0);
@@ -1995,10 +1736,8 @@ pub const Renderer = struct {
 
         const materials = try self.buildMaterials(allocator);
         const own: u32 = @intCast(self.baked_instances.items.len);
-        // The world's slots follow the renderer's own instances.
         const count = own + if (self.streamed) |w| w.capacity() else 0;
         if (count > max_instances) return error.TooManyInstances;
-        // The walk list's entries past one an instance; the world's slots may come to hold any mesh.
         var more_parts: u32 = 0;
         for (self.instance_meshes.items) |entry| more_parts += moreParts(self.baked.items[entry & ~shared.moves].clusters.len);
         if (count > own) {
@@ -2006,7 +1745,6 @@ pub const Renderer = struct {
             for (self.baked.items) |m| most = @max(most, moreParts(m.clusters.len));
             more_parts += (count - own) * most;
         }
-        // Twice, for what the wind does to each, and its beats: shaders/windstand.slang.
         const instances = try d.createBuffer(.{ .size = (2 * @max(1, count) + shared.beat_kinds * shared.beats) * @sizeOf(Instance), .usage = storage });
         const instance_meshes = try d.createBuffer(.{ .size = @max(1, count) * 4, .usage = storage });
         if (own > 0) {
@@ -2055,7 +1793,6 @@ pub const Renderer = struct {
                 .{ .buffer = self.view_buffer }, .{ .buffer = list },    .{ .buffer = instances }, .{ .buffer = clusters },
                 .{ .buffer = draws },            .{ .buffer = indices }, .{ .buffer = vertices },  .{ .buffer = s.materials },
             } ++ material ++ self.sky.resources();
-            // The base colour arrays and the sampler.
             const alpha = material[0..size_classes].* ++ [_]gpu.Resource{.{ .sampler = self.sampler }};
             visibility.* = try d.createBindGroup(self.visibility_pipelines[i % list_count], if (i & 2 != 0) &(all[0..8].* ++ alpha) else all[0..visibility_opaque_bindings]);
             reference.* = try d.createBindGroup(self.reference_pipelines[i & 1], &all);
@@ -2067,13 +1804,11 @@ pub const Renderer = struct {
             defer mverts_cpu.deinit(allocator);
             var mtris_cpu: std.ArrayList(u32) = .empty;
             defer mtris_cpu.deinit(allocator);
-            // The meshlet each vertex was last put into, and where in it.
             const found = try allocator.alloc(struct { meshlet: usize, at: u8 }, totals[0]);
             defer allocator.free(found);
             @memset(found, .{ .meshlet = std.math.maxInt(usize), .at = 0 });
             var all_fit = true;
             var vbase: u32 = 0;
-            // By their first index: a part's are the same at each of its places.
             var known: std.AutoHashMapUnmanaged(u32, shared.Meshlet) = .empty;
             defer known.deinit(allocator);
             outer: for (self.baked.items) |m| {
@@ -2156,9 +1891,6 @@ pub const Renderer = struct {
         if (self.streamed) |*w| w.uploadAll(d, self.worldTarget());
     }
 
-    /// The material buffer and the texture arrays of every baked mesh, materials in mesh order. Each kind's
-    /// textures go into size classes by their side, at most `texture_size`; a material names its texture as
-    /// ((layer << 2) | class) + 1, or 0 for none, as shaders/shared.slang's `materialTexel` reads it.
     fn buildMaterials(self: *Renderer, allocator: std.mem.Allocator) !struct { buffer: gpu.Buffer, arrays: [kinds.len][size_classes]gpu.Texture } {
         const d = self.device;
         const cap = self.texture_size;
@@ -2172,27 +1904,21 @@ pub const Renderer = struct {
                 try materials.append(allocator, mat);
             }
         }
-        if (materials.items.len == 0) try materials.append(allocator, gpuMaterial(.{}, .still)); // no empty buffers
+        if (materials.items.len == 0) try materials.append(allocator, gpuMaterial(.{}, .still));
 
         var arrays: [kinds.len][size_classes]gpu.Texture = undefined;
         inline for (kinds, &arrays) |kind, *class_arrays| {
             const field = kind[0];
-            // Each power-of-two side a texture of this kind is drawn at, as a bit.
             var sides: u32 = 0;
             for (self.baked.items) |m| for (m.textures, 0..) |t, i| if (usedAs(m, field, i)) {
                 sides |= @min(t.width, cap);
             };
-            // Largest first, 0 for none. shortcut: past four sides, the classes are the largest three and the
-            // smallest, and a texture between loses its finest levels to the class below; add classes if a game
-            // mixes more sizes.
             var class_sides: [size_classes]u32 = @splat(0);
             for (&class_sides, 0..) |*side, c| {
                 if (sides == 0) break;
                 side.* = if (c + 1 < size_classes) std.math.floorPowerOfTwo(u32, sides) else sides & (~sides + 1);
                 sides &= side.* - 1;
             }
-            // Each class's layers, and whether every texture in it is baked compressed for the device to sample. Meshes that
-            // wear the same material share its layers.
             var layers: [size_classes]u32 = @splat(0);
             var compressed: [size_classes]bool = @splat(d.supports(kind[2]));
             var material_base: usize = 0;
@@ -2231,7 +1957,7 @@ pub const Renderer = struct {
                 else
                     .{ .width = side, .height = side, .dimension = .@"2d_array", .layers = n, .mip_levels = baked.mipCount(side, side), .format = if (bc) kind[2] else kind[1], .usage = .{ .sampled = true, .copy_dst = true } });
             }
-            // For compressed textures in uncompressed arrays: where the device has no BC, as WebGPU may not.
+            // WebGPU may have no BC.
             const scratch = try allocator.alloc(u8, @as(usize, largest_decoded) * largest_decoded * 4);
             defer allocator.free(scratch);
             for (uploads.items) |u| {
@@ -2261,19 +1987,16 @@ pub const Renderer = struct {
         return to;
     }
 
-    /// Whether a material of `m` reads texture `i` as `field`.
     fn usedAs(m: baked.Mesh, comptime field: []const u8, i: usize) bool {
         for (m.materials) |source| if (@field(source, field) == i) return true;
         return false;
     }
 
-    /// The class of a texture drawn at `side`: the largest no larger.
     fn classOf(class_sides: [size_classes]u32, side: u32) u32 {
         for (class_sides, 0..) |s, c| if (s <= side) return @intCast(c);
-        unreachable; // the smallest side is a class
+        unreachable;
     }
 
-    /// `allocator.dupe` for the unaligned views of a baked blob.
     fn dupe(allocator: std.mem.Allocator, comptime T: type, items: []align(1) const T) ![]T {
         return joined(allocator, T, items, &.{});
     }
@@ -2285,7 +2008,6 @@ pub const Renderer = struct {
         return copy;
     }
 
-    /// Frees a copy made by `addBakedMesh`, whose slices `dupe` allocated aligned.
     fn freeMesh(allocator: std.mem.Allocator, m: baked.Mesh) void {
         allocator.free(@as([]const baked.Vertex, @alignCast(m.vertices)));
         allocator.free(@as([]const u32, @alignCast(m.indices)));
@@ -2310,7 +2032,6 @@ pub const Renderer = struct {
     }
 };
 
-/// shaders/shared.slang's `walkParts`, less the first.
 fn moreParts(clusters: usize) u32 {
     return @intCast(@min(clusters -| 1, 32 * part_clusters - 1) / part_clusters);
 }

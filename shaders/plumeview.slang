@@ -1,5 +1,3 @@
-// A plume before what the scene shows (src/render/plume.zig): the way to each pixel gone along through it, step by step, its
-// edges torn finer than its cells.
 import shared;
 import fromdepth;
 import sky;
@@ -32,14 +30,12 @@ struct Cloud : IVolume {
         float3 carried = matter.SampleLevel(clamped, plumeUv(plume, p), 0).yzw;
         float3 q = (p - carried) / PLUME_TILE;
         float4 torn = noise.SampleLevel(tiled, q, 0);
-        // What the cells hold, pushed about by what they are too coarse for, and finer where a pixel can show it.
         float fine = saturate(1.5 - wide / 0.012);
         float4 finer = fine > 0 ? noise.SampleLevel(tiled, q * 4.7 + 0.31, 0) : 0;
         p += plume.clock.z * (0.16 * torn.yzw + 0.05 * fine * finer.yzw);
         float m = matter.SampleLevel(clamped, plumeUv(plume, p), 0).x;
         float puffed = lerp(torn.x, 0.55 * torn.x + 0.45 * saturate(1.15 - finer.x), fine);
         if (m < 0.01) return 0;
-        // Close by, the clumps of a centimetre or four that thrown snow is made of: some dense, with clear air between.
         float finest = saturate(1.5 - wide / 0.005);
         if (finest > 0) m *= lerp(1, lerp(0.15, 2.3, smoothstep(0.25, 0.7, noise.SampleLevel(tiled, q * 13.3 + 0.62, 0).x)), plume.clock.z * finest);
         return plumeWorn(plume, m, puffed);
@@ -52,14 +48,14 @@ struct Cloud : IVolume {
 };
 
 struct Seen {
-    float4 colour : SV_Target; // a: 2 less than the share of the scene that shows through, so under 0 where shaders/grainlay.slang must know of it
-    float depth : SV_Depth; // the scene's, or where half of what is behind is hidden
+    float4 colour : SV_Target;
+    float depth : SV_Depth;
 };
 
 [shader("fragment")]
 Seen fs_main(float4 position : SV_Position) {
     float4 c = picture.Load(int3(int2(position.xy), 0));
-    View seen = view; // over the depth's pixels
+    View seen = view;
     seen.size = plume.scene.xy;
     int2 q = int2(position.xy * seen.size / view.size);
     float d = depth.Load(int3(q, 0));
@@ -85,7 +81,6 @@ Seen fs_main(float4 position : SV_Position) {
         float3 p = eye + dir * t;
         float3 l = lit.SampleLevel(clamped, plumeUv(plume, p), 0).xyz;
         if (l.z < 0.002) {
-            // Nothing about.
             t += max(0.25, 0.02 * t);
             continue;
         }

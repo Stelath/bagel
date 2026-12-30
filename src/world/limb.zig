@@ -1,29 +1,20 @@
-//! Turns the arm of somebody made by tools/person as the game runs, so that it points where the game says: for a hand that trails
-//! in the water, holds on or waves. What else he does stays as his stance has it.
-
 const std = @import("std");
 const math = @import("../math/math.zig");
 const bend = @import("../render/bend.zig");
 const rigged = @import("baked").rigged;
 const V = math.Vec3;
 const Move = bend.Move;
-/// By columns: where it takes x, y and z.
 const Turn = [3]V;
 
-/// The ways his upper arm, forearm and open hand point, in the space of his mesh. They keep their lengths, so ways are all it takes.
 pub const Arm = struct {
     upper: V,
     lower: V,
     hand: V,
-    /// About the way his forearm bends at the elbow, for where the arm is nearly straight.
     bends: V,
-    /// About the way from his little finger to his thumb.
     thumb: V,
 };
 
-/// `side` is 0 for his left arm and 1 for his right.
 pub fn pointArm(rig: *const rigged.Header, stance: *bend.Stance, side: u1, to: Arm) void {
-    // The collar bone, then shoulder, elbow, wrist and four for each finger.
     const first: usize = @backingInt(if (side == 0) rigged.Bone.left_arm else .right_arm);
     const j = rig.joint[first..][0..24];
     const at = struct {
@@ -33,11 +24,9 @@ pub fn pointArm(rig: *const rigged.Header, stance: *bend.Stance, side: u1, to: A
     }.at;
     const upper = at(j[2]) - at(j[1]);
     const lower = at(j[3]) - at(j[2]);
-    // As he stands an arm is a little bent, and his shoulder has taken that along to where he was baked.
     const stands = unturned(j[2].turn, lower) - math.normalize(unturned(j[1].turn, upper)) * splat(math.dot(unturned(j[2].turn, lower), math.normalize(unturned(j[1].turn, upper))));
     const shoulder = carrying(upper, turned(j[1].turn, stands), to.upper, to.bends);
     const wrist = carrying(at(j[12]) - at(j[3]), at(j[8]) - at(j[20]), to.hand, to.thumb);
-    // The forearm goes half the way from how the one is turned to how the other is.
     const way = math.normalize(to.lower);
     const x = across(way);
     const a = level(apply(shoulder, across(math.normalize(lower))), way);
@@ -59,7 +48,6 @@ pub fn pointArm(rig: *const rigged.Header, stance: *bend.Stance, side: u1, to: A
 fn splat(x: f32) V {
     return @splat(x);
 }
-/// Some way across `v`, which is one long.
 fn across(v: V) V {
     return level(if (@abs(v[1]) < 0.7) .{ 0, 1, 0 } else .{ 1, 0, 0 }, v);
 }
@@ -71,7 +59,6 @@ fn square(a: V, b: V) Turn {
     const y = level(b, x);
     return .{ x, y, math.cross(x, y) };
 }
-/// Takes `a` to `to_a`, and `b` as near to `to_b` as that lets it.
 fn carrying(a: V, b: V, to_a: V, to_b: V) Turn {
     const from = square(a, b);
     const to = square(to_a, to_b);
@@ -107,13 +94,11 @@ test "an arm points where it is told, as long as it was and in one piece" {
     const s = stance.joints[32..56];
     const elbow = moved(s[1], places[2]);
     const wrist = moved(s[2], places[3]);
-    // Each joint is where both parts that meet there take it.
     try std.testing.expect(math.length(elbow - moved(s[2], places[2])) < 1e-5 and math.length(wrist - moved(s[3], places[3])) < 1e-5);
     try std.testing.expect(math.length(places[1] - moved(s[1], places[1])) < 1e-5);
     try std.testing.expect(math.dot(math.normalize(elbow - places[1]), math.normalize(to.upper)) > 0.9999);
     try std.testing.expect(math.dot(math.normalize(wrist - elbow), math.normalize(to.lower)) > 0.9999);
     try std.testing.expectApproxEqAbs(math.length(places[3] - places[2]), math.length(wrist - elbow), 1e-5);
-    // The hand goes just where it is told, and its thumb as far as fingers that are not square to it allow.
     const hand = math.normalize(moved(s[3], j[12].place) - wrist);
     try std.testing.expect(math.dot(hand, to.hand) > 0.9999);
     const thumb = moved(s[3], j[8].place) - moved(s[3], j[20].place);

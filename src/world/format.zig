@@ -1,24 +1,6 @@
-//! The files of a baked world, as a world bake tool writes them and the engine reads them. No GPU code
-//! and no imports beyond std and falling.zig beside it: the build makes this file its own module, so the engine and a project's
-//! world generator share one definition; import it as `@import("world_format")`, never by path.
-//!
-//! A world is a folder, every file little-endian, with right-handed coordinates in metres: y up, +x east,
-//! -z north. The world is a square from -size / 2 to +size / 2 on x and z.
-//! - `index.bin`: everything needed to find and interpret the other files (`Index`). Nothing about a
-//!   world is hard-coded in the engine; kinds of object are names listed here.
-//! - `height.r16`: the height map (`Ground`).
-//! - `<name>.r8`, one for each map the index names: densities and other masks (`readMap`).
-//! - `stream.bin`: water courses as polylines (`Stream`).
-//! - `regions/rZZ_XX.bin`: the instances standing in each square region (`Region`).
-//!
-//! Readers check every length and count against the file, so a truncated or corrupt file is never read
-//! out of bounds, and return views into its bytes, unaligned as `@embedFile` data is. They run at
-//! compile time too.
-
 const std = @import("std");
 const builtin = @import("builtin");
 
-/// The paths of falling water, which a world's generator traces and the engine draws.
 pub const falling = @import("falling.zig");
 
 comptime {
@@ -26,43 +8,13 @@ comptime {
 }
 
 pub const Error = error{
-    /// The file does not start with its magic.
     BadWorldMagic,
-    /// A version this engine does not read: bake the world again.
     UnsupportedWorldVersion,
-    /// The file ends before what it describes does.
     WorldFileTruncated,
-    /// A count asks for more than the whole file holds.
     WorldCountBeyondFile,
-    /// Lengths or sizes that do not add up: bytes left over, counts that disagree, or an index whose
-    /// grids do not cover the world.
     WorldSizeMismatch,
 };
 
-// Index ------------------------------------------------------------------------------------------
-
-/// `index.bin`:
-///
-/// | Field | Type | Meaning |
-/// |---|---|---|
-/// | magic | 4 bytes | "BGWI" |
-/// | version | u32 | 3 with region counts, 2 without |
-/// | seed | u32 | the seed the world was generated from |
-/// | size | f32 | side of the square world in metres |
-/// | samples | u32 | height samples per side, n (see `Ground`) |
-/// | spacing | f32 | metres between height samples; n * spacing = size |
-/// | scale, offset | f32, f32 | height in metres = offset + stored value * scale |
-/// | low, high | f32, f32 | lowest and highest height in the map, metres |
-/// | texels | u32 | texels per side of every map, m (see `readMap`) |
-/// | map spacing | f32 | metres between map texels; m * map spacing = size |
-/// | map count | u32 | then that many names; map `name` is the file `name.r8` |
-/// | region side | u32 | regions per side (see `Region`) |
-/// | region size | f32 | metres per region side; region side * region size = size |
-/// | densest | u32 | instances in the region that holds the most, so a reader can size one buffer for any region |
-/// | kind count | u32 | then that many names, then that many u32: instances of each kind in the whole world |
-///
-/// Version 3 ends with one u32 instance count per region, in row-major order.
-/// A name is a u8 length and that many bytes of UTF-8. Version 1 had no densest field.
 pub const Index = struct {
     seed: u32,
     size: f32,
@@ -78,20 +30,16 @@ pub const Index = struct {
     region_side: u32,
     region_size: f32,
     densest: u32,
-    /// A region file's kind k is the k-th name here.
     kinds: Names,
     kind_totals: []align(1) const u32,
-    /// Version 3 appends the number of instances per region, row major.
     region_counts: []align(1) const u32 = &.{},
 };
 
 pub const index_magic = "BGWI";
 pub const index_version = 3;
 
-/// A list of names as the index stores them.
 pub const Names = struct {
     count: u32,
-    /// Each name as a u8 length and that many bytes.
     bytes: []const u8,
 
     pub fn of(comptime list: []const []const u8) Names {
@@ -126,7 +74,6 @@ pub fn writeIndex(gpa: std.mem.Allocator, x: Index) ![]u8 {
     return bytes.toOwnedSlice();
 }
 
-/// The result's slices point into `bytes`.
 pub fn readIndex(bytes: []const u8) Error!Index {
     var r: Cursor = .{ .bytes = bytes };
     const legacy = bytes.len >= 8 and std.mem.readInt(u32, bytes[4..8], .little) == 2;
@@ -161,7 +108,6 @@ pub fn readIndex(bytes: []const u8) Error!Index {
         if (total != 0) return error.WorldSizeMismatch;
     }
     try r.end();
-    // Every grid covers the world exactly, and the heights decode to numbers.
     if (!(x.size > 0 and x.size < std.math.inf(f32)) or x.samples < 2 or x.texels < 2 or x.region_side == 0 or
         @as(f32, @floatFromInt(x.samples)) * x.spacing != x.size or
         @as(f32, @floatFromInt(x.texels)) * x.map_spacing != x.size or
@@ -170,22 +116,10 @@ pub fn readIndex(bytes: []const u8) Error!Index {
     return x;
 }
 
-// Height -----------------------------------------------------------------------------------------
-
-/// The height map and the queries on it, `height.r16` decoded.
-///
-/// `height.r16`: n by n unsigned 16-bit samples, no header, row by row from north (-z) to south, each
-/// row from west (-x) to east. Sample (i, k) (column i, row k) stands at world (origin + i * spacing,
-/// origin + k * spacing) with origin = -size / 2, so the last row and column lie one spacing short of
-/// +size / 2. Height in metres = offset + value * scale. Between samples the ground is bilinear in the
-/// two horizontal axes, and outside the samples it is clamped to the nearest edge; `height` is the
-/// exact query, the one a world generator places instances with.
 pub const Ground = struct {
     n: usize,
     spacing: f32,
-    /// World position of sample (0, 0) on both axes; queries take world coordinates.
     origin: f32,
-    /// Decoded heights in metres, kept as floats so every query is the generator's to the bit.
     h: []f32,
 
     pub fn fromSamples(gpa: std.mem.Allocator, samples: []const u16, n: usize, spacing: f32, origin: f32, scale: f32, offset: f32) !Ground {
@@ -195,7 +129,6 @@ pub const Ground = struct {
         return .{ .n = n, .spacing = spacing, .origin = origin, .h = h };
     }
 
-    /// Decodes `height.r16` as `x` describes it.
     pub fn read(gpa: std.mem.Allocator, x: Index, bytes: []const u8) (Error || std.mem.Allocator.Error)!Ground {
         const n: usize = x.samples;
         try exactLength(bytes, @as(u64, n) * n * 2);
@@ -219,7 +152,6 @@ pub const Ground = struct {
         return .{ .i = iz * g.n + ix, .tx = fx - @as(f32, @floatFromInt(ix)), .tz = fz - @as(f32, @floatFromInt(iz)) };
     }
 
-    /// Bilinear height at a point in world coordinates.
     pub fn height(g: Ground, x: f32, z: f32) f32 {
         const c = g.cell(x, z);
         const h = g.h;
@@ -228,8 +160,6 @@ pub const Ground = struct {
         return a + (b - a) * c.tz;
     }
 
-    /// Level-zero terrain splits the quad along the NW to SE diagonal.
-    /// Use this for small objects whose height is below the quad's twist.
     pub fn triangleHeight(g: Ground, x: f32, z: f32) f32 {
         const c = g.cell(x, z);
         const a = g.h[c.i];
@@ -239,7 +169,6 @@ pub const Ground = struct {
         return if (c.tz >= c.tx) a + (e - d) * c.tx + (d - a) * c.tz else a + (b - a) * c.tx + (e - b) * c.tz;
     }
 
-    /// Rise per metre east and south of the bilinear surface at a point.
     fn gradient(g: Ground, x: f32, z: f32) [2]f32 {
         const c = g.cell(x, z);
         const h = g.h;
@@ -250,13 +179,11 @@ pub const Ground = struct {
         return .{ (dx0 + (dx1 - dx0) * c.tz) / g.spacing, (dz0 + (dz1 - dz0) * c.tx) / g.spacing };
     }
 
-    /// Steepness (rise over run) of the bilinear surface at a point.
     pub fn slope(g: Ground, x: f32, z: f32) f32 {
         const d = g.gradient(x, z);
         return @sqrt(d[0] * d[0] + d[1] * d[1]);
     }
 
-    /// Unit normal of the bilinear surface at a point, pointing up.
     pub fn normal(g: Ground, x: f32, z: f32) [3]f32 {
         const d = g.gradient(x, z);
         const s = 1 / @sqrt(d[0] * d[0] + 1 + d[1] * d[1]);
@@ -264,25 +191,12 @@ pub const Ground = struct {
     }
 };
 
-// Maps -------------------------------------------------------------------------------------------
-
-/// A map, `<name>.r8`: m by m unsigned bytes, no header, row by row from north to south, each row from
-/// west to east. Texel (i, k) stands at world (origin + i * map spacing, origin + k * map spacing) with
-/// origin = -size / 2. A density is value / 255, in [0, 1]. Returns `bytes` once its length is right.
-///
-/// A canopy's maps (`App.drawWorld`) are four bytes a texel instead, laid out the same. Its shape is 2m by 2m at
-/// half the map spacing, texel (i, k) at origin + (i, k) * map spacing / 2: the highest crown top above the ground in
-/// `canopy_height_unit`s, the cover (what the crowns hide of the ground seen from above), and how far east and south of
-/// its trunk the texel lies in the crown that top is on, from -1 to 1 crown radii as 0 to 255. Its look is m by m: the
-/// crowns' albedo (sRGB) and their trees' tint hashes (`leafTint` in shaders/lighting.slang). Texels without crowns hold their
-/// neighbours' values, so filtering never blends in another.
 pub fn readMap(x: Index, bytes: []const u8) Error![]const u8 {
     const m = @as(u64, x.texels) * x.texels;
     if (bytes.len != 4 * m and bytes.len != 16 * m) try exactLength(bytes, m);
     return bytes;
 }
 
-/// Average the four crown samples above a ground texel. Shape must already be validated.
 pub fn canopyCover(shape: []const u8, side: usize, i: usize) u8 {
     const stride = side * 8;
     const k = 8 * (i % side) + 2 * stride * (i / side) + 1;
@@ -291,20 +205,8 @@ pub fn canopyCover(shape: []const u8, side: usize, i: usize) u8 {
 
 pub const canopy_height_unit = 0.25;
 
-// Stream -----------------------------------------------------------------------------------------
-
-/// `stream.bin`: "BGST", version u32 (2), line count u32, then for each line its point count u32, how far
-/// its ribbon reaches upstream of its first point f32 (metres, along the line's direction there), and its
-/// points (`StreamPoint`, 28 bytes each). Each line runs from its source down to its mouth and its level
-/// never rises on the way; the first line is the main stream, which leaves the world, and every other line
-/// is a tributary whose last point lies on an earlier line, at that line's level there, so no ribbon needs
-/// to reach past a mouth. The height map is already carved to hold the water: at every point the ground
-/// under the centre lies at least 0.25 m under the level, and the ribbon's edges, `left` and `right` across
-/// the point (`across`), and its end upstream of the source stand over ground no more than 1 cm under the
-/// water. Version 1 had no level or reach.
 pub const Stream = struct {
     count: u32,
-    /// The lines, each its point count, its reach upstream and its points.
     bytes: []const u8,
 
     pub fn lines(s: Stream) Lines {
@@ -329,22 +231,16 @@ pub const Stream = struct {
 };
 
 pub const StreamLine = struct {
-    /// How far the ribbon reaches upstream of the first point, along the line's direction there.
     source_reach: f32,
     points: []align(1) const StreamPoint,
 };
 
-/// One point of a stream line, heights in metres on the height map's scale.
 pub const StreamPoint = extern struct {
     x: f32,
     z: f32,
-    /// The ground under the point.
     bed: f32,
-    /// Metres from the centre line to the channel's edge.
     half_width: f32,
-    /// The water's surface, flat across the point.
     level: f32 = 0,
-    /// Metres from the point to the ribbon's edge on its left and on its right, looking downstream.
     left: f32 = 0,
     right: f32 = 0,
 };
@@ -353,9 +249,6 @@ comptime {
     std.debug.assert(@sizeOf(StreamPoint) == 28);
 }
 
-/// The unit vector (x, z) from point `k` of a line to its right looking downstream, square to the line's
-/// direction from the point 4 before it to the point 4 after, clamped to the line's ends. A ribbon's
-/// edges at point p are p - left * across and p + right * across.
 pub fn across(line: []align(1) const StreamPoint, k: usize) [2]f32 {
     const a = line[k -| 4];
     const b = line[@min(k + 4, line.len - 1)];
@@ -369,7 +262,6 @@ pub fn across(line: []align(1) const StreamPoint, k: usize) [2]f32 {
 pub const stream_magic = "BGST";
 pub const stream_version = 2;
 
-/// Line i reaches `source_reaches[i]` upstream of its first point.
 pub fn writeStream(gpa: std.mem.Allocator, lines: []const []const StreamPoint, source_reaches: []const f32) ![]u8 {
     std.debug.assert(lines.len == source_reaches.len);
     var bytes: std.Io.Writer.Allocating = .init(gpa);
@@ -386,12 +278,10 @@ pub fn writeStream(gpa: std.mem.Allocator, lines: []const []const StreamPoint, s
     return bytes.toOwnedSlice();
 }
 
-/// Walks every line once to check its count; the result points into `bytes`.
 pub fn readStream(bytes: []const u8) Error!Stream {
     var r: Cursor = .{ .bytes = bytes };
     try r.header(stream_magic, stream_version);
     const count = try r.int();
-    // Each line takes at least its count and reach.
     if (@as(u64, count) * 8 > bytes.len) return error.WorldCountBeyondFile;
     const start = r.at;
     for (0..count) |_| {
@@ -403,39 +293,15 @@ pub fn readStream(bytes: []const u8) Error!Stream {
     return .{ .count = count, .bytes = bytes[start..] };
 }
 
-// Regions ----------------------------------------------------------------------------------------
-
-/// One file per square region of the world, holding the instances that stand in it.
-///
-/// `regions/r<z>_<x>.bin`, where x counts regions from west to east and z from north to south, both
-/// from 0 and written in decimal with at least two digits (`r03_17.bin`). Region (x, z) covers world x
-/// from -size / 2 + x * region size up to, not including, one region size more, and the same for z.
-/// Every region has a file, empty or not.
-///
-/// | Bytes | Field |
-/// |---|---|
-/// | 4 | "BGRN" |
-/// | 4 | version u32, 2 |
-/// | 8 | region x, region z, u32 each |
-/// | 4 | kind count u32, the length of the index file's kind list |
-/// | 4 | instance count u32 |
-/// | 24 | bounds min and max, [3]f32 each: x and z are the region's square, y the lowest and highest ground in it |
-/// | 4 * k | instances of each kind, u32 each, in the index file's kind order; k is the kind count rounded up to a multiple of 4, the extra entries 0 |
-/// | 32 * count | the instances (`Instance`), all of kind 0 first, then kind 1, and so on |
-///
-/// So the header is 48 bytes and the instances start 16-byte aligned.
 pub const Region = struct {
     x: u32,
     z: u32,
     min: [3]f32,
     max: [3]f32,
-    /// Instances of each kind; `instances` holds them grouped in this order.
     counts: []align(1) const u32,
     instances: []align(1) const Instance,
 };
 
-/// One placed object as stored: position (world metres, the base of the object on the ground),
-/// uniform scale (1 is the mesh's own size), then a unit rotation quaternion, xyz then w.
 pub const Instance = extern struct {
     position: [3]f32,
     scale: f32,
@@ -450,19 +316,16 @@ comptime {
     std.debug.assert(@sizeOf(Instance) == 32);
 }
 
-/// The file name of region (x, z) inside `regions/`.
 pub fn regionFileName(buffer: []u8, x: usize, z: usize) ![]u8 {
     return std.fmt.bufPrint(buffer, region_file, .{ z, x });
 }
 
-/// `std.fmt` pattern of a region's file name, taking z then x; `regionFileName` fills it in.
 pub const region_file = "r{d:0>2}_{d:0>2}.bin";
 
 fn tableLen(kinds: u64) u64 {
     return (kinds + 3) / 4 * 4;
 }
 
-/// The length of a region file of `kinds` kinds and `count` instances.
 pub fn regionFileSize(kinds: u64, count: u64) u64 {
     return region_header_size + 4 * tableLen(kinds) + count * @sizeOf(Instance);
 }
@@ -480,7 +343,6 @@ pub fn writeRegion(gpa: std.mem.Allocator, r: Region) ![]u8 {
     return bytes;
 }
 
-/// The result's slices point into `bytes`.
 pub fn readRegion(bytes: []const u8) Error!Region {
     var r: Cursor = .{ .bytes = bytes };
     try r.header(region_magic, region_version);
@@ -503,8 +365,6 @@ pub fn readRegion(bytes: []const u8) Error!Region {
     out.counts = table[0..kinds];
     return out;
 }
-
-// Reading ----------------------------------------------------------------------------------------
 
 fn exactLength(bytes: []const u8, want: u64) Error!void {
     if (bytes.len < want) return error.WorldFileTruncated;
@@ -529,7 +389,6 @@ const Cursor = struct {
         return @bitCast(try r.int());
     }
 
-    /// `count` records of `size` bytes each.
     fn array(r: *Cursor, count: u64, size: u64) Error![]const u8 {
         if (count * size > r.bytes.len) return error.WorldCountBeyondFile;
         return r.take(count * size);
@@ -542,7 +401,6 @@ const Cursor = struct {
 
     fn names(r: *Cursor) Error!Names {
         const count = try r.int();
-        // Each name takes at least its length byte.
         if (count > r.bytes.len) return error.WorldCountBeyondFile;
         const start = r.at;
         for (0..count) |_| _ = try r.take((try r.take(1))[0]);
@@ -553,8 +411,6 @@ const Cursor = struct {
         if (r.at != r.bytes.len) return error.WorldSizeMismatch;
     }
 };
-
-// Tests ------------------------------------------------------------------------------------------
 
 const testing = std.testing;
 
@@ -568,8 +424,6 @@ fn expectCorruptions(read: anytype, good: []const u8, comptime corruptions: anyt
     }
 }
 
-/// Every cut-short prefix fails, as truncated or, once a count asks for more than the shorter file
-/// holds, as that; a byte short as truncated, and a byte too many as a size mismatch.
 fn expectLengthChecks(read: anytype, good: []const u8) !void {
     for (0..good.len) |len| if (read(good[0..len])) |_| return error.TestUnexpectedResult else |err| switch (err) {
         error.WorldFileTruncated, error.WorldCountBeyondFile => {},
@@ -608,28 +462,28 @@ test "index round trip and corruptions" {
     try testing.expectEqualStrings("conifer", back.kinds.get(1));
     try testing.expectEqualStrings("moisture", back.maps.get(1));
     try expectLengthChecks(readIndex, bytes);
-    const kinds_at = 4 * 13 + 1 + 13 + 1 + 8 + 4 * 3; // after the maps, region side, size and densest
+    const kinds_at = 4 * 13 + 1 + 13 + 1 + 8 + 4 * 3;
     try expectCorruptions(readIndex, bytes, .{
         .{ 0, 0x12345678, error.BadWorldMagic },
         .{ 4, 1, error.UnsupportedWorldVersion },
         .{ 4, 4, error.UnsupportedWorldVersion },
-        .{ 4 * 12, 0xffff_ffff, error.WorldCountBeyondFile }, // map count
-        .{ kinds_at, 0xffff_ffff, error.WorldCountBeyondFile }, // kind count
-        .{ 4 * 4, 1000, error.WorldSizeMismatch }, // samples no longer cover the world
-        .{ 4 * 3, @as(u32, @bitCast(std.math.nan(f32))), error.WorldSizeMismatch }, // size
-        .{ 4 * 10, 0, error.WorldSizeMismatch }, // texels
-        .{ kinds_at - 12, 9, error.WorldSizeMismatch }, // region side
+        .{ 4 * 12, 0xffff_ffff, error.WorldCountBeyondFile },
+        .{ kinds_at, 0xffff_ffff, error.WorldCountBeyondFile },
+        .{ 4 * 4, 1000, error.WorldSizeMismatch },
+        .{ 4 * 3, @as(u32, @bitCast(std.math.nan(f32))), error.WorldSizeMismatch },
+        .{ 4 * 10, 0, error.WorldSizeMismatch },
+        .{ kinds_at - 12, 9, error.WorldSizeMismatch },
     });
 }
 
 test "readIndex at compile time, as the browser build's embedding runs it" {
     comptime {
-        const bytes = "BGWI" ++ "\x02\x00\x00\x00" ++ "\x00\x00\x00\x00" ++ "\x00\x00\x00\x45" ++ // size 2048
-            "\x02\x00\x00\x00" ++ "\x00\x00\x80\x44" ++ // 2 samples, 1024 apart
-            "\x00\x00\x80\x3f" ++ "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00" ++ // scale 1, offset, low, high
-            "\x02\x00\x00\x00" ++ "\x00\x00\x80\x44" ++ "\x00\x00\x00\x00" ++ // 2 texels, no maps
-            "\x01\x00\x00\x00" ++ "\x00\x00\x00\x45" ++ "\x00\x00\x00\x00" ++ // one region, densest 0
-            "\x01\x00\x00\x00" ++ "\x01k" ++ "\x00\x00\x00\x00"; // one kind "k", none of it
+        const bytes = "BGWI" ++ "\x02\x00\x00\x00" ++ "\x00\x00\x00\x00" ++ "\x00\x00\x00\x45" ++
+            "\x02\x00\x00\x00" ++ "\x00\x00\x80\x44" ++
+            "\x00\x00\x80\x3f" ++ "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00" ++
+            "\x02\x00\x00\x00" ++ "\x00\x00\x80\x44" ++ "\x00\x00\x00\x00" ++
+            "\x01\x00\x00\x00" ++ "\x00\x00\x00\x45" ++ "\x00\x00\x00\x00" ++
+            "\x01\x00\x00\x00" ++ "\x01k" ++ "\x00\x00\x00\x00";
         const x = readIndex(bytes) catch unreachable;
         std.debug.assert(x.region_side == 1 and std.mem.eql(u8, x.kinds.get(0), "k"));
     }
@@ -645,28 +499,26 @@ test "small props follow both rendered triangles of a twisted quad" {
 }
 
 test "ground queries against stored values" {
-    // 3 by 3 samples 2 m apart from (-3, -3): heights 0..8 m, rising 1 m a sample eastwards and 3 southwards.
     const samples = [_]u16{ 0, 100, 200, 300, 400, 500, 600, 700, 800 };
     const g = try Ground.fromSamples(testing.allocator, &samples, 3, 2, -3, 0.01, 0);
     defer g.deinit(testing.allocator);
     const Case = struct { x: f32, z: f32, h: f32 };
     for ([_]Case{
-        .{ .x = -3, .z = -3, .h = 0 }, // on samples
+        .{ .x = -3, .z = -3, .h = 0 },
         .{ .x = 1, .z = 1, .h = 8 },
         .{ .x = -1, .z = 1, .h = 7 },
-        .{ .x = -2, .z = -3, .h = 0.5 }, // between them
+        .{ .x = -2, .z = -3, .h = 0.5 },
         .{ .x = 0, .z = 0, .h = 6 },
         .{ .x = -2.5, .z = -1.5, .h = 2.5 },
-        .{ .x = 2, .z = 3, .h = 8 }, // past the last row and column, clamped
+        .{ .x = 2, .z = 3, .h = 8 },
         .{ .x = -10, .z = 0.5, .h = 5.25 },
         .{ .x = 0.5, .z = -9, .h = 1.75 },
     }) |c| try testing.expectEqual(c.h, g.height(c.x, c.z));
     try testing.expectApproxEqAbs(@sqrt(@as(f32, 0.25 + 2.25)), g.slope(0, 0), 1e-6);
     const n = g.normal(0, 0);
     try testing.expectApproxEqAbs(@as(f32, 1), n[0] * n[0] + n[1] * n[1] + n[2] * n[2], 1e-6);
-    try testing.expect(n[0] < 0 and n[2] < 0 and n[1] > 0); // facing west and north, downhill
+    try testing.expect(n[0] < 0 and n[2] < 0 and n[1] > 0);
 
-    // Read from the file's bytes, unaligned, as `fromSamples` decodes them.
     var x = test_index;
     x.samples = 3;
     x.spacing = 2048.0 / 3.0;
@@ -685,7 +537,7 @@ test "map length" {
     var x = test_index;
     x.texels = 2;
     try testing.expectEqual(@as(usize, 4), (try readMap(x, "abcd")).len);
-    try testing.expectEqual(@as(usize, 64), (try readMap(x, &(@as([64]u8, @splat(0))))).len); // a canopy's shape
+    try testing.expectEqual(@as(usize, 64), (try readMap(x, &(@as([64]u8, @splat(0))))).len);
     try testing.expectError(error.WorldFileTruncated, readMap(x, "abc"));
     try testing.expectError(error.WorldSizeMismatch, readMap(x, "abcde"));
 }
@@ -709,18 +561,17 @@ test "stream round trip and corruptions" {
     try expectLengthChecks(readStream, bytes);
     try expectCorruptions(readStream, bytes, .{
         .{ 0, 0, error.BadWorldMagic },
-        .{ 4, 1, error.UnsupportedWorldVersion }, // a world baked before the water
+        .{ 4, 1, error.UnsupportedWorldVersion },
         .{ 4, 3, error.UnsupportedWorldVersion },
-        .{ 8, 0xffff_ffff, error.WorldCountBeyondFile }, // lines
+        .{ 8, 0xffff_ffff, error.WorldCountBeyondFile },
         .{ 8, 4, error.WorldFileTruncated },
-        .{ 8, 2, error.WorldSizeMismatch }, // bytes left over
-        .{ 112, 0x1000_0000, error.WorldCountBeyondFile }, // points of the last line
+        .{ 8, 2, error.WorldSizeMismatch },
+        .{ 112, 0x1000_0000, error.WorldCountBeyondFile },
         .{ 112, 1, error.WorldFileTruncated },
     });
 }
 
 test "a stream point's section lies square to the line, to its right looking downstream" {
-    // Eastwards, then turning south: right is south (+z), then west.
     var line: [12]StreamPoint = undefined;
     for (&line, 0..) |*p, i| p.* = if (i < 6) .{ .x = @floatFromInt(i), .z = 0, .bed = 0, .half_width = 1 } else .{ .x = 5, .z = @floatFromInt(i - 5), .bed = 0, .half_width = 1 };
     try testing.expectEqual([2]f32{ 0, 1 }, across(&line, 0));
@@ -750,13 +601,13 @@ test "region round trip and corruptions" {
     try expectCorruptions(readRegion, bytes, .{
         .{ 0, 0x4e524742 + 1, error.BadWorldMagic },
         .{ 4, 1, error.UnsupportedWorldVersion },
-        .{ 16, 0xffff_ffff, error.WorldCountBeyondFile }, // kind count
+        .{ 16, 0xffff_ffff, error.WorldCountBeyondFile },
         .{ 16, 9, error.WorldFileTruncated },
-        .{ 20, 0xffff_ffff, error.WorldCountBeyondFile }, // instance count
+        .{ 20, 0xffff_ffff, error.WorldCountBeyondFile },
         .{ 20, 3, error.WorldFileTruncated },
-        .{ 20, 1, error.WorldSizeMismatch }, // bytes left over
-        .{ 48, 2, error.WorldSizeMismatch }, // counts that do not sum to the total
-        .{ 48 + 4 * 6, 1, error.WorldSizeMismatch }, // a count in the padding
+        .{ 20, 1, error.WorldSizeMismatch },
+        .{ 48, 2, error.WorldSizeMismatch },
+        .{ 48 + 4 * 6, 1, error.WorldSizeMismatch },
     });
 }
 

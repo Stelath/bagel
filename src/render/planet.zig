@@ -1,7 +1,3 @@
-//! What `bagel.planet` (shaders/planet.slang) reads besides the sky's own, bound after it in every pipeline that shades and
-//! only in games that use the package: `Environment.planet` with its air, that air's tables, the maps of its weather and the
-//! volume of what is too small for them.
-
 const std = @import("std");
 const gpu = @import("../gpu.zig");
 const math = @import("../math/math.zig");
@@ -11,17 +7,12 @@ const flow = @import("flow.zig");
 
 pub const bindings = [_]gpu.Binding{ .uniform, .texture, .texture, .texture, .texture, .sampler, .texture };
 
-/// As in shaders/planetnoise.slang.
 const side = 128;
-/// As in shaders/planetweather.slang: cells a side, the finest's km, and how many levels.
 const map_side = 1024;
 const map_cell = 1;
 const map_levels = 5;
-/// The part of the way round the planet, in radians, that the eye goes before the maps are made again about the place below it.
-/// shortcut: all at once, some ms in one frame; spread over several once a flight shows it.
 const map_reach = 0.025;
 
-/// shaders/planet.slang's.
 pub const World = extern struct {
     air: shared.Air,
     turn: [4]f32,
@@ -33,7 +24,6 @@ pub const World = extern struct {
     sea: [4]f32,
 };
 
-/// shaders/planetweather.slang's.
 const Stretch = extern struct {
     right: [4]f32,
     up: [4]f32,
@@ -53,14 +43,10 @@ pub const Planet = struct {
     stretch: gpu.Buffer,
     forecast: gpu.ComputePipeline,
     forecast_group: gpu.BindGroup,
-    /// What the maps hold.
     made: ?Stretch = null,
-    /// The tables of the air, which are the sky's.
     tables: [3]gpu.Texture,
     filled: bool = false,
-    /// Last frame's turn and km from the middle to the eye.
     last: ?Place = null,
-    /// How it moved since then, for what is kept from frame to frame: `shared.Taa.ball_turn` and `ball`.
     motion: [2][4]f32 = @splat(@splat(0)),
 
     pub fn init(d: *gpu.Device, tables: [3]gpu.Texture) !Planet {
@@ -87,7 +73,6 @@ pub const Planet = struct {
         return .{ .{ .buffer = self.uniform }, .{ .texture = self.tables[0] }, .{ .texture = self.tables[1] }, .{ .texture = self.tables[2] }, .{ .texture = self.volume }, .{ .sampler = self.sampler }, .{ .texture = self.maps } };
     }
 
-    /// For the frame whose eye stands `air.camera_radius` from the planet's middle and has `pixel` radians to a pixel.
     pub fn update(self: *Planet, d: *gpu.Device, frame: *gpu.Frame, e: environment.Environment, air: shared.Air, eye: math.Vec3, pixel: f32) void {
         const p = e.planet orelse environment.Planet{};
         const turn: math.Quat = if (e.planet != null) p.under(eye, e.atmosphere.ground_radius) else @splat(0);
@@ -126,7 +111,6 @@ pub const Planet = struct {
         pass.end();
     }
 
-    /// The maps for a planet turned by `turn`: those there are while their weather still holds and their middle is near.
     fn stretchFor(self: *const Planet, p: environment.Planet, turn: math.Quat, radius: f32) Stretch {
         const up = math.rotate(turn, .{ 0, 1, 0 });
         const weather: [4]f32 = .{ p.weather.cloud_cover, p.weather.wind_speed, p.stillness, 0 };
@@ -137,8 +121,6 @@ pub const Planet = struct {
     }
 };
 
-/// What shaders/taa.slang's `lastSeen` asks: the turn from this frame's directions to the last's, then km from the middle to
-/// the eye, to what is taken to be seen (`high` over the ground) and to where the air ends, and how far the eye rose.
 fn moved(last_turn: math.Quat, last_radius: f32, turn: math.Quat, air: shared.Air, high: f32) [2][4]f32 {
     return .{ math.product(.{ -last_turn[0], -last_turn[1], -last_turn[2], last_turn[3] }, turn), .{ air.camera_radius, air.ground_radius + high, air.top_radius, air.camera_radius - last_radius } };
 }

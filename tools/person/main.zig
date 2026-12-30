@@ -1,6 +1,3 @@
-//! `person <folder of the model> <texels> <output folder>`: makes the person it is built with, the module `look`, and writes
-//! person.gltf and, for each of its materials but the shirt, a folder as tools/material makes. `bagel.makePerson` runs it.
-
 const std = @import("std");
 const baked = @import("baked");
 const material = @import("material");
@@ -29,17 +26,14 @@ pub fn main(init: std.process.Init) !void {
     for (&draw) |*x| x.* = look.character * std.math.clamp(luck.floatNorm(f32), -2.5, 2.5);
     const a = look.ancestry;
     const known: ?person.face.Face = if (look.face) |bytes| try .read(bytes) else null;
-    // Nothing is added to a face that is known.
     const character = if (known != null) 0 else look.character;
     const numbers: []const f32 = if (known) |*k| &k.numbers else drawn: {
-        // Asked for more strongly than it is meant, since what `vary` adds drowns some of how men and women differ.
         const n = try gpa.create([person.model.head_numbers]f32);
         n.* = try person.model.sample(try .read(gpa, io, from, "gnm-sampler/identity_decoder_model.npz"), draw, .{ .female = 0.5 + 1.35 * (0.5 - look.sex), .middle_eastern = a.middle_eastern, .asian = a.asian, .white = a.white, .black = a.black });
         var apart: std.Random.DefaultPrng = .init(look.seed +% 0xface);
         person.model.vary(n, apart.random(), character);
         break :drawn n;
     };
-    // Luck of its own, so that a face stays when bodies change.
     var bodily: std.Random.DefaultPrng = .init(look.seed +% 0xb0d1);
     const frame: person.model.Frame = .draw(bodily.random(), look.sex, look.age, look.character, look.tall, look.heavy);
     const whole: person.model.Npz = try .read(gpa, io, from, "gnm-v4/gnm_body.npz");
@@ -50,7 +44,6 @@ pub fn main(init: std.process.Init) !void {
         person.model.slender(&body, std.math.lerp(0.28, 0.05, look.sex));
     }
 
-    // They stand on 0.
     var floor: f32 = 9;
     for (body.quads) |q| floor = @min(floor, body.points[q[0]][1]);
     if (look.wears.shoes != null) floor -= person.shoe.sole;
@@ -74,15 +67,12 @@ pub fn main(init: std.process.Init) !void {
         o.* = person.hair.opening(e, try all.placed(gpa, r.*));
     }
     try all.soften(gpa, 4);
-    // The folds are finer than the net: cut twice more it has a point to about every 0.2 mm there.
     for ([_]f32{ 0.0045, 0.0028 }) |far| all = try all.finerWhere(gpa, try person.folds.beside(gpa, all, 2, far, known));
     try all.findNormals(gpa);
     const eyes = (body.eyes[0].middle + body.eyes[1].middle) * vec.splat(0.5);
 
-    // The head has a quarter of the model's image: here it gets one of its own.
     const hands = skeleton.hands();
     const long: person.wear.Limbs = .{ .wrists = .{ hands[0][0], hands[1][0] }, .elbows = skeleton.elbows(), .eyes = eyes };
-    // How far their build lets it show.
     const lean = std.math.clamp((0.35 + 0.65 * look.sex) * (0.8 - 0.35 * frame.flesh[0]) + 0.004 * (look.age - 35), 0, 1);
     const detailed: [2]person.hand.Hand = .{ .init(hands[0], long.elbows[0], lean, @truncate(look.seed +% 0x4a)), .init(hands[1], long.elbows[1], lean, @truncate(look.seed +% 0x4b)) };
     if (look.wears.gloves == null) person.hand.shape(all, &detailed);
@@ -97,7 +87,6 @@ pub fn main(init: std.process.Init) !void {
     };
     face.uvs = larger;
     var rest = try all.only(gpa, limbs, onBody);
-    // They share their points with `all`.
     try person.folds.fold(gpa, face, look.age, look.sex, character, look.seed +% 0xf01d, known);
     var rims: [2][]V = undefined;
     for (&rims, along_lids, opened, body.eyes) |*r, i, before, e| {
@@ -105,7 +94,6 @@ pub fn main(init: std.process.Init) !void {
         const now = person.hair.opening(e, r.*);
         if (@abs(now - before) > 0.0004) std.log.warn("an eye that was {d:.1} mm open is {d:.1} mm after its folds", .{ before * 1000, now * 1000 });
     }
-    // Seen past the shirt's edge skin goes on beneath it, deep enough to stay there.
     if (shirted) for (all.points, all.normals) |*p, n| {
         if (@abs(p[0]) < 0.2) p.* -= n * vec.splat(0.005 * vec.smooth(0.010, 0.025, person.wear.neckline(eyes, p.*)));
     };
@@ -117,12 +105,10 @@ pub fn main(init: std.process.Init) !void {
     }
 
     var mesh: material.Mesh = .{ .gpa = gpa };
-    // Whatever is shown and worn, a game can give a material for each.
     for ([_][]const u8{ "face", "body", "eyes", "hair", "brows", "shirt", "jacket", "trousers", "gloves", "shoes", "soles", "buttons", "cap", "badge", "gaiter", "teeth" }) |name| try mesh.parts.append(gpa, .{ .material = name });
     var teeth = bare;
     teeth.quads = body.mouth.quads;
     teeth.uvs = body.mouth.uvs;
-    // They go with the skull, as eyes and hair do.
     teeth.moves = &.{};
     if (look.shows != .body) {
         try add(&mesh, "face", face);
@@ -133,7 +119,6 @@ pub fn main(init: std.process.Init) !void {
             try person.eye.build(&mesh, "eyes", e, 0, side);
             const from_lids = mesh.positions.items.len;
             try person.eye.tears(gpa, &mesh, "eyes", rim, side);
-            // Pale, and as wet as the eye.
             const pocket = person.folds.on(face, .{ 0.5 + side * person.skin.pocket[0], person.skin.pocket[1] }) orelse return error.OffTheFace;
             try person.eye.corner(&mesh, "eyes", pocket.p + V{ 0, 0, 0.0003 }, .{ 0.5 - side * 0.42, 0.5 });
             for (mesh.positions.items[from_lids..], mesh.follows.items[from_lids..]) |p, *f| {
@@ -157,7 +142,6 @@ pub fn main(init: std.process.Init) !void {
         try person.folds.open(gpa, &teeth, body.eyes);
         try add(&mesh, "teeth", teeth);
         if (look.wears.cap) |g| {
-            // It goes with the top of his head.
             var top: usize = 0;
             for (bare.points, 0..) |p, i| {
                 if (p[1] > bare.points[top][1]) top = i;
@@ -170,7 +154,6 @@ pub fn main(init: std.process.Init) !void {
                 try add(&mesh, name, out);
             }
         }
-        // Eyes and hair go with the skull.
         if (posed) |all_of_it| for (mesh.positions.items[from_here..], mesh.normals.items[from_here..]) |*p, *n| {
             p.* = person.pose.moved(all_of_it.head, p.*);
             n.* = person.pose.turned(all_of_it.head, n.*);
@@ -182,7 +165,6 @@ pub fn main(init: std.process.Init) !void {
             const grower: person.hair.Grower = try .init(&mesh, look, rest, eyes, luck, known);
             try grower.arms(limbs, hands);
         }
-        // From the feet up, each over the one before.
         const shoes: ?person.shoe.Pair = if (look.wears.shoes) |g| try person.shoe.pair(gpa, bare, g) else null;
         if (shoes) |pair| {
             try add(&mesh, "shoes", pair.uppers);
@@ -216,7 +198,6 @@ pub fn main(init: std.process.Init) !void {
     if (look.shows != .body) try write(gpa, io, to, "teeth", try person.surface.paint(gpa, teeth, 1024, person.mouth.Painter.of(teeth, look)), .{ .skin = .{ 0.3, 0.22, 0.15 }, .specular = 1 });
     const hairs = try person.hair.paint(gpa, look, 1024);
     try write(gpa, io, to, "hair", hairs, .{ .hair = 1, .specular = 0.6 });
-    // The skin has these painted on it, and the down is not seen from afar.
     try write(gpa, io, to, "brows", hairs, .{ .hair = 0.5, .specular = 0.6 });
 }
 
@@ -228,7 +209,6 @@ fn onHead(_: void, s: Surface, i: usize) bool {
     return true;
 }
 
-/// shortcut: people end at the waist where a shirt is all they wear.
 fn onBody(limbs: person.wear.Limbs, s: Surface, i: usize) bool {
     if (onHead({}, s, i)) return false;
     const eyes = limbs.eyes;
@@ -240,7 +220,6 @@ fn onBody(limbs: person.wear.Limbs, s: Surface, i: usize) bool {
         if (g.short and p[1] < person.wear.thigh(eyes) + 0.10 and @abs(p[0]) < 0.33 * person.wear.size(eyes)) return true;
     }
     if (look.wears.jacket == null and !shirted) return p[1] > person.wear.waist(eyes) - 0.06 or @abs(p[0]) > 0.33 * person.wear.size(eyes);
-    // Nor what the shirt hides.
     if (look.wears.jacket == null) return person.wear.neckline(eyes, p) < 0.045 or (@abs(p[0]) > 0.2 and limbs.bare(p) > -0.03);
     return person.wear.neckline(eyes, p) < 0.060 or (@abs(p[0]) > 0.2 and limbs.bare(p) > -0.10);
 }
@@ -267,7 +246,6 @@ fn write(gpa: std.mem.Allocator, io: std.Io, to: std.Io.Dir, name: []const u8, i
     inline for (.{ "color", "normal", "roughness" }) |image| try dir.writeFile(io, .{ .sub_path = image ++ ".png", .data = try material.png(gpa, @field(images, image)) });
     if (@reduce(.Max, @as(@Vector(3, f32), finish.skin)) > 0) {
         try dir.writeFile(io, .{ .sub_path = "finish.png", .data = try material.png(gpa, images.mask) });
-        // Skin is no metal: `bagel.people` reads there how much of the light about it a fold shuts out.
         try dir.writeFile(io, .{ .sub_path = "metal.png", .data = try material.png(gpa, images.shut) });
     }
     const about: baked.Made = .{ .size = .{ 1, 1 }, .finish = finish };

@@ -1,5 +1,3 @@
-// The grains many pixels wide that shaders/graindraw.slang lit, each in tiles, a group to one: with FRONT the way to the
-// nearest solid thing in each pixel, and then what lies there of it.
 import shared;
 import grain;
 

@@ -1,39 +1,20 @@
-// Clustered LOD selection over the geometry stream, with culling, in two passes (Haar and Aaltonen 2015; Nanite).
-// Pass one (cs_first, one thread per baked instance) keeps for pass two what fails last frame's depth pyramid, and
-// sorts the rest by distance (`farClass`): near instances go to the walk list, far ones to the far entries, those
-// in the band between to both. cs_walk then has WALK_LANES threads per entry of the walk list, one for each of
-// an instance's `walkParts`, each walking its even share of the clusters, so a near instance's long walk is shared: each cluster its level of detail picks
-// that passes the frustum, faces the eye and was not hidden either is appended to the pair list of its material's
-// kind (see `listOf`). What last frame's pyramid hid, instances and clusters, is kept for pass two (cs_second),
-// which runs once this frame's pass-one geometry, voxels and the terrain are drawn and built into a new pyramid,
-// and draws what that one does not hide. So nothing visible is missed, whatever last frame saw. Far entries are
-// sorted into voxel draws by shaders/far.slang after each pass.
-// The CPU reference for what is drawn without occlusion is src/render/lod.zig; keep the two the same rule.
-// Built again with WIND, for the camera's view under wind: instance spheres grow by the most their tops move, cluster
-// spheres move with the wind at their centre and grow by its spread (`windSphere`), and the cones widen by the most it
-// turns a normal. Levels of detail are chosen at rest. Voxels do not move.
+// Haar and Aaltonen 2015; Nanite.
 import shared;
 
-// cs_first binds the first eight, the other entry points all ten.
 ConstantBuffer<View> view;
-ConstantBuffer<Occlusion> occlusion; // last frame's pyramid in pass one, this frame's in pass two
+ConstantBuffer<Occlusion> occlusion;
 StructuredBuffer<Instance> instances;
-StructuredBuffer<uint> instance_meshes; // the mesh of each instance, and whether it MOVES
+StructuredBuffer<uint> instance_meshes;
 StructuredBuffer<BakedMesh> meshes;
 RWStructuredBuffer<Counts> counts;
-StructuredBuffer<float> pyramid; // every level of `occlusion`'s, in turn
-// `view.instance_total` words each: the instances pass one left for pass two; the far entries, pass one's then pass
-// two's (instance, slot from SLOT_BIT). Then the pairs left for pass two, two words each (as `Pair`), at most four lists'
-// worth. Then the walk list (instance, part from SLOT_BIT, dither above CLUSTER_MASK).
+StructuredBuffer<float> pyramid;
 RWStructuredBuffer<uint> retest;
 StructuredBuffer<Selectable> clusters;
-RWStructuredBuffer<Pair> draws; // four lists of `view.stride` pairs
+RWStructuredBuffer<Pair> draws;
 
 #ifdef WIND
-/// Radians the wind may turn the normals of the instance being walked.
 static float wind_tilt = 0;
 
-/// The wind at instance `index`, of `mesh`: none for a mesh that does not move.
 WindAt windOf(uint index, BakedMesh mesh) {
     WindAt a;
     a.s = 0;
@@ -41,45 +22,36 @@ WindAt windOf(uint index, BakedMesh mesh) {
     return a;
 }
 
-/// The sphere `cl.sphere` of `inst` under the wind `a`.
 float4 movedSphere(WindAt a, BakedMesh mesh, Instance inst, Selectable cl, float3 world, float radius) {
     if (a.s <= 0) return float4(world, radius);
     return windSphere(a, mesh.wind, cl.sphere.xyz * inst.scale, radius, world);
 }
 
-/// `radius` of `inst`'s sphere grown by the most its top moves under the wind.
 float grownRadius(Instance inst, BakedMesh mesh, float radius) {
     float s = view.wind.field.y;
     return s > 0 ? radius + windReach(s, mesh.wind, (mesh.bounds.y + mesh.bounds.w) * inst.scale) : radius;
 }
 #endif
 
-/// Whether the sphere (world space) lies wholly behind the depth `occlusion` holds: tested at the pyramid level
-/// where its screen rectangle spans at most two by two texels.
 bool hidden(float3 centre, float radius) {
     if (occlusion.valid == 0) return true;
     float4 clip = mul(occlusion.view_proj, float4(centre, 1));
-    // Clip w is the distance along the view direction; the sphere spans w - radius to w + radius.
     float near_w = clip.w - radius;
     if (near_w <= occlusion.near) return false;
     float far_w = clip.w + radius;
-    // A box around the sphere in view space, projected: its corners bound the sphere's outline.
     float2 r = radius * occlusion.scale;
     float2 lo = min((clip.xy - r) / near_w, (clip.xy - r) / far_w);
     float2 hi = max((clip.xy + r) / near_w, (clip.xy + r) / far_w);
-    // Pixels, y down, clamped to the screen; off it, nothing of this view can hide or show it.
     float2 a = max(float2(lo.x * 0.5 + 0.5, 0.5 - hi.y * 0.5) * occlusion.size, 0);
     float2 b = min(float2(hi.x * 0.5 + 0.5, 0.5 - lo.y * 0.5) * occlusion.size, occlusion.size - 1);
     if (a.x > b.x || a.y > b.y) return true;
     uint2 pa = uint2(a);
     uint2 pb = uint2(b);
     uint extent = max(pb.x - pa.x, pb.y - pa.y) + 1;
-    // One level finer than 2x2: the rectangle spans at most 4x4 texels, culling tighter while staying conservative.
     uint k = min(extent <= 4 ? 0 : firstbithigh(extent - 1) - 1, occlusion.levels - 1);
     uint4 l = occlusion.level[k];
     uint2 ta = pa >> (k + 1);
     uint2 tb = pb >> (k + 1);
-    // Reversed depth: the sphere's nearest point is at near / near_w, and is hidden only when farther than every texel.
     float nearest_z = occlusion.near / near_w;
     for (uint y = ta.y; y <= tb.y; y++) {
         uint row = l.z + y * l.x;
@@ -90,11 +62,8 @@ bool hidden(float3 centre, float radius) {
     return true;
 }
 
-/// Whether every triangle of a one-sided cluster faces away from the eye, from every point of its sphere: the eye
-/// lies more than 90 degrees from every normal in the cone, seen from anywhere in the sphere.
 bool facesAway(Instance inst, float4 cone, float3 centre, float radius) {
 #ifdef WIND
-    // A fifth more than the tilt's bound, for the drop's share.
     cone.w += 1.2 * wind_tilt;
 #endif
     if (cone.w >= 1) return false;
@@ -108,8 +77,6 @@ bool inFrustum(float3 centre, float radius) {
     return true;
 }
 
-/// Whether a shadow caster can matter: its sphere, swept away from the sun, reaches the region whose receivers
-/// read this cascade, and is not wholly inside the finer cascade's square.
 bool casts(float3 centre, float radius) {
     if (occlusion.finer.x > 0) {
         float4 c = mul(view.view_proj, float4(centre, 1));
@@ -125,14 +92,12 @@ bool casts(float3 centre, float radius) {
 }
 
 
-/// Appends a pair to its list: pass one from the start, pass two from the end, together at most `capacity`. A pair
-/// of the band goes to the alpha-tested list of its kind, whose fragment shader can discard.
 void emit(uint instance, uint c, Selectable cl, uint dither, bool first) {
     if (dither != 0) cl.list |= ALPHA_TESTED_LIST;
     uint slot;
     if (first) {
         slot = counts[0].lists[cl.list].pairs.add(1);
-        if (slot >= view.capacity) return; // dropped; `pairs` past `capacity` reports it
+        if (slot >= view.capacity) return;
     } else {
         uint kept = counts[0].lists[cl.list].draw.instance_count.load();
         uint n = counts[0].lists[4 + cl.list].pairs.add(1);
@@ -150,11 +115,7 @@ uint walkList() {
     return 2 * view.instance_total + 8 * view.stride;
 }
 
-/// Selects `inst`'s clusters `lane`, `lane + lanes` and so on, and draws those that pass. In pass one a cluster
-/// last frame's pyramid hides is left for pass two, or drawn now if pass two has no room for it.
 void walk(uint index, uint lane, uint lanes, Instance inst, BakedMesh mesh, float3 centre, float radius, uint dither, bool first) {
-    // No cluster of this instance is nearer than this, so it bounds every projected error from above. Clusters
-    // are sorted by parent error, every lane's share too, so a lane stops at its first cluster under the bound.
     float nearest = max(length(centre - view.eye.xyz) - radius, view.near);
 #ifdef WIND
     WindAt a = windOf(index, mesh);
@@ -190,7 +151,6 @@ void walk(uint index, uint lane, uint lanes, Instance inst, BakedMesh mesh, floa
     }
 }
 
-/// Appends the instance to its pass's far entries, and counts it in its voxel draw.
 void appendFar(uint index, BakedMesh mesh, FarClass f, bool first) {
     uint slot = 2 * (mesh.far_base + f.level) + (f.dither != 0 ? 1 : 0);
     uint k = first ? counts[0].far_first.add(1) : counts[0].far_first.load() + counts[0].far_second.add(1);
@@ -266,7 +226,6 @@ void cs_second(uint3 id : SV_DispatchThreadID) {
         FarClass f = farClass(view, mesh, inst.scale, d);
         if (mesh.switch_px >= 0) f = handOver(view, f, d);
         if (f.voxels && i % WALK_LANES == 0) appendFar(index, mesh, f, false);
-        // shortcut: a large mesh that was wholly hidden is walked whole by WALK_LANES, in parts when that shows in a frame.
         if (f.clusters) walk(index, i % WALK_LANES, WALK_LANES, inst, mesh, centre, radius, f.dither, false);
     }
     uint m = min(counts[0].retest_pairs.load(), 4 * view.stride);

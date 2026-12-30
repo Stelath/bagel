@@ -1,5 +1,4 @@
-//! An oak leaf at eight ages, from summer's green through yellow and orange to the browns of the forest floor, after the
-//! film's `tex_leaf.py` (README.md). Each age is a recipe of its own beside this file, on meshes with a leaf's outline.
+//! After the film's `tex_leaf.py` (README.md).
 
 const std = @import("std");
 const material = @import("material");
@@ -9,14 +8,11 @@ const mix = material.mix;
 const shade = material.shade;
 const Color = material.Color;
 
-/// Metres a leaf is long here.
 const long = 0.1;
 pub const size = .{ long * (leaf.right - leaf.left), long * 4 * leaf.half };
-/// Yellower than what bounces off them. The dead ones let less of it through.
 pub const live: material.Finish = .{ .through = .{ 1.95, 1.75, 1.2 }, .specular = 0.5 };
 pub const dead: material.Finish = .{ .through = .{ 0.85, 0.72, 0.45 }, .specular = 0.35 };
 
-/// Youngest colour, oldest, its veins', its edge's and how far in that goes, how spotted it is and the spots' colour.
 const Age = struct { young: Color, old: Color, vein: Color, edge: Color, spread: f32, spots: f32, spot: Color };
 const ages = [_]Age{
     .{ .young = .{ 0.050, 0.110, 0.018 }, .old = .{ 0.085, 0.150, 0.022 }, .vein = .{ 0.170, 0.215, 0.070 }, .edge = .{ 0.120, 0.100, 0.020 }, .spread = 0.012, .spots = 0.05, .spot = .{ 0.070, 0.045, 0.015 } },
@@ -62,22 +58,18 @@ pub fn paint(m: material.Maker, comptime which: usize) !material.Surface {
         const under = m.place(i)[1] < 0.5;
         const tertiary = @min(0.62 * fine[i] + 0.55 * smooth(0.13, 0.02, net.inside[i]), 1);
         var tone = mix(age.young, age.old, 0.5 + 0.33 * slow[i] + 0.22 * patchy[i]);
-        // It stays green the longest beside its veins.
         tone = mix(tone, age.young, @min(2.4 * near[i], 0.75));
         const thin = smooth(0.30, 0.03, mesh.inside[i]);
         tone = shade(tone, 1 + 0.10 * grain[i] + 0.13 * (mesh.id[i] - 0.5) - 0.10 * thin);
-        // Dried from its edge inwards.
         const reach = @max(age.spread * (1 + 0.55 * patchy[i] + 0.4 * slow[i]), 0.004) * long;
         tone = mix(tone, shade(age.edge, 1 + 0.16 * grain[i]), 0.92 * std.math.pow(f32, @max(1 - inside[i] / reach, 0), 0.8));
         tone = mix(tone, shade(age.spot, 1.7), 0.55 * std.math.clamp(1.3 * halo[i] - spot[i], 0, 1));
         tone = mix(tone, age.spot, 0.88 * spot[i]);
         tone = mix(tone, age.vein, @min(0.80 * main[i] + 0.30 * tertiary, 0.85));
         if (under) tone = mix(tone, .{ 0.26, 0.27, 0.19 }, 0.36);
-        // What it lets through it does not give back.
         const fallen = which >= 4;
         c.* = @max(shade(tone, if (fallen) 0.75 else 0.55), @as(Color, @splat(0.002)));
         lets.* = 1 - 0.32 * main[i];
-        // Sunk above, raised below.
         const vein = std.math.clamp(@max(main[i], 0.55 * tertiary) + 0.22 * thin, 0, 1);
         h.* = 0.00040 * (if (under) vein else -vein) + 0.00004 * grain[i];
         r.* = if (fallen or under) 0.72 else 0.5;
@@ -85,14 +77,12 @@ pub fn paint(m: material.Maker, comptime which: usize) !material.Surface {
     return out;
 }
 
-/// Texels from the image's corner to a place on the leaf.
 fn texels(m: material.Maker, p: [2]f32, under: bool) [2]f32 {
     const uv = leaf.onImage(p, under);
     const side: f32 = @floatFromInt(m.side);
     return .{ uv[0] * side, uv[1] * side };
 }
 
-/// 1 on the leaf.
 fn outline(m: material.Maker, mask: material.Field, kind: usize) !void {
     for ([_]bool{ false, true }) |under| {
         const steps = 400;
@@ -122,7 +112,6 @@ fn outline(m: material.Maker, mask: material.Field, kind: usize) !void {
     }
 }
 
-/// The rib with a vein to each lobe and a lesser one to each gap (`main`), and what leaves those (`fine`).
 fn veins(m: material.Maker, main: material.Field, fine: material.Field, kind: usize) void {
     var seed: std.Random.DefaultPrng = .init(100 + kind);
     const random = seed.random();
@@ -149,7 +138,6 @@ fn veins(m: material.Maker, main: material.Field, fine: material.Field, kind: us
     };
 }
 
-/// A line from `a` to `b`, `from` thick narrowing to `to`, all in lengths of a leaf.
 fn stroke(m: material.Maker, on: material.Field, a: [2]f32, b: [2]f32, from: f32, to: f32) void {
     for ([_]bool{ false, true }) |under| {
         const p = texels(m, a, under);
@@ -166,7 +154,6 @@ fn stroke(m: material.Maker, on: material.Field, a: [2]f32, b: [2]f32, from: f32
             const t = std.math.clamp((d[0] * way[0] + d[1] * way[1]) / length2, 0, 1);
             const off = std.math.hypot(d[0] - t * way[0], d[1] - t * way[1]);
             const v = &on[y * m.side + x];
-            // Thinner than a texel, it is as much paler.
             const half = 0.5 * std.math.lerp(from, to, t);
             v.* = @max(v.*, std.math.clamp((half - off) / soft + 0.5, 0, 1) * @min(1, 2 * half / soft + 0.3));
         };

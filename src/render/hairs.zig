@@ -1,15 +1,11 @@
-//! What hairs shut out of each other's light, and of the skin's under them. Shadow maps are too coarse to tell one hair from the
-//! next, so a mesh with hairs (`Finish.hair`) is looked at once, when it is loaded: how much hair lies about each vertex towards
-//! 26 ways, kept as four numbers that give it for any way (as Kulikov 2025 does, who traces rays where this sums a grid).
+//! As Kulikov 2025, who traces rays where this sums a grid.
 
 const std = @import("std");
 const baked = @import("baked");
 const shared = @import("shared.zig");
 
 const V = @Vector(3, f32);
-/// Cells along the longest side of the hair's box.
 const across = 96;
-/// Hairs in the way past which it is dark, for pale ones.
 const most = 12;
 
 fn splat(x: f32) V {
@@ -28,7 +24,6 @@ const Grid = struct {
         return (at[2] * g.size[1] + at[1]) * g.size[0] + at[0];
     }
 
-    /// The eight cells about `p` and the share of each.
     fn around(g: Grid, p: V) struct { [8]usize, [8]f32 } {
         var first: [3]usize = undefined;
         var part: [3]f32 = undefined;
@@ -53,9 +48,6 @@ const Grid = struct {
     }
 };
 
-/// Sets `joints` of the vertices of `out`, `m`'s own: hairs in the way of light from unit `w`, on average, are
-/// `n[3] + dot(n[0..3], w)`, none where that is below 0, and `n` lies in its first half, packed; the other half is 0.
-/// Does nothing without hairs.
 pub fn shade(gpa: std.mem.Allocator, m: baked.Mesh, out: []shared.FoliageVertex) !void {
     var low: V = @splat(std.math.floatMax(f32));
     var high: V = -low;
@@ -72,7 +64,6 @@ pub fn shade(gpa: std.mem.Allocator, m: baked.Mesh, out: []shared.FoliageVertex)
     inline for (0..3) |k| g.size[k] = @as(usize, @intFromFloat((high[k] - low[k]) / cell)) + 5;
     const count = g.size[0] * g.size[1] * g.size[2];
 
-    // How much of a ray hairs stop in a metre, by the shade a flat strip throws on average: half its area.
     const thick = try gpa.alloc(f32, count);
     defer gpa.free(thick);
     @memset(thick, 0);
@@ -95,7 +86,6 @@ pub fn shade(gpa: std.mem.Allocator, m: baked.Mesh, out: []shared.FoliageVertex)
         if (k == 13) continue;
         const long = @sqrt(@as(f32, @floatFromInt(way[0] * way[0] + way[1] * way[1] + way[2] * way[2])));
         const w = V{ @floatFromInt(way[0]), @floatFromInt(way[1]), @floatFromInt(way[2]) } / splat(long);
-        // From the far side on, so that the next cell that way is done before this one.
         for (0..count) |n| {
             const i = [3]usize{ n % g.size[0], n / g.size[0] % g.size[1], n / g.size[0] / g.size[1] };
             var at: [3]usize = undefined;
@@ -111,7 +101,6 @@ pub fn shade(gpa: std.mem.Allocator, m: baked.Mesh, out: []shared.FoliageVertex)
             const there = g.index(next);
             const sum = if (inside) behind[there] + 0.5 * (thick[here] + thick[there]) * long * cell else 0;
             behind[here] = sum;
-            // An open way counts against the others, or the edge of the hair would come out half shaded.
             const v = @min(sum, most) - @exp(-4 * sum);
             found[here][3] += v / 26;
             inline for (0..3) |a| found[here][a] += 3 * v * w[a] / 26;
@@ -128,7 +117,6 @@ pub fn shade(gpa: std.mem.Allocator, m: baked.Mesh, out: []shared.FoliageVertex)
     }
 }
 
-/// The hairs of a mesh at its finest.
 const Triangles = struct {
     m: baked.Mesh,
     cluster: usize = 0,
@@ -151,7 +139,6 @@ const Triangles = struct {
 
 test "hair is open to the side it ends on and shut to the other, deeper in the more, and a mesh without any stays as it is" {
     const gpa = std.testing.allocator;
-    // Upright strips strewn through a cube 0.1 m wide.
     const n = 20000;
     const vertices = try gpa.alloc(baked.Vertex, 3 * n + 2);
     defer gpa.free(vertices);

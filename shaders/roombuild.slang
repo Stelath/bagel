@@ -1,8 +1,3 @@
-// Fills part of the cells about the eye (shaders/rooms.slang) when it moves or something in them does, from the meshes'
-// own triangles, so whatever is drawn blocks light and needs nothing baked for it. cs_clear empties the cells and lays
-// the ground in them, cs_list keeps the instances that reach them, cs_walk those instances' clusters, as coarse as a
-// cell can tell, and cs_fill marks what each triangle blocks along each axis. cs_bricks and cs_faces then go over the
-// whole box: which bricks hold anything, and which sides of cells face open air, whose light they keep.
 // Each entry point uses a prefix of its own bindings, as WebGPU's automatic layouts need.
 import shared;
 import sky;
@@ -12,7 +7,7 @@ import heightfield;
 #if defined(CLEAR)
 ConstantBuffer<Rooms> params;
 RWStructuredBuffer<Atomic<uint>> cells;
-RWStructuredBuffer<Atomic<uint>> paint; // for each side of the box's cells: how far out its outermost surface lies, a tie's lot, its colour
+RWStructuredBuffer<Atomic<uint>> paint;
 ConstantBuffer<Terrain> terrain;
 [format("r16ui")] Texture2D<uint> heights;
 
@@ -43,7 +38,7 @@ ConstantBuffer<Rooms> params;
 StructuredBuffer<Instance> instances;
 StructuredBuffer<uint> instance_meshes;
 StructuredBuffer<BakedMesh> meshes;
-RWStructuredBuffer<Atomic<uint>> work; // see ROOM_LIST
+RWStructuredBuffer<Atomic<uint>> work;
 StructuredBuffer<Selectable> selectables;
 
 bool reaches(float3 centre, float radius) {
@@ -75,7 +70,6 @@ void cs_walk(uint3 id : SV_DispatchThreadID) {
         Instance inst = instances[index];
         for (uint c = m.cluster_base + id.x % WALK_LANES; c < m.cluster_base + m.cluster_count; c += WALK_LANES) {
             Selectable s = selectables[c];
-            // The one cut through the mesh's detail whose error is under a quarter of a cell.
             float most = 0.25 * ROOM_SIDES[params.level] / inst.scale;
             if (s.self_error > most || s.parent_error <= most) continue;
             if (!reaches(inst.position + rotate(inst.rotation, s.sphere.xyz) * inst.scale, s.sphere.w * inst.scale)) continue;
@@ -99,7 +93,6 @@ StructuredBuffer<Material> materials;
 Texture2DArray<float4> b0, b1, b2, b3;
 SamplerState material_sampler;
 
-/// Rays through a cell's section along each side.
 static const float RAYS = 4;
 
 [shader("compute")]
@@ -123,7 +116,6 @@ void cs_fill(uint3 id : SV_DispatchThreadID) {
         float3 lo = min(p[0], min(p[1], p[2]));
         float3 hi = max(p[0], max(p[1], p[2]));
         if (any(hi < float3(params.lo.xyz)) || any(lo >= float3(params.hi.xyz))) continue;
-        // The texture's change over the triangle, for a level fine enough not to mix what an atlas keeps apart.
         float area = length(cross(p[1] - p[0], p[2] - p[0]));
         float2 e1 = uv[1] - uv[0];
         float2 e2 = uv[2] - uv[0];
@@ -156,7 +148,6 @@ void cs_fill(uint3 id : SV_DispatchThreadID) {
                 cells[i + axis / 2].or(bit);
                 float into = frac(depth);
                 cells[i + 1].or(1u << (16 + 4 * axis + uint(4 * into)) | (isLeaf(m) ? ROOM_LEAF : ROOM_SOLID));
-                // Of a side's surfaces the outermost is seen; of the rays that meet that, any one.
                 if (isLeaf(m)) colour.rgb *= leafSends(m.through);
                 uint of = packColour(colour.rgb) | (x * 5 + y * 3 + axis & 7) << 21;
                 uint side = 6 * roomIndex(c) + 2 * axis;
@@ -169,7 +160,7 @@ void cs_fill(uint3 id : SV_DispatchThreadID) {
 #else
 RWStructuredBuffer<Atomic<uint>> cells;
 ConstantBuffer<Rooms> params;
-RWStructuredBuffer<Atomic<uint>> faces; // `Face`s, four words each
+RWStructuredBuffer<Atomic<uint>> faces;
 RWStructuredBuffer<Atomic<uint>> paint;
 RWStructuredBuffer<uint4> measured;
 
@@ -195,11 +186,8 @@ float3 coverOf(int3 c) {
     return roomCover(cells[i].load(), cells[i + 1].load());
 }
 
-/// Not a crossing: the face's surface lies so close to what crosses it that nothing tells which side it is on.
 static const uint UNSURE = 1;
 
-/// What stands across side `side` of cell `c` along the axis `turn` (0 or 1) after its own (see `crossed`): in the cell or in
-/// the open one before it. The face is lit on the side of it where its own surface lies, or the wider one.
 uint crossing(int3 c, uint side, uint turn) {
     uint way = (side / 2 + 1 + turn) % 3;
     int3 step = 0;
@@ -212,7 +200,6 @@ uint crossing(int3 c, uint side, uint turn) {
     }
     if (quarters == 0) return 0;
     uint at = (firstbitlow(quarters) + firstbithigh(quarters)) / 2;
-    // Which quarters its own surface reaches to, among the 4 by 4 rays along its axis.
     uint own = cells[params.level * ROOM_WORDS + 2 * roomIndex(c) + side / 4].load() >> (side / 2 == 1 ? 16 : 0) & 0xffff;
     uint reached = turn == 0 ? (own | own >> 4 | own >> 8 | own >> 12) & 15 : 0;
     if (turn != 0) for (uint k = 0; k < 4; k++) if ((own >> (4 * k) & 15) != 0) reached |= 1u << k;
@@ -238,7 +225,6 @@ void cs_faces(uint3 id : SV_DispatchThreadID) {
     float3 cover = coverOf(c);
     uint sides = 0;
     uint2 across[6] = {};
-    // Loose leaves keep two sides, and none deep in a crown: more would leave no room for the walls.
     bool leaves = (cells[params.level * ROOM_WORDS + 2 * id.x + 1].load() & (ROOM_LEAF | ROOM_SOLID)) == ROOM_LEAF;
     if (leaves) {
         bool deep = true;
@@ -246,7 +232,6 @@ void cs_faces(uint3 id : SV_DispatchThreadID) {
         sides = any(cover > 0.1) && !deep ? 12 : 0;
     }
     else if (any(cover > 0)) for (uint side = 0; side < 6; side++) {
-        // A side against what blocks it whole gets no light and is never seen.
         if (cover[side / 2] <= 0.1 || coverOf(c + int3(sideNormal(side)))[side / 2] >= 0.95) continue;
         across[side] = uint2(crossing(c, side, 0), crossing(c, side, 1));
         if (all(across[side] != UNSURE)) sides |= 1u << side;

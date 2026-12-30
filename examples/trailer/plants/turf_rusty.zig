@@ -1,5 +1,3 @@
-//! The same turf where autumn has got to it.
-
 const turf = @import("turf.zig");
 
 pub const materials = .{ .blade = turf.blade(&.{

@@ -1,8 +1,3 @@
-//! `world <output folder> [--seed N] [--size metres] [--trees N] [--threads N] [--voxels KIND=FILE]...`: generates the forest
-//! sample's world and writes the files the engine reads into the folder (see world.zig and src/world/format.zig in the
-//! engine). The full world is 8192 m; the browser's is 2048 m. Threads default to one per core and never change the
-//! bytes. With each kind's baked mesh (`--voxels conifer=conifer.bglm`), it writes the canopy maps from their voxel forms.
-
 const std = @import("std");
 const world = @import("world.zig");
 const check = @import("check.zig");

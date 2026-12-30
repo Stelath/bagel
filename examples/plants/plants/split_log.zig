@@ -1,5 +1,3 @@
-//! A length of a trunk split in two for the stove, the flat side up. `-Dage` and `-Dwilt` as for `cut_log`.
-
 const plant = @import("plant");
 const cut_log = @import("cut_log.zig");
 

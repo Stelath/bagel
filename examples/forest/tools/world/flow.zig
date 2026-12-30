@@ -1,6 +1,3 @@
-//! Water routing over a square height grid: depression filling, steepest-descent receivers and
-//! drainage area (single and multiple flow direction). Cell index is z * n + x.
-
 const std = @import("std");
 const pool = @import("pool.zig");
 const noise = @import("noise.zig");
@@ -14,11 +11,7 @@ fn key(height: f32, index: u32) u64 {
     return @as(u64, ordered) << 32 | index;
 }
 
-/// Raises every depression to its spill level plus small steps, so every cell has a strictly lower
-/// neighbour and drains to the border (Barnes et al. 2014, Priority-Flood + epsilon). The steps vary
-/// by a hash of the cell: with equal steps, water crosses a filled flat in dead straight lines.
-/// `order` gets the cells as they were taken from the queue: by rising filled height, so every cell
-/// comes after all of its strictly lower neighbours. Ties are broken by index, so the order is fixed.
+/// Priority-Flood + epsilon (Barnes et al. 2014).
 pub fn fill(gpa: std.mem.Allocator, h: []const f32, n: usize, filled: []f32, order: []u32) !void {
     const closed = try gpa.alloc(bool, h.len);
     defer gpa.free(closed);
@@ -84,10 +77,6 @@ fn pop(heap: *std.ArrayList(u64)) u64 {
     return top;
 }
 
-/// Steepest-descent neighbour of each cell over a filled surface. Border cells are outlets and drain
-/// to themselves, as does any cell with no lower neighbour. With `jitter` above zero each slope is
-/// scaled by a fixed random factor in [1 - jitter, 1 + jitter], which breaks up the straight parallel
-/// channels steepest descent cuts into an even slope on a square grid.
 pub fn receivers(filled: []const f32, n: usize, jitter: f32, rcv: []u32) void {
     const Ctx = struct { f: []const f32, n: usize, jitter: f32, rcv: []u32 };
     pool.forRows(n, Ctx{ .f = filled, .n = n, .jitter = jitter, .rcv = rcv }, struct {
@@ -117,7 +106,6 @@ pub fn receivers(filled: []const f32, n: usize, jitter: f32, rcv: []u32) void {
     }.row);
 }
 
-/// Drainage area along single receivers, in cells.
 pub fn accumulate(order: []const u32, rcv: []const u32, area: []f32) void {
     @memset(area, 1);
     var k = order.len;
@@ -128,8 +116,6 @@ pub fn accumulate(order: []const u32, rcv: []const u32, area: []f32) void {
     }
 }
 
-/// Drainage area in cells with flow split over all lower neighbours by the square of the slope
-/// (multiple flow direction), which spreads water over hollows instead of lines.
 pub fn accumulateSpread(order: []const u32, filled: []const f32, n: usize, area: []f32) void {
     @memset(area, 1);
     var k = order.len;
@@ -160,7 +146,6 @@ pub fn accumulateSpread(order: []const u32, filled: []const f32, n: usize, area:
 }
 
 test fill {
-    // A bowl drains over its lowest rim cell; every cell ends with a lower neighbour or on the border.
     const n = 5;
     var h: [n * n]f32 = @splat(10);
     h[12] = 1;

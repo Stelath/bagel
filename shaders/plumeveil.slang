@@ -1,7 +1,3 @@
-// What a plume does to the light about it, into the sky's texture, which every surface reads anyhow. How much of the sun it lets
-// through, seen from the sun (`throughVeil` in shaders/shadow.slang): x the depth of what lies along the light, y that times
-// where its middle lies, z that times how far it is spread. And the light it sends down on the ground (`fromVeil`), which beside
-// a wall of it is most of what lights its shade; w the share of the sky it hides.
 import shared;
 import air;
 import flow;
@@ -10,8 +6,8 @@ import volume;
 
 ConstantBuffer<Plume> plume;
 Texture3D<float4> matter;
-Texture3D<float4> lit; // the last frame's
-Texture3D<float4> many; // likewise
+Texture3D<float4> lit;
+Texture3D<float4> many;
 SamplerState clamped;
 
 static const uint STEPS = 96;

@@ -1,5 +1,3 @@
-// xyz velocity; w suspended mist above the water and entrained air below. The lower four slices form the
-// local particle-in-cell impact layer. flowpress projects both velocities before the next step.
 import cascade;
 ConstantBuffer<Basin> b;
 Texture3D<float4> air;
@@ -14,7 +12,7 @@ float4 was(float3 p) {
     return air.SampleLevel(linearClamp,airUv(b,p),0);
 }
 
-/// What lay at `back` is at the cell `c` now, without the blur that reading between cells adds (MacCormack), held between the eight about it.
+/// After MacCormack.
 float4 carried(int3 c, float3 back) {
     float3 from=(back-corner(b))/b.grid.z-0.5;
     float3 gone=float3(c)-from, whole=floor(gone), part=gone-whole;
@@ -45,7 +43,6 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float high=b.rim.w-b.pool.x;
     bool start=b.sun.w>0;
     float dt=b.pool.w;
-    // Where the rim ends, so does its spray.
     float along=frac((b.arc.x-atan2(dir.y,dir.x))/6.283185)*6.283185;
     float wall=1-smoothstep(0,0.3,along>b.arc.y ? min(along-b.arc.y,6.283185-along) : 0);
     float hit=exp(-d*d/28)*wall;
@@ -53,7 +50,6 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float3 q=p+drifting(b)*t;
     float4 n=eddy(noise,wrap,q*0.096);
     float4 m=eddy(noise,wrap,q*0.205+1.2*n.xyz);
-    // Entrain air down the face, turn it outwards at the pool and roll the margins around that jet.
     float fall=max(high-h,0);
     float gap=lip-radius-b.pool.y*sqrt(2*fall/9.81);
     float core=exp(-0.027*gap*gap);
@@ -61,20 +57,14 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float2 inward=-(1.4+5*turn+1.6*n.x)*dir;
     float up=-(2.7+6.2*core+2.2*m.y)*(1-turn)+1.2*turn;
     float3 target=float3(inward.x,up,inward.y)+3*n.yzw+1.8*m.xyz;
-    // Spray stands before the fall as a bank and thins out over the pool. The grid carries it on, and what lands
-    // replenishes it. The wind heaps it up on the far side, and leaves the near half of a wide pool open.
     float4 roll=eddy(noise,wrap,0.024*q+0.3*n.yzw);
     float heap=heaped(b,offset);
     float away=saturate((d+6+24*roll.w)/(40+28*heap));
     float top=high*(0.98+0.4*roll.x+0.22*n.x+0.1*m.z)*(1-away*away)*(1+0.12*heap);
     float source=0.33*(1-0.5*away)*wall*smoothstep(0,0.3+0.05*heap,1-max(h,0)/max(top,1))*smoothstep(-9,-2,d)*(1-smoothstep(0.6,1,away));
-    // What is fine enough hangs over all of the pool.
     source=max(source,0.022*wall*smoothstep(-9,-2,d)*(1-smoothstep(0.5,1,h/high)));
-    // The foot itself is never clear of it.
     source=max(source,0.2*wall*smoothstep(-9,-2,d)*(1-smoothstep(16,37,d))*(1-smoothstep(0.2,0.55,h/high)));
     source=max(source,0.3*hit*smoothstep(0,5,10+6*m.y-h));
-    // What the air tears off the falling water, most where the wind blows away from it: a thin veil before all of it, and
-    // tongues that begin at different depths.
     float from=lerp(0.2,0.55,saturate(0.5+1.6*roll.y+0.6*n.y));
     float torn=wall*saturate(-0.15-0.15*dot(dir,b.arc.zw))*exp(-gap*gap/120)*(0.3*smoothstep(0.14,0.4,fall/high)+0.7*smoothstep(from,from+0.4,fall/high));
     if(c.y<4) {
@@ -82,7 +72,6 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         target=float3(turn.x,2*exp(-0.012*(d-9)*(d-9))-6*hit,turn.y)+n.xyz;
         source=hit*0.6;
     }
-    // Left to itself, the air starts from that bank and the grid holds all there is of the spray.
     float loose=c.y<4 ? 0 : b.clear.w;
     bool rock=b.clear.w>0 && c.y>=4 && h<high && radius>lip+1 && along<=b.arc.y;
     float4 state=float4(target*(1-loose),source);
@@ -92,10 +81,8 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         float3 back=p-dt*was(p-0.5*dt*previous).xyz;
         back.y=b.pool.x+(c.y<4 ? min(-0.5*b.grid.z,back.y-b.pool.x) : max(0.5*b.grid.z,back.y-b.pool.x));
         state=was(back);
-        // By how much the fall is higher than the 54 m that what follows is told for.
         float size=high/54, quick=sqrt(size);
         if(loose>0) state=lerp(state,float4(carried(int3(c),back).xyz,carried(int3(c),back+float3(0,0.7*smoothstep(0.03,0.3,state.w)*quick*dt,0)).w),loose);
-        // Turbulent shear at the edge of the descending jet feeds the rolling eddies.
         float3 dx=was(p+float3(b.grid.z,0,0)).xyz-was(p-float3(b.grid.z,0,0)).xyz;
         float3 dy=was(p+float3(0,b.grid.z,0)).xyz-was(p-float3(0,b.grid.z,0)).xyz;
         float3 dz=was(p+float3(0,0,b.grid.z)).xyz-was(p-float3(0,0,b.grid.z)).xyz;
@@ -104,11 +91,8 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         state.xyz=lerp(state.xyz,target,saturate(dt*2.4)*(1-loose))+(1-loose)*dt*clamp(stirring,-2,2);
         state.w=lerp(state.w,source,saturate(dt*(0.62+hit+0.64*core))*(1-loose));
         if(loose>0) {
-            // The falling water drags the air along with it.
             float cell=0.75*b.grid.z, fast=sqrt(19.62*fall), thick=gap/max(2.5*size,cell);
             state.xyz=lerp(state.xyz,float3(0,-0.15*fast,0)-(b.pool.y+0.05*fast)*float3(dir.x,0,dir.y),loose*(1-exp(-3*dt*exp(-thick*thick))));
-            // Where it lands, torn water shoots up and out over the pool in bursts, here and there along the rim, each many times denser than
-            // what is left of those before: old mist would drown them.
             float2 rim=float2(along*b.rim.z/max(16*size,cell),t*quick/2);
             float4 burst=rough(noise,wrap,rim+float2(3,0))+0.6*rough(noise,wrap,rim*float2(2.3,2)+float2(50,9));
             float strong=clamp(0.5+1.7*burst.x,0,1.6), out_=(d-3*size)/max(8*size,cell);
@@ -117,9 +101,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             if(strong>0.2) state.y=lerp(state.y,10*quick*strong,foot);
             state.xz=lerp(state.xz,quick*throws,foot);
             state.w=max(lerp(state.w,0.06+3*strong*strong,foot),state.w);
-            // Heavy with drops it stays low, until they have fallen out.
             state.y-=loose*dt*clamp(state.w-0.5,0,3);
-            // The wind has what stands over the rim. Drops fall out within seconds, and what is fine enough stays some seconds more.
             float high_=h/size;
             float3 blown=1-exp(-dt*(float3(0.15,0.05,0.15)+0.6*smoothstep(45,60,high_)));
             state.xyz=lerp(state.xyz,float3(b.arc.z,0,b.arc.w)*(0.6+0.4*smoothstep(25,75,high_)),loose*blown);
@@ -131,7 +113,6 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         float mixMass = c.y<4 ? 85 : 150;
         state.xyz=(mixMass*state.xyz+impulse)/(mixMass+mass);
         state.w+=dt*float(deposit[j+4])*(c.y<4 ? 0.001 : 0.0003);
-        // How much dims the sun on its way here, for all sightlines: as many metres of the thickest spray.
         float reach=0;
         [loop] for(int k=0;k<(loose>0 ? 9 : 5);k++) {
             float further=4.5*(k+1)+1.4*k*k;

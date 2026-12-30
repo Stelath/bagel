@@ -1,5 +1,3 @@
-//! The grey brush of dry high country: `scrub.zig`'s stems, seen through a thin felt of narrow silver leaves.
-
 const plant = @import("plant");
 const scrub = @import("scrub.zig");
 

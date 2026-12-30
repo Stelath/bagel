@@ -1,27 +1,19 @@
-//! How a wave turns over and falls on itself: a steep wave over a level bed, from the exact equations of ideal water, its
-//! surface followed by markers that go with the water (Longuet-Higgins and Cokelet 1976, as a vortex sheet after Baker,
-//! Meiron and Orszag 1982). In numbers without a size: gravity, the wave's radians a metre and the water's density are 1.
-//! A wave whose length is `l` metres is `l / tau` times as large and takes the root of that over gravity as long.
+//! Longuet-Higgins and Cokelet 1976, as a vortex sheet after Baker, Meiron and Orszag 1982.
 const std = @import("std");
 const C = std.math.Complex(f64);
 
-/// Markers along one wave.
 pub const count = 256;
 const spread = std.math.tau / @as(comptime_float, count);
 
 pub const Shape = struct {
-    /// Of still water, and how high the wave starts, of its length over tau. Together they set how far the lip is thrown:
-    /// steep waves over deep water throw a thin one far.
     depth: f64 = 1.5,
     height: f64 = 0.47,
 };
 
-/// Where the markers are, and the flow's potential there.
 pub const State = struct {
     at: [count]C,
     potential: [count]f64,
 
-    /// A sine wave of that height with the flow of a small one, its crest in the middle.
     pub fn start(s: Shape) State {
         var out: State = undefined;
         const speed = @sqrt(std.math.tanh(s.depth));
@@ -39,7 +31,6 @@ pub const Rates = struct {
     potential: [count]f64,
 };
 
-/// Of its samples one apart, the slope, to the eighth order; `turn` is what it gains in one round.
 fn slope(comptime T: type, f: *const [count]T, i: usize, turn: f64) T {
     const weights = [4]f64{ 4.0 / 5.0, -1.0 / 5.0, 4.0 / 105.0, -1.0 / 280.0 };
     var sum: T = if (T == C) .init(0, 0) else 0;
@@ -55,7 +46,6 @@ fn slope(comptime T: type, f: *const [count]T, i: usize, turn: f64) T {
 pub const Wave = struct {
     depth: f64,
     state: State,
-    /// The strength of the vortex sheet, a good guess for the next.
     sheet: [count]f64 = @splat(0),
     time: f64 = 0,
 
@@ -66,12 +56,9 @@ pub const Wave = struct {
         return .{ .depth = s.depth, .state = .start(s) };
     }
 
-    /// How the markers move, and their potential with them: the sheet that gives the flow along the surface its known rise of
-    /// potential, by turns, then the flow at the surface that it makes with its image under the bed.
     pub fn rates(self: *Wave, s: *const State) Rates {
         var tangent: [count]C = undefined;
         var rise: [count]f64 = undefined;
-        // exp(i z), of the markers and of their images: the cotangent of half a difference is i (w + w') / (w - w').
         var wr: [count]f64 = undefined;
         var wi: [count]f64 = undefined;
         var ur: [count]f64 = undefined;
@@ -88,7 +75,6 @@ pub const Wave = struct {
             ur[i] = under * c / up;
             ui[i] = under * n / up;
         }
-        // The flow at i for a sheet of 1 at j, over the markers' distance: conjugate velocity, real and imaginary.
         const S = struct {
             var re: [count][count]f64 = undefined;
             var im: [count][count]f64 = undefined;
@@ -102,7 +88,7 @@ pub const Wave = struct {
                 const bi: V = wi[j..][0..lanes].*;
                 const cr: V = ur[j..][0..lanes].*;
                 const ci: V = ui[j..][0..lanes].*;
-                // Every other marker, twice as heavy: the sum leaves out where it would be infinite (Shelley 1992).
+                // Shelley 1992.
                 var own: V = undefined;
                 inline for (0..lanes) |l| own[l] = if ((i + j + l) % 2 == 1) 2 else 0;
                 const dr = ar - br;
@@ -111,7 +97,6 @@ pub const Wave = struct {
                 const er = ar - cr;
                 const ei = ai - ci;
                 const beneath = @as(V, @splat(1)) / (er * er + ei * ei);
-                // i (w + w') / (w - w') / (4 pi i) = (w + w') conj(w - w') / (4 pi |w - w'|^2)
                 const k: V = @splat(1.0 / (2.0 * count));
                 S.re[i][j..][0..lanes].* = k * (((ar + br) * dr + (ai + bi) * di) * over - ((ar + cr) * er + (ai + ci) * ei) * beneath);
                 S.im[i][j..][0..lanes].* = k * (((ai + bi) * dr - (ar + br) * di) * over - ((ai + ci) * er - (ar + cr) * ei) * beneath);
@@ -161,7 +146,6 @@ pub const Wave = struct {
         return out;
     }
 
-    /// On to `until`; false when the markers no longer follow the water.
     pub fn advance(self: *Wave, until: f64) bool {
         while (self.time < until - 1e-9) {
             const s = self.state;
@@ -188,7 +172,6 @@ pub const Wave = struct {
         return true;
     }
 
-    /// Takes what turns from marker to marker, which the equations would let grow.
     fn smooth(s: *const State) State {
         var out = s.*;
         const weights = [4]f64{ -20, 15, -6, 1 };
@@ -209,7 +192,6 @@ pub const Wave = struct {
         return out;
     }
 
-    /// Its energy, which nothing takes away: that of the flow, by the potential and what crosses the surface, and that of height.
     fn energy(self: *Wave) f64 {
         const r = self.rates(&self.state);
         var sum: f64 = 0;
@@ -222,40 +204,29 @@ pub const Wave = struct {
     }
 };
 
-/// Ages of a wave that `Table` holds, and how far apart they are.
 pub const ages = 128;
 pub const apart = 0.05;
 
-/// A wave's whole life in a frame that goes with it: the surface at each age, from a swell to its lip on the water, then the
-/// tube it leaves standing while the water goes on round it.
-/// Written by tools/wave.zig, read by plunge.zig.
 pub const Table = extern struct {
-    /// Along and up from the foot of the wave, and the marker that is there: where the water at that place lay when all was still.
     points: [ages][count][4]f32,
-    /// When the lip comes down, in ages, and how high the wave stands then.
     landed: f32,
     high: f32,
 
     const Row = [count][4]f32;
-    /// Where along the lip comes down.
     pub const touch = 3.9;
-    /// How far back along the surface from its tip the lip is on its own.
     const sheet = 0.6;
 
-    /// The `i`th point of a surface that repeats.
     fn at(row: *const Row, i: usize) [3]f32 {
         const p = row[i % count];
         const round = std.math.tau * @as(f32, @floatFromInt(i / count));
         return .{ p[0] + round, p[1], p[2] + round };
     }
 
-    /// Where the lip is: the last point before the surface turns back under it. Null for a wave that has not turned over.
     fn tip(row: *const Row) ?usize {
         for (0..count) |i| if (at(row, i + 1)[0] < at(row, i)[0]) return i;
         return null;
     }
 
-    /// How high the lip is over the water before it.
     fn clear(row: *const Row, lip: usize) f32 {
         const over = at(row, lip);
         var i = lip + 1;
@@ -271,7 +242,6 @@ pub const Table = extern struct {
         defer allocator.destroy(wave);
         wave.* = .init(s);
         const speed: f32 = @floatCast(@sqrt(std.math.tanh(s.depth)));
-        // The last ones, as the end is only known when it is past.
         var kept: [3]Rates = undefined;
         var row: usize = 0;
         while (row < ages) : (row += 1) {
@@ -280,8 +250,6 @@ pub const Table = extern struct {
             kept[row % kept.len] = wave.rates(&wave.state);
             for (&out.points[row], wave.state.at, 0..) |*p, z, i| p.* = .{ @floatCast(z.re), @floatCast(z.im), @floatCast(spread * @as(f64, @floatFromInt(i))), 0 };
         }
-        // The thin end of the lip is then finer than the markers. It is in free fall, and draws out a sheet; the rest looks the
-        // same from the wave from now on, while its water goes along its sides.
         const whole = row - 2;
         row = whole;
         const last = &kept[(whole - 1) % kept.len];
@@ -310,7 +278,6 @@ pub const Table = extern struct {
         }
         const landing = row - 1;
         out.landed = @floatFromInt(landing);
-        // Into the frame that goes with the wave, where the markers fall behind: from the one that is at its back on, one round.
         const over = if (tip(&out.points[landing])) |t| at(&out.points[landing], t)[0] else return error.DoesNotBreak;
         var first: usize = 0;
         for (out.points[0..row], 0..) |*r, n| {
@@ -318,7 +285,6 @@ pub const Table = extern struct {
             const was = r.*;
             first = 0;
             var rounds: f32 = 0;
-            // The markers start a little before the frame's back or some way behind it.
             while (was[0][0] + rounds > from) rounds -= std.math.tau;
             while (at(&was, first)[0] + rounds < from) first += 1;
             for (r, 0..) |*p, i| {
@@ -326,8 +292,6 @@ pub const Table = extern struct {
                 p.* = .{ q[0] + rounds - from, q[1], q[2] + rounds, 0 };
             }
         }
-        // Once down, the tube stands.
-        // shortcut: it does not close; let it once a shot sees its end.
         for (out.points[row..]) |*r| r.* = out.points[row - 1];
         for (whole..ages) |n| for (&out.points[n], 0..) |*p, i| {
             const was = &out.points[n - 1];
@@ -341,7 +305,6 @@ pub const Table = extern struct {
             const cell: usize = @trunc(from);
             p[2] = std.math.lerp(at(was, cell)[2], at(was, cell + 1)[2], from - @floor(from)) - std.math.tau;
         };
-        // Up from its foot, and gone at both ends, where the sea takes over, and before it has grown.
         for (&out.points, 0..) |*r, n| {
             var foot: f32 = std.math.inf(f32);
             for (r) |p| foot = @min(foot, p[1]);
@@ -357,7 +320,6 @@ pub const Table = extern struct {
         return if (tip(row)) |t| clear(row, t) < 0.01 else false;
     }
 
-    /// Whether the surface turns by much more than a radian from one marker to the next: they no longer show its shape.
     fn bent(s: *const State) bool {
         for (1..count - 1) |i| {
             const a = s.at[i].sub(s.at[i - 1]);
@@ -391,14 +353,12 @@ test "a low wave runs on at the speed of small waves, and a steep one turns over
 }
 
 test "its lip comes down before it, thrown clear of a tube wider than high" {
-    // As the build has worked it out: here it would take most of a minute.
     const t = std.mem.bytesToValue(Table, @embedFile("wave"));
     try std.testing.expect(t.landed > 70 and t.landed < 100);
     const row = &t.points[ages - 1];
     const at = Table.tip(row).?;
     try std.testing.expectApproxEqAbs(Table.touch, row[at][0], 0.01);
     try std.testing.expect(@abs(Table.clear(row, at)) < 0.05);
-    // The tube: from the lip back to where the surface comes out under it.
     var low = row[at];
     var high = row[at];
     var i = at;

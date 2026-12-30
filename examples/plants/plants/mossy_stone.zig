@@ -1,5 +1,3 @@
-//! A stone in a wet wood, under its moss.
-
 const plant = @import("plant");
 const material = @import("material");
 const moss = @import("moss.zig");

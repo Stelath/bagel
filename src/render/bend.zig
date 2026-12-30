@@ -1,29 +1,18 @@
-//! Bends baked meshes as the game runs: people, animals, flags. Each vertex of such a mesh goes with up to four moves
-//! (`baked.Follow`), and shaders/bend.slang writes where they put it into the geometry stream before the frame is drawn, so
-//! that the camera's view, shadows and light all see the same. The moves come from the game, or for people made by
-//! tools/person from shaders/rig.slang, which needs only their joints and what their face does. Meshes that are not bent
-//! cost nothing.
-
 const std = @import("std");
 const gpu = @import("../gpu.zig");
 const baked = @import("baked");
 const shared = @import("shared.zig");
 const rigged = baked.rigged;
 
-/// Where a point goes, as rows: a turn and then a shift.
 pub const Move = [12]f32;
 pub const still: Move = .{ 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 };
 
-/// What somebody does in one frame. Mirrors `Stance` in shaders/rig.slang.
 pub const Stance = extern struct {
-    /// Where each joint takes what hangs on it from how he was baked.
     joints: [rigged.joints]Move = @splat(still),
     shapes: [std.mem.alignForward(usize, rigged.shapes, 4)]f32 = @splat(0),
-    /// The renderer's own.
     eyes: [2][4]f32 = @splat(@splat(0)),
     count: [4]u32 = @splat(0),
 };
-/// Mirrors `Bent` in shaders/bend.slang.
 pub const Uniform = extern struct { first: u32, count: u32, fresh: u32, pad: u32 = 0 };
 
 /// The most WebGPU allows, of which it dispatches no more than 65535 groups.
@@ -31,22 +20,18 @@ const width = 256;
 pub const max_vertices = 65535 * width;
 
 const Bent = struct {
-    /// The baked mesh.
     mesh: u32,
     count: u32,
     moves: gpu.Buffer,
     move_count: u32,
     uniform: gpu.Buffer,
     person: ?Person = null,
-    /// Of the stream, set when that is built.
     rest: ?gpu.Buffer = null,
     follows: ?gpu.Buffer = null,
     group: ?gpu.BindGroup = null,
     first: u32 = 0,
     fresh: bool = true,
-    /// Frames left to bend it in: the one that brings a change, and one more, after which nothing is on its way any longer.
     due: u32 = changed,
-    /// Whether this frame bent it.
     stirred: bool = false,
 
     const changed = 2;
@@ -71,7 +56,6 @@ pub const Bender = struct {
         b.bent.deinit(gpa);
     }
 
-    /// Has baked mesh `mesh`, which is `m`, bent by `count` moves from now on. The number returned is the bend's.
     pub fn add(b: *Bender, d: *gpu.Device, gpa: std.mem.Allocator, mesh: u32, m: baked.Mesh, count: u32) !usize {
         if (m.follows.len == 0 or m.vertices.len > max_vertices) return error.MeshNotBendable;
         for (b.bent.items) |x| if (x.mesh == mesh) return error.MeshBentAlready;
@@ -91,7 +75,6 @@ pub const Bender = struct {
         return b.bent.items.len - 1;
     }
 
-    /// The same for somebody made by tools/person, whom `stand` moves.
     pub fn addPerson(b: *Bender, d: *gpu.Device, gpa: std.mem.Allocator, mesh: u32, m: baked.Mesh, r: rigged.Rig) !usize {
         if (b.rig == null) {
             const module = try d.createShaderModule(@embedFile("shaders/rig"));
@@ -111,7 +94,6 @@ pub const Bender = struct {
         const parts = [_]gpu.Resource{
             .{ .buffer = stance },
             .{ .buffer = try upload(d, std.mem.sliceAsBytes(r.points)) },
-            // Nobody without a face, but a buffer has to have something in it.
             .{ .buffer = try upload(d, if (r.deltas.len > 0) std.mem.sliceAsBytes(r.deltas) else &@as([8]u8, @splat(0))) },
             .{ .buffer = try d.createBuffer(.{ .size = @as(u64, count) * 16, .usage = .{ .storage = true } }) },
             .{ .buffer = x.moves },
@@ -121,7 +103,6 @@ pub const Bender = struct {
         return index;
     }
 
-    /// From the next frame on.
     pub fn stand(b: *Bender, d: *gpu.Device, index: usize, stance: Stance) void {
         const x = &b.bent.items[index];
         const p = &x.person.?;
@@ -134,7 +115,6 @@ pub const Bender = struct {
         d.writeBuffer(p.stance, 0, std.mem.asBytes(&full));
     }
 
-    /// From the next frame on, by the game's own moves.
     pub fn move(b: *Bender, d: *gpu.Device, index: usize, moves: []const Move) void {
         const x = &b.bent.items[index];
         std.debug.assert(moves.len == x.move_count and x.person == null);
@@ -147,7 +127,6 @@ pub const Bender = struct {
         return null;
     }
 
-    /// Takes over the vertices of the bent mesh `mesh`, if it is one, which start at `first` in the new stream's `vertices`.
     pub fn lay(b: *Bender, d: *gpu.Device, mesh: usize, m: baked.Mesh, as_baked: []const shared.FoliageVertex, vertices: gpu.Buffer, first: u32) !void {
         const x = for (b.bent.items) |*x| {
             if (x.mesh == mesh) break x;
@@ -170,7 +149,6 @@ pub const Bender = struct {
             any = any or x.stirred;
         }
         if (!any) return;
-        // A pass waits for the one before it.
         for ([_]enum { shape, move, bend }{ .shape, .move, .bend }) |step| {
             var pass = frame.beginComputePass();
             for (b.bent.items) |*x| {

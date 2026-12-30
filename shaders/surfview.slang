@@ -1,5 +1,3 @@
-// White water over the shaded sea: the cells that its parcels were counted into (src/render/surf.zig), marched along each
-// sightline from brick to brick. What a metre of it dims follows from how much of the place is water and how small the drops are.
 import shared;
 import sky;
 import shadow;
@@ -18,26 +16,21 @@ ConstantBuffer<Water> medium;
 StructuredBuffer<uint> bricks;
 Texture3D<float> pool;
 SamplerState linearClamp;
-Texture2D<float> depth; // the scene's with the sea in it, reversed
+Texture2D<float> depth;
 
 [shader("vertex")]
 float4 vs_main(uint vid:SV_VertexID):SV_Position { return fullScreen(vid); }
 
-/// The brick that holds `q`, in cells from the corner, from 1; 0 for none.
 uint brickOf(float3 q) {
     int3 c=int3(floor(q/BRICK));
     uint side=uint(surf.eye.w);
     return any(c<0) || any(c>=int3(side,TALL,side)) ? 0 : bricks[brickAt(uint3(c),side)];
 }
-/// The share of the place at `q` that is water, as far as it covers.
 float wet(float3 q) {
     uint n=brickOf(q);
     return n==0 ? 0 : pool.SampleLevel(linearClamp,(float3(poolSlot(n-1)*RIMMED)+1+q-floor(q/BRICK)*BRICK)/float3(POOL*RIMMED),0);
 }
-/// What a metre of it dims: drops of one size, 1.5 share / radius; where there is much it is froth, of bubbles a quarter as large.
 float dims(float share) { return 1.5*share/surf.drops.x*lerp(1,4,smoothstep(0.02,0.15,share)); }
-/// What light goes through within `reach` metres along `way`, looked at closer the nearer it is. In froth it is thrown on
-/// sideways and round, and comes as deep as in water a sixth as full.
 float before(float3 q,float3 way,float reach) {
     float sum=0, from=0;
     [unroll] for(int k=0;k<5;k++) {
@@ -64,7 +57,6 @@ float4 fs_main(float4 position:SV_Position):SV_Target {
     float tr=1;
     float3 sunlight=0, open=0;
     bool lit=false;
-    // Light goes some five times the way on which it is turned round, through as much water as follows from the drops' size.
     float3 keeps=exp(-5*surf.drops.x/(1.5*0.15)*medium.absorption.rgb);
     [loop] for(int i=0;i<400 && t<end && tr>0.02;i++) {
         float3 q=(eye+t*ray-surf.corner.xyz)/cell;
@@ -87,7 +79,6 @@ float4 fs_main(float4 position:SV_Position):SV_Target {
             float shade=before(at,sun,0.5);
             float sees=0;
             [unroll] for(int k=0;k<4;k++) sees+=0.25*exp(-0.22*before(at,normalize(float3(k==0 ? 1 : k==1 ? -1 : 0,0.9,k==2 ? 1 : k==3 ? -1 : 0)),0.3));
-            // The deeper light has been thrown about, the more of the water's colour it has.
             float3 colour=pow(keeps,1+2*(1-sees));
             float3 light=colour*(sunlight*thrownThrough(shade,ahead)+open*(0.25+0.75*sees));
             float alpha=1-exp(-dims(share)*step);

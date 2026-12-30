@@ -1,5 +1,3 @@
-//! A claw, dark at its root and clear as horn at its tip.
-
 const material = @import("material");
 
 pub const size = .{ 0.004, 0.006 };

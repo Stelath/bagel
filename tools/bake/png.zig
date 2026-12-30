@@ -1,42 +1,31 @@
-//! A PNG decoder for the bake: every colour type and bit depth, all five filters, palette and colour-key
-//! transparency, every chunk's CRC checked. Output is 8-bit RGBA. Interlaced images are rejected.
-
 const std = @import("std");
 
 pub const Image = struct {
     width: u32,
     height: u32,
-    /// 8-bit RGBA, rows top to bottom, no padding.
     pixels: []u8,
 };
 
 pub const Error = error{
     NotPng,
-    /// A chunk's CRC does not match its contents.
     BadCrc,
-    /// Adam7 interlacing; save the image without it.
     InterlacedPngUnsupported,
-    /// A critical chunk this decoder does not know.
     UnsupportedPngChunk,
-    /// Wider or taller than `max_size`.
     PngTooLarge,
     MalformedPng,
     OutOfMemory,
 };
 
-/// Largest width or height accepted, the most a GPU texture is sure to allow.
 pub const max_size = 16384;
 
 const signature = "\x89PNG\r\n\x1a\n";
 
-/// Decodes `bytes`. The caller owns `pixels`.
 pub fn decode(gpa: std.mem.Allocator, bytes: []const u8) Error!Image {
     if (!std.mem.startsWith(u8, bytes, signature)) return error.NotPng;
     var rest = bytes[signature.len..];
     var header: ?Header = null;
     var palette: [256][4]u8 = @splat(.{ 0, 0, 0, 255 });
     var palette_len: usize = 0;
-    // A colour-key transparency: samples equal to it get alpha 0. In the image's bit depth.
     var key: ?[3]u16 = null;
     var compressed: std.ArrayList(u8) = .empty;
     defer compressed.deinit(gpa);
@@ -79,7 +68,7 @@ pub fn decode(gpa: std.mem.Allocator, bytes: []const u8) Error!Image {
         } else if (std.mem.eql(u8, kind, "IEND")) {
             break;
         } else if (kind[0] & 0x20 == 0) {
-            return error.UnsupportedPngChunk; // a lower-case first letter marks a chunk safe to ignore
+            return error.UnsupportedPngChunk;
         }
     }
     const h = header.?;
@@ -140,7 +129,7 @@ const Header = struct {
             .rgb, .grey_alpha, .rgba => &.{ 8, 16 },
         };
         if (std.mem.findScalar(u8, allowed, depth) == null) return error.MalformedPng;
-        if (data[10] != 0 or data[11] != 0) return error.MalformedPng; // compression and filter method
+        if (data[10] != 0 or data[11] != 0) return error.MalformedPng;
         if (data[12] == 1) return error.InterlacedPngUnsupported;
         if (data[12] != 0) return error.MalformedPng;
         return .{ .width = width, .height = height, .depth = depth, .color = color };
@@ -150,7 +139,6 @@ const Header = struct {
         return (@as(usize, h.width) * h.color.channels() * h.depth + 7) / 8;
     }
 
-    /// Sample `i` of an unfiltered row, in the image's bit depth.
     fn sample(h: Header, row: []const u8, i: usize) u16 {
         return switch (h.depth) {
             16 => std.mem.readInt(u16, row[i * 2 ..][0..2], .big),
@@ -181,25 +169,21 @@ const Header = struct {
         };
     }
 
-    /// A sample scaled to 8 bits, rounded to nearest.
     fn to8(h: Header, v: u16) u8 {
         const max = (@as(u32, 1) << @intCast(h.depth)) - 1;
         return @intCast((@as(u32, v) * 255 + max / 2) / max);
     }
 };
 
-/// Decompresses a zlib stream into exactly `out`, checking its Adler-32.
 fn inflate(compressed: []const u8, out: []u8) Error!void {
     var in: std.Io.Reader = .fixed(compressed);
     var decompress: std.compress.flate.Decompress = .init(&in, .zlib, &.{});
     var w: std.Io.Writer = .fixed(out);
     const n = decompress.reader.streamRemaining(&w) catch return error.MalformedPng;
     if (n != out.len) return error.MalformedPng;
-    // std's decompressor reads the stream's Adler-32 but leaves checking it to the caller.
     if (std.hash.Adler32.hash(out) != decompress.container_metadata.zlib.adler) return error.MalformedPng;
 }
 
-/// Reverses PNG filter `filter` on `row` in place; `prior` is the row above, unfiltered, or empty for the first.
 fn unfilter(filter: u8, row: []u8, prior: []const u8, bpp: usize) Error!void {
     for (row, 0..) |*x, i| {
         const a: u8 = if (i >= bpp) row[i - bpp] else 0;
@@ -226,7 +210,6 @@ fn paeth(a: u8, b: u8, c: u8) u8 {
     return c;
 }
 
-// The fixtures are written by testdata/make.py; these formulas mirror its own.
 fn v8(x: usize, y: usize, c: usize) u8 {
     return @intCast((x * 53 + y * 31 + c * 71 + 7) % 256);
 }
@@ -266,7 +249,6 @@ test "every colour type and bit depth, each row with its own filter" {
     try expectDecodes(@embedFile("testdata/rgb16.png"), .rgb, 16);
     try expectDecodes(@embedFile("testdata/rgba8.png"), .rgba, 8);
     try expectDecodes(@embedFile("testdata/rgba16.png"), .rgba, 16);
-    // Palette with transparency for its first eight entries; the 4-bit rows end mid-byte.
     try expectDecodes(@embedFile("testdata/palette4.png"), .palette, 8);
     try expectDecodes(@embedFile("testdata/palette8.png"), .palette, 8);
     // Written by macOS, with sRGB and eXIf chunks to skip.
@@ -279,7 +261,6 @@ test "rejects interlaced, corrupt and truncated files" {
     const good = @embedFile("testdata/rgb8.png");
     const bad = try gpa.dupe(u8, good);
     defer gpa.free(bad);
-    // A pixel byte inside IDAT, then a byte of IHDR's CRC.
     for ([_]usize{ good.len - 20, 8 + 8 + 13 }) |offset| {
         @memcpy(bad, good);
         bad[offset] ^= 1;

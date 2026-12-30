@@ -1,6 +1,3 @@
-//! Red-brown rock that weather takes off sheet by sheet, its broken edges under pale lichen in crumbs of all sizes, its sound
-//! face stained and almost bare.
-
 const std = @import("std");
 const material = @import("material");
 const smooth = material.smooth;
@@ -16,7 +13,6 @@ pub fn make(m: material.Maker) !material.Surface {
     const drift = try m.noise(.{ .size = .{ 0.4, 0.25 }, .seed = 3, .octaves = 4 });
     const by: material.Bend = .{ .x = try m.scale(rough, 0.004), .y = try m.field() };
     for (by.y, drift, rough) |*y, d, r| y.* = 0.014 * d + 0.0018 * r;
-    // Its sheets lie nearly level, thick and thin, and end where they broke.
     const thick = try m.bend(try m.noise(.{ .size = .{ 0.36, 0.11 }, .seed = 4, .octaves = 5, .gain = 0.55 }), by);
     const thin = try m.bend(try m.noise(.{ .size = .{ 0.13, 0.035 }, .seed = 5, .octaves = 4, .gain = 0.6 }), by);
     const grain = try m.noise(.{ .size = .{ 0.012, 0.007 }, .seed = 6, .octaves = 5, .gain = 0.8 });
@@ -35,7 +31,6 @@ pub fn make(m: material.Maker) !material.Surface {
         h.* = 0.0060 * w + b.* * (0.0062 * plate[0] + 0.0013 * flake[0] + 0.0006 * r) + 0.0003 * (1 - b.*) * r + 0.00016 * g + 0.00025 * s;
         e.* = b.* * @max(plate[1], 0.6 * flake[1]);
     }
-    // A few joints stand across the sheets.
     const joints = try m.cells(.{ .size = .{ 0.7, 0.5 }, .seed = 12, .bend = .{ .x = try m.scale(drift, 0.05), .y = try m.scale(wide, 0.05) } });
     for (out.height, joints.inside, broken, rough) |*h, in, b, r| h.* -= 0.006 * (1 - smooth(0.001, 0.010, in + 0.0015 * r)) * b;
     const open = try m.openness(out.height, 0.02);
@@ -43,7 +38,6 @@ pub fn make(m: material.Maker) !material.Surface {
         const sound = mix(.{ 0.044, 0.027, 0.0215 }, .{ 0.062, 0.030, 0.0195 }, smooth(-0.8, 1.4, u + 0.5 * s));
         const fresh = mix(.{ 0.028, 0.0145, 0.0105 }, .{ 0.066, 0.026, 0.0130 }, smooth(-0.6, 1.5, 0.8 * u + 0.7 * s));
         c.* = mix(sound, fresh, 0.85 * b);
-        // A dark skin of manganese where water sat.
         c.* = mix(c.*, .{ 0.0225, 0.0165, 0.0155 }, 0.75 * smooth(0.1, 1.1, k + 0.35 * s));
         c.* = mix(c.*, .{ 0.086, 0.034, 0.0140 }, 0.36 * smooth(1.1, 2.1, u + 0.5 * s + 0.25 * g));
         c.* = shade(c.*, (1 + 0.13 * g + 0.12 * p + 0.10 * s) * (1 + 0.25 * e));
@@ -63,7 +57,6 @@ pub fn make(m: material.Maker) !material.Surface {
     return out;
 }
 
-/// The height of a stack of sheets that ends where `x` passes from one whole number to the next, and how near that edge is.
 fn sheet(x: f32) [2]f32 {
     const floor = @floor(x);
     const f = x - floor;

@@ -1,7 +1,5 @@
 const person = @import("person");
 
-/// Low on a surfboard, as he sees himself: feet and shins are all the picture has of this one. His arm is `surfer_arm`, which moves by itself.
-/// Metres from the board under him, x to his left, z ahead.
 pub const look: person.Look = .{
     .seed = 41,
     .sex = 1,
@@ -13,7 +11,6 @@ pub const look: person.Look = .{
     .hair = .{ .melanin = 1.9 },
     .shows = .body,
     .pose = .{
-        // The lens hangs over his front foot and looks ahead, 90 degrees to each side: he sits far enough back for all but his feet to be behind it.
         .hips = .{ 0.03, 0.42, -0.86 },
         .lean = -10,
         .drop = 75,

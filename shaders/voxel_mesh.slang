@@ -1,5 +1,3 @@
-// Vulkan VK_EXT_mesh_shader far-field voxel splats for NVIDIA RTX and AMD RDNA2+. Mirrors shaders/voxel_mesh.metal.
-// Never run on an AMD card yet.
 import shared;
 import lighting;
 

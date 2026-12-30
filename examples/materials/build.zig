@@ -14,7 +14,6 @@ pub fn build(b: *std.Build) void {
     uses.append(b.allocator, .{ .material = "shown", .textures = made }) catch @panic("OOM");
     if (strewn) |other| uses.append(b.allocator, .{ .material = "stones", .textures = bagel.makeMaterial(b, b.path(b.fmt("materials/{s}.zig", .{other})), texels) }) catch @panic("OOM");
 
-    // Both run the recipe too: the shapes for its relief, and `zig build look` for a quick picture of it alone.
     const shapes = b.addRunArtifact(tool(b, "shapes", recipe));
     const files = shapes.addOutputDirectoryArg("shapes");
     if (beside) |folder| {

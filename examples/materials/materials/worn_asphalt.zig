@@ -1,5 +1,3 @@
-//! Asphalt of a mountain road, years old: chips of many stones, worn flat, that stand up from what binds them.
-
 const material = @import("material");
 const smooth = material.smooth;
 const mix = material.mix;
@@ -17,7 +15,6 @@ pub fn make(m: material.Maker) !material.Surface {
     const grain = try m.noise(.{ .size = .{ 0.003, 0.003 }, .seed = 6, .octaves = 2 });
     const out = try m.surface();
     for (out.height, out.color, out.roughness, large.inside, large.id, small.inside, small.id, patchy, grain) |*h, *c, *r, li, lid, si, sid, p, g| {
-        // Three chips in five are large; small ones and grit fill in between.
         const chip = if (lid < 0.6) smooth(0.06, 0.24, li) else 0;
         const grit = smooth(0.05, 0.35, si) * (1 - chip) * (0.4 + 0.6 * sid);
         const id = if (chip > 0.5) lid / 0.6 else sid;

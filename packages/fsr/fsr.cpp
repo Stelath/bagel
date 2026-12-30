@@ -1,4 +1,3 @@
-// The calls of AMD's FFX API that take more than Zig sees of its headers. What the images hold belongs to the engine.
 #include <vulkan/vulkan.h>
 #include <cfloat>
 #include <cstdio>
@@ -27,7 +26,6 @@ extern "C" Fsr *fsr_open(VkInstance instance, VkPhysicalDevice physical, VkDevic
     auto s = static_cast<Fsr *>(std::calloc(1, sizeof(Fsr)));
     if (!s) return nullptr;
     for (int k = 0; k < 2; k++) s->size[k] = size[k], s->out[k] = out[k];
-    // Only from beside the game: a library of this name elsewhere may be anybody's.
     s->library = LoadLibraryExW(L"amd_fidelityfx_loader_vk.dll", nullptr, LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (s->library) {
         auto create = reinterpret_cast<PfnFfxCreateContext>(GetProcAddress(s->library, "ffxCreateContext"));
@@ -55,7 +53,6 @@ extern "C" Fsr *fsr_open(VkInstance instance, VkPhysicalDevice physical, VkDevic
     return nullptr;
 }
 
-// Colour, depth, motion and what is written, in this order.
 extern "C" bool fsr_draw(Fsr *s, VkCommandBuffer commands, const VkImage images[4], const float jitter[2], bool reset,
                          float near_plane, float fov_y, float milliseconds) {
     const VkFormat formats[] = {VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_D32_SFLOAT, VK_FORMAT_R16G16_SFLOAT, VK_FORMAT_R16G16B16A16_SFLOAT};
@@ -85,7 +82,6 @@ extern "C" bool fsr_draw(Fsr *s, VkCommandBuffer commands, const VkImage images[
     e.frameTimeDelta = milliseconds;
     e.preExposure = 1;
     e.reset = reset;
-    // Depth is reversed and has no end: the two change places.
     e.cameraNear = FLT_MAX;
     e.cameraFar = near_plane;
     e.cameraFovAngleVertical = fov_y;

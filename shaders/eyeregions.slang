@@ -1,11 +1,9 @@
-// The frame's regions from their sums (shaders/eyes.slang), each blended with those about it, and followed over a few
-// frames so that nothing small that glitters makes a region flicker.
 import shared;
 import regions;
 
 StructuredBuffer<uint> sums;
 ConstantBuffer<Lens> lens;
-RWStructuredBuffer<float4> followed; // how many, then times that: stops from middle grey, the light's red and blue in stops over its luminance
+RWStructuredBuffer<float4> followed;
 
 [shader("compute")]
 [numthreads(64, 1, 1)]

@@ -1,5 +1,4 @@
-//! Oak leaves by the bend they have taken: those on the ground, on the shoots near the eye and in the crowns. After
-//! `meshlib.leaf` and `geo_trees.py` of the film (README.md).
+//! After `meshlib.leaf` and `geo_trees.py` of the film (README.md).
 
 const std = @import("std");
 const layout = @import("layout");
@@ -11,28 +10,21 @@ const splat = layout.splat;
 const unit = layout.unit;
 const cross = layout.cross;
 
-/// The ages of oak_leaves.zig, youngest first.
 pub const ages = [_][]const u8{ "leaf_green", "leaf_deep_green", "leaf_turning", "leaf_yellow", "leaf_orange", "leaf_brown", "leaf_dark", "leaf_tan" };
 
 pub const Leaf = struct {
-    /// Which outline it has.
     kind: usize,
     rows: u32,
     across: u32,
-    /// Its sides up from the rib, a share of their width.
     fold: f32 = 0.22,
-    /// Radians it bends up from foot to tip, and four times those from side to side, and how far it is wrung.
     curl: f32 = 0.5,
     roll: f32 = 0.25,
     twist: f32 = 0.15,
-    /// How wavy its edge is.
     wave: f32 = 0.02,
     phase: [2]f32 = .{ 0, 0 },
     stalk: bool = false,
-    /// Shows its underside.
     under: bool = false,
 
-    /// Where it is at `along` and `side`: along x from its foot, across, and up from its face, a leaf long.
     fn at(l: Leaf, along: f32, side: f32) V {
         const x, const y = outline.at(along, side, @floatFromInt(l.kind));
         const edge = @abs(side);
@@ -44,13 +36,11 @@ pub const Leaf = struct {
         return .{ bent[0], wrung[0], bent[1] };
     }
 
-    /// `x` along and `up` from a line bent by `by` radians a unit.
     fn arc(x: f32, up: f32, by: f32) [2]f32 {
         const k = if (@abs(by) < 1e-3) 1e-3 else by;
         return .{ @sin(x * k) / k - up * @sin(x * k), (1 - @cos(x * k)) / k + up * @cos(x * k) };
     }
 
-    /// Puts it on `m` in `name`, `long` metres from `foot` along `way`, its face towards `face`.
     pub fn put(l: Leaf, m: *Mesh, name: []const u8, foot: V, way: V, face: V, long: f32) !void {
         const x = unit(way);
         const y = unit(cross(face, x));
@@ -77,7 +67,6 @@ pub const Leaf = struct {
     }
 };
 
-/// The leaves on the ground, most of them dried into their own shape.
 pub fn fallen(t: Tool) !void {
     for (layout.fallen, 0..) |age, i| {
         const dry = age >= 4;
@@ -100,7 +89,6 @@ pub fn fallen(t: Tool) !void {
     }
 }
 
-/// Squares of ground covered in leaves, for where the eye does not come near.
 pub fn carpets(t: Tool) !void {
     for (0..3) |i| {
         var m = t.mesh();
@@ -114,7 +102,6 @@ pub fn carpets(t: Tool) !void {
     }
 }
 
-/// Something woody that wanders from `at` along `way` as it grows, drawn towards `pull` a metre.
 const Shoot = struct { at: V, way: V, long: f32, from: f32, to: f32, step: f32, wander: f32, pull: V };
 const Wood = struct { points: []V, radii: []f32 };
 
@@ -132,15 +119,12 @@ fn grow(t: Tool, s: Shoot) !Wood {
     return w;
 }
 
-/// `lean` radians off `way`, `turn` round it.
 fn off(way: V, lean: f32, turn: f32) V {
     const a = unit(cross(way, .{ 0.31, 0.93, 0.2 }));
     return unit(unit(way) * splat(@cos(lean)) + (a * splat(@cos(turn)) + cross(unit(way), a) * splat(@sin(turn))) * splat(@sin(lean)));
 }
 
-/// How a tree branches: boughs off its stem, branches off those, twigs off those, and leaves.
 pub const Crown = struct {
-    /// Metres up to the first bough and to the top.
     from: f32,
     top: f32,
     boughs: usize,
@@ -152,16 +136,12 @@ pub const Crown = struct {
     leaves: usize = 18,
     leaf: f32 = 0.125,
     rise: f32 = 0.19,
-    /// How many leaves there are of each age, next to the others.
     ages: []const f32,
-    /// Rows of each leaf, and what it is painted with: the four ages in crown.zig, or each its own.
     rows: u32 = 4,
     near: bool = false,
-    /// Where its tree stands, if its leaves must let the sun by (`layout.shade`).
     clear: ?V = null,
 };
 
-/// The crown of a stem whose axis is `stem` and radius `thick`, by height.
 pub fn crown(t: Tool, m: *Mesh, c: Crown, stem: anytype) !void {
     var turn = t.between(0, std.math.tau);
     const heights = try t.gpa.alloc(f32, c.boughs);
@@ -209,7 +189,6 @@ pub fn crown(t: Tool, m: *Mesh, c: Crown, stem: anytype) !void {
     }
 }
 
-/// A leaf in its age's own image, or in the four of crown.zig.
 fn put(m: *Mesh, l: Leaf, near: bool, at: V, way: V, face: V, long: f32) !void {
     if (near) return l.put(m, ages[l.kind], at, way, face, long);
     const first = m.uvs.items.len;
@@ -217,7 +196,6 @@ fn put(m: *Mesh, l: Leaf, near: bool, at: V, way: V, face: V, long: f32) !void {
     for (m.uvs.items[first..]) |*uv| uv.* = .{ 0.5 * uv[0] + 0.5 * @as(f32, @floatFromInt(l.kind % 2)), 0.5 * uv[1] + 0.5 * @as(f32, @floatFromInt(l.kind / 2)) };
 }
 
-/// A stem of its own, that has grown from the ground.
 pub const Stem = struct {
     wood: Wood,
     high: f32,
@@ -239,7 +217,6 @@ pub fn sapling(t: Tool, m: *Mesh, high: f32, thick: f32, lean: f32, c: Crown) !v
     try crown(t, m, c, Stem{ .wood = wood, .high = high });
 }
 
-/// A leafy shoot along x for close by, its leaves crowded at the tips.
 pub fn shoot(t: Tool, m: *Mesh, at: V, way: V, long: f32, weights: []const f32) !void {
     const stem = try grow(t, .{ .at = at, .way = way + V{ 0, 0.15, 0 }, .long = long, .from = 0.0042, .to = 0.0016, .step = 0.02, .wander = 0.05, .pull = .{ 0, 0.36, 0 } });
     try m.tube("bark", stem.points, stem.radii, 7, 6);

@@ -1,5 +1,3 @@
-// FSR built from AMD's sources, which its prebuilt libraries are not there for: the calls that take more than Zig sees of its
-// headers, and the shaders that AMD's Vulkan code asks for. What the images hold belongs to the engine.
 #include "fsr_source.h"
 #include <cfloat>
 #include <cstdio>
@@ -16,14 +14,13 @@
 FSR_VULKAN(X)
 #undef X
 
-// One kind of a shader's resources, as AMD's blob has them.
+// As AMD's blob has them.
 struct Bound {
     std::vector<const char *> names;
     std::vector<uint32_t> bindings, counts, spaces;
 };
 
-// AMD's own build writes these lists beside each shader; here they are read from the SPIR-V when a pipeline is made. The
-// backend copies what it needs before it asks for the next.
+// AMD's own build writes these lists beside each shader. The backend copies what it needs before it asks for the next.
 extern "C" FfxErrorCode ffxGetPermutationBlobByIndex(FfxEffect effect, FfxPass pass, FfxBindStage, uint32_t, FfxShaderBlob *out) {
     const uint32_t *words = nullptr;
     uint32_t size = 0;
@@ -51,13 +48,13 @@ extern "C" FfxErrorCode ffxGetPermutationBlobByIndex(FfxEffect effect, FfxPass p
             if (w[2] == 34) ids[w[1]].set = w[3];
             if (w[2] == 24) ids[w[1]].read_only = true;
             break;
-        case 72: if (w[3] == 24) ids[w[1]].read_only = true; break;  // OpMemberDecorate, of a block's struct
-        case 25: case 26: case 28: case 30: case 32: keep(w[1]); break;  // the types: image, sampler, array, struct, pointer
+        case 72: if (w[3] == 24) ids[w[1]].read_only = true; break;  // OpMemberDecorate
+        case 25: case 26: case 28: case 30: case 32: keep(w[1]); break;  // OpTypeImage to OpTypePointer
         case 43: keep(w[2]); break;                                      // OpConstant
         case 59: {                                                       // OpVariable
             const Id &variable = ids[w[2]];
             const uint32_t storage = w[3];
-            if (storage != 0 && storage != 2 && storage != 12) break;  // constants, uniforms and buffers
+            if (storage != 0 && storage != 2 && storage != 12) break;
             Id type = ids[ids[w[1]].args[2]];
             uint32_t many = 1;
             if (type.op == 28) many = ids[type.args[2]].args[2], type = ids[type.args[1]];
@@ -78,7 +75,7 @@ extern "C" FfxErrorCode ffxGetPermutationBlobByIndex(FfxEffect effect, FfxPass p
 #define FSR_LISTS(b) b.names.data(), b.bindings.data(), b.counts.data(), b.spaces.data()
     const FfxShaderBlob blob = {reinterpret_cast<const uint8_t *>(words), size, FSR_COUNT(uniforms), FSR_COUNT(sampled), FSR_COUNT(stored), FSR_COUNT(read), FSR_COUNT(written), 0, 0,
                                 FSR_LISTS(uniforms), FSR_LISTS(sampled), FSR_LISTS(stored), FSR_LISTS(read), FSR_LISTS(written)};
-    std::memcpy(static_cast<void *>(out), &blob, sizeof blob);  // its counts are const
+    std::memcpy(static_cast<void *>(out), &blob, sizeof blob);
     return FFX_OK;
 }
 
@@ -87,7 +84,6 @@ extern "C" FfxErrorCode ffxIsWave64(FfxEffect, uint32_t, bool &is) {
     return FFX_OK;
 }
 
-// AMD's swapchain is left out: the engine shows the pictures itself.
 FFX_API FfxErrorCode ffxSetFrameGenerationConfigToSwapchainVK(FfxFrameGenerationConfig const *) { return FFX_ERROR_INVALID_ARGUMENT; }
 
 namespace {
@@ -102,7 +98,6 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL find(VkDevice device, const char *name)
     return std::strstr(name, "DebugUtils") ? nullptr : vkGetDeviceProcAddr(device, name);
 }
 
-// AMD's backend with room for `contexts` effects, and the textures that they share.
 struct Backend {
     void *scratch;
     FfxInterface face;
@@ -115,13 +110,12 @@ struct Backend {
 #undef X
         const size_t size = ffxGetScratchMemorySizeVK(physical, contexts);
         VkDeviceContext context = {device, physical, find};
-        // Its last records want an address divisible by 32, and AMD does not see to it: so the end of the memory is, not the start.
+        // Its last records want an address divisible by 32, and AMD does not see to it.
         scratch = std::calloc(1, size + 32);
         if (!scratch) return false;
         const uintptr_t end = (reinterpret_cast<uintptr_t>(scratch) + size + 31) & ~uintptr_t(31);
         return good(ffxGetInterfaceVK(&face, ffxGetDeviceVK(&context), reinterpret_cast<void *>(end - size), size, contexts), "backend");
     }
-    // In the first effect's keeping.
     bool share(const FfxCreateResourceDescription &d) {
         return good(face.fpCreateResource(&face, &d, 0, &shared[count]), "texture") && ++count;
     }
@@ -143,7 +137,7 @@ struct Fsr {
     FfxFsr3UpscalerContext context;
 };
 
-}  // namespace
+}
 
 extern "C" void fsr_close(Fsr *s) {
     s->backend.unshare();
@@ -173,7 +167,6 @@ extern "C" Fsr *fsr_open(VkInstance instance, VkPhysicalDevice physical, VkDevic
     return nullptr;
 }
 
-// Colour, depth, motion, what is written and the exposure, in this order.
 extern "C" bool fsr_draw(Fsr *s, VkCommandBuffer commands, const VkImage images[5], const float jitter[2], bool reset,
                          float near_plane, float fov_y, float milliseconds) {
     FfxFsr3UpscalerDispatchDescription e = {};
@@ -194,7 +187,6 @@ extern "C" bool fsr_draw(Fsr *s, VkCommandBuffer commands, const VkImage images[
     e.frameTimeDelta = milliseconds;
     e.preExposure = 1;
     e.reset = reset;
-    // Depth is reversed and has no end: the two change places.
     e.cameraNear = FLT_MAX;
     e.cameraFar = near_plane;
     e.cameraFovAngleVertical = fov_y;
@@ -205,7 +197,7 @@ extern "C" bool fsr_draw(Fsr *s, VkCommandBuffer commands, const VkImage images[
 struct Frames {
     uint32_t size[2], out[2];
     Backend backend;
-    int ready;  // how many of the two contexts
+    int ready;
     FfxSurfaceFormat shown;
     uint64_t frame;
     FfxOpticalflowContext flow;
@@ -253,7 +245,6 @@ struct Camera {
     float eye[3], axes[3][3], near_plane, fov_y;
 };
 
-// The finished picture, depth, motion, what is written, and the lens's map or null, in this order.
 extern "C" bool fsr_frames_draw(Frames *s, VkCommandBuffer commands, const VkImage images[5], const float jitter[2], const Camera *camera, bool reset, float milliseconds) {
     const FfxCommandList list = ffxGetCommandListVK(commands);
     FfxFrameInterpolationPrepareDescription p = {};
@@ -262,7 +253,6 @@ extern "C" bool fsr_frames_draw(Frames *s, VkCommandBuffer commands, const VkIma
     p.jitterOffset = {jitter[0], jitter[1]};
     p.motionVectorScale = {1, 1};
     p.frameTimeDelta = milliseconds;
-    // As in fsr_draw.
     p.cameraNear = FLT_MAX;
     p.cameraFar = camera->near_plane;
     p.viewSpaceToMetersFactor = 1;

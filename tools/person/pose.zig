@@ -1,6 +1,3 @@
-//! Puts a person into a pose: hips, feet and fists go where they are told, and the joints between follow. The model stands, and
-//! every joint's turn is away from that.
-
 const std = @import("std");
 const vec = @import("material").space;
 const model = @import("model.zig");
@@ -10,54 +7,37 @@ const unit = vec.unit;
 const dot = vec.dot;
 const cross = vec.cross;
 
-/// Places in metres from the ground under him as he would stand: x to his left, y up, z ahead. Pairs are left, then right.
 pub const Pose = struct {
-    /// Where the middle of his hips is.
-    /// As the model stands, unless given.
     hips: ?[3]f32 = null,
-    /// Degrees his arms are let down to his sides where his hands are told nothing.
     drop: f32 = 0,
-    /// Degrees his hips tip ahead, or back below 0, and how much further his back bends from there to the shoulders.
     lean: f32 = 0,
     bend: f32 = 0,
-    /// Degrees his back leans over to his left from there to the shoulders, and turns to his left.
     aside: f32 = 0,
     twist: f32 = 0,
-    /// Degrees his face looks down from level, or the way it looks, and degrees it tips to his left shoulder.
     nod: f32 = 0,
     face: ?[3]f32 = null,
     tilt: f32 = 0,
-    /// Where the middle of his eyes is to be: his hips go where that takes them.
     eyes: ?[3]f32 = null,
-    /// One that is null hangs or stands as the model has it.
     hands: [2]?Hand = @splat(null),
     feet: [2]?Foot = @splat(null),
 
-    /// A fist round a bar, or an open hand.
     pub const Hand = struct {
-        /// The middle of the bar where it is held, or an open hand's wrist; and the way from his thumb to his little finger.
         at: [3]f32,
         along: [3]f32,
-        /// Of the bar.
         radius: f32 = 0,
         open: ?Open = null,
-        /// A place his elbow is towards.
         elbow: [3]f32,
-        /// Degrees the back of his hand tips up from the way his forearm comes.
         lift: f32 = 15,
 
-        /// The way it points, how far its fingers bend, 0 straight and 1 as when it hangs, and how far they stand apart, 0 to 1.
         pub const Open = struct { ahead: [3]f32, bend: f32 = 0.35, apart: f32 = 0.6 };
     };
     pub const Foot = struct {
-        /// The ankle; a place his knee is towards; and the way his toes point.
         at: [3]f32,
         knee: [3]f32,
         toes: [3]f32 = .{ 0, 0, 1 },
     };
 };
 
-/// Where a point near a bone goes, as rows: a turn and then a shift. The skin mixes those of the bones about it.
 pub const Move = [12]f32;
 
 pub fn moved(m: Move, p: V) V {
@@ -67,7 +47,6 @@ pub fn turned(m: Move, n: V) V {
     return .{ m[0] * n[0] + m[1] * n[1] + m[2] * n[2], m[4] * n[0] + m[5] * n[1] + m[6] * n[2], m[8] * n[0] + m[9] * n[1] + m[10] * n[2] };
 }
 
-/// A turn, by its columns.
 const Turn = [3]V;
 const still: Turn = .{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } };
 
@@ -88,12 +67,10 @@ fn about(axis: V, degrees: f32) Turn {
     for (&out, still) |*o, e| o.* = e * splat(c) + cross(a, e) * splat(s) + a * splat(dot(a, e) * (1 - c));
     return out;
 }
-/// The least turn that takes the way `a` to `b`.
 fn between(a: V, b: V) Turn {
     const axis = cross(unit(a), unit(b));
     return if (vec.length(axis) < 1e-6) still else about(axis, std.math.radiansToDegrees(std.math.atan2(vec.length(axis), dot(unit(a), unit(b)))));
 }
-/// The one that takes the way `a`, and `b` as near as can be, to `to_a` and `to_b`.
 fn carrying(a: V, b: V, to_a: V, to_b: V) Turn {
     return after(square(to_a, to_b), back(square(a, b)));
 }
@@ -102,13 +79,11 @@ fn square(a: V, b: V) Turn {
     const y = unit(b - x * splat(dot(b, x)));
     return .{ x, y, cross(x, y) };
 }
-/// The turn that lies in the middle between two.
 fn halfway(a: Turn, b: Turn) Turn {
     const d = after(b, back(a));
     const axis = V{ d[1][2] - d[2][1], d[2][0] - d[0][2], d[0][1] - d[1][0] };
     return if (vec.length(axis) < 1e-6) a else after(about(axis, 0.5 * std.math.radiansToDegrees(std.math.atan2(vec.length(axis), d[0][0] + d[1][1] + d[2][2] - 1))), a);
 }
-/// Degrees `t` turns about `axis`, whatever else it does.
 fn twist(t: Turn, axis: V) f32 {
     const v = V{ t[1][2] - t[2][1], t[2][0] - t[0][2], t[0][1] - t[1][0] };
     const w = 1 + t[0][0] + t[1][1] + t[2][2];
@@ -116,7 +91,6 @@ fn twist(t: Turn, axis: V) f32 {
 }
 
 const joints = 64;
-// The model's own numbers for its joints; those of an arm and a leg follow on each other.
 const hips = 0;
 const spine = 1;
 const neck = 4;
@@ -130,7 +104,6 @@ pub const Skeleton = struct {
     turns: [joints]Turn = @splat(still),
     places: [joints]V = undefined,
 
-    /// `rest` as he stands, on a ground that lies `floor` high.
     pub fn read(body: model.Npz, rest: []const V, floor: f32) !Skeleton {
         var s: Skeleton = .{ .rest = undefined, .parents = try body.array(i32, "joint_parent_indices") };
         if (s.parents.len != joints or rest.len != joints) return error.BadSkeleton;
@@ -138,19 +111,16 @@ pub const Skeleton = struct {
         return s;
     }
 
-    /// As the model stands.
     pub fn standing(s: Skeleton) Skeleton {
         var out = s;
         out.places = s.rest;
         return out;
     }
 
-    /// Where a point that goes with joint `j` alone lies.
     pub fn carried(s: Skeleton, j: usize, p: V) V {
         return s.places[j] + on(s.turns[j], p - s.rest[j]);
     }
 
-    /// Each hand as it stands: its wrist, then four joints for the thumb and each finger to its tip.
     pub fn hands(s: Skeleton) [2][21]V {
         return .{ s.rest[arms[0] + 3 ..][0..21].*, s.rest[arms[1] + 3 ..][0..21].* };
     }
@@ -161,12 +131,10 @@ pub const Skeleton = struct {
         return .{ s.rest[arms[0] + 2], s.rest[arms[1] + 2] };
     }
 
-    /// Each foot's ankle and its ball.
     pub fn feet(s: Skeleton) [2][2]V {
         return .{ s.rest[legs[0] + 2 ..][0..2].*, s.rest[legs[1] + 2 ..][0..2].* };
     }
 
-    /// Joint `j` turned by `t` from how it stands.
     fn set(s: *Skeleton, j: usize, t: Turn) void {
         s.turns[j] = t;
         const p = s.parents[j];
@@ -178,7 +146,6 @@ pub const Skeleton = struct {
         s.set(j, s.turns[@intCast(s.parents[j])]);
     }
 
-    /// The hips at `at`, and all on them up to the eyes.
     fn trunk(s: *Skeleton, pose: Pose, at: V) void {
         const x = V{ 1, 0, 0 };
         s.set(hips, about(x, pose.lean));
@@ -193,8 +160,6 @@ pub const Skeleton = struct {
         for (head..head + 3) |j| s.set(j, facing);
     }
 
-    /// Bends the arm or leg whose first joint is `a` so that its end lies at `target`, its middle joint towards `hint`; `crook` is
-    /// the way it bends as it stands.
     fn reach(s: *Skeleton, a: usize, target: V, hint: V, crook: V) void {
         const upper = s.rest[a + 1] - s.rest[a];
         const lower = s.rest[a + 2] - s.rest[a + 1];
@@ -214,14 +179,12 @@ pub const Skeleton = struct {
         s.follow(a + 2);
     }
 
-    /// Of a hand as it stands: the way from its first knuckle to its last, and the way it points.
     fn flat(j: *const [21]V) [2]V {
         const a = unit(j[17] - j[5]);
         const way = (j[5] + j[9] + j[13] + j[17]) * splat(0.25) - j[0];
         return .{ a, unit(way - a * splat(dot(way, a))) };
     }
 
-    /// Has the fingers of the hand at joint `h` hang a little bent, the last most and `together` as far as said, and its thumb come to them.
     fn loosen(s: *Skeleton, h: usize, much: f32, together: f32) void {
         const j = s.rest[h..][0..21];
         const a, const f = flat(j);
@@ -229,7 +192,6 @@ pub const Skeleton = struct {
         const bend: f32 = if (dot(cross(a, f), n) > 0) 1 else -1;
         for (1..5) |finger| for ([_]f32{ 16, 42, 58, 58 }, 0..) |degrees, bone| {
             const by = degrees + 5 * @as(f32, @floatFromInt(finger - 1));
-            // Together, too: they stand spread as the model was made.
             const way = j[2 + finger * 4] - j[1 + finger * 4];
             const fan = between(way, way - a * splat(together * dot(way, a)));
             s.set(h + 1 + finger * 4 + bone, after(s.turns[h], after(about(a, much * bend * by), fan)));
@@ -239,11 +201,9 @@ pub const Skeleton = struct {
         for (1..5) |k| s.set(h + k, after(s.turns[h], after(about(n, much * to_them * 24), about(f, much * bend * 12))));
     }
 
-    /// Closes hand `side` round what it holds; the finger joints as if the hand itself stood still.
     fn close(s: *Skeleton, side: usize, hand: Pose.Hand, skin: f32) Fist {
         const h = arms[side] + 3;
         const j = s.rest[h..][0..21];
-        // Its thumb's four joints come first, then four for each finger.
         const a, const f = flat(j);
         const mid = (j[5] + j[9] + j[13] + j[17]) * splat(0.25);
         const n = palm(j.*, a, f);
@@ -273,7 +233,6 @@ pub const Skeleton = struct {
             }
             s.turns[h + k + 3] = s.turns[h + k + 2];
         }
-        // The thumb goes round the other way, beside the first finger, bent as little as will do.
         const index = dot(j[5] - at, a);
         const goals = [2]V{
             at + unit(n * splat(0.66) - f * splat(0.75)) * splat(hand.radius + skin + 0.013) + a * splat(index - 0.008),
@@ -316,18 +275,13 @@ pub const Skeleton = struct {
         return .{ .at = at, .along = a, .ahead = f };
     }
 };
-/// The way the palm of a standing hand faces, to his side; `across` runs to its little finger and `ahead` to its fingertips.
 pub fn palm(hand: [21]V, across: V, ahead: V) V {
     const n = unit(cross(across, ahead));
     return if (n[0] * hand[0][0] > 0) -n else n;
 }
-/// In the hand as it stands: the middle of what it holds, the way that runs to the little finger, and the way the knuckles lie.
 const Fist = struct { at: V, along: V, ahead: V };
 
-/// How each of the body's points goes from standing into a pose, and the head as a whole; and the joints there.
 pub const Moves = struct { points: []Move, head: Move, stands: Skeleton };
-/// `glove` is how thick what his hands
-/// wear is.
 pub fn moves(gpa: std.mem.Allocator, body: model.Npz, standing: Skeleton, pose: Pose, glove: f32) !Moves {
     var s = standing;
     const at_hips: V = pose.hips orelse s.rest[hips];
@@ -339,7 +293,6 @@ pub fn moves(gpa: std.mem.Allocator, body: model.Npz, standing: Skeleton, pose: 
         const h = shoulder + 3;
         const hand = held orelse {
             const side_of: f32 = if (side == 0) -1 else 1;
-            // The collar bone gives a little, the forearm hangs forward, and the thumbs turn to the front.
             const down = pose.drop / 34;
             const in = V{ 0, 1, 0 };
             s.set(shoulder, after(about(.{ 0, 0, 1 }, 0.12 * side_of * pose.drop), s.turns[shoulder]));
@@ -369,7 +322,6 @@ pub fn moves(gpa: std.mem.Allocator, body: model.Npz, standing: Skeleton, pose: 
             s.reach(a, wrist, hand.elbow, crook);
             const arm = s.places[h] - s.places[a + 1];
             t = carrying(fist.along, fist.ahead, along, arm);
-            // Its palm is below: tip the knuckles up from there.
             const lift = about(along, hand.lift);
             const up = after(lift, t);
             t = if (on(up, fist.ahead)[1] > on(t, fist.ahead)[1]) up else after(back(lift), t);
@@ -390,7 +342,6 @@ pub fn moves(gpa: std.mem.Allocator, body: model.Npz, standing: Skeleton, pose: 
         s.set(a + 3, t);
     }
 
-    // The skin hangs on more bones than there are joints: along a limb they share its twist out.
     const controls = try body.array(i32, "deformation_rig/control_joint_indices");
     const drivers = try body.array(i32, "deformation_rig/twist_driver_indices");
     const shares = try body.array(f32, "deformation_rig/twist_fractions");

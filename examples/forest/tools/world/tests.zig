@@ -1,5 +1,3 @@
-//! Tests of whole generated worlds, at 1024 m a side so Debug stays quick, plus every module's own tests.
-
 const std = @import("std");
 const testing = std.testing;
 const world = @import("world.zig");
@@ -27,9 +25,6 @@ test {
 
 const size = 1024;
 
-/// SHA-256 over every output of the 1024 m world for seed 1 (see world.Written). Both Debug and
-/// ReleaseFast run this test, so a match here means every mode and thread count writes the same bytes.
-/// It changes whenever the generator does: print the new one with `zig build world -Dworld-size=1024`.
 const expected = "8704a84d3b9e328bd3fc9e9dd4e43aa852b2d527182248d937474826a4bfebb1";
 
 test "same seed, same bytes, for 1, 3 and 10 threads" {
@@ -66,7 +61,6 @@ test "trees stand apart by their size, in no rows, at many sizes" {
         const z = inst.position[2];
         try trees.append(gpa, .{ .x = x, .z = z, .scale = inst.scale, .dense = maps.at(.broadleaf, x, z) + maps.at(.conifer, x, z) >= 0.75 });
     };
-    // Trees by 8 m cell, for neighbour searches.
     const starts = try gpa.alloc(u32, cols * cols + 1);
     defer gpa.free(starts);
     @memset(starts, 0);
@@ -88,9 +82,6 @@ test "trees stand apart by their size, in no rows, at many sizes" {
         cursor[cellOf(t)] += 1;
     }
 
-    // Every pair of trunks at least the two trees' spacings apart. Among the dense forest's pairs under
-    // 8 m, the directions within 5 degrees of the axes or diagonals, where a grid's rows lie, are their
-    // isotropic share, 5 / 22.5; and the nearest neighbour's direction is flat over 15 degree bins.
     var closest: f32 = std.math.inf(f32);
     var pairs: usize = 0;
     var on_grid: usize = 0;
@@ -117,7 +108,6 @@ test "trees stand apart by their size, in no rows, at many sizes" {
             pairs += 1;
             on_grid += @intFromBool(@abs(angle - 45 * @round(angle / 45)) < 5);
         };
-        // Only trees whose whole neighbourhood lies inside the world.
         if (!p.dense or cx == 0 or cz == 0 or cx == cols - 1 or cz == cols - 1) continue;
         try scales.append(gpa, p.scale);
         const angle = std.math.radiansToDegrees(std.math.atan2(bz, bx)) + 180;
@@ -139,8 +129,6 @@ test "a world's instances, height map, region and index files" {
     const io = testing.io;
     const w = try world.generate(gpa, io, .{ .seed = 2, .size = size });
     defer w.deinit(gpa);
-    // The exact tree count, every instance on the CPU height query, within its kind's slope limit
-    // and out of the stream.
     try check.verify(w);
     try testing.expectEqual(placement.treeCount(size), 15625);
 
@@ -151,7 +139,6 @@ test "a world's instances, height map, region and index files" {
     defer arena.deinit();
     const a = arena.allocator();
 
-    // The index describes the files beside it.
     const x = try format.readIndex(try tmp.dir.readFileAlloc(io, "index.bin", a, .unlimited));
     try testing.expectEqual(@as(f32, size), x.size);
     try testing.expectEqual(@as(u32, @intCast(w.n)), x.samples);
@@ -163,7 +150,6 @@ test "a world's instances, height map, region and index files" {
     for (0..x.maps.count) |i| {
         _ = try format.readMap(x, try tmp.dir.readFileAlloc(io, try std.fmt.allocPrint(a, "{s}.r8", .{x.maps.get(i)}), a, .unlimited));
     }
-    // The ground layers' weights add up to 255 at every texel, and each layer covers some of the world.
     const first = world.map_names.len - cover.layers.len;
     var covered: [cover.layers.len]usize = @splat(0);
     for (0..w.m * w.m) |i| {
@@ -178,15 +164,12 @@ test "a world's instances, height map, region and index files" {
     const s = try format.readStream(try tmp.dir.readFileAlloc(io, "stream.bin", a, .unlimited));
     var lines = s.lines();
     for (w.stream.lines) |line| try testing.expectEqual(line.len, lines.next().?.points.len);
-    // The stream's water, as `zig build test` checks the game's worlds.
     var report: std.Io.Writer.Allocating = .init(a);
     if (!try @import("watercheck.zig").check(a, &report.writer, w.ground, x.size, s)) {
         std.debug.print("{s}", .{report.written()});
         return error.TestUnexpectedResult;
     }
 
-    // The height query matches the stored map: exact on samples, bilinear between them; and the
-    // engine reads the same heights back from the file.
     const bytes = try tmp.dir.readFileAlloc(io, "height.r16", a, .unlimited);
     const read = try ground.Ground.read(a, x, bytes);
     try testing.expectEqualSlices(f32, w.ground.h, read.h);
@@ -210,7 +193,6 @@ test "a world's instances, height map, region and index files" {
         }
     }
 
-    // Every region file reads back to what was grouped, and the regions hold every instance.
     var seen: usize = 0;
     var densest: usize = 0;
     for (0..x.region_side) |rz| for (0..x.region_side) |rx| {
@@ -263,7 +245,6 @@ test "mixing broadleaf species and forms only changes the tree kind" {
             try testing.expectEqual(placement.Kind.broadleaf, before);
         } else try testing.expectEqual(before, after);
     }
-    // No open broadleaf has the shape of the one next to it.
     var alike: usize = 0;
     var open: usize = 0;
     for (mixed.kinds, mixed.instances, 0..) |k, p, i| if (std.mem.findScalar(placement.Kind, &placement.Kind.open, k) != null) {

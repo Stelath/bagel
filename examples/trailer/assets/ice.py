@@ -1,5 +1,3 @@
-"""ice.py OUT_FOLDER: an ice run at night: `ice_run`, 120 m of it bending left about the origin, which lies on its floor and looks along it down -z, and
-`ice_rider`, the legs and shoes of one who lies on his sled, as seen from between his eyes at (0, 0, 0)."""
 import sys
 import cv2
 import numpy as np
@@ -11,23 +9,20 @@ from lot import Parts, field, lumps, painted, pipe, relief, sheet
 from sculpt import Block, smin
 
 lot.OUT = sys.argv[1]
-BEND = 1 / 75.0  # to the left, per metre
+BEND = 1 / 75.0
 N1, N2, N3 = (field(k) for k in (71, 72, 73))
 
 
 def along(s, x, y):
-    """What lies `x` right of the run's middle, `y` up and `s` metres along it."""
     a = s * BEND; return np.stack([-(1 - np.cos(a)) / BEND + x * np.cos(a), y, -np.sin(a) / BEND - x * np.sin(a)], -1)
 
 
 def strip(points, s, step, off=None, flip=False):
-    """What `points` (right, up) sweep out along the run: its shape and how far along and across it each place lies, in metres."""
     p = np.array(points, float); far = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]); c = np.linspace(0, far[-1], int(far[-1] / step) + 2); q = PchipInterpolator(far, p)(c); n = np.gradient(q, c, axis=0)[:, ::-1] * [-1, 1]; n /= np.linalg.norm(n, axis=1, keepdims=True)
     ss, cc = np.meshgrid(s, c, indexing='ij'); d = off(ss, cc) if off else 0 * ss; return along(ss, q[:, 0] + n[:, 0] * d, q[:, 1] + n[:, 1] * d), ss, cc
 
 
 def boards(n=2048, count=11, seed=5):
-    """1.6 m of boards, their grain down the picture, 4 m long: weathered, stained, dark in the joints."""
     r = np.random.default_rng(seed); u = (np.arange(n) + 0.5) / n * count; k = u.astype(int); at = u - k; v = np.arange(n)[:, None] / n; end = r.uniform(0, 1, count)[k]
     long = lambda seed, w, h: cv2.resize(np.random.default_rng(seed).normal(size=(h, w)).astype(np.float32), (n, n), interpolation=cv2.INTER_CUBIC); grain = long(1, 900, 5) * 0.5 + long(2, 260, 9) * 0.6 + long(3, 2048, 24) * 0.3; stain = lumps(n, seed, (3, 1), (9, 0.7), (30, 0.4))
     tone = np.exp(r.normal(0, 0.20, count)[k][None] + 0.16 * grain + 0.14 * stain); gap = np.clip(np.minimum(at, 1 - at) / 0.035, 0, 1)[None] * np.clip(np.abs((v - end + 0.5) % 1 - 0.5) / 0.0012, 0, 1); red = r.normal(0, 0.10, count)[k][None]
@@ -35,7 +30,6 @@ def boards(n=2048, count=11, seed=5):
 
 
 def frozen(n=2048):
-    """2 m by 4 of ice that water was sprayed on and runners have scraped: milky, its marks all one way."""
     long = lambda seed, w, h: cv2.resize(np.random.default_rng(seed).normal(size=(h, w)).astype(np.float32), (n, n), interpolation=cv2.INTER_CUBIC); cloud = lumps(n, 9, (4, 1), (12, 0.7), (40, 0.4)); mark = long(4, 700, 3) * 0.5 + long(5, 1500, 7) * 0.5; cut = np.clip(long(6, 420, 2) - 1.9, 0, 1)
     c = np.float32((0.70, 0.735, 0.76)) * np.exp(0.055 * cloud + 0.03 * mark - 0.25 * cut)[..., None]; return painted(c.astype(np.float32), np.clip(0.34 + 0.07 * cloud + 0.05 * mark + 0.2 * cut, 0.16, 0.8), relief((0.25 * cloud + 0.10 * mark - 0.5 * cut).astype(np.float32), 0.35))
 
@@ -53,17 +47,14 @@ def run():
     line(0.02, 3.62, 0.055, rim); line(-1.47, 1.40, 0.017, steel); line(-2.45, 2.75, 0.020, steel); line(-2.45, 2.40, 0.014, steel); line(1.00, 3.24, 0.028, steel); line(0.50, 3.50, 0.022, steel)
     bow = np.array([(1.62, 1.55), (1.58, 2.15), (1.47, 2.6), (1.17, 3.10), (0.80, 3.34), (0.42, 3.51), (0.02, 3.58)])
     for a in np.arange(-6, 109, 1.5): p.add(steel, pipe(along(np.full(4, a), bow[3:, 0] - 0.012, bow[3:, 1] - 0.035), 0.030, 6), 0.5); p.add(steel, pipe(along(np.full(2, a), np.array([-2.45, -2.45]), np.array([1.1, 2.75])), 0.018, 6), 0.5)
-    # Beams from side to side, far between.
     for a in (31.0, 52.0, 74.0): p.add(rim, pipe(along(np.full(2, a), np.array([0.05, -2.5]), np.array([3.66, 3.2])), 0.045), 0.5)
     p.write('ice_run')
 
 
 def rider():
-    """A pale suit drawn smooth over legs held together, and past its end two blue shoes side by side, their toes up and turned out."""
     b = Block((-0.36, -0.80, -1.45), (0.36, 0.05, -0.18), 0.006); p = Parts()
     def solid(f, stuff, tile=1): p.add(stuff, nets(np.pad(f[1:-1, 1:-1, 1:-1], 1, constant_values=-1).astype(np.float32), b.low, b.d), tile)
     def egg(c, r, power=2.0, lean=0.0, turn=0.0):
-        """Metres inside a rounded block at `c`, its half widths `r`: `lean` degrees over to its right and `turn` degrees to its left."""
         l, u = np.radians((lean, turn)); x, y, z = b.x - c[0], b.y - c[1], b.z - c[2]; x, z = x * np.cos(u) - z * np.sin(u), x * np.sin(u) + z * np.cos(u); x, y = x * np.cos(l) - y * np.sin(l), x * np.sin(l) + y * np.cos(l)
         return (1 - (abs(x / r[0]) ** power + abs(y / r[1]) ** power + abs(z / r[2]) ** power) ** (1 / power)) * min(r)
     legs = np.full(b.shape, -9.0, np.float32)

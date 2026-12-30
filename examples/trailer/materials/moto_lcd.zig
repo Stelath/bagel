@@ -1,5 +1,3 @@
-//! The pane of a small gauge, unlit: grey green liquid crystal behind clear plastic.
-
 const material = @import("material");
 
 pub const size = .{ 0.1, 0.1 };

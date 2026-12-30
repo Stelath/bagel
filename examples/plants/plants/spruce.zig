@@ -1,6 +1,3 @@
-//! A spruce with room about it: whorls of boughs that dip and rise again, down to the ground, hung with needled shoots, the lower
-//! ones bare near the trunk.
-
 const std = @import("std");
 const plant = @import("plant");
 
@@ -20,10 +17,8 @@ pub const materials = .{
     .shoot = Shoot(190),
 };
 
-/// The skin of its boughs and twigs: smooth beside the trunk's, and warmer.
 pub const young = plant.Bark(.{ .size = .{ 0.08, 0.16 }, .texels = 512, .ridge = .{ 0.005, 0.012 }, .deep = 0.0002, .plate = .{ 0.004, 0.006 }, .lift = 0.0002, .furrow = .{ 0.070, 0.042, 0.026 }, .side = .{ 0.175, 0.090, 0.046 }, .crest = .{ 0.225, 0.125, 0.068 }, .algae = 0.1, .lichen = 0.35 });
 
-/// A shoot of so many needles, 15 mm long: of 320 each is a millimetre wide, as a living one's are, of fewer wider.
 pub fn Shoot(comptime needles: u32) type {
     return plant.Leaf(.{
         .long = 0.16,
@@ -48,25 +43,17 @@ pub fn Shoot(comptime needles: u32) type {
     });
 }
 
-/// Metres; `load` is how far snow bends the boughs, 1 to the ground.
 pub const Shape = struct {
-    /// The materials of its boughs' wood and of its shoots.
     bark: []const u8 = "young",
     shoot: []const u8 = "shoot",
     high: f32 = 15,
-    /// The lowest boughs' length.
     wide: f32 = 3.1,
     whorls: u32 = 38,
     load: f32 = 0,
-    /// The share of the lowest boughs that no light reaches: bare from the trunk outwards. Those above are less so. Over 0.3,
-    /// as in a wood, some of the lower ones are dead.
     bare: f32 = 0.3,
-    /// Small boughs between two whorls, as long as this share of theirs.
     between: f32 = 0.45,
-    /// Metres from one twig on a bough to the next, and how long they are against an old tree's.
     twigs: f32 = 0.078,
     full: f32 = 1,
-    /// How many boughs are drawn for all of its larger ones; 0 draws each.
     kinds: u32 = 24,
 };
 
@@ -81,17 +68,13 @@ pub fn grown(p: *plant.Plant, shape: Shape) !void {
     try crown(p, trunk, shape, 0.03);
 }
 
-/// Radians from straight up that a bough leaves the trunk at, `below` metres under its top: the older the flatter.
 fn angle(below: f32) f32 {
     return std.math.degreesToRadians(40 + 48 * (1 - @exp(-below / 5)));
 }
 
-/// The boughs of `trunk` from the share `from` of its height up.
 pub fn crown(p: *plant.Plant, trunk: plant.Axis, shape: Shape, from: f32) !void {
-    // Over the last whorl stands the year's leader, 0.3 m or more.
     const top = @min(0.95, 1 - 0.3 / shape.high);
     try needled(p, shape.shoot, trunk, top);
-    // Of the larger boughs so many are drawn, by length and none twice in a whorl, and placed again and again.
     const each = 6;
     const lengths = shape.kinds / each;
     const kinds = try p.gpa.alloc([2]?u32, lengths * each);
@@ -102,7 +85,6 @@ pub fn crown(p: *plant.Plant, trunk: plant.Axis, shape: Shape, from: f32) !void 
     for (try p.along(trunk, .{ .count = if (small_too) 2 * shape.whorls - 1 else shape.whorls, .from = from, .to = top, .each = each, .turn = 0.6 }), 0..) |whorl, i| {
         const small_one = small_too and i / each % 2 == 1;
         if (small_one and i % each >= 3) continue;
-        // No whorl is a ring.
         const gap = (top - from) / @as(f32, @floatFromInt(shape.whorls));
         var b = whorl;
         b.t = std.math.clamp(whorl.t + gap * p.between(-0.15, 0.15) * @as(f32, if (small_one) 2 else 1), from, top);
@@ -121,9 +103,7 @@ pub fn crown(p: *plant.Plant, trunk: plant.Axis, shape: Shape, from: f32) !void 
         }
         const row = @min(@as(u32, @intFromFloat(nth)), lengths - 1);
         const drawn = shortest * std.math.pow(f32, step, @as(f32, @floatFromInt(row)) + 0.5);
-        // Near an eye that walks by they are of the finer sort, and not from one height on, which would show as a line.
         const high = b.at[1] > p.between(2.8, 3.6);
-        // Half as many of those: they have nearly all of its needles.
         const kind = &kinds[row * each + (i + 2 * (i / each)) % @as(usize, if (high) each else each / 2)][@intFromBool(high)];
         if (kind.* == null) kind.* = try p.once(if (high) 10 else 0, Bough{ .shape = shape, .low = low, .long = drawn, .near = !high }, bough);
         const side = plant.cross(b.out, b.way);
@@ -131,10 +111,8 @@ pub fn crown(p: *plant.Plant, trunk: plant.Axis, shape: Shape, from: f32) !void 
     }
 }
 
-/// One `near` an eye has fewer shoots, each with all its needles.
 const Bough = struct { shape: Shape, low: f32, long: f32, near: bool = false };
 
-/// From the trunk's middle outwards along x.
 fn bough(p: *plant.Plant, b: Bough) anyerror!void {
     const shape = b.shape;
     const low = b.low;
@@ -147,7 +125,6 @@ fn bough(p: *plant.Plant, b: Bough) anyerror!void {
     const pairs: u32 = @intFromFloat(@max(3, long * (1 - from) / (shape.twigs * @as(f32, if (b.near) 1.25 else 1))));
     try needled(p, shape.shoot, limb, from + 0.1);
     for (try p.along(limb, .{ .count = 2 * pairs, .from = from, .turn = std.math.pi, .start = 0 })) |t| {
-        // They hang, the more the longer they are.
         const reach = @min(0.16 + 0.25 * shape.full * long * (1 - t.t), 0.75, 0.05 + 0.6 * long) * p.between(0.75, 1.15);
         const twig = try p.grow(.{ .at = t.at, .way = t.lean(0.95), .long = reach, .thick = .{ 0.0032, 0.0014 }, .pull = .{ 0, -0.7 * low, 0 }, .steps = 3 });
         try p.wood(shape.bark, twig);
@@ -160,7 +137,6 @@ fn bough(p: *plant.Plant, b: Bough) anyerror!void {
     }
 }
 
-/// A bough that got too little light: no needles left, a few twigs.
 pub fn dead(p: *plant.Plant, bark: []const u8, b: plant.Place, long: f32, thick: f32) !void {
     var limb = try p.grow(.{ .at = b.at, .way = b.lean(p.between(1.25, 1.6)), .long = b.thick + long, .thick = .{ thick, 0.0012 }, .wander = 0.25, .pull = .{ 0, -0.2, 0 }, .steps = 6 });
     limb.collar = 1.7;
@@ -169,7 +145,6 @@ pub fn dead(p: *plant.Plant, bark: []const u8, b: plant.Place, long: f32, thick:
         try p.wood(bark, try p.grow(.{ .at = t.at, .way = t.lean(0.9), .long = p.between(0.12, 0.42) * (1.15 - t.t), .thick = .{ 0.0022, 0.0007 }, .wander = 0.4, .pull = .{ 0, -0.3, 0 }, .steps = 3 }));
 }
 
-/// Needles on the wood itself, which keeps them for some years: shoots one behind the other from `from` on.
 fn needled(p: *plant.Plant, shoot: []const u8, a: plant.Axis, from: f32) !void {
     const count: u32 = @intFromFloat(@max(1, a.long() * (1 - from) / 0.14));
     for (0..count) |i| {

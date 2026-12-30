@@ -1,5 +1,3 @@
-// Solve pressure only in occupied cells. Empty neighbours have zero pressure at the free surface.
-// The uniform cell width cancels between divergence and gradient in this scaled pressure.
 import cascade;
 #ifdef APPLY
 Texture3D<float4> before;
@@ -38,7 +36,6 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         int3 d=int3(k==0,k==1,k==2);
         divergence+=velocity(c+d,v)[k]-velocity(c-d,v)[k];
     }
-    // Mild density correction at the lip, where particles would otherwise compress indefinitely.
     pressure[i]=float2(0,0.5*divergence-min(1.8,0.09*max(0,raw.w-18)));
 #elif defined(APPLY)
     float4 v=before.Load(int4(c,0));

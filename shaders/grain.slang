@@ -1,42 +1,38 @@
-// Loose matter (src/render/grains.zig): what the shaders that bear, move and draw it share. No globals.
 import shared;
 
-/// Mirrored by `Grain` in src/render/grains.zig. A pool of zeros is empty.
 struct Grain {
     float3 at;
-    uint form; // its radius in millimetres as a half, 0 for none; its kind from bit 16; bit 24 while it lies still
-    uint2 flight; // metres a second and its age in seconds, as halves
+    uint form;
+    uint2 flight;
     uint seed;
-    float mass; // kilograms, of all it stands for
+    float mass;
 };
 
 struct GrainKind {
-    float4 colour; // rgb the share of light it sends on, w kilograms a cubic metre
-    float4 look; // x the share of the sun's light it sends on forwards, y how strong its glints are, z seconds it flies at most, w seconds it lies
-    float4 touch; // x bounce, y friction, zw metres round it that those it stands for lie, at birth and more for each root of a second
-    uint first; // of its range of the pool
+    float4 colour;
+    float4 look;
+    float4 touch;
+    uint first;
     uint count;
-    float many; // grains it stands for
-    uint adrift; // 1: no air about it and no weight
+    float many;
+    uint adrift;
 };
 
-/// Where grains are born this frame.
 struct GrainSource {
-    float4 at; // xyz the middle, w metres round about
-    float4 along; // xyz to either end, w how uneven
-    float4 moved; // xyz the way it has gone since the last frame, w metres a second at random
+    float4 at;
+    float4 along;
+    float4 moved;
     float4 velocity;
-    float2 size; // radii in metres, smallest and largest
+    float2 size;
     uint kind;
-    uint first; // of the frame's births
+    uint first;
     uint count;
     uint seed;
     uint2 pad;
 };
 
-/// A box with round edges that grains meet.
 struct GrainSolid {
-    float4 at; // w the radius of its edges
+    float4 at;
     float4 half;
     float4 turn;
     float4 velocity;
@@ -47,25 +43,23 @@ static const uint GRAIN_KINDS = 16;
 
 struct Flight {
     GrainKind kinds[GRAIN_KINDS];
-    float4 wind; // xyz, w metres a second it gusts by
-    float2 scene; // pixels of the depth
-    uint2 tiles; // of the picture, GRAIN_TILE pixels a side
-    float seconds; // since the last frame
+    float4 wind;
+    float2 scene;
+    uint2 tiles;
+    float seconds;
     float time;
-    float open; // the share of them the shutter is open
-    uint total; // grains in the pool
+    float open;
+    uint total;
     uint sources;
-    uint born; // from the sources
+    uint born;
     uint solids;
-    uint known; // 1 when `before` and the depth are the last frame's
-    uint fresh; // bit 0 to begin without grains, bit 1 with a new canvas
-    uint stamp; // of this picture, one over the last's
-    uint count; // 1 to count those about
-    float ground; // how high the loose ground lies under the eye, far up where there is none
+    uint known;
+    uint fresh;
+    uint stamp;
+    uint count;
+    float ground;
 };
 
-/// Words of the tally: births asked for by other shaders, landings, large grains, how to dispatch their tiles (three
-/// words), how many are about, then a head a kind.
 static const uint TALLY_BIRTHS = 0;
 static const uint TALLY_LANDINGS = 1;
 static const uint TALLY_LARGE = 2;
@@ -78,7 +72,6 @@ static const uint MAX_LANDINGS = 65536;
 static const uint MAX_LARGE = 8192;
 static const uint MAX_LARGE_TILES = 16384;
 
-/// What has come to rest or struck something this frame.
 struct Landing {
     float3 at;
     float mass;
@@ -86,29 +79,25 @@ struct Landing {
     uint kind;
 };
 
-/// A grain many pixels wide, ready to be drawn a tile at a time (shaders/grainlarge.slang).
 struct LargeGrain {
-    float4 way; // pixels, from where it is as the shutter opens to where it is as it closes
-    float4 size; // x radius in pixels, y one over the metres ahead of the eye, z radius in metres, w how much of it there is
-    float4 sun; // rgb the light of a face turned to the sun, w its turn in radians
-    float4 above; // rgb of one turned up, but for the sun
+    float4 way;
+    float4 size;
+    float4 sun;
+    float4 above;
     float4 below;
-    float4 air; // the light before it, w what comes through
-    float4 to_sun; // xyz in the view's axes, w its seed
-    float4 up; // likewise
+    float4 air;
+    float4 to_sun;
+    float4 up;
 };
 
 static const uint GRAIN_TILE = 16;
-/// Words a pixel: how thick what lies in it is, that times its light, and one over the metres to the nearest solid thing.
 static const uint GRAIN_WORDS = 5;
 static const float THICK_UNIT = 65536;
 static const float LIGHT_UNIT = 1024;
 
-/// Texels and metres a texel of the square across the sun's way that holds the shadows grains throw, about the eye.
 static const uint VEIL_SIDE = 2048;
 static const float VEIL_TEXEL = 0.006;
 
-/// Where `local` from the eye falls on it, in texels.
 float2 veilAt(float3 local, float3 sun) {
     float3 x = normalize(cross(abs(sun.y) < 0.99 ? float3(0, 1, 0) : float3(1, 0, 0), sun));
     return float2(dot(local, x), dot(local, cross(sun, x))) / VEIL_TEXEL + 0.5 * float(VEIL_SIDE);
@@ -122,10 +111,8 @@ float ageOf(Grain g) { return f16tof32(g.flight.y >> 16); }
 uint formOf(float radius, uint kind, bool still) { return f32tof16(radius * 1000) | kind << 16 | (still ? 1u << 24 : 0); }
 uint2 flightOf(float3 v, float age) { return uint2(f32tof16(v.x) | f32tof16(v.y) << 16, f32tof16(v.z) | f32tof16(age) << 16); }
 
-/// Metres round it that what a grain of `age` seconds stands for has drifted apart; 0 for one that stands for itself.
 float wideOf(GrainKind k, float age) { return k.touch.z + k.touch.w * sqrt(max(age, 0)); }
 
-/// What came of meeting a face turned to `n` that moves at `moves`.
 bool meet(inout float3 v, float3 n, float3 moves, GrainKind k, out float struck) {
     float3 rush = v - moves;
     float into = -dot(rush, n);
@@ -145,15 +132,13 @@ float random(inout uint seed) {
     return float(((h >> 22) ^ h) >> 8) / 16777216.0;
 }
 
-/// Unit, any way alike.
 float3 anyWay(inout uint seed) {
     float z = 2 * random(seed) - 1;
     float a = 2 * PI * random(seed);
     return float3(sqrt(1 - z * z) * float2(cos(a), sin(a)), z);
 }
 
-/// What drag takes off the speed `rush` through air at 0 °C, a second and a metre a second of it, from a ball of `radius`
-/// metres and `density` kilograms a cubic metre (Schiller and Naumann 1933). Mirrored by src/render/grains.zig.
+/// Schiller and Naumann 1933.
 float dragOn(float radius, float density, float rush) {
     float across = 2 * radius;
     float reynolds = max(rush * across / 1.33e-5, 1e-3);
@@ -161,15 +146,12 @@ float dragOn(float radius, float density, float rush) {
     return 0.75 * 1.29 / density * drag / across * max(rush, 1e-3 * 1.33e-5 / across);
 }
 
-/// Where pixel `p` is kept: a tile's pixels lie together.
 uint sumAt(uint2 p, uint2 tiles) {
     uint2 t = p / GRAIN_TILE;
     uint2 i = p % GRAIN_TILE;
     return ((t.y * tiles.x + t.x) * GRAIN_TILE * GRAIN_TILE + i.y * GRAIN_TILE + i.x) * GRAIN_WORDS;
 }
 
-/// The share of the time that a ball of `radius` pixels takes over the way `from`-`to` that it hides the middle of a pixel
-/// at `p`, both softened over a pixel; `q` is that pixel from the ball's middle when it is nearest, in radii.
 float hides(float2 p, float2 from, float2 to, float radius, out float2 q) {
     float2 way = to - from;
     float far = length(way);
@@ -187,7 +169,6 @@ float lattice(int3 c, uint seed) {
     return hash01(uint2(c.x + c.z * 57, c.y - c.z * 113), seed);
 }
 
-/// Value noise, 0 to 1, and its slope.
 float4 lumps(float3 p, uint seed) {
     float3 i = floor(p);
     float3 f = p - i;
@@ -202,8 +183,6 @@ float4 lumps(float3 p, uint seed) {
     return float4(lerp(y.x, y.y, u.x), (y.y - y.x) * du.x, lerp(z.z - z.x, z.w - z.y, u.x) * du.y, lerp(dz0.x, dz0.y, u.x) * du.z);
 }
 
-/// The light a grain as wide as several pixels sends from `q`, radii from its middle, in the view's axes with z to the
-/// eye; w how much of the pixel it hides. A lump, unlike any other.
 float4 lumpAt(LargeGrain g, float2 q) {
     uint seed = uint(g.to_sun.w);
     float3 n;
@@ -229,7 +208,6 @@ float4 lumpAt(LargeGrain g, float2 q) {
         n = normalize(normalize(p) - mul(slope, turned));
         hollow = 0.55 + 0.45 * smoothstep(0.1, 0.6, 0.6 * big.x + 0.4 * fine.x);
     }
-    // Loose snow, earth and the like let light in past the edge of its shade.
     float sun = saturate((dot(n, g.to_sun.xyz) + 0.2) / 1.2);
     float3 light = g.sun.rgb * sun + lerp(g.below.rgb, g.above.rgb, 0.5 + 0.5 * dot(n, g.up.xyz)) * hollow;
     return float4(light * g.air.a + g.air.rgb, there);

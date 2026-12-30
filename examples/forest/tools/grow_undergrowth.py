@@ -1,12 +1,3 @@
-"""Grows the broad-leaved low plants of the reference scene from nothing but this script: no scan is read.
-
-    blender --background --factory-startup --python grow_undergrowth.py -- <out folder> [plant...]
-
-Writes <plant>.glb and its textures. Leaves are modelled, folded and curved along a midrib, and share a painted
-atlas: a row for each leaf, sunlit on the left and, for leaves deep in the plant, shaded on the right. The materials
-are masked with nothing to cut, so that the bake lights them as foliage and drops the alpha test.
-"""
-
 import math
 import os
 import random
@@ -17,20 +8,17 @@ import numpy as np
 from mathutils import Matrix, Vector
 
 SIZE, ROWS = 1024, 7
-# Outlines as (along the midrib, half width), both over the leaf's length.
 HEART = [(-0.07, 0.07), (-0.13, 0.19), (-0.08, 0.31), (0.05, 0.40), (0.20, 0.43), (0.36, 0.40), (0.54, 0.31), (0.72, 0.19), (0.88, 0.08), (1.0, 0.0)]
 OVAL = [(0.0, 0.015), (0.20, 0.17), (0.48, 0.22), (0.78, 0.13), (1.0, 0.0)]
 STRAP = [(0.0, 0.020), (0.25, 0.026), (0.5, 0.026), (0.75, 0.018), (1.0, 0.0)]
 LOBED = [(0.0, 0.02), (0.18, 0.05), (0.32, 0.31), (0.38, 0.10), (0.64, 0.34), (0.66, 0.10), (1.0, 0.0)]
 FLOWER = [(0.0, 0.05), (0.3, 0.36), (0.7, 0.36), (1.0, 0.0)]
 SHAPES = [HEART, OVAL, STRAP, LOBED, FLOWER, OVAL, LOBED]
-# sRGB of the sunlit leaf, of its veins, and the veins' rise from the midrib.
 PAINT = [((60, 77, 48), (86, 100, 68), 0.8), ((42, 58, 22), (74, 86, 42), 0.9), ((68, 96, 24), (98, 124, 46), 0.0), ((50, 66, 28), (78, 94, 48), 1.1), ((164, 168, 122), (146, 150, 100), 0.6), ((82, 98, 56), (108, 120, 76), 0.9), ((98, 146, 24), (126, 168, 48), 1.1)]
 SHADE = 0.26
 
 
 def noise(rng, h, w, cells):
-    """Smooth noise from -1 to 1, by enlarging a small random grid."""
     g = rng.uniform(-1, 1, (cells + 1, cells + 1))
     y, x = np.linspace(0, cells - 1e-6, h), np.linspace(0, cells - 1e-6, w)
     i, j = y.astype(int), x.astype(int)
@@ -41,7 +29,6 @@ def noise(rng, h, w, cells):
 
 
 def cell(row, shaded, along, across):
-    """Texture coordinates of a point on a leaf, image rows downwards."""
     return (0.03 + 0.44 * (along + 0.15) / 1.15 + 0.5 * shaded, (row + 0.5 + across * 0.92) / ROWS)
 
 
@@ -58,7 +45,6 @@ def atlas(folder):
         side = np.abs(across)
         rib = np.exp(-((side / 0.012) ** 2))
         if rise > 0:
-            # Side veins leave the midrib at a slant and curve towards the tip.
             phase = (along - rise * side + 0.5 * side * side) * 7.5
             veins = np.exp(-(((phase - np.round(phase)) / 0.055) ** 2)) * np.clip(1.1 - 1.6 * side, 0, 1)
         else:
@@ -66,7 +52,6 @@ def atlas(folder):
         lines = np.clip(rib + 0.55 * veins, 0, 1)[..., None]
         c = np.array(leaf) * (1 - lines) + np.array(vein) * lines
         c = c * (1 + 0.10 * grain + 0.16 * blotch)[..., None] + np.array([16, 4, -8]) * np.clip(blotch - 0.35, 0, 1)[..., None]
-        # Little light reaches the foot of a leaf inside a clump, and least of all the foot of a blade.
         foot, reach = (0.12, 0.8) if r == 2 else (0.45, 0.6)
         c = c * (foot + (1 - foot) * np.clip(along / reach, 0, 1))[..., None]
         here = row == r
@@ -98,14 +83,12 @@ class Plant:
         for i in range(len(rows) - 1):
             for j in range(n - 1):
                 q = [(i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j)]
-                # The tip's row is one point.
                 if (rows[i + 1][j] - rows[i + 1][j + 1]).length < 1e-6:
                     q = q[:3]
                 self.faces.append([base + a * n + b for a, b in q])
                 self.uvs.append([uv_rows[a][b] for a, b in q])
 
     def leaf(self, kind, root, yaw, pitch, length, bend=0.6, fold=0.25, wave=0.0, roll=0.0, shaded=0, wide=1.0, half=False):
-        """A leaf from `root`: `pitch` radians above level at its base, turning down by `bend` towards its tip."""
         shape = SHAPES[kind]
         frame = Matrix.Rotation(yaw, 3, "Z") @ Matrix.Rotation(roll, 3, "X")
         columns = (-1, -0.5, 0, 0.5, 1) if half else (-1, 0, 1)
@@ -122,7 +105,6 @@ class Plant:
         for i, (at, w) in enumerate(shape):
             row, uv = [], []
             for c in columns:
-                # The midrib starts at the stalk; the lobes beside it reach back.
                 t = at if at >= 0 else at * abs(c)
                 p, a = rib(t)
                 p = p + Vector((min(t, 0) * math.cos(a), 0, min(t, 0) * math.sin(a)))
@@ -137,7 +119,6 @@ class Plant:
         self.grid(rows, uvs)
 
     def stem(self, path, thick, thin, kind=2, shaded=1):
-        """A three-sided stalk along `path`."""
         rows, uvs = [], []
         for i, p in enumerate(path):
             t = i / (len(path) - 1)
@@ -150,7 +131,6 @@ class Plant:
         self.grid(rows, uvs)
 
     def arch(self, root, yaw, pitch, length, bend, steps):
-        """Points along a stalk that starts `pitch` above level and turns down by `bend`."""
         path, p, step = [root], root, length / steps
         for i in range(steps):
             a = pitch - bend * (i + 0.5) / steps
@@ -160,7 +140,6 @@ class Plant:
 
 
 def burdock(seed, leaves=8):
-    """Large pale heart-shaped leaves held level on thin stalks, dark beneath: 0.5 m tall."""
     g = Plant(seed)
     u = g.rng.uniform
     for i in range(leaves):
@@ -175,7 +154,6 @@ def burdock(seed, leaves=8):
 
 
 def bush(seed, stems=18, height=0.95, leaf=0.16, gap=0.058, kind=1, flowers=0):
-    """A dense mound of arching leafy stems; the leaves inside are dark."""
     g = Plant(seed)
     u = g.rng.uniform
     for s in range(stems):
@@ -200,7 +178,6 @@ def bush(seed, stems=18, height=0.95, leaf=0.16, gap=0.058, kind=1, flowers=0):
 
 
 def strapleaf(seed, leaves=38):
-    """A tuft of long, arching, folded leaves as wide as a thumb."""
     g = Plant(seed)
     u = g.rng.uniform
     for i in range(leaves):
@@ -212,7 +189,6 @@ def strapleaf(seed, leaves=38):
 
 
 def herb(seed, kind=3, stems=11, height=0.46, leaf=0.13):
-    """A low dome of lobed leaves."""
     g = Plant(seed)
     u = g.rng.uniform
     for s in range(stems):
@@ -254,7 +230,6 @@ def main():
     links.new(a.outputs["Color"], shader.inputs["Base Color"])
     links.new(b.outputs["Color"], bump.inputs["Color"])
     links.new(bump.outputs["Normal"], shader.inputs["Normal"])
-    # The exporter writes a mask for an alpha rounded to 0 or 1.
     rounded = nodes.new("ShaderNodeMath")
     rounded.operation = "ROUND"
     links.new(a.outputs["Alpha"], rounded.inputs[0])

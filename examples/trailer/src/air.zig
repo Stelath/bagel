@@ -1,4 +1,3 @@
-//! Shots in the air, above it, and in what flies there.
 const std = @import("std");
 const bagel = @import("bagel");
 const math = bagel.math;
@@ -15,7 +14,6 @@ const splat = stage.splat;
 const place = stage.place;
 const rad = std.math.rad_per_deg;
 
-/// No air: a black sky, and the sun as it is.
 pub fn airless(s: *Stage) void {
     const a = &s.environment.atmosphere;
     a.rayleigh_scattering = splat(0);
@@ -25,8 +23,6 @@ pub fn airless(s: *Stage) void {
     s.environment.ground_albedo = splat(0);
 }
 
-/// A sea of cloud in a bay between dark ridges, the sun low over the water beyond. All of it is built at a fortieth of its
-/// size, so that the cloud is as large to `drawPlume` as the powder it was made for.
 const Bay = struct {
     var filled: u32 = 0;
 
@@ -36,7 +32,6 @@ const Bay = struct {
         return .{ std.math.hypot(x - a[0] - along * way[0], z - a[1] - along * way[1]), along };
     }
 
-    /// A ridge from `a` to `b`, `tall` at either end and `wide` down to a third of that.
     fn ridge(x: f32, z: f32, a: [2]f32, b: [2]f32, tall: [2]f32, wide: f32) f32 {
         const at = near(x, z, a, b);
         return std.math.lerp(tall[0], tall[1], at[1]) * @exp(-std.math.pow(f32, at[0] / wide, 1.6));
@@ -56,8 +51,6 @@ const Bay = struct {
             try s.app.drawPlume(.{ .cells = .{ 256, 40, 256 }, .cell = 0.4, .from = .{ -51.2, 0, -92 }, .ground = 0, .torn = 0.9, .thins = 0, .sinks = 0, .colour = .{ 0.99999, 0.99999, 0.99999 } });
             filled = 0;
         }
-        // A bank that fills the near half of the bay, highest at the left, in heaps of every size with thin places between; what lies beyond its edge
-        // clings to the ridges. All of it in the first twenty frames.
         if (filled < 20) for (0..16) |n| {
             const k: i32 = @intCast(filled * 16 + n);
             const x = 46 * stage.hash(k, 3);
@@ -89,8 +82,6 @@ pub fn gildedClouds(s: *Stage) !void {
 }
 
 const earth_radius = 6371;
-/// The Earth 400 km below, a unit a kilometre, its nearest limb where the first picture has `limb`, and it all lying
-/// towards `over` from there (right and up in the picture).
 pub fn earth(s: *Stage, limb: [2]f32, over: V) !void {
     const to_limb = s.seen(0, limb[0], limb[1], 1) - s.eye(0).at;
     const way = bagel.math.rotate(s.eye(0).turn, over);
@@ -100,7 +91,6 @@ pub fn earth(s: *Stage, limb: [2]f32, over: V) !void {
     const centre = (to_limb * splat(@cos(dip)) + across * splat(@sin(dip))) * splat(far);
     const Shell = struct {
         fn at(c: [3]V, u: f32, v: f32) V {
-            // A cap about the point below the eye, finest there.
             const a = std.math.tau * u;
             const b = 0.36 * v * (0.3 + 0.7 * v);
             const up = bagel.math.normalize(-c[0]);
@@ -120,19 +110,15 @@ pub fn earth(s: *Stage, limb: [2]f32, over: V) !void {
     _ = try s.add(.{ 0.75, 0.76, 0.78 }, white);
 }
 
-/// The turn that `spin`, in radians a second, has made after `t` frames.
 fn about(spin: V, t: f32) math.Quat {
     return math.axisAngle(math.normalize(spin), math.length(spin) * t / shots.rate);
 }
 
-/// 165 km up, looking out head down past the hull, the sun low beyond the edge.
 pub fn orbit(s: *Stage) !void {
     s.turns = &.{};
     s.keys = &.{.{ .pitch = -24.33, .roll = 156.5 }};
-    // Behind the hull to the end of the hold.
     s.sun(19.2, -0.5, .clear);
     s.environment.exposure = 13.61;
-    // Sea haze, and the high haze of a quiet year.
     const air = &s.environment.atmosphere;
     air.* = .measured;
     air.mie_scattering = 7e-5;
@@ -140,13 +126,10 @@ pub fn orbit(s: *Stage) !void {
     air.mie_scale_height = 1_000;
     air.mie_anisotropy = 0.75;
     air.high_haze = 6e-7;
-    // A print of film: black stays black, what is dark is lifted, and red gives way to green and blue, which turns the air's rim to sky
-    // blue and the lit cloud to salmon.
     s.environment.tone_curve = .aces;
     s.environment.grade = .{ .white = .{ 0.959, 1, 1.166 }, .mix = .{ .{ 1.3, -0.2, -0.1 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } }, .slope = splat(1.084), .offset = .{ 0, 0.012, 0.004 }, .power = splat(0.666), .saturation = 0.8 };
     s.environment.lens.glare = 0;
     s.environment.lens.vignette = 0.35;
-    // Soft all over, as through a thick pane.
     s.environment.lens.softness = 3;
     s.environment.lens.corner_softness = 3;
     s.environment.ground_albedo = .{ 0.2, 0.24, 0.3 };
@@ -156,7 +139,6 @@ pub fn orbit(s: *Stage) !void {
         .weather = .{ .cloud_cover = 0.72, .cloud_height = 700, .cloud_thickness = 2800, .cloud_depth = 92, .cirrus = 0, .wind_speed = 5.5 },
         .stillness = 2.6,
     };
-    // The ship's own slow roll, as measured, and the ground going by at 7.7 km a second.
     const seen = try s.a.alloc([4]f32, 300);
     for (seen, 0..) |*turn, i| turn.* = about(.{ 0.000492, 0.002729, 0.000969 }, @floatFromInt(i));
     s.turns = seen;
@@ -170,8 +152,6 @@ pub fn orbit(s: *Stage) !void {
     try porthole(s);
 }
 
-/// The ship about the window, on the left of the picture: two flat walls and a round boss between them, with a toothed slit
-/// through it, and dust on the pane. In parts of the picture's height, as measured, y down from its top.
 fn porthole(s: *Stage) !void {
     const Edge = struct {
         const far = 2;
@@ -190,7 +170,6 @@ fn porthole(s: *Stage) !void {
         fn left(y: f32) f32 {
             return 0.135 + 0.0022 * @min(1, open(y) * 8) * @abs(@sin(y * 480));
         }
-        // Rounded off over its last 8 mm, so that its edge catches the light of the sea.
         fn wall(st: *const Stage, u: f32, v: f32) V {
             const y = 1.1 - 1.2 * v;
             const round = std.math.clamp((u - 0.9) * 10, 0, 1);
@@ -205,7 +184,6 @@ fn porthole(s: *Stage) !void {
     try hull.sheet(24, 1200, @as(*const Stage, s), Edge.wall);
     try hull.sheet(1, 1200, @as(*const Stage, s), Edge.inner);
     try s.hold(.{ 0.01, 0.012, 0.01 }, hull);
-    // What shows through the slit is not the sky but a dim panel behind it.
     const panel = try s.glowing(.box, 1, .{ 1250, 1050, 1080 }, 2);
     for ([_]f32{ 0.467, 0.543 }, panel..) |y, part| {
         s.parts.items[part].with = .camera;
@@ -223,14 +201,12 @@ fn porthole(s: *Stage) !void {
     }
 }
 
-/// Fields and woods far below at `level`, metres, and the haze over them.
 fn country(s: *Stage, comptime level: f32, reach: f32) !void {
     const Fields = struct {
         fn at(x: f32, z: f32) f32 {
             return level + 60 * stage.hills(x / 2600, z / 2600);
         }
         fn green(x: f32, z: f32) f32 {
-            // Patchwork: a field stands a little proud or not.
             const i: i32 = @intFromFloat(@floor((x + 0.4 * z) / 330));
             const k: i32 = @intFromFloat(@floor((z - 0.3 * x) / 240));
             return at(x, z) + 9 * stage.hash(i, k);
@@ -258,7 +234,6 @@ pub fn palmIsland(s: *Stage) !void {
     s.sea = .{ .level = level, .wind_speed = 5, .swell = 0, .medium = .{ .absorption = .{ 0.44, 0.11, 0.035 }, .scattering = .{ 0.012, 0.025, 0.05 } } };
     var sand = s.shape();
     const m = V{ -1900, level + 6, -3300 };
-    // A trunk, fronds to both sides, and a broken ring round them.
     try sand.box(m + V{ 300, 0, 700 }, .{ 260, 12, 3400 }, turned(-14, 0, 0));
     for (0..8) |i| for ([_]f32{ -1, 1 }) |side| {
         const a = @as(f32, @floatFromInt(i));
@@ -286,7 +261,6 @@ pub fn palmIsland(s: *Stage) !void {
 
 pub fn paraglider(s: *Stage) !void {
     s.sun(-40, 14, .{ .cloud_cover = 0.2, .cloud_depth = 5, .cloud_height = 7000 });
-    // The eye rides on a line before him; the world turns about both.
     s.keys = &.{.{ .roll = 84, .pitch = 8, .at = .{ 0, 40, 0 } }};
     try snow.clouds(s, -160, 5000);
     const man = try kit.person(s, .{ .top = kit.black, .legs = .{ 0.4, 0.27, 0.13 } }, .seated);
@@ -322,7 +296,6 @@ pub fn rockSpire(s: *Stage) !void {
     var blade = s.shape();
     try blade.sheet(60, 80, {}, struct {
         fn at(_: void, u: f32, v: f32) V {
-            // A fin of rock that runs out ahead to a point.
             const z = 1.5 - 7.5 * v;
             const half = 0.95 * smooth(1.05, 0.2, v) + 0.03;
             const a = std.math.pi * u;
@@ -359,7 +332,6 @@ pub fn rockSpire(s: *Stage) !void {
     try kit.arms(s, .{ 0.12, 0.03, 0.3 }, .{ 0.42, 0.12, 0.07 }, .{ .{ -0.12, -0.55, -0.55 }, .{ 0.14, -0.5, -0.62 } });
 }
 
-/// A tight cockpit looking back at who sits in it.
 fn cockpit(s: *Stage, suit: Colour) !void {
     var hoop = s.shape();
     try hoop.ring(.{ 0, 0.28, -0.75 }, .{ 0, 0.1, 1 }, 0.72, 0.075);
@@ -403,33 +375,26 @@ pub fn highCockpit(s: *Stage) !void {
     _ = try s.add(.{ 0.7, 0.7, 0.68 }, bird);
 }
 
-/// Where the sky is dark overhead and bright at a bent horizon, over cloud.
 fn high(s: *Stage) void {
     s.sun(-150, 12, .clear);
     s.environment.atmosphere.rayleigh_scattering = .{ 0.8e-6, 1.9e-6, 4.6e-6 };
     s.environment.exposure = 14.2;
 }
 
-/// Past the pilot's helmet in a high jet, while the moon covers the sun: dark blue overhead, day beyond the shadow's edge all round.
 pub fn overShoulder(s: *Stage) !void {
     s.sun(42.5, 45.5, .clear);
-    // At 12 km: the air above that, for the camera stands at 0. The shadow's near edge is 25 km off to the left, its far one 150 km to the right.
     s.environment.atmosphere = .{ .rayleigh_scattering = .{ 1.29e-6, 3.02e-6, 7.38e-6 }, .mie_scattering = 0.15e-6, .mie_absorption = 0.05e-6, .mie_scale_height = 4000, .ozone_center = 13_000, .eclipse = .{ 90_000, 58_000, 21_000 } };
     s.environment.ground_albedo = @splat(0.6);
     s.environment.exposure = 7;
-    // The scratched canopy lays a veil over it all, and takes blue away.
     s.environment.grade.white = .{ 1.06, 0.9, 0.66 };
     s.environment.grade.offset = .{ 0.03, 0.028, 0.02 };
     s.turns = &.{};
     s.keys = &.{.{ .pitch = 29.73, .roll = -9.87 }};
-    // The day in the window at his left, which lies too far beyond this air's end to light his helmet by itself.
-    s.environment.sky_light = 0.4; // the canopy's frame and the seat behind him keep most of the sky off
+    s.environment.sky_light = 0.4;
     s.lamps = try s.a.dupe(bagel.Lamp, &.{.{ .position = bagel.math.rotate(s.eye(0).turn, .{ -0.6, -0.2, 0.35 }), .light = .{ 72, 77, 92 }, .radius = 0.15, .reach = 3, .highlight = 0.4 }});
     if (!try s.use("cockpit", .camera, place.still)) return;
     _ = try s.use("cockpit_deck", .ground, place.still);
     const lights = try s.model("cockpit_lights") orelse return;
-    // In the order of its materials: the ring of sun the moon leaves, the scratches in the canopy it lights, a map's blue, its white and darker blue, green and red lamps, what the
-    // canopy mirrors of a screen, and the map's land.
     const shine = [_]V{ splat(1.5e5), .{ 500, 560, 640 }, .{ 0, 12, 170 }, .{ 70, 75, 85 }, .{ 2, 6, 70 }, .{ 12, 180, 60 }, .{ 260, 12, 9 }, .{ 3, 40, 18 }, .{ 5, 12, 64 } };
     for (shine, 0..) |light, i| try s.app.setFinish(lights, @intCast(i), .{ .glow = light });
     const part = try s.addAt(lights, place.still);
@@ -460,7 +425,6 @@ pub fn yellowPlane(s: *Stage) !void {
     _ = try s.add(.{ 0.14, 0.14, 0.14 }, strip);
 }
 
-/// The nose, wings and canopy of a small plane, seen from just before the windscreen, looking back.
 fn plane(s: *Stage, paint: Colour) !void {
     var skin = s.shape();
     try skin.sheet(40, 30, {}, struct {
@@ -510,7 +474,6 @@ fn balloon(it: *stage.Shape, centre: V, r: f32) !void {
         fn at(c: struct { V, f32 }, u: f32, v: f32) V {
             const b = std.math.pi * std.math.clamp(v, 0, 1);
             const a = -std.math.tau * u;
-            // Round above, drawn in to its mouth below, bulging between its ribs.
             const wide = @sin(b) * (0.75 + 0.25 * smooth(0, 0.6, v)) * (1 + 0.02 * @abs(@sin(12 * a)));
             return c[0] + V{ wide * @cos(a), -@cos(b) * 1.08, wide * @sin(a) } * splat(c[1]);
         }
@@ -534,7 +497,6 @@ pub fn balloonLeap(s: *Stage) !void {
         fn move(st: *Stage, t: f32) !void {
             const e = st.eye(t);
             try st.put(st.movers[0], .{ .position = V{ 6, 1232 + 0.25 * t, -46 }, .scale = 1, .rotation = stage.no_turn });
-            // First his sleeves on the strap, then all of him below the eye.
             const later = t > 48;
             try st.put(st.movers[1], .{ .position = e.at, .scale = if (later) 0 else 1, .rotation = e.turn });
             for (st.movers[2..6]) |part| try st.put(part, .{ .position = e.at + bagel.math.rotate(e.turn, V{ 0.1, -1.55, -0.95 }), .scale = if (later) 1 else 0, .rotation = stage.times(e.turn, turned(0, 10, 0)) });
@@ -560,7 +522,6 @@ pub fn skyDisc(s: *Stage) !void {
     }.move;
 }
 
-/// Quilted cloth: the top of a balloon the eye stands over, its middle at `centre`.
 fn dome(s: *Stage, centre: V, r: f32, colours: []const Colour) !void {
     for (colours, 0..) |colour, k| {
         var gores = s.shape();
@@ -601,7 +562,6 @@ fn goal(s: *Stage, at: V, yaw: f32) !void {
 pub fn balloonGoal(s: *Stage) !void {
     s.sun(150, 20, .{ .cirrus = 0.2, .fog_density = 0.00025, .fog_base = -900, .fog_falloff = 200 });
     s.turns = &.{};
-    // From behind the net back and away over the next balloon's crown.
     s.keys = &.{ .{ .at = .{ 0, 2.6, 4.6 }, .pitch = -8 }, .{ .frame = 12, .at = .{ 0, 2.7, 5 }, .pitch = -8 }, .{ .frame = 26, .at = .{ 0, 8, 21 }, .pitch = -14 }, .{ .frame = 67, .at = .{ 4, 13, 58 }, .pitch = -14 } };
     try country(s, -900, 24000);
     try dome(s, .{ 0, -16, 0 }, 16, &dark_cloth);

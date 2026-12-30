@@ -1,6 +1,3 @@
-//! Hashing and 2D gradient noise. Only +, -, *, / and floor are used, so every optimise mode rounds
-//! the same way and a seed gives the same bytes everywhere.
-
 const std = @import("std");
 
 pub fn mix(x: u32) u32 {
@@ -17,7 +14,6 @@ pub fn hash3(a: u32, b: u32, c: u32) u32 {
     return mix(a *% 0x8DA6B343 ^ mix(b *% 0xD8163841 ^ mix(c *% 0xCB1AB31F)));
 }
 
-/// A uniform value in [0, 1) from a hash.
 pub fn unit(h: u32) f32 {
     return @as(f32, @floatFromInt(h >> 8)) * (1.0 / 16777216.0);
 }
@@ -35,7 +31,6 @@ fn fade(t: f32) f32 {
     return t * t * t * (t * (t * 6 - 15) + 10);
 }
 
-/// Perlin gradient noise, roughly in [-1, 1].
 pub fn gradient(x: f32, y: f32, seed: u32) f32 {
     const fx = @floor(x);
     const fy = @floor(y);
@@ -58,7 +53,6 @@ pub fn gradient(x: f32, y: f32, seed: u32) f32 {
     return (a + (b - a) * v) * 1.4;
 }
 
-/// Each octave is turned by a 3-4-5 triangle's angle so the lattice axes of the octaves do not line up.
 fn nextOctave(x: *f32, y: *f32) void {
     const nx = (0.8 * x.* - 0.6 * y.*) * 2.0 + 17.3;
     const ny = (0.6 * x.* + 0.8 * y.*) * 2.0 + 31.7;
@@ -66,7 +60,6 @@ fn nextOctave(x: *f32, y: *f32) void {
     y.* = ny;
 }
 
-/// Fractal sum, normalised to roughly [-1, 1].
 pub fn fbm(x0: f32, y0: f32, seed: u32, octaves: u32, gain: f32) f32 {
     var x = x0;
     var y = y0;
@@ -82,8 +75,7 @@ pub fn fbm(x0: f32, y0: f32, seed: u32, octaves: u32, gain: f32) f32 {
     return sum / norm;
 }
 
-/// Ridged fractal in [0, 1]: sharp crests where the noise crosses zero, each octave weighted by the one
-/// before so the detail gathers on the crests (Musgrave).
+/// Ridged fractal (Musgrave).
 pub fn ridged(x0: f32, y0: f32, seed: u32, octaves: u32, gain: f32) f32 {
     var x = x0;
     var y = y0;
@@ -104,8 +96,6 @@ pub fn ridged(x0: f32, y0: f32, seed: u32, octaves: u32, gain: f32) f32 {
     return sum / norm;
 }
 
-/// fbm with its domain bent by two more fbm fields, `warp` lattice units at most, which turns round
-/// blobs into lobed, elongated shapes.
 pub fn warped(x: f32, y: f32, seed: u32, octaves: u32, warp: f32) f32 {
     const qx = x + warp * fbm(x + 5.2, y + 1.3, seed +% 101, 2, 0.5);
     const qy = y + warp * fbm(x + 9.1, y + 4.7, seed +% 202, 2, 0.5);

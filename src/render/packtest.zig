@@ -1,14 +1,9 @@
-//! The self-test's check of loose ground (pack.zig, shaders/packprobe.slang): a bar dragged through ground that does not pack
-//! down leaves a groove with banks and loses nothing; the groove is still there when the eye comes back from afar, and gone
-//! when the ground is taken away and laid again, in the memory it had.
-
 const std = @import("std");
 const gpu = @import("../gpu.zig");
 const render = @import("renderer.zig");
 
 const dragged = 60;
 const settled = 100;
-/// Away over so many more frames, and back.
 const away = 10;
 const ground: @import("pack.zig").Desc = .{ .corner = .{ -60, -60 }, .spacing = 120, .size = .{ 2, 2 }, .heights = &.{ 0, 0, 0, 0 }, .colour = @splat(0.9), .packs = 0 };
 
@@ -38,7 +33,6 @@ pub const PackTest = struct {
         self.renderer.deinit(self.allocator);
     }
 
-    /// Renders one frame. Returns null until all three readbacks are checked, then whether the check passed.
     pub fn frame(self: *PackTest) !?bool {
         const d = self.device;
         var f = try d.beginFrame() orelse return null;
@@ -51,7 +45,6 @@ pub const PackTest = struct {
             if (self.reads == 2) try self.renderer.layPack(self.allocator, null);
             if (self.reads < 3) return null;
             const one, const got, const again = self.got;
-            // 5 cm deep, in units of 1/16 mm; and not much of it filled in by what the coarse square rounds off.
             const pass = one[0] == 0 and one[1] < -500 and one[1] >= -800 and one[2] > 100 and got[1] < @divTrunc(one[1] * 6, 10) and again[1] == 0;
             std.log.info("self-test loose ground: ploughed {d} deep and {d} high with {d} lost, {d} deep on return and {d} when taken away and laid again: {s}", .{ -one[1], one[2], -one[0], -got[1], -again[1], if (pass) "pass" else "FAIL" });
             return pass;

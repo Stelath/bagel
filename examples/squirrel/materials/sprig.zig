@@ -1,5 +1,3 @@
-//! The leaflets of a moss's shoots.
-
 const material = @import("material");
 const herb = @import("herb.zig");
 

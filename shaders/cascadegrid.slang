@@ -1,5 +1,3 @@
-// Where the river lies and the fall starts, for the passes that march through it. More vertices per metre near the viewer,
-// with no separate LOD seams.
 import shared;
 import cascade;
 ConstantBuffer<View> view;
@@ -25,8 +23,6 @@ Point vs_main(uint vid:SV_VertexID,uint iid:SV_InstanceID) {
     float scale=0.76*saturate(length(offset)/b.rim.z);
     u-=scale*(sin(6.283185*(u-centre))+sin(6.283185*centre))/6.283185;
     float age=(row-16)/143*b.grid.y;
-    // Filter the launch speed across the neighbouring jets before displacing the sheet. A raw
-    // cell-to-cell jump folds one row of triangles over the next at grazing angles.
     float2 st=stripUv(u,row<16 ? max(0,2*row-8) : min(159,32+127*age/b.grid.y));
     float2 du=float2(1.3/1024,0);
     float4 field=river.SampleLevel(linearClamp,st,0);
@@ -48,7 +44,6 @@ Point vs_main(uint vid:SV_VertexID,uint iid:SV_InstanceID) {
     p.xz+=n*(0.46*relief+0.13*fine.w)*saturate(age*2);
     p.y+=0.29*relief+0.2*ledge.y;
     if(row<16) {
-        // Outside the simulated inflow, stretch the last four rings to the atmospheric horizon.
         float upstream=0.9*(16-row)+max(0,exp2(3*(4-row))-1);
         p.xz=b.rim.xy+n*(lipAt(b,u)+upstream);
         age=-upstream/b.pool.y;

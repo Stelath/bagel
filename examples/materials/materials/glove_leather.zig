@@ -1,10 +1,7 @@
-//! Work-glove leather: small pebbles between fine folds, creased where a hand bends it and rubbed smooth on the crests.
-
 const material = @import("material");
 const smooth = material.smooth;
 
 pub const size = .{ 0.16, 0.16 };
-/// The oil it is dressed with, thin and uneven.
 pub const finish: material.Finish = .{ .coat = 0.25, .coat_roughness = 0.5, .vary = 0.3 };
 
 pub fn make(m: material.Maker) !material.Surface {
@@ -15,7 +12,6 @@ pub fn make(m: material.Maker) !material.Surface {
     const out = try m.surface();
     for (out.height, out.color, out.roughness, pebbles.inside, pebbles.id, fine.inside, folds, worn) |*h, *c, *r, pebble, id, f, fold, w| {
         const up = smooth(0, 0.45, pebble);
-        // A crease lies where the folds change side.
         const crease = 1 - smooth(0, 0.45, @abs(fold));
         const rubbed = up * smooth(0.55, 1, w) * (1 - crease);
         h.* = 0.00009 * up * (0.7 + 0.6 * id) + 0.00002 * smooth(0, 0.4, f) + 0.00030 * fold - 0.00010 * crease;

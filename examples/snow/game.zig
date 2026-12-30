@@ -1,7 +1,3 @@
-//! A bank of snow and a board that carves down it, over and over: powder and clods torn from the snow it ploughs, in the sun.
-//! Views: 0 carried beside it, against the sun, 1 close by the track, 2 carried ahead of the board and looking back at it,
-//! 3 from below, with the sun behind, 4 close over a track it has left,
-//! 5 the same in a storm.
 const std = @import("std");
 const bagel = @import("bagel");
 const Vec3 = bagel.math.Vec3;
@@ -9,9 +5,7 @@ const Vec3 = bagel.math.Vec3;
 const cells = 240;
 const cell = 0.25;
 const fall = 0.42;
-/// Metres of snow.
 const deep = 0.4;
-/// Seconds a run takes.
 const run = 3.2;
 const smoke = 0;
 const powder = 1;
@@ -69,7 +63,6 @@ pub fn init(app: *bagel.App) !void {
     plank.vertices = &corners;
     board = try app.addInstance(try app.addMesh(plank), .{ .position = .{ 0, 0, 0 }, .scale = 1, .rotation = .{ 0, 0, 0, 1 } });
     try app.drawGrains(&.{
-        // The dust of broken crystals, that hangs in the air.
         .{ .count = 160_000, .colour = .{ 0.95, 0.97, 0.99 }, .density = 700, .forward = 0.5, .many = 16000, .apart = .{ 0.015, 0.06 }, .bounce = 0, .friction = 0.8, .flies = 4, .lies = 0 },
         .{ .count = 700_000, .colour = .{ 0.93, 0.95, 0.97 }, .density = 700, .forward = 0.6, .glint = 1, .bounce = 0.05, .friction = 0.7, .flies = 5, .lies = 0 },
         .{ .count = 60_000, .colour = .{ 0.88, 0.9, 0.93 }, .density = 280, .forward = 0.05, .bounce = 0.12, .friction = 0.62, .flies = 5, .lies = 6 },
@@ -80,7 +73,6 @@ pub fn init(app: *bagel.App) !void {
     app.environment.time_of_day = 15.8;
     app.environment.exposure = app.environment.meteredExposure();
     app.environment.exposure_compensation = 0.1;
-    // As a camera sets itself for snow in the sun: neutral, and hard.
     app.environment.grade = .{ .white = .{ 0.92, 1, 1.18 }, .slope = @splat(1.12), .power = @splat(1.25) };
     app.environment.tone_curve = .agx_contrast;
     app.environment.lens.glare = 0.02;
@@ -88,7 +80,6 @@ pub fn init(app: *bagel.App) !void {
     app.environment.weather.wind_speed = 1.5;
 }
 
-/// Where the board is `t` seconds into its run.
 fn place(t: f32) Vec3 {
     const x = 2.6 * @sin(t * 2 * std.math.pi / run * 1.5);
     const z = -13 + 8.5 * t;
@@ -97,7 +88,6 @@ fn place(t: f32) Vec3 {
 
 const Stand = struct { at: Vec3, middle: Vec3, turn: bagel.math.Quat, ahead: Vec3, up: Vec3, right: Vec3, lean: f32 };
 
-/// How the board stands `t` seconds into its run.
 fn stand(t: f32) Stand {
     const h = 1.0 / 240.0;
     const at = place(t);
@@ -108,13 +98,11 @@ fn stand(t: f32) Stand {
     const right = bagel.math.cross(ahead, up);
     const lean = std.math.clamp(bagel.math.dot(bend, right) / 30, -1, 1);
     const roll = lean * 0.6;
-    // It skids, its tail to the outside of the turn, and goes deeper where it leans harder.
     const heading = ahead * splat(@cos(0.4 * lean)) + right * splat(@sin(0.4 * lean));
     const side = bagel.math.cross(heading, up);
     return .{ .at = at, .middle = at - up * splat(0.03 + 0.09 * @abs(lean)), .turn = facing(heading, up * splat(@cos(roll)) + side * splat(@sin(roll))), .ahead = ahead, .up = up, .right = right, .lean = lean };
 }
 
-/// Radians about each axis from turn `a` to turn `b`, for small ones.
 fn spun(a: bagel.math.Quat, b: bagel.math.Quat) Vec3 {
     const p: Vec3 = .{ a[0], a[1], a[2] };
     const q: Vec3 = .{ b[0], b[1], b[2] };
@@ -122,7 +110,6 @@ fn spun(a: bagel.math.Quat, b: bagel.math.Quat) Vec3 {
     return s * splat(if (bagel.math.dot(p, q) + a[3] * b[3] < 0) @as(f32, -2) else 2);
 }
 
-/// `--quality fast` and the like; `--count 1` prints how many grains are about, for `--bench`: a picture is read back the same way.
 pub fn option(name: []const u8, value: []const u8) !bool {
     if (std.mem.eql(u8, name, "--quality")) {
         quality = std.meta.stringToEnum(bagel.Quality, value) orelse return false;
@@ -172,7 +159,6 @@ pub fn update(app: *bagel.App, dt: f32) !void {
     app.camera.target = eyes[@min(view, eyes.len - 1)][1];
 }
 
-/// The turn that takes z to `ahead` and y to `up`, both unit and square to each other.
 fn facing(ahead: Vec3, up: Vec3) bagel.math.Quat {
     const x = bagel.math.cross(up, ahead);
     const m = [3]Vec3{ x, up, ahead };

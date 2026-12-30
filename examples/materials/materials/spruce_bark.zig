@@ -1,6 +1,3 @@
-//! Bark of a grown spruce: thin round scales over each other with lifted edges, grey where they are old and red-brown where
-//! one has just fallen, small lichens, and a green film of algae down the side the rain comes from.
-
 const std = @import("std");
 const material = @import("material");
 const smooth = material.smooth;
@@ -22,17 +19,14 @@ pub fn make(m: material.Maker) !material.Surface {
         c.* = shade(.{ 0.095, 0.047, 0.029 }, 1 + 0.2 * f);
         r.* = 0.9;
     }
-    // Three years' scales, the last ones smaller.
     for ([_]f32{ 0.027, 0.023, 0.018 }, 0..) |wide, i| {
         const seed: u32 = @intCast(i);
         const scales = try m.patches(.{ .density = 2.6 / (wide * wide), .size = .{ wide, 1.25 * wide }, .smallest = 0.35, .corners = 0.45, .turn = 0.5, .over = 0.7, .bend = .{ .x = try m.scale(across, 0.0011), .y = try m.scale(down, 0.0011) }, .seed = 10 + seed });
         const bed = try m.blur(out.height, 0.004);
         for (scales.inside, scales.id, scales.x, scales.y, scales.half, bed, fibre, grain, 0..) |in, id, x, y, half, under, f, g, k| {
             const cover = smooth(0, 0.0005, in);
-            // Some have fallen, which bares the red below.
             if (cover == 0 or @mod(id * 23, 1) < 0.14) continue;
             const edge = smooth(0.35 * half, 0, in);
-            // Held in the middle, lifted towards one end.
             const top = under + 0.0005 + 0.0008 * id + 0.0016 * edge * smooth(-0.6, 0.9, y + 0.4 * (id - 0.5) * x) + 0.00012 * f;
             if (top < out.height[k]) continue;
             const old = mix(.{ 0.112, 0.088, 0.071 }, .{ 0.168, 0.146, 0.125 }, id);

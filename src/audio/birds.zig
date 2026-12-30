@@ -1,11 +1,8 @@
-//! The birds: whose voice, what it sings, when and where it sits. Notes are pitches in time; nature.zig sings them.
-
 const std = @import("std");
 const mixer = @import("mixer.zig");
 const smooth = @import("air.zig").smooth;
 
 pub const Note = struct {
-    /// Seconds from the phrase's start.
     at: f32,
     length: f32,
     hz: [6]f32,
@@ -20,11 +17,8 @@ pub const Note = struct {
     }
 };
 
-/// Where a bird sings from.
 pub const Seat = enum { crown, sky, water, beach };
 
-/// The first six stand for a warbler, a wren, a tit, a chaffinch, a wood pigeon and an owl; then a blackbird, a cuckoo
-/// and a woodpecker; a lark; and by the sea a gull's long call and its mew, an oystercatcher and a sandpiper.
 pub const Call = enum {
     song,
     trill,
@@ -52,7 +46,6 @@ pub const Call = enum {
         };
     }
 
-    /// Whether every one of them has nearly the same voice.
     pub fn steady(c: Call) bool {
         return switch (c) {
             .dove, .owl, .cuckoo, .drum => true,
@@ -60,7 +53,6 @@ pub const Call = enum {
         };
     }
 
-    /// `n` as it sounds, `turn` times as high.
     pub fn sound(c: Call, n: Note, turn: f32) mixer.Sound {
         var s: mixer.Sound = .{
             .length = n.length,
@@ -68,7 +60,6 @@ pub const Call = enum {
             .pitch = n.hz,
             .pitches = n.pitches,
             .partials = switch (c) {
-                // Most of a gull's voice lies in its harmonics around 2 and 3 kHz.
                 .gull, .mew => .{ 1.1, 0.9, 0.5, 0.22, 0.12, 0.05 },
                 .piper => .{ 0.3, 0.12, 0, 0, 0, 0 },
                 .cuckoo => .{ 0.05, 0, 0, 0, 0, 0 },
@@ -85,7 +76,6 @@ pub const Call = enum {
     }
 
     pub fn notes(c: Call) []const Note {
-        // Comptime, so that the slices outlive the call.
         return switch (c) {
             .song => &comptime [_]Note{ .of(0, 0.14, &.{ 2490, 2920, 3830, 3290 }, 0.022, 0), .of(0.2, 0.09, &.{ 3200, 2990, 2390 }, 0.022, 0), .of(0.37, 0.235, &.{ 2660, 3270, 2880, 2280, 3100, 2470 }, 0.022, 21) },
             .trill => &comptime repeated(4, 0.107, 0.066, &.{&.{ 4450, 5100, 4700, 3950 }}, 0.011),
@@ -93,7 +83,6 @@ pub const Call = enum {
             .tumble => &comptime tumbling(),
             .dove => &comptime [_]Note{ .of(0, 0.19, &.{ 425, 512, 486, 451 }, 0.012, 6), .of(0.24, 0.40, &.{ 486, 585, 556, 515 }, 0.017, 6), .of(0.72, 0.265, &.{ 383, 461, 438, 406 }, 0.012, 6), .of(1.08, 0.22, &.{ 383, 461, 438, 406 }, 0.011, 6) },
             .owl => &comptime [_]Note{ .of(0, 0.62, &.{ 700, 800, 815, 770 }, 0.017, 0), .of(2.4, 0.13, &.{ 690, 740, 700 }, 0.009, 0), .of(2.75, 1.25, &.{ 760, 790, 805, 800, 780, 700 }, 0.016, 13) },
-            // Slow round notes, then a thin squeaky end.
             .flute => &comptime [_]Note{ .of(0, 0.27, &.{ 1900, 2050, 2040, 1980 }, 0.020, 0), .of(0.33, 0.20, &.{ 2320, 2480, 2300 }, 0.019, 0), .of(0.58, 0.34, &.{ 1680, 1720, 2110, 2080, 1790 }, 0.021, 0), .of(1.02, 0.16, &.{ 2600, 2350, 2050 }, 0.018, 0), .of(1.24, 0.24, &.{ 1850, 2240, 2210, 1960 }, 0.018, 0), .of(1.56, 0.07, &.{ 4300, 5600, 4700 }, 0.006, 0), .of(1.66, 0.10, &.{ 6100, 4800, 6400, 5200 }, 0.005, 0) },
             .cuckoo => &comptime cuckoos(),
             .drum => &comptime repeated(15, 0.052, 0.045, &.{&.{ 1150, 1080 }}, 0.02),
@@ -111,7 +100,6 @@ pub const Call = enum {
         return out;
     }
 
-    /// Down in quickening steps to a flourish.
     fn tumbling() [10]Note {
         var out: [10]Note = undefined;
         var at: f32 = 0;
@@ -124,7 +112,6 @@ pub const Call = enum {
         return out;
     }
 
-    /// Its name, a falling third, four times.
     fn cuckoos() [8]Note {
         var out: [8]Note = undefined;
         for (&out, 0..) |*n, i| {
@@ -134,7 +121,6 @@ pub const Call = enum {
         return out;
     }
 
-    /// Notes without a pause, no two groups alike.
     fn running() [56]Note {
         @setEvalBranchQuota(10_000);
         var rng: std.Random.SplitMix64 = .init(5);
@@ -142,7 +128,6 @@ pub const Call = enum {
         var at: f32 = 0;
         var i: usize = 0;
         while (i < out.len) {
-            // A group: one short figure over and over.
             const base = 2300 + 2700 * share(&rng);
             const bend = 0.75 + 0.6 * share(&rng);
             const length = 0.04 + 0.07 * share(&rng);
@@ -161,7 +146,6 @@ pub const Call = enum {
         return @as(f32, @floatFromInt(rng.next() >> 40)) / (1 << 24);
     }
 
-    /// Two drawn out, then a run of yelps that slow down again.
     fn long() [12]Note {
         var out: [12]Note = undefined;
         out[0] = .of(0, 0.34, &.{ 560, 760, 820, 700 }, 0.008, 0);
@@ -176,7 +160,6 @@ pub const Call = enum {
         return out;
     }
 
-    /// Sharp whistles that run together.
     fn piping() [9]Note {
         var out: [9]Note = undefined;
         var at: f32 = 0;
@@ -188,7 +171,6 @@ pub const Call = enum {
         return out;
     }
 
-    /// How much it is heard at an hour of the day, 0 to 1: most at dawn, least at midday, the owl by night.
     pub fn about(c: Call, hour: f32) f32 {
         const light = smooth(4, 5, hour) * (1 - smooth(19.3, 20.6, hour));
         const early = 1 - 0.45 * smooth(8, 12, hour) + 0.25 * smooth(16, 18.5, hour);
@@ -197,7 +179,6 @@ pub const Call = enum {
             .trill, .seesaw => 0.8 * light * early * (1 - smooth(18.3, 19.2, hour)),
             .dove => 0.35 * light * (1 + smooth(16.5, 18.5, hour)),
             .owl => 0.8 * @max(smooth(18.7, 19.7, hour), 1 - smooth(4, 5, hour)),
-            // Sings into the dusk.
             .flute => light * early,
             .cuckoo, .drum => 0.25 * light * early,
             .lark => 0.9 * light * (1 - smooth(18, 19, hour)),

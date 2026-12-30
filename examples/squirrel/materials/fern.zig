@@ -1,5 +1,3 @@
-//! A fern's leaflets.
-
 const material = @import("material");
 const herb = @import("herb.zig");
 

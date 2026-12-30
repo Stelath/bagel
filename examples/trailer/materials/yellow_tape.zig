@@ -1,5 +1,3 @@
-//! Yellow polyimide tape and marks.
-
 const material = @import("material");
 
 pub const size = .{ 0.2, 0.2 };

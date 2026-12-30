@@ -1,22 +1,3 @@
-//! The self-test's checks of the weather (`Environment.weather`), after the water's, on flat grey ground of its own,
-//! 2 km a side, with two grey cards on it, one facing up and one standing, both lit by the noon sun.
-//!
-//! (x1) Bindings: the resolve, whose weather variant binds what it does (the cloud map lives in the sky texture),
-//! within core WebGPU's 16 sampled textures and 8 storage buffers. (x2) Fog: shaders/air.slang's fog depth through
-//! layers of the presets' and harder ones, from 4096 eyes, directions and lengths, within `fog_tolerance` of a CPU
-//! integral in 64 bits wherever its exponent stays in range, and finite and not negative everywhere. (x3) Overcast:
-//! the sun's mean share under the overcast preset at noon at most `max_share`, and the meter's light `overcast_ev`
-//! stops under clear sky's, as an incident meter reads full sun against overcast. (x5) Cloud shadow: from 300 m up,
-//! looking down away from the sun, the ground's light against the sun's share through the CPU's copy of the cloud
-//! map, drifted by the wind for 10^9 s, fits a line with R^2 at least `min_fit` over a share spanning at least
-//! `min_span`. (x4) Drift: `drift_seconds` later the same, its R^2 against the earlier drift's shares at least
-//! `min_drop` lower, and no shadow cascade redrawn for the still camera. (x6) Wetness: wet, the ground's light at
-//! `ground_wet` of dry, and the card facing up darker against dry than the standing one. (x8) Snow: grains that hide `snow`
-//! of the ground from above hide what domes of that share do at the slope one sees it from, within `snow_off`, near by where
-//! they are drawn one by one and further off where they are not; the standing card stays bare. (x7) Clear weather: a frame
-//! back in clear weather, after cloud and wetness, is bit for bit the scene's light of the first, drawn with the
-//! shaders' clear variants.
-
 const std = @import("std");
 const gpu = @import("../gpu.zig");
 const math = @import("../math/math.zig");
@@ -38,30 +19,22 @@ const height_offset = -16;
 const case_count = 4096;
 const fog_tolerance = 1e-4;
 const max_share = 0.01;
-/// About 2 stops for overcast and 3 for heavy, by the sunny-16 rule.
 const overcast_ev = .{ 1.5, 4 };
 const min_fit = 0.97;
 const min_span = 0.5;
 const drift_seconds = 30;
 const min_drop = 0.2;
-/// Over the albedo's 0.45: the ground's specular, which wetting leaves, lifts it.
 const ground_wet = .{ 0.44, 0.55 };
-/// Wind-driven seconds the clouds' shadow is drawn at: far past what 32 bits hold to the metre.
 const long_ago = 1e9;
-/// Frames drawn before a frame is read, for the shadow cascades to settle.
 const settle = 8;
-/// The cloud shadow's camera: this high over the origin, looking down this far.
 const cloud_height = 300;
 const cloud_pitch = 65 * std.math.rad_per_deg;
-/// The wet ground's camera: low over a corner of the ground, the cards `card_ahead` in front of it.
 const wet_eye: math.Vec3 = .{ 700, 3, 700 };
 const wet_pitch = 35 * std.math.rad_per_deg;
 const card_ahead = 8;
 const card_aside = 1.5;
 
-/// The ground's albedo.
 const grey = 0.2;
-/// Hidden from above; and what is measured over what is worked out, whose patches are not all alike.
 const snow = 0.07;
 const snow_off = .{ 0.65, 1.5 };
 
@@ -84,15 +57,10 @@ pub const WeatherTest = struct {
     pending: bool = false,
     failed: bool = false,
     seconds: f64 = 0,
-    /// The seconds of the frame read.
     read_seconds: f64 = 0,
-    /// (x4): the cascades redrawn over the drift's frames.
     redraws: u64 = 0,
-    /// (x5): when the clouds' shadow is read, chosen so it spans gaps and thick cloud.
     shadow_seconds: f64 = 0,
-    /// (x5, x4): ground points seen from the cloud camera, and the pixel each falls in.
     points: []Point = &.{},
-    /// (x6, x7): the dry frame's scene light, as read.
     dry: []u8 = &.{},
 
     pub fn init(allocator: std.mem.Allocator, device: *gpu.Device) !WeatherTest {
@@ -130,12 +98,10 @@ pub const WeatherTest = struct {
         defer allocator.free(weights);
         @memset(weights, 255);
         r.terrain = try .init(device, allocator, index, ground, &.{.{ .set = set.mesh(), .weights = weights }}, 64, sky.bindings, r.sky.resources());
-        // Baked, so the shadow cascades have casters to draw.
         const card: selftest.GridMesh(1) = .init(1, .{ .base_color_factor = .{ 0.5, 0.5, 0.5, 1 }, .metallic_factor = 0, .roughness_factor = 0.7 });
         const id = try r.addBakedMesh(allocator, card.mesh());
         const ahead, _ = wetAxes();
         try r.addInstances(allocator, id, &.{
-            // +z turned up, and turned about y to face back the way the camera looks.
             .{ .position = cardAt(-1, 0.3), .scale = 1, .rotation = math.axisAngle(.{ 1, 0, 0 }, -std.math.pi / 2.0) },
             .{ .position = cardAt(1, 0.8), .scale = 1, .rotation = math.axisAngle(.{ 0, 1, 0 }, std.math.atan2(-ahead[0], -ahead[2])) },
         });
@@ -181,7 +147,6 @@ pub const WeatherTest = struct {
         self.ground.deinit(self.allocator);
     }
 
-    /// One frame. Null while checks remain, then whether all passed.
     pub fn frame(self: *WeatherTest) !?bool {
         const d = self.device;
         var f = try d.beginFrame() orelse return null;
@@ -193,7 +158,6 @@ pub const WeatherTest = struct {
         if (self.step == .done) return !self.failed;
         if (self.pending) return null;
         const r = &self.renderer;
-        // Each step starts a second on at least, so the clouds it wants are taken at once.
         if (self.index == 0) self.seconds = switch (self.step) {
             .shadow => self.shadow_seconds,
             .drift => self.shadow_seconds + drift_seconds,
@@ -250,7 +214,6 @@ pub const WeatherTest = struct {
         };
     }
 
-    /// (x1): the resolve's bindings, its weather variant's too, as core WebGPU counts them per stage.
     fn checkBindings(self: *WeatherTest) void {
         var textures: u32 = 0;
         var storage: u32 = 0;
@@ -262,12 +225,10 @@ pub const WeatherTest = struct {
         self.report(textures <= 16 and storage <= 8, "weather (x1): the resolve and its weather variant bind {d} sampled textures and {d} storage buffers (16 and 8 allowed); the cloud map is in the sky texture they had", .{ textures, storage });
     }
 
-    /// (x3): on the CPU, as the renderer and the meter take it.
     fn checkOvercast(self: *WeatherTest) void {
         const clear: Environment = .{};
         const overcast: Environment = .{ .weather = .overcast };
         const share_through = overcast.weather.cloudMean(clear.sunDirection()[1]).share;
-        // The meter goes a quarter of the way back to full sun: its light's own drop is 4/3 of its reading's.
         const ev = (clear.meteredExposure() - overcast.meteredExposure()) / 0.75;
         self.report(share_through <= max_share and ev >= overcast_ev[0] and ev <= overcast_ev[1], "weather (x3): under the overcast preset at noon, the sun's mean share through the clouds {d:.5} ({d} allowed), the meter's light {d:.2} stops under clear sky's ({d} to {d} allowed)", .{ share_through, max_share, ev, overcast_ev[0], overcast_ev[1] });
     }
@@ -312,7 +273,6 @@ pub const WeatherTest = struct {
         return light;
     }
 
-    /// (x2).
     fn checkFog(self: *WeatherTest, got: []align(1) const f32) void {
         var worst: f64 = 0;
         var compared: usize = 0;
@@ -326,14 +286,12 @@ pub const WeatherTest = struct {
         self.report(worst <= fog_tolerance and bad == 0, "weather (x2): the fog's depth within {e:.2} of a numeric integral in {d} of {d} cases ({e} allowed, relative to the depth and a millionth), and {d} not finite or negative (none allowed)", .{ worst, compared, self.cases.len, fog_tolerance, bad });
     }
 
-    /// (x6).
     fn checkWet(self: *WeatherTest, wet: []align(1) const [4]f16) void {
         const dry = std.mem.bytesAsSlice([4]f16, self.dry);
         const size = self.device.size();
         const v = self.view();
         const ahead, const right = wetAxes();
         var sums: [2]f32 = @splat(0);
-        // The ground either side of the cards and their shadows, from 5 to 20 m ahead.
         var along: f32 = 5;
         while (along <= 20) : (along += 1) for ([_]f32{ -8, -6, -4, 4, 6, 8 }) |aside| {
             const p = wet_eye * math.Vec3{ 1, 0, 1 } + ahead * splat(along) + right * splat(aside);
@@ -380,8 +338,6 @@ pub const WeatherTest = struct {
         self.report(@min(off[0], off[1]) >= snow_off[0] and @max(off[0], off[1]) <= snow_off[1] and @abs(bare - 1) < 0.02, "weather (x8): snow that hides {d} of level ground from above hides {d:.2} of what domes would 4 to 7 m off and {d:.2} 14 to 20 m off ({d} to {d} allowed), and leaves the standing card's light at {d:.3}", .{ snow, off[0], off[1], snow_off[0], snow_off[1], bare });
     }
 
-    /// (x5): ground points the cloud camera sees, away from the frame's edges, and the drift at which their shares
-    /// through the map span the most from gaps to thick cloud.
     fn choosePoints(self: *WeatherTest) !void {
         const size = self.device.size();
         const v = cloudView(size);
@@ -413,7 +369,6 @@ pub const WeatherTest = struct {
         }
     }
 
-    /// The R^2 of `light` against the points' shares at `seconds`, and the shares' span.
     fn fit(self: *const WeatherTest, light: []const f32, seconds: f64) struct { f64, f32 } {
         var n: f64 = 0;
         var sx: f64 = 0;
@@ -438,8 +393,6 @@ pub const WeatherTest = struct {
         return .{ cov * cov / @max((sxx - sx * sx / n) * (syy - sy * sy / n), 1e-30), hi - lo };
     }
 
-    /// The sun's share through the clouds at ground point `p` at `seconds`, as shaders/sky.slang's `cloudShadow`
-    /// reads the map, with the drift the wind gives in 64 bits.
     fn share(self: *const WeatherTest, p: Point, seconds: f64) f32 {
         const w: Weather = .partly;
         const l = (Environment{}).sunDirection();
@@ -447,7 +400,6 @@ pub const WeatherTest = struct {
         const along = @as(f64, w.wind_speed) * seconds;
         const drift: [2]f32 = .{ @floatCast(@mod(along * @cos(@as(f64, w.wind_direction)), clouds.tile)), @floatCast(@mod(along * @sin(@as(f64, w.wind_direction)), clouds.tile)) };
         const at: [2]f32 = .{ p.x + l[0] / mu * w.cloud_height - drift[0], p.z + l[2] / mu * w.cloud_height - drift[1] };
-        // Texel coordinates in the map, its gutter first, as the shader's.
         var u: [2]f32 = undefined;
         for (&u, at) |*c, a| {
             const f = a / clouds.tile;
@@ -471,7 +423,6 @@ pub const WeatherTest = struct {
     }
 };
 
-/// Away from the sun, level: the way the cameras look, and their right.
 fn wetAxes() struct { math.Vec3, math.Vec3 } {
     const l = (Environment{}).sunDirection();
     const ahead = math.normalize(.{ -l[0], 0, -l[2] });
@@ -489,7 +440,6 @@ fn cloudView(size: [2]u32) render.View {
     return .init(size, eye, eye + ahead * splat(@cos(cloud_pitch)) + math.Vec3{ 0, -@sin(cloud_pitch), 0 }, std.math.pi / 3.0, 0.1);
 }
 
-/// The pixel `p` falls in, if it is in front and 4 pixels or more inside the frame.
 fn pixelOf(v: render.View, size: [2]u32, p: math.Vec3) ?u32 {
     const clip = math.mulVec(v.view_proj, .{ p[0], p[1], p[2], 1 });
     if (clip[3] <= 0) return null;
@@ -499,8 +449,6 @@ fn pixelOf(v: render.View, size: [2]u32, p: math.Vec3) ?u32 {
     return @as(u32, @intFromFloat(y)) * size[0] + @as(u32, @intFromFloat(x));
 }
 
-/// Layers, eyes, directions and lengths: the presets' fog and mist and harder layers, eyes from below their bases
-/// to 2 km over them, every direction with level and straight up and down among them, lengths to 20 km and the sky's.
 fn fogCases(allocator: std.mem.Allocator) ![]Case {
     const cases = try allocator.alloc(Case, case_count);
     var prng: std.Random.DefaultPrng = .init(7);
@@ -532,9 +480,6 @@ fn fogCases(allocator: std.mem.Allocator) ![]Case {
     return cases;
 }
 
-/// The fog's depth through `c` by Simpson's rule in 64 bits over the density's exponent along the path, where it stays
-/// within the shader's clamp of 60, and as far as it lies within 60 of its least, past which the rest adds nothing in
-/// 32 bits; null where the clamp holds.
 fn integral(c: Case) ?f64 {
     const density: f64 = c.layer[0];
     const falloff: f64 = c.layer[2];

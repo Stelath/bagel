@@ -1,6 +1,3 @@
-// Glass (src/render/glass.zig): drawn over the finished scene, a group of pieces that do not cover each other at a time,
-// each group reading the picture with the ones behind it in. A piece shows what is behind it, bent and tinted, and what
-// is before it mirrored: the scene where it is on screen, else the sky; and the sun's highlight. It casts no shadow.
 import shared;
 import sky;
 import shadow;
@@ -9,10 +6,10 @@ import shading;
 import waterlight;
 
 struct Piece {
-    float4 place; // xyz its position, w its scale
+    float4 place;
     float4 rotation;
-    float4 colour; // rgb the share of light that gets through face on, w roughness
-    float4 body; // x metres light goes through it, y its index of refraction, z 1 for a round solid
+    float4 colour;
+    float4 body;
 };
 
 ConstantBuffer<View> view;
@@ -42,7 +39,6 @@ VsOut vs_main(VsIn v) {
 
 static const uint BLUR = 12;
 
-/// The picture round `at`, a pixel, over `radius` pixels, but for what stands nearer than `surface`.
 float3 behind(float2 at, float radius, float surface, float angle) {
     if (radius < 0.75) return scene.SampleLevel(sky_sampler, at / view.size, 0).rgb;
     float3 sum = 0;
@@ -65,7 +61,7 @@ float4 fs_main(VsOut input) : SV_Target {
     float3 p = input.world;
     float3 v = normalize(view.eye.xyz - p);
     float3 n = normalize(input.normal);
-    if (dot(n, v) < 0) n = normalize(n - 1.02 * dot(n, v) * v); // a smooth normal past the outline
+    if (dot(n, v) < 0) n = normalize(n - 1.02 * dot(n, v) * v);
     float nv = max(dot(n, v), 1e-3);
     float roughness = max(piece.colour.w, MIN_ROUGHNESS);
     float ior = piece.body.y;
@@ -75,22 +71,19 @@ float4 fs_main(VsOut input) : SV_Target {
     float3 bent = refract(-v, n, 1 / ior);
     float inside = max(-dot(bent, n), 0.2);
     bool round = piece.body.z > 0;
-    // The way through a pane and through a ball.
     float through_length = round ? piece.body.x * inside : piece.body.x / inside;
     float3 leaves = p + bent * through_length;
     float2 at = toPixel(view, mul(view.view_proj, float4(leaves, 1)));
     if (any(at < 0) || any(at >= view.size) || depth.Load(int3(int2(at), 0)) > surface) at = pixel;
-    // Rough glass spreads light by an angle: the wider the farther behind it things are.
     float far = view.near / max(depth.Load(int3(int2(at), 0)), 1e-6);
     float gap = 1 - saturate(view.near / surface / far);
     float3 through = behind(at, 0.35 * roughness * roughness * gap * view.proj_px * (piece.colour.w > 0 ? 1 : 0), surface, 2 * PI * jitter);
     if (round) {
-        // Out of a pane light goes on as it came; out of a ball it is turned again by as much as on its way in.
         float3 out_way = 2 * dot(bent, -v) * bent + v;
         float3 met;
         float known;
         trace(view, scene, depth, leaves, out_way, jitter, met, known);
-        through = lerp(skyBehind(out_way) * skyKept(p), met, known); // indoors there is no sky to see
+        through = lerp(skyBehind(out_way) * skyKept(p), met, known);
     }
     through *= pow(max(piece.colour.rgb, 1e-3), through_length / max(piece.body.x, 1e-6));
 
@@ -99,9 +92,8 @@ float4 fs_main(VsOut input) : SV_Target {
     float fade;
     trace(view, scene, depth, p + n * 0.002, r, jitter, mirrored, fade);
     float3 sky_there = skyBehind(r);
-    float3 open = min(sky_there, 40 * skyIrradiance(float3(0, 1, 0))) * skyKept(p); // the sun's own highlight is below
+    float3 open = min(sky_there, 40 * skyIrradiance(float3(0, 1, 0))) * skyKept(p);
     mirrored = lerp(open, mirrored, fade * saturate(1 - 2 * roughness));
-    // Both faces of a pane mirror: 2F / (1 + F).
     float f = f0 + (1 - f0) * pow(1 - nv, 5);
     f = 2 * f / (1 + f);
 
@@ -115,7 +107,6 @@ float4 fs_main(VsOut input) : SV_Target {
         float alpha = roughness * roughness;
         shine = distributionGGX(saturate(dot(n, h)), alpha) * visibilitySmithGGX(nv, nl, alpha) * fresnelSchlick(saturate(dot(v, h)), f0) * nl * seen * sky.sun_illuminance.rgb;
     }
-    // What is behind has the air before it in it already.
     float4 air = airTo(p);
     return float4(through * (1 - f) + seenThrough(float4(air.rgb * f, air.a), f * mirrored + shine), 1);
 }

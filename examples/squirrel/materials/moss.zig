@@ -1,5 +1,3 @@
-//! Moss from close by: soft cushions of tiny stars, yellow at their tips and dark between.
-
 const material = @import("material");
 const smooth = material.smooth;
 const mix = material.mix;
