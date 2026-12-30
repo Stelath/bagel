@@ -1,11 +1,7 @@
 const std = @import("std");
 const baked = @import("baked");
 
-pub const Instance = extern struct {
-    position: [3]f32,
-    scale: f32,
-    rotation: [4]f32,
-};
+pub const Instance = @import("world_format").Instance;
 
 pub const Motion = extern struct {
     key: u32,
@@ -550,7 +546,7 @@ test "layouts match slangc's reflection" {
         try expectLayout(@import("bend.zig").Uniform, bend.value, "bent");
         const rig = try parse("rig", format);
         defer rig.deinit();
-        try expectLayout(@import("bend.zig").Stance, rig.value, "stance");
+        try expectLayout(baked.rigged.Stance, rig.value, "stance");
         const canopy = try parse("canopy", format);
         defer canopy.deinit();
         try expectLayout(View, canopy.value, "view");

@@ -173,7 +173,7 @@ pub fn build(b: *std.Build) void {
         step.dependOn(&slangc.step);
     }
     // Tests in an imported module do not run.
-    const format = b.createModule(.{ .root_source_file = b.path("src/render/baked.zig"), .target = b.graph.host });
+    const format = b.createModule(.{ .root_source_file = b.path("src/world/baked.zig"), .target = b.graph.host });
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "baked-test", .root_module = format })).step);
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "light-format-test", .root_module = b.createModule(.{ .root_source_file = b.path("src/render/light.zig"), .target = b.graph.host }) })).step);
     const baker = b.createModule(.{ .root_source_file = b.path("tools/light/bake.zig"), .target = b.graph.host, .optimize = .ReleaseSafe, .imports = &.{ .{ .name = "baked", .module = baked }, .{ .name = "light", .module = lightModule(b, b) }, .{ .name = "math", .module = b.createModule(.{ .root_source_file = b.path("src/math/math.zig") }) } } });
@@ -398,7 +398,7 @@ pub fn bakedFormatModule(b: *std.Build) *std.Build.Module {
 }
 
 fn bakedModule(b: *std.Build, engine: *std.Build) *std.Build.Module {
-    return b.createModule(.{ .root_source_file = engine.path("src/render/baked.zig") });
+    return b.createModule(.{ .root_source_file = engine.path("src/world/baked.zig") });
 }
 
 fn lightModule(b: *std.Build, engine: *std.Build) *std.Build.Module {

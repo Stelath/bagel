@@ -60,5 +60,5 @@ pub fn update(app: *bagel.App, walking: bool, dt: f32) void {
     if (app.input.pressed(.m)) m.muted.store(!m.muted.raw, .monotonic);
     const turn = 0.5 * dt * @as(f32, if (app.input.held(.up)) 1 else if (app.input.held(.down)) -1 else 0);
     if (turn != 0) m.volume.store(std.math.clamp(m.volume.raw + turn, 0, 1), .monotonic);
-    forest.update(m, app.camera.position, app.camera.target, app.environment, walking, dt);
+    forest.update(m, app.camera.position, app.camera.target, app.conditions(), walking, dt);
 }

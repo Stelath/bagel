@@ -235,6 +235,9 @@ pub const StreamLine = struct {
     points: []align(1) const StreamPoint,
 };
 
+pub const StreamLevels = std.AutoHashMapUnmanaged([2]i32, f32);
+pub const stream_level_side = 4;
+
 pub const StreamPoint = extern struct {
     x: f32,
     z: f32,

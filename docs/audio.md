@@ -26,7 +26,7 @@ air = try .init(allocator, app.audio.?, .{
 });
 // each frame
 air.sea = .{ .level = sea_level, .swell = 0.22, .period = 4.6 };
-air.update(app.audio.?, app.camera.position, app.camera.target, app.environment, walking, dt);
+air.update(app.audio.?, app.camera.position, app.camera.target, app.conditions(), walking, dt);
 ```
 
 Anything left out is silent and costs nothing. `air.rain` is millimetres an hour, and `air.thunder(mixer, at)` a flash that strikes now; both are off until a game sets them.

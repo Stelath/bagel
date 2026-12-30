@@ -178,11 +178,8 @@ pub fn visibleChunks(chunks: []const Chunk, ground: ?format.Ground, v: lod.View,
     return count;
 }
 
-pub const Levels = std.AutoHashMapUnmanaged([2]i32, f32);
-pub const level_side = 4;
-
-fn indexLevels(allocator: std.mem.Allocator, r: Ribbon) !Levels {
-    var result: Levels = .empty;
+fn indexLevels(allocator: std.mem.Allocator, r: Ribbon) !format.StreamLevels {
+    var result: format.StreamLevels = .empty;
     errdefer result.deinit(allocator);
     var triangles = std.mem.window(u32, r.indices, 3, 3);
     while (triangles.next()) |tri| {
@@ -193,7 +190,7 @@ fn indexLevels(allocator: std.mem.Allocator, r: Ribbon) !Levels {
             const v = r.vertices[idx][0];
             top = @max(top, v[1]);
             for ([_]f32{ v[0], v[2] }, 0..) |coord, axis| {
-                const cell: i32 = @intFromFloat(@floor(coord / level_side));
+                const cell: i32 = @intFromFloat(@floor(coord / format.stream_level_side));
                 lo[axis] = @min(lo[axis], cell);
                 hi[axis] = @max(hi[axis], cell);
             }
@@ -211,7 +208,7 @@ fn indexLevels(allocator: std.mem.Allocator, r: Ribbon) !Levels {
 }
 
 pub const Water = struct {
-    levels: Levels,
+    levels: format.StreamLevels,
     on: bool = true,
     ripples: bool = true,
     step: f32 = clock_step,
