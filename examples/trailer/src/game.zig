@@ -13,7 +13,6 @@ var frame: f32 = 0;
 var runs = true;
 /// Set by `--film`: every update is a frame.
 var stepped = false;
-/// How many pictures a frame of the film is drawn in, `--slices`.
 var slices: f32 = 1;
 /// Frames of `--run-up` still to go.
 var early: f32 = 0;

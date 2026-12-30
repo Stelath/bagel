@@ -8,12 +8,10 @@ const R = gpu.Resource;
 
 pub const extent = [3]u32{ 3072, 360, 80 };
 const cells = extent[0] * extent[1] * extent[2];
-/// Those that are four times as large.
 pub const wide = cells / 64;
 /// Metres across that the finest cells are, and how many from them they are half as wide again.
 const finest = 0.06;
 const widens = 860.0;
-/// How many parcels are worked on as one stretch of the rim: there are as many as fill whole ones.
 const stretch = 1 << 16;
 
 /// Where along the rim the finest cells are for an eye that is `along` it, and how many lie before them, for a look that goes
@@ -22,13 +20,10 @@ pub fn spread(along: f32, ahead: f32) [2]f32 {
     return .{ along, extent[0] * (0.5 - 0.32 * std.math.clamp(ahead, -1, 1)) };
 }
 
-/// Where along the rim cell `c` begins, for finest cells as `spread` has them.
 pub fn begins(weft: [2]f32, c: f32) f32 {
     return weft[0] + finest * widens * std.math.sinh((c - weft[1]) / widens);
 }
 
-/// How many of the parcels' `lots` the frames before `take` have. The first of a step has a quarter of all less than an even share's worth
-/// to do, as `fold` takes it about as long as they would.
 fn begun(lots: u32, take: u32, takes: u32) u32 {
     return 5 * take * lots / (4 * takes) -| lots / 4;
 }
@@ -51,7 +46,6 @@ pub const Weave = struct {
     /// Of what the air has torn off, in cells four times as large.
     torn: gpu.Buffer,
     veil: gpu.Texture,
-    /// What dims the light some way off, in cells as large as those (shaders/cascadevolume.slang, `ways` and `rest`).
     dims: [2]gpu.Texture,
     /// Water, push and torn taken away, the parcels' step, then they are counted into cells; and the parcels' start.
     pipelines: [8]gpu.ComputePipeline,
@@ -105,7 +99,6 @@ pub const Weave = struct {
     /// After a cut `run` steps are made at once, as long as the water takes to fall: placed as it falls alone, it would part along a
     /// level line from what has met others since.
     /// shortcut: some seconds of the GPU's time in one frame, spread it over the frames before the cut once this is to be live.
-    /// Where frames share a step they call `fold` and `share` instead.
     pub fn step(self: *const Weave, r: *Renderer, frame: *gpu.Frame, run: ?u32) void {
         const steps = run orelse 0;
         for (0..steps + 1) |n| for ([7]u8{ 0, 1, 2, if (run != null and n == 0) 7 else 3, 5, 6, 4 }) |i| {
@@ -120,13 +113,11 @@ pub const Weave = struct {
         flow.run(frame, r, names[i], self.pipelines[i], self.groups[i], (counts[i] + 255) / 256);
     }
 
-    /// Makes cells of what the frames that shared the last step have counted, if `counted`, and takes the counts away for the next.
     pub fn fold(self: *const Weave, r: *Renderer, frame: *gpu.Frame, counted: bool) void {
         if (counted) for ([3]usize{ 5, 6, 4 }) |i| self.one(r, frame, i);
         for (0..3) |i| self.one(r, frame, i);
     }
 
-    /// The share that frame `take` of `takes` has in a step of the parcels, in a pass beside what reads the cells of the last.
     pub fn share(self: *const Weave, pass: *gpu.ComputePass, take: u32, takes: u32) void {
         pass.setPipeline(self.pipelines[3]);
         pass.setBindGroup(self.groups[3]);

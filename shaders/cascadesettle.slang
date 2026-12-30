@@ -1,8 +1,6 @@
 // The falling water at the picture's own size, out of the quarter of its pixels that shaders/cascadevolume.slang marched
 // this frame and what those before it left, which falls with the water. The anti-aliasing cannot do that: it clips what it
 // keeps to a picture that would already be smooth.
-// With HAZE the same for the spray's march at half the picture's size (shaders/cascademist.slang): what is marched stands as it is, and the rest is
-// what the frames before left there, or lies between.
 import shared;
 import cascade;
 ConstantBuffer<View> view;
@@ -13,9 +11,9 @@ Texture2D<float4> before;
 SamplerState linearClamp;
 [format("rgba16f")] WTexture2D<float4> kept;
 #ifdef HAZE
-[format("rgba16f")] WTexture2D<float4> away; // x how far off the spray is that is seen, in metres
+[format("rgba16f")] WTexture2D<float4> away;
 #else
-[format("rgba16f")] WTexture2D<float4> stood; // at half the picture's size: x how far off the falling water is, y what it lets through, for the next frame's spray
+[format("rgba16f")] WTexture2D<float4> stood;
 #endif
 
 #ifdef HAZE
@@ -81,7 +79,6 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             float4 more=0.25*(high-low);
             float4 then=clamp(sharp(uv*size),low-more,high+more);
 #ifndef HAZE
-            // Right below the crest the water that came down has left sky behind, and above it there is none: its edge stands still.
             if(each>1 && now.a<0.5 && then.a>now.a+0.2) {
                 clip=mul(b.was,float4(was+moved,1));
                 uv=clip.xy/max(clip.w,1e-6)*float2(0.5,-0.5)+0.5;

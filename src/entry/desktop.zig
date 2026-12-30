@@ -367,15 +367,14 @@ pub fn main(init: std.process.Init) !u8 {
 }
 
 /// `--passes`: GPU time per kind of pass, summed over the benchmark's frames. A frame's times arrive with a later
-/// frame, so labels wait as long: even with a still camera the frames differ, by the shadows that are drawn again. The sky's
-/// passes are unlabelled and come after the first `before` labels.
+/// frame, so labels wait as long: even with a still camera the frames differ, by the shadows that are drawn again.
 const Breakdown = struct {
     // Every label `Renderer.pass_labels` can hold, and the sky.
     names: [129][]const u8 = undefined,
     seconds: [129]f64 = @splat(0),
     count: usize = 0,
     frames: u32 = 0,
-    /// The labels of this frame and those before it, how many each has and how many of them come before the sky.
+    /// The labels of this frame and those before it, and how many each has.
     waiting: [lag + 1][128][]const u8 = undefined,
     waits: [lag + 1]?usize = @splat(null),
     firsts: [lag + 1]usize = @splat(0),

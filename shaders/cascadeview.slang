@@ -22,7 +22,6 @@ Texture2D<float4> waves;
 Texture3D<float4> air;
 Texture3D<float4> light;
 
-/// What the pool at `p` mirrors towards `r`: the falling water and its spray all round it, as high as they stand, and the sky over them.
 float3 roundIt(float3 p,float3 r) {
     float2 off=p.xz-b.rim.xy, way=r.xz/max(length(r.xz),0.001);
     float across=dot(off,way), rim=lipAt(b,alongRim(b,off)), to=sqrt(max(across*across-dot(off,off)+rim*rim,1))-across;

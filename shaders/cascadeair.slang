@@ -33,7 +33,6 @@ float4 carried(int3 c, float3 back) {
         if(near.w>=0) { held+=of.x*of.y*of.z*near.w; free+=of.x*of.y*of.z; }
     }
     float4 now=clamp(was(back)+0.5*(air.Load(int4(c,0))-again),least,most);
-    // Rock is marked by a number below 0 (flowpress.slang): mixed in, it would eat the spray before it cell by cell.
     if(least.w<0) now.w=held/max(free,0.05);
     return now;
 }
@@ -51,7 +50,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float h=p.y-b.pool.x;
     float high=b.rim.w-b.pool.x;
     bool start=b.sun.w>0;
-    float dt=b.lap.w; // the frames that share the parcels' step share the air's: made oftener, it would blur the spray sooner
+    float dt=b.lap.w;
     // Where the rim ends, so does its spray.
     float along=frac((b.arc.x-atan2(dir.y,dir.x))/6.283185)*6.283185;
     float wall=1-smoothstep(0,0.3,along>b.arc.y ? min(along-b.arc.y,6.283185-along) : 0);
@@ -111,7 +110,6 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         state.xyz=lerp(state.xyz,target,saturate(dt*2.4)*(1-loose))+(1-loose)*dt*clamp(stirring,-2,2);
         state.w=lerp(state.w,source,saturate(dt*(0.62+hit+0.64*core))*(1-loose));
         if(loose>0) {
-            // The falling water drags the air down with it, and pushes none away: that would keep the spray off it.
             float cell=0.75*b.grid.z, fast=sqrt(19.62*fall), thick=gap/max(2.5*size,cell);
             state.xyz=lerp(state.xyz,float3(0,-0.15*fast,0),loose*(1-exp(-3*dt*exp(-thick*thick))));
             // Where it lands, torn water shoots up and out over the pool in bursts, here and there along the rim, each many times denser than
@@ -124,11 +122,10 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             if(strong>0.2) state.y=lerp(state.y,14*quick*strong,foot);
             state.xz=lerp(state.xz,quick*throws,foot);
             state.w=max(lerp(state.w,0.06+3*strong*strong,foot),state.w);
-            // What is shot up there takes the air along, out over the pool, and leaves a little of its water in it: the rest falls back.
             if(h<42*size && d>-6*size && d<42*size && wall>0) {
                 int at=int(alongRim(b,offset)*b.weft_was.z);
                 [loop] for(int i=max(at-2,0)*int(ALIVE);i<(min(at+2,int(b.weft_was.z)-1)+1)*int(ALIVE);i++) {
-                    if(shots[i].thick<=0) { i|=int(ALIVE)-1; continue; } // those that live come first
+                    if(shots[i].thick<=0) { i|=int(ALIVE)-1; continue; }
                     Shot s=shots[i];
                     if(s.since>1.2) continue;
                     float3 x=p-s.head, stem=s.root-s.head;
@@ -140,15 +137,11 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             }
             // Heavy with drops it stays low, until they have fallen out.
             state.y-=loose*dt*clamp(state.w-0.5,0,3);
-            // The wind has what stands over the rim. Drops fall out within seconds, and what is fine enough stays for a minute, so that the
-            // wind takes it across the pool. What touches the water stays in it: that empties the lowest cells only.
+            // The wind has what stands over the rim.
             float high_=h/size;
             float3 blown=1-exp(-dt*(float3(0.15,0.05,0.15)+0.6*smoothstep(45,60,high_)));
             state.xyz=lerp(state.xyz,float3(b.arc.z,0,b.arc.w)*(0.6+0.4*smoothstep(25,75,high_)),loose*blown);
             state.w*=lerp(1,exp(-dt*(lerp(0.05,1,smoothstep(0.03,0.3,state.w))/(1.8*quick)+(c.y==4 ? 0.8/b.grid.z : 0))),loose);
-            // The dry air it is mixed with takes up so much of it a second, however much there is: thin haze is gone soon, a dense body stays.
-            // The wind brings that air in dry on one side and takes it away moist on the other, where the haze lasts.
-            // Over the crest it is the open wind, dry all along.
             float down=dot(offset,b.arc.zw)/(max(length(b.arc.zw),0.1)*b.rim.z);
             state.w=max(state.w-loose*dt*0.025*lerp(lerp(0.75,0.03,smoothstep(-0.5,0.5,down)),3,smoothstep(0.85,1.15,h/high))/quick,0);
         }
@@ -173,8 +166,6 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float over=length(crossing)-lipAt(b,alongRim(b,crossing));
     float shade=smoothstep(-3,1,over);
     next.Store(c,rock ? float4(0,0,0,-1-state.w) : state);
-    // In the rock's face stands what is before it, or the spray would end there in the steps of the cells; no deeper, and not right under
-    // the ground: it would show there.
     float seen=rock ? step(h,high-b.grid.z)*step(radius,lip+1+2*b.grid.z)*max(was(p-(radius-lip+1.5*b.grid.z)*float3(dir.x,0,dir.y)).w,0) : state.w;
     light.Store(c,float4(c.y<4 ? 0 : seen,shadow+3.5*shade,saturate(h/high),torn));
 }

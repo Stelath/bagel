@@ -1,6 +1,6 @@
 // Light thrown on many times in the spray, on the spray's own grid. Each frame hands it on once more between places a free
-// path apart, short ways and long ones by turns, so that it has settled within half a second
-// however many frames there are. x what reaches a place of the sun, y of the sky, as shares of what falls on the open pool.
+// path apart, short ways and long ones by turns, so that it has settled within half a second. x what reaches a place of the
+// sun, y of the sky, as shares of what falls on the open pool.
 import cascade;
 ConstantBuffer<Basin> b;
 Texture3D<float4> light;

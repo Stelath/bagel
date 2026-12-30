@@ -32,13 +32,11 @@ static const float LIP_AGAIN = 3;
 static const float LIP_APART = 4;
 static const float LIP_ALONG = 26;
 
-/// How far the crest at `at` is in throwing its lip, in throws: it lands at 1. Where the sea throws white water a crest throws once,
-/// by its own age, `curl` throws since it began to break; elsewhere it throws again and again.
+/// How far the crest at `at` is in throwing its lip, in throws: it lands at 1.
 float lipPhase<let LONG : bool>(Live live, float2 at, float curl) {
     return LONG ? curl : fmod(live.shore.x / LIVE_THROW + LIP_APART * valueNoise(at / LIP_ALONG, 4096, 113), LIP_AGAIN);
 }
 
-/// How far a crest that threw once, `curl` throws ago, has gone over into a roll that tumbles before it, 0 to 1.
 float rolledOver(float curl) { return smoothstep(0.8, 1.3, curl); }
 
 /// The face `t` of the way from the crest, metres ahead of it and up, of a wave `high` that thrown for `phase` of its
@@ -118,7 +116,6 @@ Lip lipAt<let LONG : bool>(Live live, Texture2D<float4> shape, Texture2D<float4>
     curl = lipPhase<LONG>(live, at, curl);
     // The edge grows ragged as it goes; the throw itself starts evenly.
     float ragged = 0.3 * (valueNoise(at / 0.7, 4096, 111) - 0.5) + 0.12 * (valueNoise(at / 0.25, 4096, 112) - 0.5);
-    // Surface tension keeps a low one whole: torn, its face would stand in ribs.
     if (LONG) ragged *= smoothstep(0.25, 0.6, high);
     float phase = saturate(curl + ragged * smoothstep(0.3, 0.9, curl));
     float2 p = lipCurve(t, phase, high, wide);

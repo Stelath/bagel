@@ -19,8 +19,6 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     uint i=id.x;
     float dt=b.pool.w;
     bool start=b.sun.w>0;
-    // Where frames share a step of the air, drops leave the water and come to rest in the air once a step: the air would have more of them, and
-    // be the hazier, the more frames there are.
     bool once=b.take.y==0;
     Parcel p = drops[i];
     uint2 seed = uint2(i,uint(b.pool.z*127));

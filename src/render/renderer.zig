@@ -304,10 +304,8 @@ pub const Renderer = struct {
     wind_now: shared.Wind = .{},
     /// How far that went since the `render` before, `wind.way`.
     wind_went: f32 = 0,
-    /// What each pass of the last frame did, but for the sky's, for `Device.passTimes`.
     pass_labels: [128][]const u8 = undefined,
     pass_count: usize = 0,
-    /// How many of them came before the sky's passes, which have none.
     before_sky: usize = 0,
     sky: Sky,
     /// Null until the first frame, then rebuilt whenever the surface changes size.

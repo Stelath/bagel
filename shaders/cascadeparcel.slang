@@ -17,8 +17,6 @@ RWStructuredBuffer<Atomic<uint>> torn; // of what flies alone, in cells four tim
 /// How often each is sent over the lip anew, in the times that water takes to fall: longer than nearly all of them take, so
 /// that as many leave in one moment as in the next.
 static const float TURN=1.3;
-/// Where in a turn each leaves the lip: neighbours in the queue at much the same place and time, so that they write to the same part of the card's
-/// memory, each up to 256 places early.
 float phased(uint i) {
     return frac((float(i%STRETCH)+256*hash01(uint2(i,0),1))/STRETCH+hash01(uint2(i/STRETCH,0),9));
 }
@@ -28,7 +26,6 @@ float4 whirl(float along,float then,float wide,float row) { return rough(noise,w
 
 void born(inout Parcel p,uint i,float age,float now) {
     uint2 key=uint2(i,asuint(now));
-    // In order along the rim, so that those worked on together write to the same part of the card's memory.
     float cell=(float(i/STRETCH)+hash01(key,2))*STRETCH/b.weft.z*WEAVE.x-b.lap.y;
     float along=b.lap.x+FINEST*WIDENS*sinh(cell/WIDENS);
     float then=now-age, deep=hash01(key,3);
@@ -54,16 +51,13 @@ void born(inout Parcel p,uint i,float age,float now) {
     p.velocity=float4(v+float3(0,9.81*age,0),age);
 }
 
-// The parcels of a lot are close together: what they add to a cell is summed up among them first, as the card's memory takes such sums one
-// after the other. A cell whose place in the lot's list another has taken gets them straight.
-static const uint LIST=1024; // twice as many or half cost .3 to .5 ms a picture more where four share a step
+static const uint LIST=1024;
 static const uint COARSE=256;
 static const uint NONE=0xffffffff;
 groupshared uint cells[LIST];
 groupshared uint sums[LIST];
 groupshared uint coarse[COARSE];
 groupshared uint much[COARSE*4];
-/// Adds `counts` to the cell `c` of the fine ones, or with `flying` of those four times as large.
 void add(uint3 c,uint counts,bool flying) {
     if(counts==0) return;
     uint3 size=WEAVE/4;
@@ -83,7 +77,6 @@ void shove(uint3 c,uint counts,int3 momentum) {
     [unroll] for(uint n=0;n<4;n++) push[4*k+n].add(all[n]);
 }
 
-/// Steps parcel `i`; `p` is where it is then, `loose` how much of it flies alone. False if it is not falling.
 bool step(uint i,out Parcel p,out float loose) {
     loose=0;
     p=(Parcel)0;
@@ -147,7 +140,7 @@ void cs_main(uint3 lot:SV_GroupID,uint within:SV_GroupIndex) {
         float3 at=weaveAt(b,b.lap,p.at.xyz);
         if(all(at>=1) && all(at<float3(WEAVE)-1)) {
             float counts=p.at.w*COUNTED;
-            shove(uint3(at)/2,uint(4*counts),int3(4*counts*p.velocity.xyz)); // what moves them is needed everywhere
+            shove(uint3(at)/2,uint(4*counts),int3(4*counts*p.velocity.xyz));
             bool seen=at.x>=b.sight.x && at.x<=b.sight.y;
             float3 centre=at-0.5, f=frac(centre);
             if(seen) [unroll] for(uint k=0;k<8;k++) {
@@ -156,7 +149,6 @@ void cs_main(uint3 lot:SV_GroupID,uint within:SV_GroupIndex) {
                 add(uint3(centre)+delta,uint(counts*w.x*w.y*w.z+0.5),false);
             }
             float3 large=at/4-0.5;
-            // To one of the eight about it, the nearer the likelier: hundreds are counted into each.
             if(seen && loose>0) add(min(uint3(max(large,0)+float3(hash01(uint2(i,0),11),hash01(uint2(i,0),12),hash01(uint2(i,0),13))),WEAVE/4-1),uint(counts*loose+0.5),true);
         }
     }

@@ -29,7 +29,7 @@ static const uint WIDE=4;
 [format("r32f")] RWTexture3D<float> cloth;
 #else
 static const uint WIDE=1;
-[format("rg16f")] WTexture3D<float2> cloth; // and what the air has torn off, as VEIL has it, for both to be read at once
+[format("rg16f")] WTexture3D<float2> cloth;
 Texture3D<float> torn;
 SamplerState linearClamp;
 #endif

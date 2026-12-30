@@ -21,10 +21,8 @@ Texture3D<float4> light;
 [format("rgba16f")] WTexture2D<float4> far; // x how many metres away it is, yzw how far it has come since the last frame, in metres
 Texture2D<float4> heaps;
 #ifdef PARCELS
-Texture3D<float2> cloth; // how much of each cell is water, and what a metre of the drops in it dims that the air has torn off, from shaders/cascadeweave.slang
+Texture3D<float2> cloth; // how much of each cell is water, from shaders/cascadeweave.slang
 Texture3D<float4> veer; // and in cells twice as large
-// What dims the light more than 0.375 metres off, in cells four times as large, from this file with SHINE: on four ways to the open sky, and on
-// the fifth and to the sun.
 #ifdef SHINE
 [format("rgba16f")] WTexture3D<float4> ways;
 [format("rgba16f")] WTexture3D<float4> rest;
@@ -58,8 +56,6 @@ float lumps(float3 q,float size,float tall,float up=0) {
 }
 
 #ifdef PARCELS
-/// Where `q` lies among the cells. They hold the water as it stood a moment ago, when the last of the frames that share a step had it whole
-/// (src/render/cascade.zig, `sharers`): it has fallen on since.
 float3 wovenAt(float3 q) {
 #ifdef SHINE
     return weaveAt(b,b.weft,q)/WEAVE;
@@ -75,13 +71,10 @@ float wet(float3 q,out float about) {
     about=veer.SampleLevel(linearClamp,uv,0).w;
     return cloth.SampleLevel(linearClamp,uv,0).x;
 }
-/// How much the small lumps count about here: beaten to froth in some places, and smooth in others, no two stretches alike.
 float beaten(float3 q) { return shown(0.4)<=0 ? 1 : 0.6+0.95*smoothstep(0.35,0.75,lumps(q,17,3)); }
-/// That where the sightline is now: it is the same a hand's breadth on.
 static float much=1;
 /// Where the water is that small lumps have pushed out to `q`: they ride down with it, finer than its cells are.
 float3 pushedBy(float3 q) {
-    // From far off, and right at the lip, none of them shows.
     float sets=smoothstep(0.1,1,fallen(q));
     if(sets<=0 || shown(0.4)<=0) return q;
     float out_=0.33*shown(0.4)*(lumps(q,1.3,2.6)-0.5);
@@ -89,13 +82,11 @@ float3 pushedBy(float3 q) {
     if(covers<0.05) out_+=0.09*shown(0.06)*(lumps(q,0.18,5)-0.5)+0.05*shown(0.03)*(lumps(q,0.08,6)-0.5);
     return q-float3(0,0,much*sets*out_);
 }
-/// How much of `q` is water once its lumps are pushed out, and among the cells `lies` where it was before.
 float held(float3 q,out float3 lies) {
     lies=wovenAt(pushedBy(q));
     return any(lies<0) || any(lies>1) ? 0 : cloth.SampleLevel(linearClamp,lies,0).x;
 }
 float solid(float water) { return saturate(10*(water-0.008)); }
-/// How far it stands out from what is about it, 0 to 1.
 float stands(float water,float3 lies) {
     float about=any(lies<0) || any(lies>1) ? 0 : veer.SampleLevel(linearClamp,lies,0).w;
     return saturate(0.5+0.3*log2((water+0.004)/(about+0.004)));
@@ -106,19 +97,17 @@ float dense(float3 q,out float lump) {
     lump=stands(water,lies);
     return solid(water);
 }
-/// What a metre of those drops dims.
 float veil(float3 q) {
     float3 uv=wovenAt(q);
     return any(uv<0) || any(uv>1) ? 0 : (0.4+fallen(q))*cloth.SampleLevel(linearClamp,uv,0).y;
 }
-/// What a metre there dims, water and drops, but for the small lumps on the water.
 float dimmed(float3 q) {
     float3 uv=wovenAt(q);
     if(any(uv<0) || any(uv>1)) return 0;
     float2 here=cloth.SampleLevel(linearClamp,uv,0);
     return THICK*saturate(10*(here.x-0.008))+(0.4+fallen(q))*here.y;
 }
-/// What lies `reach` metres along `way`, looked at closer the nearer it is: the stretches from `first` to `end` of its six.
+/// What lies `reach` metres along `way`, looked at closer the nearer it is.
 float before(float3 q,float3 way,float reach,int first,int end) {
     float sum=0, from=first==0 ? 0 : reach*float(1<<first)/64;
     [unroll] for(int k=first;k<end;k++) {
@@ -128,7 +117,6 @@ float before(float3 q,float3 way,float reach,int first,int end) {
     }
     return sum;
 }
-/// The ways to the open sky.
 static const float3 OPEN[5]={normalize(float3(0,-0.2,1)),normalize(float3(0,-1,0.5)),normalize(float3(1,-0.3,0.6)),normalize(float3(-1,-0.3,0.6)),normalize(float3(0,0.8,0.8))};
 /// Whether more or less than the mean comes down about here, -0.5 to 0.5.
 float stream(float3 q) {
@@ -207,7 +195,6 @@ float dense(float3 q,out float lump) {
 float3 toSheet(float3 v,float2 n) { return float3(dot(v.xz,float2(n.y,-n.x)),-v.y,-dot(v.xz,n)); }
 float3 fromSheet(float3 v,float2 n) { float2 xz=v.x*float2(n.y,-n.x)-v.z*n; return float3(xz.x,-v.y,xz.y); }
 
-/// The sun's way through the sheet at `q`, where the rim slants and so does the sheet.
 float3 through(float3 q,float2 n,out float slant) {
     float3 sun=toSheet(b.sun.xyz,n);
     float u=alongJet(b,q.x);
@@ -328,7 +315,6 @@ void cs_main(uint3 lot:SV_GroupID,uint within:SV_GroupIndex) {
 #endif
         }
         // Deeper in, where little of it is still seen, it is lit as just before.
-        // Lit anew once what has been seen since, this step with it, counts for something.
         float alpha=1-exp(-(THICK*here+thin)*step);
         if(anew || (tr>0.4 && since+tr*alpha>=0.1)) {
             since=0;
@@ -371,7 +357,6 @@ void cs_main(uint3 lot:SV_GroupID,uint within:SV_GroupIndex) {
             float3 sunny=sunlight*reached*(0.22*facing*exp(-1.1*shade)+0.16*exp(-0.15*shade));
 #ifdef PARCELS
             // Thrown on from drop to drop, light gets deeper than it came straight.
-            // From a little before the water: a cell holds what lies deeper in as well.
             float3 cell=wovenAt(q)+float3(0,0,0.13/20);
             float4 four=ways.SampleLevel(linearClamp,cell,0), last=rest.SampleLevel(linearClamp,cell,0);
             shade=before(q,across,6,0,2)+last.y;
@@ -384,7 +369,6 @@ void cs_main(uint3 lot:SV_GroupID,uint within:SV_GroupIndex) {
             float open=exp(-1.1*dense(q+float3(0,-0.5,0.7),other)-1.3*dense(q+float3(0,-1,2),other)-dense(q+float3(0,-1.5,4.5),other));
 #ifdef PARCELS
             open=0;
-            // The first hand's breadth is much the same on all of them.
             float close=before(q,float3(0,-0.18,0.63),3,0,1);
             [unroll] for(int k=0;k<5;k++) open+=0.2*exp(-0.3*(close+before(q,OPEN[k],3,1,3)+(k<4 ? four[k] : last.x)));
 #endif

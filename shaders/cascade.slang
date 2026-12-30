@@ -8,29 +8,27 @@ struct Basin {
     float4 foam; // what light keeps of itself each time it is thrown on, in water full of air; w cubic metres over a metre of the rim a second
     float4 clear; // and in water that the fall has beaten none into yet; w 1 where the air is left to itself, or 0
     float4 weft; // the falling water's own cells: x where along the rim they are finest, in the jet's metres, y how many lie before it, z how many parcels there are, w how many pixels wide those are that it is marched through
-    float4 weft_was; // xy the last frame's; z how many stretches of the rim shoot up water, each by itself, w which of every four pixels the spray is marched through where frames share a step, 0 to 3
+    float4 weft_was; // xy the last frame's
     float4 bends[16]; // how far the rim stands out beyond its radius, metres, at 64 even steps along it
     float4 turn; // xy which of every four pixels the falling water is marched through this frame, zw how far the frame is drawn off its pixels
     float4x4 was; // the last frame's view, drawn on its pixels; all 0 for none
-    float4 lap; // a step of the parcels, which some frames share: xy the cells it is counted into, as weft; z the clock it ends at, w how long it is
-    float4 sight; // the first and the last of the cells along the rim that can be in sight while they are used: xy of those the step is counted into, zw of those that are there. The others are left as they were
-    float4 take; // x how many frames share it, y which of them this is, z how long ago the falling water stood as its cells have it, w 1 where the spray is marched beside the falling water and has the last frame's
+    float4 lap;
+    float4 sight;
+    float4 take;
 };
-/// Which of every four pixels the spray is marched through this frame.
 float2 quarter(Basin b) { uint i=uint(b.weft_was.w); return float2(i==1 || i==2,i==1 || i==3); }
 struct Parcel {
     float4 at; // xyz, diameter in mm (negative for entrained air)
     float4 velocity; // xyz, remaining life
 };
-/// Water shot up from the foot (src/render/cascade.zig, `shots`): a head on a stem that stands on the pool.
 struct Shot {
     float3 head;
-    float wide; // from its middle to its face
+    float wide;
     float3 root;
-    float thick; // 0 for none
-    float young, since, seed, up; // 1 until it comes apart and falling then; seconds since; where in the noise it has its form; metres a second
+    float thick;
+    float young, since, seed, up;
 };
-static const uint ALIVE = 4; // of those for each stretch at once
+static const uint ALIVE = 4;
 static const uint3 BOX = uint3(128,40,128);
 static const uint GLASS = 128*40*128*5;
 float2 radial(Basin b, float u) {
@@ -71,7 +69,6 @@ float4 rough(Texture2D<float4> noise, SamplerState wrap, float2 q) {
     float2 f = frac(q);
     return noise.SampleLevel(wrap,(floor(q)+f*f*(3-2*f)+0.5)/256,0)-0.5;
 }
-/// sky.slang's billows, from a table of their own (src/render/clouds.zig, `heaps`): four slices a texel, so that one read has the two about `p`.
 float billow(Texture2D<float4> heaps, SamplerState linearClamp, float3 p) {
     float z=frac(p.y)*36, slice=min(floor(z),35), three=floor(slice/3), at=slice-3*three;
     float4 v=heaps.SampleLevel(linearClamp,(float2(fmod(three,4),floor(three/4))*42+1+frac(p.xz)*40)/float2(168,126),0);
@@ -136,14 +133,9 @@ static const float BEFORE=33; // how many lie behind the sheet
 static const float COUNTED=16777216;
 /// Water above the crest still has cells, up to here.
 static const float ABOVE=1.5;
-/// How many of the parcels are worked on as one stretch of the rim.
 static const uint STRETCH = 65536;
-/// What a metre of the drops dims that the air has torn off, where one of its cells were all water and has hardly begun to fall: they are small, and so many.
 static const float TORN=900;
-/// The texel that thread `within` of lot `lot` works on, eight by eight to a lot: rays side by side meet the same water, and wait less for each other. It may
-/// lie outside `size`.
 uint2 tiled(uint lot,uint within,uint2 size) { uint wide=(size.x+7)/8; return 8*uint2(lot%wide,lot/wide)+uint2(within%8,within/8); }
-/// The cell of a grid that thread `within` of lot `lot` works on, where a lot has a block of them: neighbours all round read much the same.
 uint3 blocked(uint lot,uint within,uint3 block,uint3 size) {
     uint3 n=size/block;
     return block*uint3(lot%n.x,lot/n.x%n.y,lot/(n.x*n.y))+uint3(within%block.x,within/block.x%block.y,within/(block.x*block.y));
@@ -162,7 +154,6 @@ float3 weaveAt(Basin b,float4 weft,float3 q) {
         (sqrt(max(q.y,-ABOVE)+2*ABOVE)-sqrt(ABOVE))/weaveRow(b),
         BEFORE+(q.z-b.pool.y*fallen(q))/weaveDeep(q));
 }
-/// How many of the parcels' `lots` the frames before `take` of the `takes` that share a step have: src/render/weave.zig, `begun`.
 uint begun(uint lots,uint take,uint takes) { return uint(max(0,int(5*take*lots/(4*takes))-int(lots/4))); }
 uint weaveIndex(uint3 c) { return c.x+WEAVE.x*(c.y+WEAVE.y*c.z); }
 /// The lip's shelves of rock at a place along it, wide ones, steps on them and rills on those.

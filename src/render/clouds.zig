@@ -52,7 +52,6 @@ pub fn map(allocator: std.mem.Allocator) ![]f16 {
     return out;
 }
 
-/// The billows, slice by slice; the caller frees them.
 fn billowVolume(allocator: std.mem.Allocator) ![]f32 {
     const volume = try allocator.alloc(f32, billow_side * billow_side * billow_slices);
     errdefer allocator.free(volume);
@@ -64,12 +63,9 @@ fn billowVolume(allocator: std.mem.Allocator) ![]f32 {
     return volume;
 }
 
-/// Cells across and down `heaps`, each of three slices and the one above them.
 const heap_cells = [2]u32{ 4, 3 };
 pub const heap_size = [2]u32{ heap_cells[0] * billow_cell, heap_cells[1] * billow_cell };
 
-/// The billows alone as `rgba8_unorm` texels, a sixth of their bytes in the map: for passes that read them many times a pixel they then
-/// stay in the card's nearest memory (shaders/cascade.slang, `billow`).
 pub fn heaps(allocator: std.mem.Allocator) ![]u8 {
     const volume = try billowVolume(allocator);
     defer allocator.free(volume);
