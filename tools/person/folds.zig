@@ -297,7 +297,6 @@ fn hit(s: surface.Surface, grid: *const Grid, eyes: [2]model.Eye, p: V, way: V) 
     return best;
 }
 
-/// Moeller and Trumbore's.
 fn cut(a: V, b: V, c: V, p: V, way: V) ?f32 {
     const e = b - a;
     const f = c - a;

@@ -46,7 +46,6 @@ struct People<Base : ISurface> : ISurface {
 
     override static void among(float4 hairs) { about = hairs; }
 
-    /// Jimenez et al. 2010, Nagano et al. 2015.
     override static void strained(inout Surface s, float much) {
         if (!is_skin) return;
         float pressed = 1 - exp(min(0, 1.4 * much)), drawn = saturate(1.6 * much);
@@ -76,7 +75,6 @@ struct People<Base : ISurface> : ISurface {
         }
         if (!is_skin) return Base.respond(s, light, v, gloss);
         float n_dot_l = dot(s.normal, light.to);
-        // Chan 2018.
         float in_reach = saturate(dot(s.round, light.to) + 2 * kept * kept);
         float3 sent = s.base_color * max(n_dot_l, 0) * in_reach / PI;
         sent += thin * float3(0.11, 0.012, 0.010) * saturate(0.25 - 0.75 * n_dot_l) / PI;
@@ -90,7 +88,6 @@ struct People<Base : ISurface> : ISurface {
         return sent;
     }
 
-    /// Two lobes, as Graham et al. 2013 measured them on foreheads and cheeks.
     static float lobes(float3 n, float3 to, float3 v, float roughness, float source) {
         float3 h = normalize(v + to);
         float n_dot_h = saturate(dot(n, h)), n_dot_v = max(dot(n, v), 1e-4), n_dot_l = saturate(dot(n, to));
@@ -139,7 +136,6 @@ struct People<Base : ISurface> : ISurface {
                     shine *= 1 - 0.7 * saturate(much);
                 }
             }
-            // Chiang et al. 2016.
             return glossy + (s.base_color * around.light * getsPast(0.5 * past, s.base_color) + (0.07 + 0.10 * pow(s.base_color, 0.6)) * free * shine * exp(-past)) / PI;
         }
         if (!is_skin && damp > 0) {
@@ -198,7 +194,6 @@ float3 glint(Surface s, float3 v) {
 
 typealias RealisticPeople = People<LayeredRealistic>;
 
-/// Marschner et al. 2003's three ways, in Karis 2016's fits, without the tilt of the scales.
 float3 hairShines(float3 c, float roughness, float3 t, float3 l, float3 v) {
     c = max(c, 1e-3);
     float sin_l = clamp(dot(t, l), -1, 1);
@@ -235,7 +230,6 @@ float3 hairPasses(float3 c, float3 t, float3 l, float3 v, float seen, float amon
     return manyTimes(c, seen * among) * around * pow(c / dot(c, float3(0.2126, 0.7152, 0.0722)), 0.5 * (1 - seen));
 }
 
-/// Zinke et al. 2008; the pigment is Chiang et al. 2016's.
 float3 getsPast(float hairs, float3 c) {
     float3 absorbs = log(max(c, 1e-3)) / 5.9;
     return exp(-hairs * (1 - 0.65 * exp(-2 * absorbs * absorbs)));

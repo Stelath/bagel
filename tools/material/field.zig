@@ -91,7 +91,6 @@ pub fn openness(m: Maker, height: Field, reach: f32) !Field {
 pub fn distance(m: Maker, mask: Field) !Field {
     const out = try m.field();
     for (out, mask) |*o, on| o.* = if (on > 0.5) 0 else std.math.inf(f32);
-    // Felzenszwalb and Huttenlocher 2012.
     const n = m.side * 3;
     const line = try m.gpa.alloc(f32, n);
     const from = try m.gpa.alloc(usize, n);

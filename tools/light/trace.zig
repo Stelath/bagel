@@ -86,7 +86,6 @@ const Tree = struct {
             return at;
         }
 
-        /// Least surface times things (Wald 2007).
         fn split(b: *Builder, p: Part) u32 {
             const bins = 16;
             var middles: Box = .{};
@@ -350,7 +349,6 @@ pub const World = struct {
                 d: V,
                 hit: *Hit,
 
-                /// Möller and Trumbore 1997.
                 fn leaf(s: *const @This(), index: u32, far: *f32) bool {
                     const k = &s.p.shape.packs[index];
                     const d = wide(s.d);

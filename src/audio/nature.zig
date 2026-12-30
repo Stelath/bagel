@@ -66,14 +66,11 @@ const air_parts = [_]Spectrum{ air.noise(72, 440, -0.5, 0.013), air.noise(300, 2
 const water_parts = [_]Spectrum{ air.noise(95, 495, -0.3, 0.011), air.noise(380, 1730, -0.3, 0.016), air.noise(1400, 7100, -0.3, 0.010), air.noise(4900, 17_000, -0.2, 0.006) };
 const ear_wind: Spectrum = air.noise(20, 110, -1, 0.00026);
 const blown = air.noise(4000, 14_000, 0, 0.0012);
-/// On wet rock, into a pool (Galbrun and Ali 2013), and the thud a heavy strand adds.
 const on_rock = air.noise(800, 14_000, -0.4, 0.125);
 const in_pool = air.noise(330, 5500, -0.5, 0.22);
 const thud = air.noise(50, 420, -0.4, 0.045);
-/// Bolin and Abom 2010; Tollefsen and Byrne 2011.
 const small_wave = air.noise(420, 6000, -0.45, 0.7);
 const large_wave = air.noise(70, 1700, -0.5, 0.7);
-/// Dallas and Tollefsen 2015.
 const plunge = air.noise(45, 230, -0.3, 0.45);
 const rush = air.noise(700, 7000, -0.5, 0.020);
 const hiss = air.noise(2600, 15_000, -0.25, 0.017);
@@ -542,7 +539,6 @@ pub const Nature = struct {
         const eye = last.eye;
         const start = @max(n.due, m.clock.load(.acquire));
         var p = at;
-        // Few 1969.
         const heading = tau * n.unit();
         const parts = 44;
         for (0..parts) |i| {
@@ -948,7 +944,6 @@ const splat_bands = blk: {
     break :blk [_]mixer.Band{ .of(500, 4500, -0.4), .of(900, 7000, -0.3), .of(1500, 9000, -0.2), .of(2200, 13_000, -0.1) };
 };
 
-/// van den Doel 2005.
 fn bubble(hz: f32, gain: f32) mixer.Sound {
     const r = 3.26 / hz;
     const damping = 0.13 / r + 0.0072 / (r * @sqrt(r));

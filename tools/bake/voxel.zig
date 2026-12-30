@@ -1,5 +1,3 @@
-//! Loubet and Neyret 2017.
-
 const std = @import("std");
 const baked = @import("baked");
 const bake = @import("bake.zig");

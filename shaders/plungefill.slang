@@ -13,7 +13,6 @@ float3 pointAt(float age, int i) {
     return p + 2 * PI * float(round) * float3(1, 0, 1);
 }
 
-/// Catmull and Rom 1974.
 float3 between(float3 p[4], float t) {
     return p[1] + 0.5 * t * (p[2] - p[0] + t * (2 * p[0] - 5 * p[1] + 4 * p[2] - p[3] + t * (3 * (p[1] - p[2]) + p[3] - p[0])));
 }

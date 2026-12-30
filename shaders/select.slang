@@ -1,4 +1,3 @@
-// Haar and Aaltonen 2015; Nanite.
 import shared;
 
 ConstantBuffer<View> view;

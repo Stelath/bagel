@@ -69,7 +69,6 @@ void cs_spray(uint3 id : SV_DispatchThreadID) {
         if (THROWN) chance *= lands * smoothstep(0.3, 0.7, w.air) * (1 - smoothstep(LIP_AGAIN - 1, LIP_AGAIN, w.curl));
         if (random(seed) >= chance) continue;
         float ahead = lands * random(seed);
-        // Erinin et al. 2023, who measured a breaker's.
         float up = sqrt(2 * G * drop) * lerp(0.35, 1.5, burst * random(seed) * random(seed)) * lerp(0.6, 1, lands);
         float2 aside = float2(-flow.y, flow.x) * (random(seed) - 0.5);
         float2 out_way = flow * up * lerp(0.2, 1.2, random(seed)) + aside * lerp(0.5, 1.4, burst);

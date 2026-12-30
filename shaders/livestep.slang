@@ -110,7 +110,6 @@ struct Flux {
     float above;
 };
 
-/// Harten, Lax and van Leer's flux.
 Flux between(Face a, Face b, float ha, float hb) {
     float z = max(a.z, b.z);
     float l = max(a.h + a.z - z, 0);
@@ -229,7 +228,6 @@ void cs_step(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint loca
     float level = stream.w > 0 ? stream.x + live.level : live.map.z;
     if (o.h < 0.05 && ground > level) o.h = max(o.h - SINK * live.step, 0);
 
-    // Kennedy et al. 2000.
     float rise = (o.h - was.h) / live.step;
     float going = saturate(4 * white.y);
     float breaking = smoothstep(lerp(0.35, 0.1, going), lerp(0.6, 0.25, going), rise / sqrt(G * max(o.h, 0.02))) * smoothstep(0.1, 0.3, rise) * smoothstep(0.01, 0.05, o.h);

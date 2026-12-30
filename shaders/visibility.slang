@@ -95,7 +95,6 @@ VsOutShadow vs_shadow(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     return o;
 }
 
-/// Wyman and McGuire 2017.
 float cutoffAt(float cutoff, uint2 pixel) {
     if (view.frame == 0 || cutoff <= 0) return cutoff;
     uint h = pixel.x * 0x8da6b343u ^ pixel.y * 0xd8163841u ^ view.frame * 0xcb1ab31fu;

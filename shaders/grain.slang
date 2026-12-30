@@ -138,7 +138,6 @@ float3 anyWay(inout uint seed) {
     return float3(sqrt(1 - z * z) * float2(cos(a), sin(a)), z);
 }
 
-/// Schiller and Naumann 1933.
 float dragOn(float radius, float density, float rush) {
     float across = 2 * radius;
     float reynolds = max(rush * across / 1.33e-5, 1e-3);

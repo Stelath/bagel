@@ -9,7 +9,6 @@ static const float TILE = 32;
 static const float TILE_TEXELS = 512;
 static const float FINE_TILE = 4;
 
-/// Cox and Munk 1954.
 float3 windSlopes(float2 wind) {
     float speed = length(wind);
     float2 axis = wind / max(speed, 1e-4);
@@ -88,7 +87,6 @@ struct ShoreWave {
     float foam;
 };
 
-/// Green's law.
 ShoreWave shoreWave(float4 shore, float2 xz, float arrival, float depth) {
     ShoreWave o = { 0, 0, 0 };
     if (depth <= 0.01 || arrival > 40 || shore.z <= 0) return o;
@@ -123,7 +121,6 @@ float2 runUp(float4 shore, float2 xz, float h) {
 float dampAt(float tide, float2 xz, float h) {
     float ragged = 0.16 * (valueNoise(xz / 2.3, 4096, 80) - 0.5) + 0.08 * (valueNoise(xz / 0.6, 4096, 86) - 0.5);
     float left = 1 - h / max(tide, 0.01) + ragged;
-    // Nolet 2014.
     return 0.3 * smoothstep(0, 0.6, left) + 0.55 * smoothstep(0.32, 0.44, left);
 }
 
@@ -177,7 +174,6 @@ Foam foamAt(float2 p, float share, float pixel, uint first = 0) {
     return o;
 }
 
-/// Vlachos 2010.
 Foam foamOn(float2 p, float2 flow, float time, float share, float pixel) {
     static const float TURN = 1.4;
     if (share <= 0.01 || dot(flow, flow) < 1e-4) return foamAt(p, share, pixel);

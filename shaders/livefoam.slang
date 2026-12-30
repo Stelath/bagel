@@ -21,7 +21,6 @@ static const float BORN = 37.5;
 static const float3 BOIL = float3(0.95, 0.38, 0.15);
 static const float3 DRIVE = float3(0.24, 0.2, 0.11);
 
-/// Svendsen 1984.
 static const float LEFT = 4;
 static const float DEEP = 4;
 /// 0.1 m/s each way where waves are half a metre high, as drifters in the surf show (Spydell and Feddersen 2009).

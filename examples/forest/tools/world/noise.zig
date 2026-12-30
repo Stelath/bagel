@@ -75,7 +75,6 @@ pub fn fbm(x0: f32, y0: f32, seed: u32, octaves: u32, gain: f32) f32 {
     return sum / norm;
 }
 
-/// Ridged fractal (Musgrave).
 pub fn ridged(x0: f32, y0: f32, seed: u32, octaves: u32, gain: f32) f32 {
     var x = x0;
     var y = y0;

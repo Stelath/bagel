@@ -11,7 +11,6 @@ static const float LOOSE = 0.06;
 static const float TIGHT = 0.01;
 static const uint SPLIT = 3;
 static const float IOR = 1.33;
-/// Lagarde 2013.
 static const float SOAKED = 0.6;
 static const float WET_SAND = 0.34;
 
@@ -101,7 +100,6 @@ float3 refracted(ConstantBuffer<View> view, Texture2D<float4> scene, Texture2D<f
     return scene.SampleLevel(sky_sampler, bp / view.size, 0).rgb;
 }
 
-/// Henyey and Greenstein 1941.
 static const float AHEAD = 0.8;
 float thrown(float c) {
     return (1 + AHEAD) / (4 * PI) * pow(1 + AHEAD * AHEAD - 2 * AHEAD * c, -1.5);

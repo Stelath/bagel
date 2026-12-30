@@ -1,4 +1,3 @@
-// Burley's profile (Christensen and Burley 2015).
 import shared;
 import fromdepth;
 
@@ -15,7 +14,6 @@ StructuredBuffer<Material> materials;
 Texture2DArray<float4> b0, b1, b2, b3;
 SamplerState material_sampler;
 
-/// Near what d'Eon and Luebke (2007) measured.
 static const float REACH = 0.0008;
 
 [shader("vertex")]
@@ -68,7 +66,6 @@ float4 fs_spread(float4 position : SV_Position) : SV_Target {
     float3 sum = 0;
     float3 weight = 0;
     for (uint i = 0; i < TAPS; i++) {
-        // Golubev 2019.
         float u = 1 - (float(i) + 0.5) / float(TAPS);
         float g = 1 + 4 * u * (2 * u + sqrt(1 + 4 * u * u));
         float r = 3 * d.x * log((1 + pow(g, -1.0 / 3) + pow(g, 1.0 / 3)) / (4 * u));

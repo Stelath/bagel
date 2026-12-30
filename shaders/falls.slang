@@ -469,7 +469,6 @@ float4 fs_sheet(SheetOut input) : SV_Target {
     float fresnel = fresnelSchlick(saturate(dot(film_n, v)), float3(0.02)).x;
     float3 film = min(fresnel, lerp(0.08, 0.5, level)) * skyDiffuse(normalize(r), false) * kept;
     float3 light = waterLight(view.eye.xyz, p, n, sunAt(view.eye.xyz, p + n * 0.06));
-    // Soaked ground and rock are darker (Lagarde 2013).
     float wet = inside * lerp(0.35, 0.6, level * smoothstep(0.35, 0.6, valueNoise(p.xz * 0.9 + 300, 4096, 361)));
     float a = wet + (1 - wet) * white * 0.85;
     float3 c = lerp(film / max(wet, 0.05) * inside, light, saturate(white * 0.85 / max(a, 1e-3)));

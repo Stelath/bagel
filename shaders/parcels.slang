@@ -15,5 +15,4 @@ float alone(float4 there,float sets) { return sets/(1+there.w/LOOSE); }
 float3 dragged(float3 past,float alone,float dt) { return past*min(0.5,dt*alone*9.81*length(past)/(FALLS_AT*FALLS_AT)); }
 
 float thrownOn(float shade,float first) { return first*exp(-shade)+0.12*exp(-0.22*shade)+0.075*exp(-0.04*shade); }
-/// Bohren 1987.
 float thrownThrough(float shade,float first) { return first*exp(-shade)+0.45/(1+0.75*0.15*shade); }

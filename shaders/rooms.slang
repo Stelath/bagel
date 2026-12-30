@@ -125,7 +125,6 @@ Measured unpackMeasured(uint4 v) {
     return m;
 }
 
-/// Clarberg 2008.
 float3 wayAt(float2 u) {
     float2 q = 2 * u - 1;
     float s = 1 - (abs(q.x) + abs(q.y));

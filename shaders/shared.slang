@@ -1091,7 +1091,6 @@ float foldShare(float3 left, float y) {
     return slope / max(y + slope * (1 - left.x), 1e-6);
 }
 
-/// Graham et al. 2013.
 float filmShare(float roughness) { return clamp(1.15 - 2.1 * roughness, 0.15, 0.6); }
 
 static const float DEEP_LEAF = 0.19;
@@ -1274,7 +1273,6 @@ struct Pane {
     float4 map;
 };
 
-/// Schlick 1994.
 float paneMirrors(float sheets, float slant) {
     float f = 0.042 + 0.958 * pow(1 - slant, 5);
     float faces = 2 * sheets;
@@ -1304,7 +1302,6 @@ struct MirrorOut {
     }
 };
 
-/// Henyey and Greenstein 1941.
 float hgPhase(float g, float c) {
     return (1 - g * g) / (4 * PI * pow(1 + g * g - 2 * g * c, 1.5));
 }

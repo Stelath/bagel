@@ -86,7 +86,6 @@ const Rock = struct {
     }
 };
 
-/// Moller and Trumbore 1997.
 fn cross3(p: Vec3, d: Vec3, t: [3]Vec3) ?f32 {
     const a = t[1] - t[0];
     const b = t[2] - t[0];

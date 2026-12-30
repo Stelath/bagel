@@ -6,12 +6,10 @@ interface IVolume {
     static float3 place(float3 p);
 }
 
-/// Bouthors and others 2008.
 static const float VOLUME_THROWN = 0.5;
 static const float VOLUME_ONWARD = 0.763;
 static const float VOLUME_EVEN = 0.1185;
 
-/// Jendersie and d'Eon 2023, without the narrow peak.
 float2 volumeLobes(float c) {
     static const float G = 0.5938, AL = 27.11;
     return float2(hgPhase(G, c) * (1 + AL * c * c) / (1 + AL * (1 + 2 * G * G) / 3), hgPhase(0.58, c));

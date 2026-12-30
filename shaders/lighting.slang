@@ -28,7 +28,6 @@ float2 brushedAlpha(float alpha, float brushed) {
     return max(alpha * sqrt(2 / (1 + along * along)) * float2(1, along), MIN_ROUGHNESS * MIN_ROUGHNESS);
 }
 
-/// Heitz 2014.
 float distributionGGX(float3 h, float2 alpha) {
     float3 to = float3(h.xy / alpha, h.z);
     float d = dot(to, to);
@@ -44,7 +43,6 @@ float3 fresnelSchlick(float v_dot_h, float3 f0) {
     return f0 + (1 - f0) * f;
 }
 
-/// Karis 2014, after Lazarov 2013.
 float3 specularAlbedo(float3 f0, float roughness, float n_dot_v) {
     float4 r = roughness * float4(-1, -0.0275, -0.572, 0.022) + float4(1, 0.0425, 1.04, -0.04);
     float a004 = min(r.x * r.x, exp2(-9.28 * n_dot_v)) * r.x + r.y;
@@ -125,7 +123,6 @@ Surface materialSurface<T : ITextures>(Material m, float3 place, out float mask,
 #ifdef WEATHER
 static bool wetted = false;
 
-/// Lagarde 2013.
 void wet(inout float3 base_color, inout float roughness, float metallic, bool foliage, float up) {
     float w = sky.fog.w * (foliage ? 0.5 : 1) * lerp(0.6, 1, saturate(up));
     float porosity = saturate((roughness - 0.5) / 0.4);
@@ -456,7 +453,6 @@ float facingShare(float3 way, float3 n) {
     return lerp(1, q * q * lerp(3, 4 * q, r), 2 * r / (1 + r));
 }
 
-/// Jimenez et al. 2016, equation 10.
 float3 inFold(float open, float3 albedo) {
     float3 a = 2.0404 * albedo - 0.3324;
     float3 b = -4.7951 * albedo + 0.6417;
@@ -517,7 +513,6 @@ float3 answer<A : ISurface>(Surface s, float2 uv, float3 v, float gloss, float2 
                 a.open = lerp(a.open, PI * mirrored.rgb, smooth * mirrored.w);
             }
             a.light *= inFold(folded, s.base_color * (1 - s.metallic));
-            // Lagarde and de Rousiers 2014.
             a.open *= saturate(pow(saturate(dot(n, v)) + folded, exp2(-16 * s.roughness * s.roughness - 1)) - 1 + folded);
         } else if (shadow.baked > 0) {
             float3 light = e;

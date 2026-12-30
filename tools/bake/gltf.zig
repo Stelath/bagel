@@ -824,7 +824,6 @@ fn place(m: Mat4) ?baked.Place {
     for ([_]V{ y, z }) |c| if (!(@abs(@reduce(.Add, c * c) - scale * scale) < close)) return null;
     for ([_]V{ x * y, y * z, z * x }) |c| if (!(@abs(@reduce(.Add, c)) < close)) return null;
     if (!(determinant(m) > 0)) return null;
-    // Shepperd 1978.
     const d = [4]f32{ x[0] - y[1] - z[2], y[1] - x[0] - z[2], z[2] - x[0] - y[1], x[0] + y[1] + z[2] };
     const most = std.mem.findMax(f32, &d);
     var q: [4]f32 = switch (most) {

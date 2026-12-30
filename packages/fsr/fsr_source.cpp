@@ -42,16 +42,16 @@ extern "C" FfxErrorCode ffxGetPermutationBlobByIndex(FfxEffect effect, FfxPass p
             for (uint32_t k = 1; k < count && k <= 7; k++) ids[id].args[k - 1] = w[k];
         };
         switch (op) {
-        case 5: ids[w[1]].name = reinterpret_cast<const char *>(w + 2); break;  // OpName
-        case 71:                                                               // OpDecorate
+        case 5: ids[w[1]].name = reinterpret_cast<const char *>(w + 2); break;
+        case 71:
             if (w[2] == 33) ids[w[1]].binding = w[3];
             if (w[2] == 34) ids[w[1]].set = w[3];
             if (w[2] == 24) ids[w[1]].read_only = true;
             break;
-        case 72: if (w[3] == 24) ids[w[1]].read_only = true; break;  // OpMemberDecorate
-        case 25: case 26: case 28: case 30: case 32: keep(w[1]); break;  // OpTypeImage to OpTypePointer
-        case 43: keep(w[2]); break;                                      // OpConstant
-        case 59: {                                                       // OpVariable
+        case 72: if (w[3] == 24) ids[w[1]].read_only = true; break;
+        case 25: case 26: case 28: case 30: case 32: keep(w[1]); break;
+        case 43: keep(w[2]); break;
+        case 59: {
             const Id &variable = ids[w[2]];
             const uint32_t storage = w[3];
             if (storage != 0 && storage != 2 && storage != 12) break;

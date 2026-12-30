@@ -266,7 +266,6 @@ pub fn gaiter(gpa: std.mem.Allocator, all: Surface, limbs: Limbs, garment: Garme
 
 const turned = 6;
 
-/// Müller et al. 2007.
 fn hang(gpa: std.mem.Allocator, s: *Surface, comptime how: Hang, limbs: Limbs, loose: f32, under: ?Surface) !struct { points: []const V, quads: usize } {
     const off = how.gap + (how.off - how.gap) * loose;
     try s.findNormals(gpa);

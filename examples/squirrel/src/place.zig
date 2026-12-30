@@ -14,7 +14,6 @@ pub fn stand(p: V, n: V, turn: f32, scale: f32) bagel.Instance {
     return frame(p, x, n, cross(x, n), scale);
 }
 
-/// Shepperd's quaternion.
 pub fn frame(p: V, x: V, y: V, z: V, scale: f32) bagel.Instance {
     const t = x[0] + y[1] + z[2];
     var q: [4]f32 = undefined;

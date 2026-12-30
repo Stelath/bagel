@@ -288,7 +288,7 @@ pub const Device = struct {
         msg(void, d, "setMipmapLevelCount:", .{@as(usize, desc.mip_levels)});
         var usage: usize = 0;
         if (desc.usage.sampled) usage |= texture_usage_shader_read;
-        if (desc.usage.storage) usage |= 2; // MTLTextureUsageShaderWrite
+        if (desc.usage.storage) usage |= 2;
         if (desc.usage.render_target) usage |= texture_usage_render_target;
         msg(void, d, "setUsage:", .{usage});
         // Every texture is private so Apple GPUs can use optimal tiling and lossless compression.
@@ -974,7 +974,6 @@ fn bind(enc: Id, group: BindGroup, comptime stages: []const [3][:0]const u8) voi
     }
 }
 
-/// MTLCompareFunction.
 fn compareFunction(c: gpu.CompareFunction) usize {
     return switch (c) {
         .less => 1,
@@ -985,7 +984,6 @@ fn compareFunction(c: gpu.CompareFunction) usize {
     };
 }
 
-/// MTLSamplerMinMagFilter.
 fn filter(mode: gpu.FilterMode) usize {
     return switch (mode) {
         .nearest => 0,

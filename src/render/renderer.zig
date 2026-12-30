@@ -1,5 +1,3 @@
-//! Haar and Aaltonen 2015; Nanite.
-
 const std = @import("std");
 const gpu = @import("../gpu.zig");
 const Shading = @import("shading.zig").Shading;

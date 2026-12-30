@@ -234,7 +234,6 @@ static const float DEPTH_TOLERANCE = 0.1;
 static const float STILL_SIGMAS = 4;
 static const float CLIP_SIGMAS = 2;
 static const float STILL_BLEND = 0.05;
-/// As AMD's FSR 2 for thin ridges.
 static const float SETTLED_BLEND = 0.02;
 /// Yang and others 2009, "Amortized Supersampling".
 static const float MOVING_BLEND = 0.12;
@@ -362,7 +361,6 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
             if (x == 0 && y == 0) {
                 current = c;
                 own = d;
-                // Unreal's responsive flag.
                 responsive = saturate(sc.a - 1);
                 blurred = saturate(sc.a - 2);
                 if (sc.a > 2) {
@@ -373,7 +371,6 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
                     apart = lerp(apart, 0.32, blurred);
                 }
             }
-            // Karis 2014.
 #ifdef WIND
             if (d > nearest) nearest_at = p.xy;
 #endif

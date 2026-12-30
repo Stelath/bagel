@@ -1,5 +1,3 @@
-//! As Kulikov 2025, who traces rays where this sums a grid.
-
 const std = @import("std");
 const baked = @import("baked");
 const shared = @import("shared.zig");

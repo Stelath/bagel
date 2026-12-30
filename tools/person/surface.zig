@@ -17,7 +17,6 @@ pub const Surface = struct {
     quads: []const [4]u32,
     uvs: []const [4][2]f32,
 
-    /// Catmull and Clark 1978.
     pub fn finer(s: Surface, gpa: std.mem.Allocator) !Surface {
         const Edge = struct { faces: [2]u32, count: u32, index: u32 };
         var edges: std.AutoArrayHashMapUnmanaged([2]u32, Edge) = .empty;

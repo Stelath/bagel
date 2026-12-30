@@ -37,11 +37,9 @@ const probe_every = 16;
 const probe_height = 0.3;
 const hill_step = 4;
 const hill_margin = 0.5;
-/// After Manning's formula.
 const fall_span = 16;
 const speed_scale = 6;
 const speed_range = .{ 0.2, 1.5 };
-/// Unreal's responsive flag.
 const responsive = 0.55;
 pub const clock_step = 1.0 / 60.0;
 const ripple_side = 256;

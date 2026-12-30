@@ -56,7 +56,6 @@ float shaft(DustBox box, float3 dir, float t0, float t1, float2 uv, inout float 
     return box.centre.w * dt * sum;
 }
 
-/// Amanatides and Woo 1987.
 float motes(DustBox box, float3 dir, float t0, float t1) {
     float side = box.half.w;
     float3 eye = sky.eye.xyz;

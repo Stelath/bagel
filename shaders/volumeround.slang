@@ -1,4 +1,3 @@
-// Koerner and others 2014.
 import shared;
 import volume;
 

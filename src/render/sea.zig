@@ -126,7 +126,6 @@ fn longer(_: void, a: Wave, b: Wave) bool {
     return std.math.hypot(a.k[0], a.k[1]) < std.math.hypot(b.k[0], b.k[1]);
 }
 
-/// Cox and Munk 1954.
 fn variance(all: [wave_count]Wave, wind: f64) [3]f64 {
     var v: [3]f64 = @splat(0);
     for (all) |w| {

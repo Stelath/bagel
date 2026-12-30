@@ -48,7 +48,6 @@ const wgpu = struct {
     extern "webgpu" fn release(handle: Handle) void;
 };
 
-// GPUBufferUsage and GPUTextureUsage bits.
 const buffer_map_read = 0x1;
 const buffer_copy_src = 0x4;
 const buffer_copy_dst = 0x8;

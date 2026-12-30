@@ -74,12 +74,10 @@ pub const Look = struct {
         arms: f32 = 0,
         grey: f32 = 0,
 
-        /// d'Eon et al. 2011's absorption.
         pub fn tint(h: Hair) vec.V {
             const dark = vec.V{ 0.419, 0.697, 1.37 } * vec.splat(h.melanin * (1 - 0.7 * h.red));
             const red = vec.V{ 0.187, 0.4, 1.05 } * vec.splat(h.melanin * h.red * 2);
             const s = @sqrt(dark + red);
-            // Chiang et al. 2016's fit from absorption to colour.
             return @exp(-s * vec.splat(5.9));
         }
     };

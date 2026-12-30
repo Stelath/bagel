@@ -31,7 +31,6 @@ struct Realistic : ISurface {
         return (diffuse * around.light + specularAlbedo(f0, s.roughness, n_dot_v) * gloss * around.open) / PI;
     }
 
-    /// SGGX (Heitz et al. 2015).
     override static float3 respondFar(Far f, float3 to_eye) {
         float roughness = max(f.roughness, MIN_ROUGHNESS);
         float alpha = roughness * roughness;

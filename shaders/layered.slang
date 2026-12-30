@@ -42,7 +42,6 @@ struct Layered<Base : ISurface> : ISurface {
         float n_dot_l = dot(s.normal, light.to);
         float3 sent = Base.respond(s, light, v, brushed > 0 ? 0 : gloss * (1 - dull)) + s.base_color * through * max(-n_dot_l, 0) * light.colour / PI;
         if (any(skin.rgb > 0) && !s.foliage) {
-            // Green 2004 and McAuley's normalisation.
             float3 past = 0;
             [unroll] for (uint c = 0; c < 3; c++) {
                 float w = skin[c];

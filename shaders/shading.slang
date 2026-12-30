@@ -88,11 +88,9 @@ float3 shade(Surface s, float3 eye, float2 contact = 1, float specular = 1, floa
         float facing = dot(s.normal, light.to);
         if (light.seen <= 0 || (facing <= 0 && !SurfacePart.lightBehind(s))) continue;
         if (!s.foliage && facing > 0) {
-            // Estevez, Lecocq and Stein 2019.
             float g = min(abs(dot(s.geo, light.to)) / max(facing * abs(dot(s.geo, s.normal)), 1e-4), 1);
             light.colour *= g * (1 + g - g * g);
         }
-        // Karis 2013.
         Surface wider = s;
         wider.roughness = sqrt(saturate(s.roughness * s.roughness + 0.5 * light.wide));
         sent += SurfacePart.respond(wider, light, v, specular * (1 - light.dull));

@@ -28,7 +28,6 @@ pub fn place(s: *Scene) !void {
     }
 }
 
-/// Shoemake 1992.
 fn anyWay(s: *Scene) [4]f32 {
     const tau = 2 * std.math.pi;
     const u = s.random.float(f32);

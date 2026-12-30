@@ -12,7 +12,6 @@ float4 was(float3 p) {
     return air.SampleLevel(linearClamp,airUv(b,p),0);
 }
 
-/// After MacCormack.
 float4 carried(int3 c, float3 back) {
     float3 from=(back-corner(b))/b.grid.z-0.5;
     float3 gone=float3(c)-from, whole=floor(gone), part=gone-whole;

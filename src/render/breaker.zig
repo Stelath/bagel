@@ -1,4 +1,3 @@
-//! Longuet-Higgins and Cokelet 1976, as a vortex sheet after Baker, Meiron and Orszag 1982.
 const std = @import("std");
 const C = std.math.Complex(f64);
 
@@ -88,7 +87,6 @@ pub const Wave = struct {
                 const bi: V = wi[j..][0..lanes].*;
                 const cr: V = ur[j..][0..lanes].*;
                 const ci: V = ui[j..][0..lanes].*;
-                // Shelley 1992.
                 var own: V = undefined;
                 inline for (0..lanes) |l| own[l] = if ((i + j + l) % 2 == 1) 2 else 0;
                 const dr = ar - br;

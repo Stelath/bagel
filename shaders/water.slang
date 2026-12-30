@@ -57,7 +57,6 @@ VsOut vs_main(uint vid : SV_VertexID) {
     return o;
 }
 
-/// Vlachos 2010.
 float3 rippleNormal(float3 p, float2 flow, float2 dx, float2 dy) {
     float t0 = frac(water.time / PERIOD + ripples.SampleLevel(ripple_sampler, p.xz * 0.017, 0).b);
     float t1 = frac(t0 + 0.5);

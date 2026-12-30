@@ -24,7 +24,6 @@ float3 softened(float2 uv, float2 size, float2 out_ndc, float radius) {
     return sum / weights;
 }
 
-/// Jimenez 2016.
 float3 between(float2 uv, float2 size) {
     float2 at = uv * size;
     float2 centre = floor(at - 0.5) + 0.5;
@@ -136,7 +135,6 @@ float3 agx(float3 c) {
     return saturate(mul(x, outset));
 }
 
-/// Naka and Rushton 1966.
 float3 cones(float3 c) {
     const float3 luma = float3(0.2126, 0.7152, 0.0722);
     const float steep = 1.18;

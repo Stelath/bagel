@@ -1,4 +1,3 @@
-// Wood and Field 2011; Haerter 2019; Bony 2020.
 import shared;
 
 static const uint SIDE = 1024;

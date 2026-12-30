@@ -198,7 +198,6 @@ float hidden(float c) {
     return a < 1.6 ? (1 - 1.259 * a + 0.396 * a * a) / (3.535 * a + 2.181 * a * a) : 0;
 }
 
-/// Cox and Munk 1954.
 float3 seaAt(Air a, float3 p, float3 dir, float dither, float fine) {
     float3 n = normalize(p);
     float3 s = a.sun_direction.xyz;
@@ -211,7 +210,6 @@ float3 seaAt(Air a, float3 p, float3 dir, float dither, float fine) {
     float slopes = exp(-lean / world.sea.w) / (PI * world.sea.w);
     float cos_v = max(dot(n, v), 0.02);
     float fresnel = 0.02 + 0.98 * pow(1 - saturate(dot(v, h)), 5);
-    // Smith 1967.
     float unseen = hidden(cos_v) + hidden(max(dot(n, s), 0.01));
     float3 light = sun * shade * fresnel * slopes / (4 * cos_v * pow(up, 4) * (1 + unseen)) * saturate(dot(n, s) * 20);
     float3 mirror = normalize(reflect(dir, n) + n * 1.5 * sqrt(world.sea.w));

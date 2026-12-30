@@ -859,7 +859,6 @@ float3 volumeLight(float3 p, float3 n, bool foliage, float3 fallback) {
     return lerp(fallback,total/max(0.001,support),blend*0.68*smoothstep(0.04,0.48,support));
 }
 
-// Therrien et al. 2023.
 float3 nearbyLight(int2 px, float3 p, float3 n, bool twoSides, float3 farLight, float reach) {
     float3 eye = view.eye.xyz - p;
     float distance = length(eye);
@@ -1152,7 +1151,6 @@ float4 fs_stats(float4 position : SV_Position) : SV_Target {
         }
     }
 #ifdef RAYS
-    // "SVGF" (Schied et al. 2017).
     uint lit = heldAge(held[heldAt(params.frame & 1, i)]);
     if ((light.a > 0 || (open_air && lit > 0)) && lit < (open_air ? 1 : 2) * YOUNG) {
         float3 about = float3(y, y * y, 1);
