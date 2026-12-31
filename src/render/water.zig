@@ -154,19 +154,11 @@ fn hidden(ground: format.Ground, eye: math.Vec3, q: math.Vec3) bool {
     return false;
 }
 
-pub fn inFrustum(min: math.Vec3, max: math.Vec3, planes: [6]math.Vec4) bool {
-    for (planes) |p| {
-        const corner: math.Vec3 = .{ if (p[0] >= 0) max[0] else min[0], if (p[1] >= 0) max[1] else min[1], if (p[2] >= 0) max[2] else min[2] };
-        if (math.dot(math.xyz(p), corner) + p[3] < 0) return false;
-    }
-    return true;
-}
-
 pub fn visibleChunks(chunks: []const Chunk, ground: ?format.Ground, v: lod.View, out: []u32) usize {
     var count: usize = 0;
     for (chunks, 0..) |c, i| {
         const nearest = @min(@max(v.eye, c.min), c.max);
-        if (math.length(nearest - v.eye) > range or !inFrustum(c.min, c.max, v.planes)) continue;
+        if (math.length(nearest - v.eye) > range or !v.sees(c.min, c.max)) continue;
         if (ground) |g| {
             for (c.probes[0..c.probe_count]) |q| {
                 if (!hidden(g, v.eye, q)) break;

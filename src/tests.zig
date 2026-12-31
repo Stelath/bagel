@@ -14,7 +14,6 @@ test {
     _ = @import("render/flow.zig");
     _ = @import("render/gi.zig");
     _ = @import("render/grass.zig");
-    _ = @import("render/panes.zig");
     _ = @import("render/marks.zig");
     _ = @import("render/grains.zig");
     _ = @import("render/plume.zig");

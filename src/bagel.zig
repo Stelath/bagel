@@ -48,6 +48,8 @@ pub const Stage = @import("render/stage.zig").Stage;
 pub const Extras = @import("render/stage.zig").Extras;
 pub const LayerOf = @import("render/stage.zig").LayerOf;
 pub const expectLayout = shared.expectLayout;
+pub const expectConstants = shared.expectConstants;
+pub const mipTexture = @import("render/mips.zig").mipTexture;
 pub const Person = struct { mesh: MeshId, rig: baked.rigged.Header, bend: usize };
 pub const Life = @import("world/life.zig").Life;
 pub const Mood = @import("world/life.zig").Mood;
@@ -148,7 +150,8 @@ pub const PlumeJet = @import("render/plume.zig").Jet;
 
 pub const Pack = @import("render/pack.zig").Desc;
 
-pub const Pane = @import("render/panes.zig").Pane;
+pub const Glazing = @import("render/glazing.zig").Glazing;
+pub const GlazingId = @import("render/glazing.zig").GlazingId;
 
 pub const Post = @import("render/live.zig").Post;
 
@@ -665,12 +668,12 @@ pub const App = struct {
         if (self.renderer.pack) |*p| p.setSolids(solids);
     }
 
-    pub fn drawPanes(self: *App, panes: []const Pane, dirt: []const u8) !void {
-        try self.renderer.drawPanes(self.allocator, panes, dirt);
+    pub fn addGlazing(self: *App, glazing: Glazing) error{TooMuchGlazing}!GlazingId {
+        return self.renderer.glazing.add(glazing);
     }
 
-    pub fn setPane(self: *App, i: usize, pane: Pane) void {
-        self.renderer.panes.?.panes[i] = pane;
+    pub fn moveGlazing(self: *App, id: GlazingId, to: Glazing) void {
+        self.renderer.glazing.all[id] = to;
     }
 
     pub fn loadWorld(self: *App) !void {

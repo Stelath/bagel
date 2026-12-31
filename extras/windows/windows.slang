@@ -8,15 +8,16 @@ import drops;
 import rooms;
 #endif
 
+struct Window {
+    Glazing glazing;
+    float4 map;
+    float dirt;
+};
+
 ConstantBuffer<View> view;
-StructuredBuffer<Pane> panes;
-#ifdef MIRROR
-Texture2D<float4> last_lit;
-Texture2D<float> depth;
-#else
+StructuredBuffer<Window> windows;
 Texture2D<float4> dirt;
 Texture2D<float4> seen;
-#endif
 #ifdef ROOMS
 ConstantBuffer<Rooms> rooms;
 StructuredBuffer<uint> room_cells;
@@ -32,60 +33,6 @@ struct Kept : IRooms {
 };
 #endif
 
-#ifdef MIRROR
-[shader("vertex")]
-MirrorOut vs_mirror(uint vid : SV_VertexID) {
-    return MirrorOut(view, panes, vid);
-}
-
-static const uint MIRROR_STEPS = 28;
-static const float MIRROR_FAR = 60;
-static const float MIRROR_NEAR = 0.15;
-
-float behindShown(float3 at, out float2 uv) {
-    float4 clip = projectRelative(view, at);
-    uv = clip.xy / clip.w * float2(0.5, -0.5) + 0.5;
-    if (clip.w <= 0 || any(uv <= 0) || any(uv >= 1)) return -1e9;
-    return clip.w - view.near / max(depth.Load(int3(int2(uv * view.size), 0)), 1e-7);
-}
-
-[shader("fragment")]
-float4 fs_mirror(MirrorOut input) : SV_Target {
-    float2 px = input.position.xy * 2;
-    if (view.near / input.position.z > view.near / max(depth.Load(int3(int2(px), 0)), 1e-7) + 0.02) discard;
-    if (gi.history != 1) return 0;
-    Pane p = panes[input.pane];
-    float3 local = input.world - view.eye.xyz;
-    float3 d = reflect(normalize(local), facing(p, view.eye.xyz));
-    float jitter = frac(52.9829189 * frac(dot(floor(input.position.xy) + 5.588238 * float(gi.frame & 63), float2(0.06711056, 0.00583715))));
-    float grow = pow(MIRROR_FAR / MIRROR_NEAR, 1.0 / MIRROR_STEPS);
-    float last = 0.02;
-    float t = MIRROR_NEAR * lerp(1, grow, jitter);
-    float2 uv;
-    for (uint i = 0; i < MIRROR_STEPS; i++) {
-        float over = behindShown(local + d * t, uv);
-        if (over > 0 && over < 1.5 * (t - last) + 0.1) {
-            float lo = last;
-            float hi = t;
-            for (uint k = 0; k < 5; k++) {
-                float mid = 0.5 * (lo + hi);
-                if (behindShown(local + d * mid, uv) > 0) hi = mid;
-                else lo = mid;
-            }
-            over = behindShown(local + d * hi, uv);
-            if (over > 0.06 * hi + 0.05) break;
-            float4 clip = mul(gi.last_view_proj, float4(input.world + d * hi - gi.last_eye.xyz, 1));
-            float2 was = clip.xy / clip.w * float2(0.5, -0.5) + 0.5;
-            if (clip.w <= 0 || any(was <= 0) || any(was >= 1)) break;
-            float2 rim = min(min(was, 1 - was), min(uv, 1 - uv));
-            return float4(last_lit.Load(int3(int2(was * gi.scene), 0)).rgb, smoothstep(0, 0.04, min(rim.x, rim.y)));
-        }
-        last = t;
-        t *= grow;
-    }
-    return 0;
-}
-#else
 static const uint GRID = 8;
 static const float THROUGH = 0.65;
 static const uint RAYS = 8;
@@ -117,25 +64,26 @@ float3 lightOn(float3 p, float3 n) {
 #endif
 }
 
-struct PaneOut {
+struct WindowOut {
     float4 position : SV_Position;
     float3 world : WORLD;
     float2 uv : UV;
     float3 mirrored : MIRRORED;
     float3 scattered : SCATTERED;
-    nointerpolation uint pane : PANE;
+    nointerpolation uint window : WINDOW;
 };
 
 [shader("vertex")]
-PaneOut vs_main(uint vid : SV_VertexID) {
+WindowOut vs_main(uint vid : SV_VertexID) {
     static const uint2 corners[6] = { uint2(0, 0), uint2(1, 0), uint2(1, 1), uint2(0, 0), uint2(1, 1), uint2(0, 1) };
     uint cell = vid / 6 % (GRID * GRID);
-    PaneOut o;
-    o.pane = vid / (6 * GRID * GRID);
-    Pane p = panes[o.pane];
+    WindowOut o;
+    o.window = vid / (6 * GRID * GRID);
+    Window w = windows[o.window];
+    Glazing p = w.glazing;
     float2 at = float2(uint2(cell % GRID, cell / GRID) + corners[vid % 6]) / GRID;
     o.world = p.corner.xyz + at.x * p.across.xyz + at.y * p.up.xyz;
-    o.uv = p.map.xy + at * p.map.zw;
+    o.uv = w.map.xy + at * w.map.zw;
     float3 n = facing(p, view.eye.xyz);
 #ifdef ROOMS
     float clear = 0.7 * ROOM_SIDES[0];
@@ -144,7 +92,7 @@ PaneOut vs_main(uint vid : SV_VertexID) {
 #endif
     float3 from = p.corner.xyz + lerp(0.12, 0.88, at.x) * p.across.xyz + lerp(0.12, 0.88, at.y) * p.up.xyz;
     o.mirrored = arriving(from + clear * n, reflect(normalize(o.world - view.eye.xyz), n));
-    o.scattered = p.across.w > 0 ? ((1 - THROUGH) * lightOn(from + clear * n, n) + THROUGH * lightOn(from - clear * n, -n)) / PI : 0;
+    o.scattered = w.dirt > 0 ? ((1 - THROUGH) * lightOn(from + clear * n, n) + THROUGH * lightOn(from - clear * n, -n)) / PI : 0;
     o.position = projectRelative(view, o.world - view.eye.xyz);
     return o;
 }
@@ -164,14 +112,15 @@ float4 mirroredAt(float2 px) {
 }
 
 [shader("fragment")]
-float4 fs_main(PaneOut input) : SV_Target {
-    Pane p = panes[input.pane];
+float4 fs_main(WindowOut input) : SV_Target {
+    Window w = windows[input.window];
+    Glazing p = w.glazing;
     float3 n = facing(p, view.eye.xyz);
     float3 v = normalize(view.eye.xyz - input.world);
     float slant = saturate(dot(n, v));
     float mirror = paneMirrors(p.corner.w, slant);
     float4 d = dirt.Sample(sky_sampler, input.uv);
-    float cover = min(d.a * p.across.w / max(slant, 0.2), 0.7);
+    float cover = min(d.a * w.dirt / max(slant, 0.2), 0.7);
     float toward = dot(n, sky.sun_direction.xyz);
     float sun = cover > 0 ? sunAt(view.eye.xyz, input.world) : 0;
     float3 dust = d.rgb * (input.scattered + sky.sun_illuminance.rgb * sun * abs(toward) * (toward > 0 ? 1 - THROUGH : THROUGH) / PI);
@@ -180,4 +129,3 @@ float4 fs_main(PaneOut input) : SV_Target {
     float3 mirrored = shown.rgb + (1 - shown.a) * input.mirrored;
     return float4(seenThrough(airTo(input.world), (mirror * mirrored + (1 - mirror) * cover * dust) / a), a);
 }
-#endif

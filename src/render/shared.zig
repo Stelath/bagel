@@ -433,8 +433,12 @@ pub const Meshlet = extern struct {
 };
 
 pub fn expectMirrored(comptime file: []const u8, rows: anytype) !void {
+    try expectConstants(file, @embedFile(file), rows);
+}
+
+pub fn expectConstants(file: []const u8, source: []const u8, rows: anytype) !void {
     inline for (rows) |row| {
-        const text = try written(@embedFile(file), row[0]);
+        const text = try written(source, row[0]);
         const plain = @typeInfo(@TypeOf(row[1])) != .array;
         const values = if (plain) .{row[1]} else row[1];
         var parts = std.mem.splitScalar(u8, if (plain) text else text[std.mem.indexOfScalar(u8, text, '(').? + 1 .. text.len - 1], ',');

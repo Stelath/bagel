@@ -28,7 +28,7 @@ const stage_layer = @import("stage.zig");
 const falls = @import("falls.zig");
 const skin_layer = @import("skin.zig");
 const bend_layer = @import("bend.zig");
-const pane_layer = @import("panes.zig");
+const glazing_layer = @import("glazing.zig");
 const marks_layer = @import("marks.zig");
 const grain_layer = @import("grains.zig");
 const plume_layer = @import("plume.zig");
@@ -264,8 +264,7 @@ pub const Renderer = struct {
     pack: ?pack_layer.Pack = null,
     spare_pack: ?pack_layer.Pack = null,
     grain_tone: ?struct { picture: gpu.Texture, group: gpu.BindGroup } = null,
-    panes: ?pane_layer.Panes = null,
-    pane_group: ?pane_layer.Panes.Group = null,
+    glazing: glazing_layer.Layer,
 
     const GpuMesh = union(enum) {
         plain: struct { vertices: gpu.Buffer, indices: gpu.Buffer, index_count: u32, bounds: math.Vec4, color: [3]f32 },
@@ -406,6 +405,7 @@ pub const Renderer = struct {
             .sky = try .init(d),
             .cascades = try .init(d),
             .clipmap = try .init(d),
+            .glazing = try .init(d),
             .meter = try .init(d),
             .taa = try .init(d),
         };
@@ -595,7 +595,6 @@ pub const Renderer = struct {
         if (self.stream) |s| allocator.destroy(s);
         if (self.canopy) |*c| c.deinit(allocator);
         if (self.water) |*w| w.deinit(allocator);
-        if (self.panes) |*g| g.deinit(self.device, allocator);
         if (self.marks) |*m| m.deinit(self.device);
         if (self.grains) |*g| g.deinit(self.device);
         if (self.plume) |*p| p.deinit(self.device);
@@ -664,13 +663,6 @@ pub const Renderer = struct {
             if (self.targets) |t| try self.buildTargets(t.size);
         }
         self.stirWater();
-    }
-
-    pub fn drawPanes(self: *Renderer, allocator: std.mem.Allocator, panes: []const pane_layer.Pane, dirt: []const u8) !void {
-        const new: pane_layer.Panes = try .init(self.device, allocator, panes, dirt);
-        if (self.panes) |*g| g.deinit(self.device, allocator);
-        self.panes = new;
-        self.dropPaneGroup();
     }
 
     pub fn drawMarks(self: *Renderer, allocator: std.mem.Allocator, marks: []const marks_layer.Mark, stamps: []const u8, side: u32, lighter: f32) !void {
@@ -1229,16 +1221,26 @@ pub const Renderer = struct {
             self.label("grass light");
             g.lightBlades(frame, self.sky.weather);
         }
-        const panes = if (self.panes) |*g| g.prepare(d, v) else false;
-        if (panes) {
-            const near = if (self.gi.enabled and self.gi.rooms) &self.clipmap.rooms.?.near else null;
-            if (self.pane_group == null or self.pane_group.?.rooms != (near != null)) {
-                self.dropPaneGroup();
-                self.pane_group = try self.panes.?.bind(d, self.view_buffer, near, targets.scene, targets.depth, targets.size, self.sky.resources());
-            }
-            self.label("panes mirror");
-            if (!self.clipmap.mirrorPanes(self, frame, self.pane_group.?.mirrored, self.panes.?.count)) self.panes.?.look(frame, self.pane_group.?);
-        }
+        var stage: stage_layer.Stage = .{
+            .renderer = self,
+            .device = d,
+            .frame = frame,
+            .allocator = allocator,
+            .view = v,
+            .ray = view.ray,
+            .size = size,
+            .uniform = self.view_buffer,
+            .light = self.sky.resources(),
+            .rooms = if (self.gi.enabled and self.gi.rooms) if (self.clipmap.rooms) |*x| x.near.resources() else null else null,
+            .glazing = self.glazing.list(),
+            .weather = self.sky.weather,
+            .colour = targets.scene,
+            .depth = targets.depth,
+            .renewed = self.renewed,
+            .passes = &self.passes,
+        };
+        self.glazing.mirrored = false;
+        try stage_layer.each(&self.extras, .shadow, &stage);
         const beside: [3]gpu.ColorTarget = if (self.taa.guides) |g| g.targets() else undefined;
         pass = frame.beginRenderPass(.{
             .color = .{ .texture = targets.scene },
@@ -1281,10 +1283,8 @@ pub const Renderer = struct {
             self.label("falls");
             f.draw(frame, targets.scene, targets.falls.?, weather);
         };
-        if (panes) if (self.panes) |*g| {
-            self.label("panes");
-            g.draw(frame, targets.scene, targets.depth, self.pane_group.?);
-        };
+        try stage_layer.each(&self.extras, .colour, &stage);
+        std.debug.assert(std.meta.eql(stage.colour, targets.scene) and std.meta.eql(stage.depth, targets.depth));
 
         var scene = targets.scene;
         var tone_group = targets.tone_group;
@@ -1316,30 +1316,15 @@ pub const Renderer = struct {
             tone_group = t.tone_group;
             meter_group = t.meter_group;
         }
-        if (comptime stage_layer.has(.seeThrough)) {
-            var stage: stage_layer.Stage = .{
-                .device = d,
-                .frame = frame,
-                .allocator = allocator,
-                .view = v,
-                .ray = view.ray,
-                .size = size,
-                .uniform = self.view_buffer,
-                .light = self.sky.resources(),
-                .weather = weather,
-                .colour = scene,
-                .depth = depth,
-                .renewed = self.renewed,
-                .passes = &self.passes,
-            };
-            try stage_layer.each(&self.extras, .seeThrough, &stage);
-            depth = stage.depth;
-            if (!std.meta.eql(stage.colour, scene)) {
-                scene = stage.colour;
-                const readers = try self.readersOf(allocator, scene);
-                tone_group = readers.tone;
-                meter_group = readers.meter;
-            }
+        stage.colour = scene;
+        stage.depth = depth;
+        try stage_layer.each(&self.extras, .seeThrough, &stage);
+        depth = stage.depth;
+        if (!std.meta.eql(stage.colour, scene)) {
+            scene = stage.colour;
+            const readers = try self.readersOf(allocator, scene);
+            tone_group = readers.tone;
+            meter_group = readers.meter;
         }
         self.label("meter");
         self.meter.draw(frame, meter_group);
@@ -1484,11 +1469,6 @@ pub const Renderer = struct {
         return o;
     }
 
-    fn dropPaneGroup(self: *Renderer) void {
-        if (self.pane_group) |g| self.device.destroyTexture(g.mirrored);
-        self.pane_group = null;
-    }
-
     fn readersOf(self: *Renderer, allocator: std.mem.Allocator, picture: gpu.Texture) !Readers {
         for (self.readers.items) |r| if (std.meta.eql(r.picture, picture)) return r;
         const resources = [_]gpu.Resource{ .{ .buffer = self.tone_buffer }, .{ .texture = picture }, .{ .buffer = self.meter.adapted } };
@@ -1500,7 +1480,6 @@ pub const Renderer = struct {
     fn buildTargets(self: *Renderer, size: [2]u32) !void {
         self.renewed += 1;
         self.readers.clearRetainingCapacity();
-        self.dropPaneGroup();
         const d = self.device;
         if (self.cascade) |*c| c.forget(d);
         if (self.surf) |*s| s.deinit(self.device);

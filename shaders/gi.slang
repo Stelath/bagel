@@ -641,7 +641,7 @@ StructuredBuffer<uint> ray_links;
 StructuredBuffer<uint2> shares;
 RWStructuredBuffer<uint2> sharing;
 StructuredBuffer<Motion> movers;
-StructuredBuffer<Pane> panes;
+StructuredBuffer<Glazing> glazing;
 RWStructuredBuffer<float4> lit_air;
 
 [shader("compute")]
@@ -1665,15 +1665,15 @@ float4 fs_gloss(float4 position : SV_Position) : SV_Target {
 
 #ifdef RAYS
 [shader("vertex")]
-MirrorOut vs_panes(uint vid : SV_VertexID) {
-    return MirrorOut(view, panes, vid);
+MirrorOut vs_glazing(uint vid : SV_VertexID) {
+    return MirrorOut(view, glazing, vid);
 }
 
 [shader("fragment")]
-float4 fs_panes(MirrorOut input) : SV_Target {
+float4 fs_glazing(MirrorOut input) : SV_Target {
     int2 px = int2(input.position.xy) * 2;
     if (view.near / input.position.z > view.near / max(depth.Load(int3(px, 0)), 1e-7) + 0.02) discard;
-    float3 d = reflect(normalize(input.world - view.eye.xyz), facing(panes[input.pane], view.eye.xyz));
+    float3 d = reflect(normalize(input.world - view.eye.xyz), facing(glazing[input.pane], view.eye.xyz));
     float3 at, met;
     float3 u = frac(float3(hash(uint2(px), 31), hash(uint2(px), 32), hash(uint2(px), 33)) + float(params.frame) * float3(0.8191725, 0.6710436, 0.5497005));
     sun_rays = 4;

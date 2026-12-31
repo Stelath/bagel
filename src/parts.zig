@@ -60,6 +60,7 @@ pub const dome: Package = .{ .part = .sky, .name = "Dome", .module = "dome" };
 pub const planet: Package = .{ .part = .sky, .name = "WholePlanet", .module = "planet", .planet = true };
 pub const nature: Package = .{ .part = .extra, .name = "Nature", .module = "nature" };
 pub const footsteps: Package = .{ .part = .extra, .name = "Footsteps", .module = "footsteps" };
+pub const windows: Package = .{ .part = .extra, .name = "Windows", .module = "windows", .shaders = &.{ .{ .name = "windows" }, .{ .name = "windows", .suffix = "_rooms", .defines = &.{ "WEATHER", "ROOMS" } } } };
 pub const glass: Package = .{ .part = .extra, .name = "Glass", .module = "glass", .shaders = &.{ .{ .name = "glass" }, .{ .name = "glass", .suffix = "_weather", .defines = &.{"WEATHER"} } } };
 pub const shading = [_]Package{ realistic, haze, dust, daylight, lamps, cel, layered, people, plain, varied, dome, planet };
 
