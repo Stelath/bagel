@@ -181,6 +181,10 @@ pub fn build(b: *std.Build) void {
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "light-format-test", .root_module = b.createModule(.{ .root_source_file = b.path("src/render/light.zig"), .target = b.graph.host }) })).step);
     const baker = b.createModule(.{ .root_source_file = b.path("tools/light/bake.zig"), .target = b.graph.host, .optimize = .ReleaseSafe, .imports = &.{ .{ .name = "baked", .module = baked }, .{ .name = "light", .module = lightModule(b, b) }, .{ .name = "math", .module = core.math } } });
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "light-test", .root_module = baker })).step);
+    const links = b.addRunArtifact(b.addExecutable(.{ .name = "links", .root_module = b.createModule(.{ .root_source_file = b.path("tools/links.zig"), .target = b.graph.host }) }));
+    links.addDirectoryArg(b.path("src"));
+    links.has_side_effects = true;
+    step.dependOn(&links.step);
     for ([_][]const u8{ "math-test", "world-format-test", "audio-test", "nature-test", "footsteps-test" }, [_]*std.Build.Module{ core.math, core.world_format, core.audio, extraModule(b, b, core, nature), extraModule(b, b, core, footsteps) }) |name, module|
         step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = name, .root_module = module })).step);
 }
