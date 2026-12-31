@@ -1,6 +1,6 @@
 const std = @import("std");
 const gpu = @import("../gpu.zig");
-const math = @import("../math/math.zig");
+const math = @import("math");
 const format = @import("world_format");
 const Renderer = @import("renderer.zig").Renderer;
 

@@ -1,6 +1,6 @@
 const std = @import("std");
 const gpu = @import("../gpu.zig");
-const math = @import("../math/math.zig");
+const math = @import("math");
 const lod = @import("lod.zig");
 const canopy = @import("canopy.zig");
 const Rooms = @import("rooms.zig").Rooms;

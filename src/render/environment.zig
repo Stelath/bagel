@@ -1,7 +1,7 @@
 //! Hillaire 2020, "A Scalable and Production Ready Sky and Atmosphere Rendering Technique".
 
 const std = @import("std");
-const math = @import("../math/math.zig");
+const math = @import("math");
 const Vec3 = math.Vec3;
 
 pub const Atmosphere = struct {

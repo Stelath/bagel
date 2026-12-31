@@ -1,5 +1,5 @@
 const std = @import("std");
-const math = @import("../math/math.zig");
+const math = @import("math");
 const Vec3 = math.Vec3;
 
 pub const rate = 48_000;

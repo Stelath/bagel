@@ -1,5 +1,5 @@
 const std = @import("std");
-const math = @import("../math/math.zig");
+const math = @import("math");
 
 pub const Vertex = extern struct {
     position: [3]f32,

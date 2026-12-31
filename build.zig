@@ -102,6 +102,7 @@ pub fn build(b: *std.Build) void {
     tests.addImport("baked", baked);
     tests.addImport("world_format", worldFormat(b, b));
     tests.addImport("light", lightModule(b, b));
+    tests.addImport("math", mathModule(b, b));
     tests.addAnonymousImport("wave", .{ .root_source_file = breakingWave(b, b) });
     const meshoptimizer_lib = meshoptimizer(b, b);
     const engine_parts = partsModule(b, &.{}, .{}, .{ .wide_lens = true, .plumes = true });
@@ -176,8 +177,10 @@ pub fn build(b: *std.Build) void {
     const format = b.createModule(.{ .root_source_file = b.path("src/world/baked.zig"), .target = b.graph.host });
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "baked-test", .root_module = format })).step);
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "light-format-test", .root_module = b.createModule(.{ .root_source_file = b.path("src/render/light.zig"), .target = b.graph.host }) })).step);
-    const baker = b.createModule(.{ .root_source_file = b.path("tools/light/bake.zig"), .target = b.graph.host, .optimize = .ReleaseSafe, .imports = &.{ .{ .name = "baked", .module = baked }, .{ .name = "light", .module = lightModule(b, b) }, .{ .name = "math", .module = b.createModule(.{ .root_source_file = b.path("src/math/math.zig") }) } } });
+    const baker = b.createModule(.{ .root_source_file = b.path("tools/light/bake.zig"), .target = b.graph.host, .optimize = .ReleaseSafe, .imports = &.{ .{ .name = "baked", .module = baked }, .{ .name = "light", .module = lightModule(b, b) }, .{ .name = "math", .module = mathModule(b, b) } } });
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "light-test", .root_module = baker })).step);
+    const vectors = b.createModule(.{ .root_source_file = b.path("src/math/math.zig"), .target = b.graph.host });
+    step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "math-test", .root_module = vectors })).step);
     const world_format = b.createModule(.{ .root_source_file = b.path("src/world/format.zig"), .target = b.graph.host });
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "world-format-test", .root_module = world_format })).step);
 }
@@ -401,6 +404,10 @@ fn bakedModule(b: *std.Build, engine: *std.Build) *std.Build.Module {
     return b.createModule(.{ .root_source_file = engine.path("src/world/baked.zig") });
 }
 
+fn mathModule(b: *std.Build, engine: *std.Build) *std.Build.Module {
+    return b.createModule(.{ .root_source_file = engine.path("src/math/math.zig") });
+}
+
 fn lightModule(b: *std.Build, engine: *std.Build) *std.Build.Module {
     return b.createModule(.{ .root_source_file = engine.path("src/render/light.zig") });
 }
@@ -410,7 +417,7 @@ fn bakeLight(b: *std.Build, engine: *std.Build, exe: *std.Build.Step.Compile, l:
         .root_source_file = engine.path("tools/light/main.zig"),
         .target = b.graph.host,
         .optimize = .ReleaseFast,
-        .imports = &.{ .{ .name = "baked", .module = bakedModule(b, engine) }, .{ .name = "light", .module = lightModule(b, engine) }, .{ .name = "math", .module = b.createModule(.{ .root_source_file = engine.path("src/math/math.zig") }) } },
+        .imports = &.{ .{ .name = "baked", .module = bakedModule(b, engine) }, .{ .name = "light", .module = lightModule(b, engine) }, .{ .name = "math", .module = mathModule(b, engine) } },
     }) });
     const look = b.addRunArtifact(exe);
     look.addArg("--light-scene");
@@ -831,6 +838,7 @@ fn entryModule(
     bagel.addOptions("build_options", options);
     bagel.addImport("baked", bakedModule(b, engine.builder));
     bagel.addImport("light", lightModule(b, engine.builder));
+    bagel.addImport("math", mathModule(b, engine.builder));
     bagel.addImport("packages", stepsModule(b, bagel, game, .{ .target = target, .optimize = optimize, .gpu = gpu }));
     const raw = for (game.use) |p| {
         if (p.raw) break true;

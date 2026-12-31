@@ -1,7 +1,7 @@
 const std = @import("std");
 const mixer = @import("mixer.zig");
 const Ground = @import("world_format").Ground;
-const Vec3 = @import("../math/math.zig").Vec3;
+const Vec3 = @import("math").Vec3;
 
 pub const octaves = 9;
 pub const Spectrum = @Vector(octaves, f32);

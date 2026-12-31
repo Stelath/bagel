@@ -34,7 +34,7 @@ pub const name: []const u8 = @import("build_options").name;
 pub const baked_light: bool = @import("build_options").baked_light;
 pub const mesh_names = files.names;
 
-pub const math = @import("math/math.zig");
+pub const math = @import("math");
 pub const Vertex = mesh.Vertex;
 pub const Mesh = mesh.Mesh;
 pub const Instance = shared.Instance;
