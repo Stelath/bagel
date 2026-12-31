@@ -22,7 +22,7 @@ pub const Layer = struct {
 
     const One = struct { id: bagel.GlazingId, map: [4]f32, dirt: f32 };
     const Seen = struct { window: usize, far: f32 };
-    const Placed = struct { windows: []One, seen: []Seen, order: []bagel.GlazingId, rows: gpu.Buffer, dirt: gpu.Texture };
+    const Placed = struct { windows: []One, seen: []Seen, order: []bagel.GlazingId, rows: []Row, buffer: gpu.Buffer, dirt: gpu.Texture };
 
     pub fn deinit(self: *Layer, d: *gpu.Device, allocator: std.mem.Allocator) void {
         self.forget(d);
@@ -30,6 +30,7 @@ pub const Layer = struct {
         allocator.free(p.windows);
         allocator.free(p.seen);
         allocator.free(p.order);
+        allocator.free(p.rows);
         d.destroyTexture(p.dirt);
     }
 
@@ -45,11 +46,13 @@ pub const Layer = struct {
         errdefer allocator.free(seen);
         const order = try allocator.alloc(bagel.GlazingId, windows.len);
         errdefer allocator.free(order);
-        const rows = try d.createBuffer(.{ .size = @max(1, windows.len) * @sizeOf(Row), .usage = .{ .storage = true, .copy_dst = true } });
+        const rows = try allocator.alloc(Row, windows.len);
+        errdefer allocator.free(rows);
+        const buffer = try d.createBuffer(.{ .size = @max(1, windows.len) * @sizeOf(Row), .usage = .{ .storage = true, .copy_dst = true } });
         const texture = try bagel.mipTexture(d, allocator, dirt, side, .rgba8_unorm_srgb, false);
         errdefer d.destroyTexture(texture);
         for (windows, own) |w, *o| o.* = .{ .id = try app.addGlazing(w.glazing), .map = w.map, .dirt = w.dirt };
-        self.placed = .{ .windows = own, .seen = seen, .order = order, .rows = rows, .dirt = texture };
+        self.placed = .{ .windows = own, .seen = seen, .order = order, .rows = rows, .buffer = buffer, .dirt = texture };
     }
 
     pub fn move(self: *Layer, app: *bagel.App, i: usize, to: bagel.Glazing) void {
@@ -73,11 +76,12 @@ pub const Layer = struct {
                 return a.far > b.far;
             }
         }.before);
-        for (seen, p.order[0..seen.len], 0..) |s, *id, i| {
+        for (seen, p.order[0..seen.len], p.rows[0..seen.len]) |s, *id, *row| {
             const w = p.windows[s.window];
             id.* = w.id;
-            stage.device.writeBuffer(p.rows, i * @sizeOf(Row), std.mem.asBytes(&Row{ .glazing = stage.glazing[w.id].row(), .map = w.map, .dirt = w.dirt }));
+            row.* = .{ .glazing = stage.glazing[w.id].row(), .map = w.map, .dirt = w.dirt };
         }
+        stage.device.writeBuffer(p.buffer, 0, std.mem.sliceAsBytes(p.rows[0..seen.len]));
         if (self.bound == null or self.bound.?.rooms != (stage.rooms != null) or self.bound.?.renewed != stage.renewed) try self.bind(stage, p.*);
         try stage.mirror(p.order[0..seen.len], self.bound.?.mirrored);
     }
@@ -115,7 +119,7 @@ pub const Layer = struct {
         });
         const mirrored = try d.createTexture(.{ .width = @divFloor(stage.size[0] + 1, 2), .height = @divFloor(stage.size[1] + 1, 2), .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true } });
         errdefer d.destroyTexture(mirrored);
-        const resources = [_]gpu.Resource{ .{ .buffer = stage.uniform }, .{ .buffer = p.rows }, .{ .texture = p.dirt }, .{ .texture = mirrored } };
+        const resources = [_]gpu.Resource{ .{ .buffer = stage.uniform }, .{ .buffer = p.buffer }, .{ .texture = p.dirt }, .{ .texture = mirrored } };
         const group = if (stage.rooms) |rooms| try d.createBindGroup(slot.*.?, &(resources ++ rooms ++ stage.light)) else try d.createBindGroup(slot.*.?, &(resources ++ stage.light));
         self.bound = .{ .group = group, .mirrored = mirrored, .rooms = stage.rooms != null, .renewed = stage.renewed };
     }

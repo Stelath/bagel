@@ -69,7 +69,9 @@ pub const Layer = struct {
     pub fn mirror(self: *Layer, r: *render.Renderer, frame: *gpu.Frame, order: []const GlazingId, to: gpu.Texture) !void {
         if (self.mirrored) return error.GlazingMirroredTwice;
         self.mirrored = true;
-        for (order, 0..) |id, i| r.device.writeBuffer(self.rows, i * @sizeOf(Glazing.Row), std.mem.asBytes(&self.all[id].row()));
+        var rows: [most]Glazing.Row = undefined;
+        for (order, rows[0..order.len]) |id, *row| row.* = self.all[id].row();
+        r.device.writeBuffer(self.rows, 0, std.mem.sliceAsBytes(rows[0..order.len]));
         const count: u32 = @intCast(order.len);
         r.label("glazing mirror");
         if (r.clipmap.mirrorGlazing(r, frame, to, count)) return;
