@@ -37,7 +37,7 @@ pub fn build(b: *std.Build) void {
     }) catch @panic("OOM");
     const options = b.addOptions();
     options.addOption(bool, "beside", beside != null);
-    bagel.addGame(b, .{ .name = "materials", .root = b.path("game.zig"), .use = &.{ bagel.layered, bagel.varied }, .meshes = meshes.items, .data = &.{.{ .name = "options", .file = options.getOutput() }} });
+    bagel.addGame(b, .{ .name = "materials", .root = b.path("game.zig"), .use = &.{ bagel.layered, bagel.varied, bagel.glass }, .meshes = meshes.items, .data = &.{.{ .name = "options", .file = options.getOutput() }} });
 }
 
 fn tool(b: *std.Build, name: []const u8, recipe: std.Build.LazyPath) *std.Build.Step.Compile {

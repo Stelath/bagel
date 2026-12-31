@@ -24,7 +24,7 @@ const Between = @import("between.zig").Between;
 const wind = @import("wind.zig");
 const hairs = @import("hairs.zig");
 const water = @import("water.zig");
-const glass_layer = @import("glass.zig");
+const stage_layer = @import("stage.zig");
 const falls = @import("falls.zig");
 const skin_layer = @import("skin.zig");
 const bend_layer = @import("bend.zig");
@@ -213,8 +213,10 @@ pub const Renderer = struct {
     wind: std.ArrayList([]wind.Response) = .empty,
     wind_now: shared.Wind = .{},
     wind_went: f32 = 0,
-    pass_labels: [128][]const u8 = undefined,
-    pass_count: usize = 0,
+    passes: stage_layer.Passes = .{},
+    extras: stage_layer.Extras = .{},
+    renewed: u32 = 0,
+    readers: std.ArrayList(Readers) = .empty,
     sky: Sky,
     targets: ?Targets = null,
     meshes: std.ArrayList(GpuMesh) = .empty,
@@ -251,7 +253,6 @@ pub const Renderer = struct {
     water: ?water.Water = null,
     skin: ?skin_layer.Skin = null,
     bender: ?bend_layer.Bender = null,
-    glass: ?glass_layer.Layer = null,
     falls: ?falls.Falls = null,
     cascade: ?@import("cascade.zig").Cascade = null,
     surf: ?@import("surf.zig").Surf = null,
@@ -318,6 +319,8 @@ pub const Renderer = struct {
         reference_groups: [2 * list_count]gpu.BindGroup,
     };
 
+    const Readers = struct { picture: gpu.Texture, tone: gpu.BindGroup, meter: gpu.BindGroup };
+
     const WindPipelines = struct { select: [3]gpu.ComputePipeline, visibility: [list_count]gpu.RenderPipeline, mesh_visibility: ?[list_count]gpu.RenderPipeline = null, resolve: [2]Shading, stand: gpu.ComputePipeline, last: gpu.Buffer };
 
     pub const Targets = struct {
@@ -329,7 +332,6 @@ pub const Renderer = struct {
         tone_group: gpu.BindGroup,
         meter_group: gpu.BindGroup,
         water: ?water.Water.Target,
-        glass: ?glass_layer.Layer.Target,
         falls: ?falls.Falls.Groups,
         skin: ?skin_layer.Skin.Target,
         select_groups: [3]gpu.BindGroup,
@@ -597,7 +599,8 @@ pub const Renderer = struct {
         if (self.marks) |*m| m.deinit(self.device);
         if (self.grains) |*g| g.deinit(self.device);
         if (self.plume) |*p| p.deinit(self.device);
-        if (self.glass) |*g| g.deinit(allocator);
+        stage_layer.deinit(&self.extras, self.device, allocator);
+        self.readers.deinit(allocator);
         if (self.falls) |*f| f.deinit(allocator);
         if (self.cascade) |*c| c.deinit(self.device);
         if (self.surf) |*s| s.deinit(self.device);
@@ -650,13 +653,6 @@ pub const Renderer = struct {
         if (sea == null) return;
         const lines: []const world_format.StreamLine, const medium: water.Medium = if (self.water) |w| .{ w.lines, w.medium } else .{ &.{}, .{ .absorption = @splat(0), .scattering = @splat(0) } };
         try self.drawWater(allocator, lines, ground, medium, sea);
-    }
-
-    pub fn addGlass(self: *Renderer, allocator: std.mem.Allocator, m: @import("mesh.zig").Mesh, glass: glass_layer.Glass, instances: []const Instance) !glass_layer.GlassId {
-        if (self.glass == null) self.glass = try .init(self.device, sky_bindings);
-        const first = try self.glass.?.add(self.device, allocator, m, glass, instances);
-        if (self.targets) |targets| try self.buildTargets(targets.size);
-        return first;
     }
 
     pub fn drawFalls(self: *Renderer, allocator: std.mem.Allocator, strands: []const falls.Strand, sheets: []const falls.Sheet) !void {
@@ -1015,7 +1011,7 @@ pub const Renderer = struct {
         if (self.targets == null or !std.meta.eql(self.targets.?.size, size)) try self.buildTargets(size);
         const stream = self.stream.?;
         const targets = self.targets.?;
-        self.pass_count = 0;
+        self.passes.count = 0;
         try self.taa.guide(d, size, !self.reference);
         const guides = self.taa.guides != null;
 
@@ -1320,14 +1316,31 @@ pub const Renderer = struct {
             tone_group = t.tone_group;
             meter_group = t.meter_group;
         }
-        if (self.glass) |*g| if (g.prepare(v, math.normalize(view.ray[0]), math.normalize(view.ray[1]), view.ray[2])) {
-            for (0..g.passes()) |_| self.label("glass");
-            const t = targets.glass.?;
-            const drawn = g.draw(frame, t, wet, weather);
-            scene = t.colour[drawn];
-            tone_group = t.tone[drawn];
-            meter_group = t.meter[drawn];
-        };
+        if (comptime stage_layer.has(.seeThrough)) {
+            var stage: stage_layer.Stage = .{
+                .device = d,
+                .frame = frame,
+                .allocator = allocator,
+                .view = v,
+                .ray = view.ray,
+                .size = size,
+                .uniform = self.view_buffer,
+                .light = self.sky.resources(),
+                .weather = weather,
+                .colour = scene,
+                .depth = depth,
+                .renewed = self.renewed,
+                .passes = &self.passes,
+            };
+            try stage_layer.each(&self.extras, .seeThrough, &stage);
+            depth = stage.depth;
+            if (!std.meta.eql(stage.colour, scene)) {
+                scene = stage.colour;
+                const readers = try self.readersOf(allocator, scene);
+                tone_group = readers.tone;
+                meter_group = readers.meter;
+            }
+        }
         self.label("meter");
         self.meter.draw(frame, meter_group);
         const lens = if (Lens.wanted(environment)) lens: {
@@ -1392,13 +1405,11 @@ pub const Renderer = struct {
     }
 
     pub fn passLabels(self: *const Renderer) []const []const u8 {
-        return self.pass_labels[0..self.pass_count];
+        return self.passes.names[0..self.passes.count];
     }
 
     pub fn label(self: *Renderer, name: []const u8) void {
-        if (self.pass_count == self.pass_labels.len) return;
-        self.pass_labels[self.pass_count] = name;
-        self.pass_count += 1;
+        self.passes.label(name);
     }
 
     fn drawLists(self: *Renderer, pass: *gpu.RenderPass, from: usize, to: usize) void {
@@ -1478,7 +1489,17 @@ pub const Renderer = struct {
         self.pane_group = null;
     }
 
+    fn readersOf(self: *Renderer, allocator: std.mem.Allocator, picture: gpu.Texture) !Readers {
+        for (self.readers.items) |r| if (std.meta.eql(r.picture, picture)) return r;
+        const resources = [_]gpu.Resource{ .{ .buffer = self.tone_buffer }, .{ .texture = picture }, .{ .buffer = self.meter.adapted } };
+        const new: Readers = .{ .picture = picture, .tone = try self.device.createBindGroup(self.tone_pipeline, &resources), .meter = try self.device.createBindGroup(self.meter.pipeline, &resources) };
+        try self.readers.append(allocator, new);
+        return new;
+    }
+
     fn buildTargets(self: *Renderer, size: [2]u32) !void {
+        self.renewed += 1;
+        self.readers.clearRetainingCapacity();
         self.dropPaneGroup();
         const d = self.device;
         if (self.cascade) |*c| c.forget(d);
@@ -1492,7 +1513,6 @@ pub const Renderer = struct {
                 if (w.sea) |s| for ([_]gpu.Texture{ s.grid, s.moved, s.depth }) |texture| d.destroyTexture(texture);
             }
             if (t.skin) |s| d.destroyTexture(s.light);
-            if (t.glass) |g| for ([_]gpu.Texture{ g.colour[0], g.colour[1], g.depth }) |texture| d.destroyTexture(texture);
         }
         self.targets = null;
         self.history = null;
@@ -1526,7 +1546,6 @@ pub const Renderer = struct {
             .tone_group = try d.createBindGroup(self.tone_pipeline, &.{ .{ .buffer = self.tone_buffer }, .{ .texture = scene }, .{ .buffer = self.meter.adapted } }),
             .meter_group = try d.createBindGroup(self.meter.pipeline, &.{ .{ .buffer = self.tone_buffer }, .{ .texture = scene }, .{ .buffer = self.meter.adapted } }),
             .water = if (self.water) |*w| try w.target(d, size, scene, depth, self.view_buffer, self.canopy, self.sky.resources(), .{ .tone = self.tone_pipeline, .meter = self.meter.pipeline, .tone_uniform = self.tone_buffer, .adapted = self.meter.adapted }) else null,
-            .glass = null,
             .skin = if (self.skin) |s| try s.target(d, try d.createTexture(.{ .width = size[0], .height = size[1], .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true } }), self.view_buffer, scene, &self.skinResources(depth, ids)) else null,
             .falls = if (self.falls) |*f| try f.groups(d, self.view_buffer, depth, self.sky.resources()) else null,
             .select_groups = try self.selectGroups(),
@@ -1536,10 +1555,6 @@ pub const Renderer = struct {
             .pyramid_pass_count = 0,
             .pyramid_groups = undefined,
         };
-        if (self.glass) |*g| {
-            const bare: glass_layer.Layer.Under = .{ .colour = scene, .depth = depth };
-            t.glass = try g.target(d, size, self.view_buffer, .{ bare, if (t.water) |w| .{ .colour = w.texture, .depth = if (w.sea) |s| s.depth else depth } else bare }, self.sky.resources(), water.Water.Readers{ .tone = self.tone_pipeline, .meter = self.meter.pipeline, .tone_uniform = self.tone_buffer, .adapted = self.meter.adapted });
-        }
         var base: usize = 0;
         var pass_i: usize = 0;
         while (base < count) : (pass_i += 1) {

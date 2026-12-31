@@ -17,6 +17,7 @@ pub const dome = parts.dome;
 pub const planet = parts.planet;
 pub const nature = parts.nature;
 pub const footsteps = parts.footsteps;
+pub const glass = parts.glass;
 
 pub const Gpu = parts.Gpu;
 pub const Kit = parts.Kit;
@@ -108,7 +109,7 @@ pub fn build(b: *std.Build) void {
     tests.addAnonymousImport("wave", .{ .root_source_file = breakingWave(b, b) });
     const meshoptimizer_lib = meshoptimizer(b, b);
     const engine_parts = partsModule(b, &.{}, .{}, .{ .wide_lens = true, .plumes = true });
-    for ([_][]const u8{ "cull", "select", "visibility", "resolve", "tone", "blur", "atmosphere", "skyprobe", "terrain", "marks", "bend", "rig", "pyramid", "voxel", "terrainshadow", "taa", "canopy", "gi", "bakedlight", "roomlight", "water", "sea", "livesides", "falls", "cascadeflow", "glass", "grassgen", "grainborn", "grainfly", "flowstep", "packpress" }) |name| for ([_]Gpu{ .metal, .vulkan, .webgpu }) |gpu| {
+    for ([_][]const u8{ "cull", "select", "visibility", "resolve", "tone", "blur", "atmosphere", "skyprobe", "terrain", "marks", "bend", "rig", "pyramid", "voxel", "terrainshadow", "taa", "canopy", "gi", "bakedlight", "roomlight", "water", "sea", "livesides", "falls", "cascadeflow", "grassgen", "grainborn", "grainfly", "flowstep", "packpress" }) |name| for ([_]Gpu{ .metal, .vulkan, .webgpu }) |gpu| {
         const slangc, _ = slangCompile(b, b, name, gpu, null, engine_parts) orelse return;
         slangc.addArg("-reflection-json");
         const json = slangc.addOutputFileArg(b.fmt("{s}.json", .{name}));
@@ -130,7 +131,7 @@ pub fn build(b: *std.Build) void {
     const to_cpp = std.Build.Step.Run.create(b, "slangc glosstest cpp");
     to_cpp.addFileArg(slang.path(b.fmt("bin/slangc{s}", .{b.graph.host.result.exeFileExt()})));
     to_cpp.addFileArg(b.path("shaders/glosstest.slang"));
-    addImports(b, to_cpp, "glosstest");
+    addImports(b, to_cpp, b.path("shaders/glosstest.slang"));
     to_cpp.addArg("-I");
     to_cpp.addDirectoryArg(engine_parts);
     to_cpp.addArgs(&.{ "-target", "cpp", "-o" });
@@ -148,8 +149,8 @@ pub fn build(b: *std.Build) void {
     const person = b.createModule(.{ .root_source_file = b.path("tools/person/person.zig"), .target = b.graph.host, .imports = &.{.{ .name = "material", .module = material }} });
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "person-test", .root_module = person })).step);
     const packaged = partsModule(b, &.{ cel, lamps, haze, dust }, .{ .air = .stack }, .{});
-    for (std.enums.values(Gpu)) |gpu| for ([_][]const u8{ "resolve", "canopy", "water", "falls", "glass" }) |name| {
-        const slangc, _ = slangCompile(b, b, name, gpu, null, packaged) orelse return;
+    for (std.enums.values(Gpu)) |gpu| for ([_][]const u8{ "shaders/resolve.slang", "shaders/canopy.slang", "shaders/water.slang", "shaders/falls.slang", "extras/glass/glass.slang" }) |path| {
+        const slangc, _ = slangCompileFile(b, b, b.path(path), gpu, null, packaged) orelse return;
         step.dependOn(&slangc.step);
     };
     const finished = partsModule(b, &.{ layered, varied }, .{}, .{});
@@ -163,8 +164,8 @@ pub fn build(b: *std.Build) void {
         step.dependOn(&slangc.step);
     };
     const toy: Package = .{ .part = .sky, .name = "ToyWorld", .module = "toy_world", .file = b.path("examples/toyworld/toy_world.slang"), .planet = true };
-    for ([_]std.Build.LazyPath{ partsModule(b, &.{planet}, .{}, .{}), partsModule(b, &.{ cel, toy }, .{}, .{}) }, 0..) |round, i| for (std.enums.values(Gpu)) |gpu| for ([_][]const u8{ "resolve", "glass" }, 0..) |name, j| {
-        const slangc, _ = slangCompile(b, b, name, gpu, null, round) orelse return;
+    for ([_]std.Build.LazyPath{ partsModule(b, &.{planet}, .{}, .{}), partsModule(b, &.{ cel, toy }, .{}, .{}) }, 0..) |round, i| for (std.enums.values(Gpu)) |gpu| for ([_][]const u8{ "shaders/resolve.slang", "extras/glass/glass.slang" }, 0..) |path, j| {
+        const slangc, _ = slangCompileFile(b, b, b.path(path), gpu, null, round) orelse return;
         step.dependOn(&slangc.step);
         if (i + j > 0) continue;
         slangc.addArg("-reflection-json");
@@ -185,8 +186,20 @@ pub fn build(b: *std.Build) void {
     links.addDirectoryArg(b.path("src"));
     links.has_side_effects = true;
     step.dependOn(&links.step);
-    for ([_][]const u8{ "math-test", "world-format-test", "audio-test", "nature-test", "footsteps-test" }, [_]*std.Build.Module{ core.math, core.world_format, core.audio, extraModule(b, b, core, nature), extraModule(b, b, core, footsteps) }) |name, module|
+    for ([_][]const u8{ "math-test", "world-format-test", "audio-test" }, [_]*std.Build.Module{ core.math, core.world_format, core.audio }) |name, module|
         step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = name, .root_module = module })).step);
+    const whole = b.createModule(.{ .root_source_file = b.path("src/bagel.zig"), .target = b.graph.host, .imports = &.{ .{ .name = "baked", .module = baked }, .{ .name = "light", .module = lightModule(b, b) } } });
+    core.into(whole);
+    for ([_]Package{ nature, footsteps, glass }) |p| {
+        const module = extraModule(b, b, core, whole, p);
+        for (std.enums.values(Gpu)) |gpu| for (p.shaders) |shader| {
+            const slangc, _ = slangCompileFile(b, b, shaderOf(b, p, shader), gpu, shader, engine_parts) orelse return;
+            slangc.addArg("-reflection-json");
+            const json = slangc.addOutputFileArg(b.fmt("{s}{s}.json", .{ shader.name, shader.suffix }));
+            module.addAnonymousImport(b.fmt("reflection/{s}{s}/{s}", .{ shader.name, shader.suffix, shader_formats.get(gpu)[0] }), .{ .root_source_file = json });
+        };
+        step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = b.fmt("{s}-test", .{p.module}), .root_module = module })).step);
+    }
 }
 
 pub fn addGame(b: *std.Build, game: Game) void {
@@ -425,10 +438,18 @@ const Core = struct {
     }
 };
 
-fn extraModule(b: *std.Build, engine: *std.Build, core: Core, p: Package) *std.Build.Module {
-    const module = b.createModule(.{ .root_source_file = p.file orelse engine.path(b.fmt("extras/{s}/{s}.zig", .{ p.module, p.module })), .target = core.math.resolved_target });
+fn extraModule(b: *std.Build, engine: *std.Build, core: Core, bagel: *std.Build.Module, p: Package) *std.Build.Module {
+    const module = b.createModule(.{ .root_source_file = extraFile(engine, p), .target = core.math.resolved_target, .imports = &.{.{ .name = "bagel", .module = bagel }} });
     core.into(module);
     return module;
+}
+
+fn extraFile(engine: *std.Build, p: Package) std.Build.LazyPath {
+    return p.file orelse engine.path(engine.fmt("extras/{s}/{s}.zig", .{ p.module, p.module }));
+}
+
+fn shaderOf(engine: *std.Build, p: Package, shader: parts.Shader) std.Build.LazyPath {
+    return extraFile(engine, p).dirname().path(engine, engine.fmt("{s}.slang", .{shader.name}));
 }
 
 fn lightModule(b: *std.Build, engine: *std.Build) *std.Build.Module {
@@ -561,7 +582,7 @@ fn addWeb(
     web.dependOn(&b.addInstallDirectory(.{ .source_dir = engine.path("web"), .install_dir = .{ .custom = "web" }, .install_subdir = "" }).step);
 }
 
-const shaders = [_][]const u8{ "cull", "mesh", "select", "visibility", "resolve", "tone", "eyes", "eyeregions", "reference", "furnace", "sampling", "atmosphere", "skylight", "skyprobe", "terrain", "marks", "heightprobe", "pyramid", "far", "voxel", "depthprobe", "volumeprobe", "grainprobe", "terrainshadow", "shadowlayer", "shadowstill", "nearshadow", "taa", "canopy", "gibuild", "giinject", "gi", "bakedlight", "folds", "giprobe", "irradiance", "roombuild", "roomlight", "roomsmooth", "lookouts", "meter", "water", "sea", "cascadeflow", "cascadeair", "cascadefft", "cascadeflip", "cascademass", "cascadeparcel", "cascadeweave", "cascadepressure", "cascadevolume", "cascadebounce", "cascadesettle", "cascadedrops", "cascadegrid", "cascademist", "cascadeview", "cascadespray", "surfparcel", "surfbricks", "surfview", "plungefill", "plungeview", "plungemoves", "seagrid", "seabands", "livebed", "livestep", "livesides", "livedeep", "livesmooth", "livefoam", "livespray", "spray", "grainborn", "grainempty", "grainfly", "grainclear", "graindraw", "grainlarge", "grainlay", "veilclear", "flowstep", "flowpress", "flowlight", "flowfrost", "plumenoise", "plumestep", "plumecarry", "plumelight", "plumeveil", "plumeview", "plumecells", "volumeround", "volumelayer", "packtiles", "packpress", "packflow", "packshape", "packdraw", "packtake", "packlift", "packprobe", "livelay", "liveclear", "liveshape", "livestill", "watercopy", "waterprobe", "falls", "panes", "glass", "grassgen", "grass", "contact", "grasslight", "weatherprobe", "windprobe", "windstand", "glare", "glaresun", "blur", "blurtiles", "blurgather", "smear", "skin", "bend", "rig", "planetnoise", "planetweather", "exposure", "bent" };
+const shaders = [_][]const u8{ "cull", "mesh", "select", "visibility", "resolve", "tone", "eyes", "eyeregions", "reference", "furnace", "sampling", "atmosphere", "skylight", "skyprobe", "terrain", "marks", "heightprobe", "pyramid", "far", "voxel", "depthprobe", "volumeprobe", "grainprobe", "terrainshadow", "shadowlayer", "shadowstill", "nearshadow", "taa", "canopy", "gibuild", "giinject", "gi", "bakedlight", "folds", "giprobe", "irradiance", "roombuild", "roomlight", "roomsmooth", "lookouts", "meter", "water", "sea", "cascadeflow", "cascadeair", "cascadefft", "cascadeflip", "cascademass", "cascadeparcel", "cascadeweave", "cascadepressure", "cascadevolume", "cascadebounce", "cascadesettle", "cascadedrops", "cascadegrid", "cascademist", "cascadeview", "cascadespray", "surfparcel", "surfbricks", "surfview", "plungefill", "plungeview", "plungemoves", "seagrid", "seabands", "livebed", "livestep", "livesides", "livedeep", "livesmooth", "livefoam", "livespray", "spray", "grainborn", "grainempty", "grainfly", "grainclear", "graindraw", "grainlarge", "grainlay", "veilclear", "flowstep", "flowpress", "flowlight", "flowfrost", "plumenoise", "plumestep", "plumecarry", "plumelight", "plumeveil", "plumeview", "plumecells", "volumeround", "volumelayer", "packtiles", "packpress", "packflow", "packshape", "packdraw", "packtake", "packlift", "packprobe", "livelay", "liveclear", "liveshape", "livestill", "watercopy", "waterprobe", "falls", "panes", "grassgen", "grass", "contact", "grasslight", "weatherprobe", "windprobe", "windstand", "glare", "glaresun", "blur", "blurtiles", "blurgather", "smear", "skin", "bend", "rig", "planetnoise", "planetweather", "exposure", "bent" };
 
 const shader_formats = std.EnumArray(Gpu, [2][]const u8).init(.{
     .metal = .{ "metal", "metal" },
@@ -569,8 +590,7 @@ const shader_formats = std.EnumArray(Gpu, [2][]const u8).init(.{
     .webgpu = .{ "wgsl", "wgsl" },
 });
 
-const Variant = struct { name: []const u8, suffix: []const u8, defines: []const []const u8, only: ?Gpu = null };
-const variants = [_]Variant{
+const variants = [_]parts.Shader{
     .{ .name = "cascademass", .suffix = "_clear", .defines = &.{"CLEAR"} },
     .{ .name = "cascadeparcel", .suffix = "_start", .defines = &.{"START"} },
     .{ .name = "cascadeweave", .suffix = "_clear", .defines = &.{"CLEAR"} },
@@ -602,7 +622,6 @@ const variants = [_]Variant{
     .{ .name = "canopy", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "water", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "falls", .suffix = "_weather", .defines = &.{"WEATHER"} },
-    .{ .name = "glass", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "sea", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "spray", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "graindraw", .suffix = "_weather", .defines = &.{"WEATHER"} },
@@ -677,10 +696,10 @@ fn breakingWave(b: *std.Build, engine: *std.Build) std.Build.LazyPath {
 
 const raws = [_][]const u8{ "resolve", "resolve_weather", "resolve_wind", "resolve_weather_wind", "mesh", "mesh_weather", "terrain", "terrain_weather", "canopy", "canopy_weather", "packdraw", "packdraw_weather", "grass", "grass_weather", "grass_wind", "grass_weather_wind", "gi_rays", "gi_open" };
 
-fn rawVariant(b: *std.Build, full: []const u8) Variant {
+fn rawVariant(b: *std.Build, full: []const u8) parts.Shader {
     const of = for (variants) |v| {
         if (std.mem.eql(u8, full, b.fmt("{s}{s}", .{ v.name, v.suffix }))) break v;
-    } else Variant{ .name = full, .suffix = "", .defines = &.{} };
+    } else parts.Shader{ .name = full };
     return .{ .name = of.name, .suffix = b.fmt("{s}_raw", .{of.suffix}), .defines = std.mem.concat(b.allocator, []const u8, &.{ of.defines, &.{"RAW"} }) catch @panic("OOM") };
 }
 
@@ -714,14 +733,16 @@ fn refuseClash(use: []const Package, clashes: Clashes) void {
     );
 }
 
-fn stepsModule(b: *std.Build, bagel: *std.Build.Module, game: Game, kit: Kit) *std.Build.Module {
+fn stepsModule(b: *std.Build, engine: *std.Build, core: Core, bagel: *std.Build.Module, game: Game, kit: Kit) *std.Build.Module {
     const list = b.createModule(.{ .target = kit.target, .optimize = kit.optimize, .imports = &.{.{ .name = "bagel", .module = bagel }} });
     var here: std.ArrayList(Package) = .empty;
     var left_out: std.StringHashMapUnmanaged(void) = .empty;
     for (game.use) |p| {
-        if ((p.part != .rebuild and p.part != .between) or left_out.contains(p.module)) continue;
+        if (p.part.shades() or left_out.contains(p.module)) continue;
         if (list.import_table.get(p.module) == null) {
-            const made = if (p.make) |make|
+            const made = if (p.part == .extra)
+                extraModule(b, engine, core, bagel, p)
+            else if (p.make) |make|
                 (if (kit.gpu == .webgpu) null else make(b, kit)) orelse {
                     left_out.put(b.allocator, p.module, {}) catch @panic("OOM");
                     continue;
@@ -738,7 +759,7 @@ fn stepsModule(b: *std.Build, bagel: *std.Build.Module, game: Game, kit: Kit) *s
     return list;
 }
 
-fn addShaders(b: *std.Build, engine: *std.Build.Dependency, bagel: *std.Build.Module, gpu: Gpu, loose_shaders: bool, raw: bool, chosen: std.Build.LazyPath, extras: Extras) void {
+fn addShaders(b: *std.Build, engine: *std.Build.Dependency, bagel: *std.Build.Module, packages: *std.Build.Module, use: []const Package, gpu: Gpu, loose_shaders: bool, raw: bool, chosen: std.Build.LazyPath, extras: Extras) void {
     bagel.addAnonymousImport("wave", .{ .root_source_file = breakingWave(b, engine.builder) });
     const loose: ?[]const u8 = if (loose_shaders) shader_formats.get(gpu)[1] else null;
     for (shaders) |name| {
@@ -752,6 +773,11 @@ fn addShaders(b: *std.Build, engine: *std.Build.Dependency, bagel: *std.Build.Mo
         _, const out = slangCompile(b, engine.builder, v.name, gpu, v, chosen) orelse return;
         addShader(b, bagel, loose, b.fmt("{s}{s}", .{ v.name, v.suffix }), out);
     }
+    for (use) |p| if (p.part == .extra) for (p.shaders) |shader| {
+        if (shader.only) |only| if (only != gpu) continue;
+        _, const out = slangCompileFile(b, engine.builder, shaderOf(engine.builder, p, shader), gpu, shader, chosen) orelse return;
+        addShader(b, packages.import_table.get(p.module).?, loose, b.fmt("{s}{s}", .{ shader.name, shader.suffix }), out);
+    };
     if (raw and gpu == .vulkan) for (raws) |full| {
         const v = rawVariant(b, full);
         _, const out = slangCompile(b, engine.builder, v.name, gpu, v, chosen) orelse return;
@@ -781,20 +807,25 @@ fn addShaders(b: *std.Build, engine: *std.Build.Dependency, bagel: *std.Build.Mo
     }
 }
 
-fn slangCompile(b: *std.Build, engine: *std.Build, name: []const u8, gpu: Gpu, variant: ?Variant, chosen: std.Build.LazyPath) ?struct { *std.Build.Step.Run, std.Build.LazyPath } {
+fn slangCompile(b: *std.Build, engine: *std.Build, name: []const u8, gpu: Gpu, variant: ?parts.Shader, chosen: std.Build.LazyPath) ?struct { *std.Build.Step.Run, std.Build.LazyPath } {
+    return slangCompileFile(b, engine, engine.path(b.fmt("shaders/{s}.slang", .{name})), gpu, variant, chosen);
+}
+
+fn slangCompileFile(b: *std.Build, engine: *std.Build, file: std.Build.LazyPath, gpu: Gpu, variant: ?parts.Shader, chosen: std.Build.LazyPath) ?struct { *std.Build.Step.Run, std.Build.LazyPath } {
+    const name = std.fs.path.stem(file.src_path.sub_path);
     const host = b.graph.host.result;
     // Null until the build runner has fetched it; it then reruns this script.
     const slang = engine.lazyDependency(b.fmt("slang_{t}_{t}", .{ host.os.tag, host.cpu.arch }), .{}) orelse return null;
     const suffix = if (variant) |v| v.suffix else "";
     const slangc = std.Build.Step.Run.create(b, b.fmt("slangc {s}{s} {t}", .{ name, suffix, gpu }));
     slangc.addFileArg(slang.path(b.fmt("bin/slangc{s}", .{host.exeFileExt()})));
-    slangc.addFileArg(engine.path(b.fmt("shaders/{s}.slang", .{name})));
+    slangc.addFileArg(file);
     // Without it SPIR-V renames a file's only entry point to `main`.
     slangc.addArgs(&.{ "-O3", "-fvk-use-entrypoint-name", "-target", shader_formats.get(gpu)[0] });
     if (gpu == .metal) slangc.addArg("-DUSE_FP16");
     if (gpu == .vulkan) slangc.addArg("-DWIDE_LIGHT");
     if (variant) |v| for (v.defines) |d| slangc.addArg(b.fmt("-D{s}", .{d}));
-    addImports(engine, slangc, name);
+    addImports(engine, slangc, file);
     slangc.addArg("-I");
     slangc.addDirectoryArg(chosen);
     slangc.addArg("-I");
@@ -805,10 +836,11 @@ fn slangCompile(b: *std.Build, engine: *std.Build, name: []const u8, gpu: Gpu, v
 
 /// Not with slangc's dep file: Zig hashes the files that lists after the compile, so an edit made during it would leave the
 /// old shader in the cache as the new one.
-fn addImports(engine: *std.Build, slangc: *std.Build.Step.Run, name: []const u8) void {
-    const path = engine.fmt("shaders/{s}.slang", .{name});
-    engine.dependOnFileContents(engine.path(path));
-    const source = engine.root.root_dir.handle.readFileAlloc(engine.graph.io, engine.pathJoin(&.{ engine.root.sub_path, path }), engine.graph.arena, .unlimited) catch |err| std.debug.panic("{s}: {s}: {t}", .{ slangc.step.name, path, err });
+fn addImports(engine: *std.Build, slangc: *std.Build.Step.Run, file: std.Build.LazyPath) void {
+    const owner = file.src_path.owner;
+    const path = file.src_path.sub_path;
+    owner.dependOnFileContents(file);
+    const source = owner.root.root_dir.handle.readFileAlloc(owner.graph.io, owner.pathJoin(&.{ owner.root.sub_path, path }), owner.graph.arena, .unlimited) catch |err| std.debug.panic("{s}: {s}: {t}", .{ slangc.step.name, path, err });
     var lines = std.mem.splitScalar(u8, source, '\n');
     while (lines.next()) |line| if (std.mem.startsWith(u8, line, "import ")) {
         const imported = std.mem.trim(u8, std.mem.sliceTo(line["import ".len..], ';'), " ");
@@ -817,8 +849,9 @@ fn addImports(engine: *std.Build, slangc: *std.Build.Step.Run, name: []const u8)
             continue;
         }
         if (std.mem.eql(u8, imported, "extras")) continue;
-        slangc.addFileInput(engine.path(engine.fmt("shaders/{s}.slang", .{imported})));
-        addImports(engine, slangc, imported);
+        const beside = engine.path(engine.fmt("shaders/{s}.slang", .{imported}));
+        slangc.addFileInput(beside);
+        addImports(engine, slangc, beside);
     };
 }
 
@@ -863,11 +896,12 @@ fn entryModule(
     bagel.addImport("light", lightModule(b, engine.builder));
     const core: Core = .of(b, engine.builder, target);
     core.into(bagel);
-    bagel.addImport("packages", stepsModule(b, bagel, game, .{ .target = target, .optimize = optimize, .gpu = gpu }));
+    const packages = stepsModule(b, engine.builder, core, bagel, game, .{ .target = target, .optimize = optimize, .gpu = gpu });
+    bagel.addImport("packages", packages);
     const raw = for (game.use) |p| {
         if (p.raw) break true;
     } else false;
-    addShaders(b, engine, bagel, gpu, loose_shaders, raw, partsModule(b, game.use, game.clashes, game.extras), game.extras);
+    addShaders(b, engine, bagel, packages, game.use, gpu, loose_shaders, raw, partsModule(b, game.use, game.clashes, game.extras), game.extras);
 
     const embedded = gpu == .webgpu;
     bagel.addImport("world_files", worldFiles(b, engine.builder, core.world_format, if (embedded) game.web_world orelse game.world else game.world, embedded));
@@ -894,7 +928,7 @@ fn entryModule(
         .imports = &.{.{ .name = "bagel", .module = bagel }},
     });
     for (game.data) |d| game_module.addImport(d.name, b.createModule(.{ .root_source_file = d.file }));
-    for (game.use) |p| if (p.part == .extra) game_module.addImport(p.module, extraModule(b, engine.builder, core, p));
+    for (game.use) |p| if (p.part == .extra) game_module.addImport(p.module, packages.import_table.get(p.module).?);
 
     return b.createModule(.{
         .root_source_file = engine.path(entry),

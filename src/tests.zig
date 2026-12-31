@@ -13,7 +13,6 @@ test {
     _ = @import("render/falls.zig");
     _ = @import("render/flow.zig");
     _ = @import("render/gi.zig");
-    _ = @import("render/glass.zig");
     _ = @import("render/grass.zig");
     _ = @import("render/panes.zig");
     _ = @import("render/marks.zig");

@@ -575,9 +575,6 @@ test "layouts match slangc's reflection" {
         const falls = try parse("falls", format);
         defer falls.deinit();
         try expectLayout(@import("falls.zig").Uniform, falls.value, "falls");
-        const glass = try parse("glass", format);
-        defer glass.deinit();
-        try expectLayout(@import("glass.zig").Uniform, glass.value, "piece");
         const sea = try parse("sea", format);
         defer sea.deinit();
         try expectLayout(@import("sea.zig").Uniform, sea.value, "sea");
@@ -608,7 +605,7 @@ fn parse(comptime shader: []const u8, comptime format: []const u8) !std.json.Par
     return std.json.parseFromSlice(std.json.Value, std.testing.allocator, @embedFile("reflection/" ++ shader ++ "/" ++ format), .{});
 }
 
-fn expectLayout(comptime T: type, reflection: std.json.Value, parameter: []const u8) !void {
+pub fn expectLayout(comptime T: type, reflection: std.json.Value, parameter: []const u8) !void {
     const s = for (reflection.object.get("parameters").?.array.items) |p| {
         if (!std.mem.eql(u8, p.object.get("name").?.string, parameter)) continue;
         const ty = p.object.get("type").?.object;
