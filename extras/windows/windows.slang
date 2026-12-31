@@ -12,6 +12,9 @@ struct Window {
     Glazing glazing;
     float4 map;
     float dirt;
+    float _rest0;
+    float _rest1;
+    float _rest2;
 };
 
 ConstantBuffer<View> view;
