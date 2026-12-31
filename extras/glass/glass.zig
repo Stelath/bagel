@@ -175,6 +175,7 @@ pub const Layer = struct {
         }
         const pipelines = self.pipelines.?;
         const made = self.pictures.?.colour;
+        const light = stage.light.resources();
         try self.under.ensureUnusedCapacity(stage.allocator, 1);
         var u: Under = .{ .colour = stage.colour, .depth = stage.depth, .copies = undefined, .pieces = try stage.allocator.alloc([3]gpu.BindGroup, self.pieces.items.len) };
         errdefer stage.allocator.free(u.pieces);
@@ -182,7 +183,7 @@ pub const Layer = struct {
             u.copies[k] = try d.createBindGroup(pipelines.copy, &.{.{ .texture = source }});
             for (self.pieces.items, u.pieces) |p, *groups| groups[k] = try d.createBindGroup(pipelines.glass[0], &([_]gpu.Resource{
                 .{ .buffer = stage.uniform }, .{ .buffer = p.uniform }, .{ .texture = source }, .{ .texture = stage.depth },
-            } ++ stage.light));
+            } ++ light));
         }
         self.under.appendAssumeCapacity(u);
         return u;

@@ -120,7 +120,8 @@ pub const Layer = struct {
         const mirrored = try d.createTexture(.{ .width = @divFloor(stage.size[0] + 1, 2), .height = @divFloor(stage.size[1] + 1, 2), .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true } });
         errdefer d.destroyTexture(mirrored);
         const resources = [_]gpu.Resource{ .{ .buffer = stage.uniform }, .{ .buffer = p.buffer }, .{ .texture = p.dirt }, .{ .texture = mirrored } };
-        const group = if (stage.rooms) |rooms| try d.createBindGroup(slot.*.?, &(resources ++ rooms ++ stage.light)) else try d.createBindGroup(slot.*.?, &(resources ++ stage.light));
+        const light = stage.light.resources();
+        const group = if (stage.rooms) |rooms| try d.createBindGroup(slot.*.?, &(resources ++ rooms.resources() ++ light)) else try d.createBindGroup(slot.*.?, &(resources ++ light));
         self.bound = .{ .group = group, .mirrored = mirrored, .rooms = stage.rooms != null, .renewed = stage.renewed };
     }
 };
