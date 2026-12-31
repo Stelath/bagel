@@ -121,6 +121,16 @@ pub const Listener = struct {
         const d = math.length(to);
         return .at(math.dot(to, l.right) / (d + 0.2), near / @max(d, near));
     }
+
+    pub fn bearing(l: Listener, p: Vec3) f32 {
+        const to = p - l.position;
+        return math.dot(to, l.right) / (math.length(to) + 1);
+    }
+};
+
+pub const Shape = union(enum) {
+    swell: f32,
+    strike: [2]f32,
 };
 
 pub const Sound = struct {
@@ -133,10 +143,7 @@ pub const Sound = struct {
     pitches: u8 = 1,
     partials: [6]f32 = @splat(0),
     unsteady: bool = false,
-    shape: union(enum) {
-        swell: f32,
-        strike: [2]f32,
-    },
+    shape: Shape,
     beat: [2]f32 = .{ 0, 0 },
     echoes: bool = false,
 

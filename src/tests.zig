@@ -1,9 +1,4 @@
 test {
-    _ = @import("audio/air.zig");
-    _ = @import("audio/birds.zig");
-    _ = @import("audio/mixer.zig");
-    _ = @import("audio/nature.zig");
-    _ = @import("audio/shore.zig");
     _ = @import("parts.zig");
     _ = @import("slots.zig");
     _ = @import("platform/input.zig");

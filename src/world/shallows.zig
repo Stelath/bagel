@@ -1,5 +1,5 @@
 const std = @import("std");
-const gravity = @import("world_format").falling.gravity;
+const gravity = @import("falling.zig").gravity;
 
 pub fn speed(depth: f32) f32 {
     const d = std.math.clamp(depth, 0.06, 2.5);

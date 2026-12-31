@@ -2,6 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 
 pub const falling = @import("falling.zig");
+pub const shallows = @import("shallows.zig");
 
 comptime {
     std.debug.assert(builtin.cpu.arch.endian() == .little);
@@ -33,6 +34,10 @@ pub const Index = struct {
     kinds: Names,
     kind_totals: []align(1) const u32,
     region_counts: []align(1) const u32 = &.{},
+
+    pub fn grid(x: Index) Grid {
+        return .{ .side = x.texels, .spacing = x.map_spacing, .origin = -x.size / 2 };
+    }
 };
 
 pub const index_magic = "BGWI";
@@ -188,6 +193,34 @@ pub const Ground = struct {
         const d = g.gradient(x, z);
         const s = 1 / @sqrt(d[0] * d[0] + 1 + d[1] * d[1]);
         return .{ -d[0] * s, s, -d[1] * s };
+    }
+};
+
+pub const Grid = struct {
+    side: usize = 0,
+    spacing: f32 = 1,
+    origin: f32 = 0,
+
+    pub fn at(g: Grid, bytes: []const u8, x: f32, z: f32) f32 {
+        if (bytes.len == 0) return 0;
+        const end = @as(f32, @floatFromInt(g.side - 1)) - 0.001;
+        const u = std.math.clamp((x - g.origin) / g.spacing, 0, end);
+        const v = std.math.clamp((z - g.origin) / g.spacing, 0, end);
+        const i = @as(usize, @intFromFloat(v)) * g.side + @as(usize, @intFromFloat(u));
+        const s = u - @floor(u);
+        const t = v - @floor(v);
+        const b = bytes[i..];
+        const top = std.math.lerp(@as(f32, @floatFromInt(b[0])), @as(f32, @floatFromInt(b[1])), s);
+        const low = std.math.lerp(@as(f32, @floatFromInt(b[g.side])), @as(f32, @floatFromInt(b[g.side + 1])), s);
+        return std.math.lerp(top, low, t) / 255;
+    }
+
+    pub fn nearest(g: Grid, x: f32, z: f32) ?usize {
+        const i = @round((x - g.origin) / g.spacing);
+        const k = @round((z - g.origin) / g.spacing);
+        const end: f32 = @floatFromInt(g.side - 1);
+        if (!(i >= 0 and k >= 0 and i <= end and k <= end)) return null;
+        return @as(usize, @intFromFloat(k)) * g.side + @as(usize, @intFromFloat(i));
     }
 };
 
