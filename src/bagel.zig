@@ -137,7 +137,7 @@ pub const WorldWater = struct {
 
 pub const Strand = @import("render/falls.zig").Strand;
 pub const Sheet = @import("render/falls.zig").Sheet;
-pub const falling = @import("world_format").falling;
+pub const waterfall_paths = @import("world_format").waterfall_paths;
 
 pub const Mark = @import("render/marks.zig").Mark;
 

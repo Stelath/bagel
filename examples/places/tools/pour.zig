@@ -1,6 +1,7 @@
 const std = @import("std");
 const format = @import("world_format");
-const falling = format.falling;
+const gravity = @import("math").gravity;
+const waterfall_paths = format.waterfall_paths;
 const baked = @import("baked");
 const water = @import("water");
 const world = @import("world.zig");
@@ -48,7 +49,7 @@ const Rock = struct {
         }
     }
 
-    pub fn hit(r: *const Rock, from: Vec3, to: Vec3) ?falling.Hit {
+    pub fn hit(r: *const Rock, from: Vec3, to: Vec3) ?waterfall_paths.Hit {
         var best = r.hitRock(from, to);
         const over = from[1] - r.ground.height(from[0], from[2]);
         const under = r.ground.height(to[0], to[2]) - to[1];
@@ -59,11 +60,11 @@ const Rock = struct {
         return best;
     }
 
-    fn hitRock(r: *const Rock, from: Vec3, to: Vec3) ?falling.Hit {
+    fn hitRock(r: *const Rock, from: Vec3, to: Vec3) ?waterfall_paths.Hit {
         const d = to - from;
         const lo = cellOf(@min(from, to));
         const hi = cellOf(@max(from, to));
-        var best: ?falling.Hit = null;
+        var best: ?waterfall_paths.Hit = null;
         var x = lo[0];
         while (x <= hi[0]) : (x += 1) {
             var y = lo[1];
@@ -123,7 +124,7 @@ pub fn write(gpa: std.mem.Allocator, io: std.Io, scene: *const world.Scene, file
         const w = frame.world(s.at[0], s.at[1]);
         const ahead = frame.world(s.at[0] + s.speed[0], s.at[1] + s.speed[1]);
         var rng = std.Random.DefaultPrng.init(i + 1);
-        const paths = falling.trace(.{
+        const paths = waterfall_paths.trace(.{
             .from = spring(&rock, .{ w[0], level + s.at[2], w[1] }, .{ ahead[0] - w[0], 0, ahead[1] - w[1] }, frame),
             .velocity = .{ ahead[0] - w[0], 0, ahead[1] - w[1] },
             .width = s.width,
@@ -133,7 +134,7 @@ pub fn write(gpa: std.mem.Allocator, io: std.Io, scene: *const world.Scene, file
         try out.appendSlice(gpa, std.mem.asBytes(&paths));
         for (&paths) |*p| {
             try landed.append(gpa, p.place(p.life));
-            try gather(gpa, &runs, p, @as(f32, @floatFromInt(s.drops)) / falling.per_strand);
+            try gather(gpa, &runs, p, @as(f32, @floatFromInt(s.drops)) / waterfall_paths.per_strand);
         }
     }
     for (try veils(gpa, runs.items)) |v| try out.appendSlice(gpa, std.mem.asBytes(&v));
@@ -169,7 +170,7 @@ fn clear(rock: *const Rock, from: Vec3, velocity: Vec3) bool {
     var p = from;
     var t: f32 = 0;
     while (t < 0.9) : (t += 0.03) {
-        const q = from + velocity * splat(t) - Vec3{ 0, 0.5 * falling.gravity * t * t, 0 };
+        const q = from + velocity * splat(t) - Vec3{ 0, 0.5 * gravity * t * t, 0 };
         if (rock.hitRock(p, q) != null) return false;
         p = q;
     }
@@ -178,7 +179,7 @@ fn clear(rock: *const Rock, from: Vec3, velocity: Vec3) bool {
 
 const Run = struct { from: Vec3, to: Vec3, normal: Vec3, drops: f32 };
 
-fn gather(gpa: std.mem.Allocator, runs: *std.ArrayList(Run), p: *const falling.Path, drops: f32) !void {
+fn gather(gpa: std.mem.Allocator, runs: *std.ArrayList(Run), p: *const waterfall_paths.Path, drops: f32) !void {
     var open: ?Run = null;
     for (p.steps, 0..) |s, i| {
         if (s.start >= p.life) break;

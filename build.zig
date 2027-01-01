@@ -397,11 +397,7 @@ fn meshoptimizer(b: *std.Build, engine: *std.Build) ?*std.Build.Step.Compile {
 }
 
 pub fn worldFormatModule(b: *std.Build) *std.Build.Module {
-    return worldFormat(b, b.dependencyFromBuildZig(@This(), .{}).builder);
-}
-
-fn worldFormat(b: *std.Build, engine: *std.Build) *std.Build.Module {
-    return b.createModule(.{ .root_source_file = engine.path("src/world/format.zig") });
+    return Core.of(b, b.dependencyFromBuildZig(@This(), .{}).builder, null).world_format;
 }
 
 fn worldFiles(b: *std.Build, engine: *std.Build, format: *std.Build.Module, world: ?std.Build.LazyPath, embedded: bool) *std.Build.Module {
@@ -429,7 +425,7 @@ const Core = struct {
 
     fn of(b: *std.Build, engine: *std.Build, target: ?std.Build.ResolvedTarget) Core {
         const math = b.createModule(.{ .root_source_file = engine.path("src/math/math.zig"), .target = target });
-        const world_format = b.createModule(.{ .root_source_file = engine.path("src/world/format.zig"), .target = target });
+        const world_format = b.createModule(.{ .root_source_file = engine.path("src/world/format.zig"), .target = target, .imports = &.{.{ .name = "math", .module = math }} });
         const audio = b.createModule(.{ .root_source_file = engine.path("src/audio/audio.zig"), .target = target, .imports = &.{ .{ .name = "math", .module = math }, .{ .name = "world_format", .module = world_format } } });
         return .{ .math = math, .world_format = world_format, .audio = audio };
     }

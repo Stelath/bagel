@@ -24,17 +24,17 @@ fn splash(s: *Stage, at: V, along: V, speed: f32, rate: f32) void {
     s.app.throwGrains(.{ .kind = first + 1, .count = count / 4, .at = at, .along = along, .round = 0.1, .velocity = .{ 0, speed * 0.9, 0 }, .scatter = speed * 0.6, .size = .{ 0.00008, 0.0004 } });
 }
 
-fn pour(s: *Stage, lip: bagel.falling.Lip, level: f32, drops: u32, mist: f32, seed: u64) !bagel.Strand {
+fn pour(s: *Stage, lip: bagel.waterfall_paths.Lip, level: f32, drops: u32, mist: f32, seed: u64) !bagel.Strand {
     const Pool = struct {
         y: f32,
-        pub fn hit(pool: @This(), a: V, b: V) ?bagel.falling.Hit {
+        pub fn hit(pool: @This(), a: V, b: V) ?bagel.waterfall_paths.Hit {
             if (a[1] <= pool.y or b[1] > pool.y) return null;
             return .{ .share = (a[1] - pool.y) / (a[1] - b[1]), .normal = .{ 0, 1, 0 } };
         }
     };
     var random = std.Random.DefaultPrng.init(seed);
-    const paths = try s.a.create(bagel.falling.Paths);
-    paths.* = bagel.falling.trace(lip, random.random(), Pool{ .y = level });
+    const paths = try s.a.create(bagel.waterfall_paths.Paths);
+    paths.* = bagel.waterfall_paths.trace(lip, random.random(), Pool{ .y = level });
     return .{ .paths = paths, .velocity = .{ lip.velocity[0], lip.velocity[2] }, .width = lip.width, .spread = lip.spread, .threads = lip.threads, .drops = drops, .mist = mist };
 }
 

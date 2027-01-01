@@ -8,7 +8,7 @@ One system draws and moves all water: the sea to the horizon, waves that break o
 - **[src/render/sea.zig](../src/render/sea.zig)**: the sea beyond it, a sum of waves from the wind's spectrum, and the swell that runs in to every shore. The live water takes its waves from here at its sides, and runs back into it there.
 - **[src/render/surf.zig](../src/render/surf.zig)**: the white water that breaking waves throw, for a sea with `parcels`.
 - **[src/render/water.zig](../src/render/water.zig)**: streams, drawn along the lines a world's generator writes.
-- **[src/render/falls.zig](../src/render/falls.zig)** and **[src/world/falling.zig](../src/world/falling.zig)**: strands that leave a lip, break into drops, strike rock and land, and sheets that run down it. Where a strand lands in live water it stirs it.
+- **[src/render/falls.zig](../src/render/falls.zig)** and **[src/world/waterfall_paths.zig](../src/world/waterfall_paths.zig)**: strands that leave a lip, break into drops, strike rock and land, and sheets that run down it. Where a strand lands in live water it stirs it.
 - **[src/render/cascade.zig](../src/render/cascade.zig)** runs the GPU river, sheet, plunge pool and spray for a horseshoe waterfall. Great Falls in the trailer is the example.
 - **[extras/nature](../extras/nature/nature.zig)**: what all of it sounds like; see [audio.md](audio.md). The surf is heard as the drawn waves break, as both read their speed from [shallows.zig](../src/world/shallows.zig).
 
