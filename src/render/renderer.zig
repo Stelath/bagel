@@ -213,6 +213,7 @@ pub const Renderer = struct {
     wind: std.ArrayList([]wind.Response) = .empty,
     wind_now: shared.Wind = .{},
     wind_went: f32 = 0,
+    before_sky: usize = 0,
     passes: stage_layer.Passes = .{},
     extras: stage_layer.Extras = .{},
     renewed: u32 = 0,
@@ -1108,9 +1109,9 @@ pub const Renderer = struct {
 
         const cascade = if (self.water) |*w| if (w.on and w.sea != null and w.sea.?.on) w.sea.?.settings.cascade else null else null;
         if (cascade) |c| {
-            if (self.cascade == null) self.cascade = try .init(d);
+            if (self.cascade == null) self.cascade = try .init(d, allocator);
             self.water.?.live.drawn = false;
-            try self.cascade.?.advance(self, frame, c, v.eye, view.ray[2], self.water.?.sea.?.settings.level, self.water.?.sea.?.settings.wind(), environment.seconds, environment.sunDirection(), targets.size, targets.scene, targets.depth, targets.water.?.sea.?);
+            try self.cascade.?.advance(self, frame, c, v.eye, view.ray, self.water.?.sea.?.settings.level, self.water.?.sea.?.settings.wind(), environment.seconds, environment.sunDirection(), targets.size, targets.scene, targets.depth, targets.water.?.sea.?);
         } else if (self.cascade) |*c| c.fresh = true;
         if (cascade == null) if (self.water) |*w| if (w.sea) |*s| if (s.settings.plunge) |wave| {
             if (self.plunge == null) self.plunge = try .init(d);
@@ -1131,6 +1132,7 @@ pub const Renderer = struct {
 
         if (self.bender) |*b| b.draw(d, frame);
 
+        self.before_sky = self.passes.count;
         self.sky.update(frame, environment, unjittered, salt);
         if (wind_pipelines) |p| {
             d.writeBuffer(p.last, 0, std.mem.asBytes(&self.taa.last_wind));
@@ -1344,7 +1346,7 @@ pub const Renderer = struct {
             self.taa.wants_motion = blurs or self.between.wanted();
             const rolling: ?gpu.Texture = if (cascade == null) if (self.water) |*w| if (w.sea) |*s| if (s.on and s.settings.plunge != null) self.plunge.?.moves else null else null else null else null;
             const lively: ?*const live.Live = if (rolling != null) null else if (self.water) |*w| if (w.live.drawn) &w.live else null else null;
-            const moving: ?Taa.Wind = if (lively != null or cascade != null or rolling != null or self.taa.packaged() or self.taa.wants_motion or self.taa.transform_count != 0 or wind.on(self.taa.last_wind) or windy or (grass != null and wind.on(self.wind_now))) .{ .wind = self.wind_now, .water = if (lively) |l| l.window(self.frame_seconds) else .{ 0, 0, 0, if (cascade != null or rolling != null) -1 else 0 }, .opaque_scene = targets.scene, .resources = .{
+            const moving: ?Taa.Wind = if (lively != null or cascade != null or rolling != null or self.taa.packaged() or self.taa.wants_motion or self.taa.transform_count != 0 or wind.on(self.taa.last_wind) or windy or (grass != null and wind.on(self.wind_now))) .{ .wind = self.wind_now, .water = if (lively) |l| l.window(self.frame_seconds) else .{ if (cascade != null) @floatFromInt(self.cascade.?.each) else 2, 0, 0, if (cascade != null or rolling != null) -1 else 0 }, .opaque_scene = targets.scene, .resources = .{
                 .{ .texture = targets.ids },                                  .{ .buffer = stream.draws },    .{ .buffer = stream.clusters }, .{ .buffer = stream.instances },                        .{ .buffer = stream.materials },
                 .{ .buffer = if (grass) |g| g.blades else stream.instances }, .{ .buffer = stream.vertices }, .{ .buffer = stream.indices },  .{ .buffer = self.taa.transforms orelse stream.draws }, .{ .texture = if (lively) |l| if (throws) self.surf.?.moves else l.flow else if (cascade != null) self.cascade.?.bodies.?[1] else rolling orelse targets.scene },
             }, .far = if (stream.far_level_count > 0) .{ .resources = .{ .{ .texture = targets.ids }, .{ .buffer = stream.instances }, .{ .buffer = stream.far_list }, .{ .buffer = stream.voxels } }, .positions = stream.far_positions } else null } else null;

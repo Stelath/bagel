@@ -1,7 +1,9 @@
 const std = @import("std");
 const mixer = @import("mixer.zig");
 const Ground = @import("world_format").Ground;
-const Vec3 = @import("math").Vec3;
+const math = @import("math");
+const Vec3 = math.Vec3;
+const hash = math.hash;
 
 pub const octaves = 9;
 pub const Spectrum = @Vector(octaves, f32);
@@ -127,16 +129,6 @@ pub fn tune(m: *mixer.Mixer) void {
 pub fn smooth(a: f32, b: f32, x: f32) f32 {
     const t = std.math.clamp((x - a) / (b - a), 0, 1);
     return t * t * (3 - 2 * t);
-}
-
-fn hash(x: u32, y: u32, salt: u32) f32 {
-    var h = x *% 0x8da6b343 ^ y *% 0xd8163841 ^ salt *% 0xcb1ab31f;
-    h ^= h >> 16;
-    h *%= 0x7feb352d;
-    h ^= h >> 15;
-    h *%= 0x846ca68b;
-    h ^= h >> 16;
-    return @as(f32, @floatFromInt(h >> 8)) / 16777216;
 }
 
 pub fn field(x: f64, y: f64, period: u32, salt: u32) f32 {

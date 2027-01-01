@@ -318,7 +318,7 @@ pub fn main(init: std.process.Init) !u8 {
             if (s[0] > 0 and s[1] > 0 and !std.meta.eql(s, device.size())) device.resize(s[0], s[1]);
         }
         const now = bagel.platform.now();
-        const dt: f32 = if (bench) 1.0 / 60.0 else @floatCast(@as(f64, @floatFromInt(now - last)) / std.time.ns_per_s);
+        const dt: f32 = if (bench) @floatCast(shot.step) else @floatCast(@as(f64, @floatFromInt(now - last)) / std.time.ns_per_s);
         last = now;
         app.frame_seconds = dt;
         try game.update(&app, dt);
@@ -334,7 +334,7 @@ pub fn main(init: std.process.Init) !u8 {
             gpu_seconds += t;
             gpu_frames += 1;
         }
-        if (passes) breakdown.add(device.passTimes(), app.renderer.passLabels());
+        if (passes) breakdown.add(device.passTimes(), app.renderer.passLabels(), app.renderer.before_sky);
         _ = finished.fetchAdd(1, .monotonic);
     }
     return 0;
@@ -347,20 +347,23 @@ const Breakdown = struct {
     frames: u32 = 0,
     waiting: [lag + 1][128][]const u8 = undefined,
     waits: [lag + 1]?usize = @splat(null),
+    firsts: [lag + 1]usize = @splat(0),
     begun: usize = 0,
 
     const lag = bagel.gpu.Device.pass_lag;
 
-    fn add(b: *Breakdown, times: ?[]const f64, new: []const []const u8) void {
+    fn add(b: *Breakdown, times: ?[]const f64, new: []const []const u8, first: usize) void {
         @memcpy(b.waiting[b.begun % (lag + 1)][0..new.len], new);
         b.waits[b.begun % (lag + 1)] = new.len;
+        b.firsts[b.begun % (lag + 1)] = first;
         b.begun += 1;
         const own = b.begun % (lag + 1);
         const t = times orelse return;
         const labels = b.waiting[own][0 .. b.waits[own] orelse return];
         if (t.len < labels.len) return;
         const sky = t.len - labels.len;
-        for (t, 0..) |seconds, i| b.at(if (i < sky) "sky" else labels[i - sky]).* += seconds;
+        const before = b.firsts[own];
+        for (t, 0..) |seconds, i| b.at(if (i < before) labels[i] else if (i < before + sky) "sky" else labels[i - sky]).* += seconds;
         b.frames += 1;
     }
 

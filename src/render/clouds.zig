@@ -28,19 +28,40 @@ pub fn map(allocator: std.mem.Allocator) ![]f16 {
         const k = (j + texels - 1) % texels * texels + (i + texels - 1) % texels;
         out[(j * side + i) * 4 ..][0..4].* = .{ @floatCast(shape[k]), @floatCast(detail[k]), 0, 0 };
     };
-    const volume = try allocator.alloc(f32, billow_side * billow_side * billow_slices);
+    const volume = try billowVolume(allocator);
     defer allocator.free(volume);
-    for (0..billow_slices) |s| for (0..billow_side) |j| for (0..billow_side) |i| {
-        const at = [3]f32{ (@as(f32, @floatFromInt(i)) + 0.5) / billow_side, (@as(f32, @floatFromInt(j)) + 0.5) / billow_side, @as(f32, @floatFromInt(s)) / billow_slices };
-        volume[(s * billow_side + j) * billow_side + i] = 0.6 * billows(at, 3, 21) + 0.27 * billows(at, 6, 22) + 0.13 * billows(at, 12, 23);
-    };
-    try equalize(allocator, volume);
     for (0..billow_slices) |s| for (0..billow_cell) |j| for (0..billow_cell) |i| {
         const x = 1 + s % billow_columns * billow_cell + i;
         const y = 1 + s / billow_columns * billow_cell + j;
         const texel = (j + billow_side - 1) % billow_side * billow_side + (i + billow_side - 1) % billow_side;
         const slice = billow_side * billow_side;
         out[(y * side + x) * 4 ..][2..4].* = .{ @floatCast(volume[s * slice + texel]), @floatCast(volume[(s + 1) % billow_slices * slice + texel]) };
+    };
+    return out;
+}
+
+fn billowVolume(allocator: std.mem.Allocator) ![]f32 {
+    const volume = try allocator.alloc(f32, billow_side * billow_side * billow_slices);
+    errdefer allocator.free(volume);
+    for (0..billow_slices) |s| for (0..billow_side) |j| for (0..billow_side) |i| {
+        const at = [3]f32{ (@as(f32, @floatFromInt(i)) + 0.5) / billow_side, (@as(f32, @floatFromInt(j)) + 0.5) / billow_side, @as(f32, @floatFromInt(s)) / billow_slices };
+        volume[(s * billow_side + j) * billow_side + i] = 0.6 * billows(at, 3, 21) + 0.27 * billows(at, 6, 22) + 0.13 * billows(at, 12, 23);
+    };
+    try equalize(allocator, volume);
+    return volume;
+}
+
+const heap_cells = [2]u32{ 4, 3 };
+pub const heap_size = [2]u32{ heap_cells[0] * billow_cell, heap_cells[1] * billow_cell };
+
+pub fn heaps(allocator: std.mem.Allocator) ![]u8 {
+    const volume = try billowVolume(allocator);
+    defer allocator.free(volume);
+    const out = try allocator.alloc(u8, heap_size[0] * heap_size[1] * 4);
+    for (0..heap_size[1]) |y| for (0..heap_size[0]) |x| {
+        const first = 3 * (y / billow_cell * heap_cells[0] + x / billow_cell);
+        const texel = (y % billow_cell + billow_side - 1) % billow_side * billow_side + (x % billow_cell + billow_side - 1) % billow_side;
+        for (0..4) |k| out[(y * heap_size[0] + x) * 4 + k] = @intFromFloat(@round(255 * volume[(first + k) % billow_slices * billow_side * billow_side + texel]));
     };
     return out;
 }
@@ -141,6 +162,18 @@ test "the cloud map wraps at its edges and holds every shape value equally often
         a.* += @abs(@as(f32, m[(j * side + i) * 4]) - m[(j * side + i + 1) * 4]);
     };
     try std.testing.expect(across[0] < 1.5 * across[1]);
+}
+
+test "the small table of billows holds the slices of the map" {
+    const m = try map(std.testing.allocator);
+    defer std.testing.allocator.free(m);
+    const small = try heaps(std.testing.allocator);
+    defer std.testing.allocator.free(small);
+    for (0..billow_slices) |s| for ([_]usize{ 0, 7, billow_cell - 1 }) |i| {
+        const here = (i + 1 + s % billow_columns * billow_cell + (1 + s / billow_columns * billow_cell + 5) * side) * 4;
+        const there = (i + s / 3 % heap_cells[0] * billow_cell + (s / 3 / heap_cells[0] * billow_cell + 5) * heap_size[0]) * 4 + s % 3;
+        for (0..2) |k| try std.testing.expectApproxEqAbs(m[here + 2 + k], @as(f32, @floatFromInt(small[there + k])) / 255, 0.003);
+    };
 }
 
 test "a billow slice's gutter wraps and its alpha is the slice above" {

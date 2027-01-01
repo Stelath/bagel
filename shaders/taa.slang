@@ -103,7 +103,7 @@ float4 swayedTo(float4 last, float4 swayed) {
 Texture2D<float4> live_flow;
 
 float4 fellFrom(int2 p, float d) {
-    return besides(-live_flow.Load(int3(p / 2, 0)).yzw * d);
+    return besides(-live_flow.Load(int3(p / int(taa.water.x), 0)).yzw * d);
 }
 
 #endif
