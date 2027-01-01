@@ -8,9 +8,13 @@ pub const Part = enum {
     sky,
     rebuild,
     between,
+    extra,
 
     pub fn shades(part: Part) bool {
-        return part != .rebuild and part != .between;
+        return switch (part) {
+            .surface, .air, .lights, .textures, .sky => true,
+            .rebuild, .between, .extra => false,
+        };
     }
 };
 
@@ -51,7 +55,9 @@ pub const plain: Package = .{ .part = .textures, .name = "Plain", .module = "pla
 pub const varied: Package = .{ .part = .textures, .name = "Varied", .module = "varied" };
 pub const dome: Package = .{ .part = .sky, .name = "Dome", .module = "dome" };
 pub const planet: Package = .{ .part = .sky, .name = "WholePlanet", .module = "planet", .planet = true };
-pub const all = [_]Package{ realistic, haze, dust, daylight, lamps, cel, layered, people, plain, varied, dome, planet };
+pub const nature: Package = .{ .part = .extra, .name = "Nature", .module = "nature" };
+pub const footsteps: Package = .{ .part = .extra, .name = "Footsteps", .module = "footsteps" };
+pub const shading = [_]Package{ realistic, haze, dust, daylight, lamps, cel, layered, people, plain, varied, dome, planet };
 
 pub fn clash(use: []const Package, clashes: Clashes) ?[2]Package {
     for (use, 0..) |a, i| for (use[i + 1 ..]) |b| {
@@ -64,6 +70,7 @@ pub fn clash(use: []const Package, clashes: Clashes) ?[2]Package {
             .sky => clashes.sky == .refuse,
             .rebuild => clashes.rebuild == .refuse,
             .between => clashes.between == .refuse,
+            .extra => false,
         };
         if (refused) return .{ a, b };
     };
@@ -89,7 +96,7 @@ pub fn source(arena: std.mem.Allocator, use: []const Package, clashes: Clashes) 
             .lights => "LightsPart",
             .textures => "TexturesPart",
             .sky => "SkyPart",
-            .rebuild, .between => unreachable,
+            .rebuild, .between, .extra => unreachable,
         }, does orelse own.name });
     }
     return out.written();

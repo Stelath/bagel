@@ -1,5 +1,5 @@
 const std = @import("std");
-const math = @import("../math/math.zig");
+const math = @import("math");
 const baked = @import("baked");
 const cull = @import("cull.zig");
 const Instance = @import("shared.zig").Instance;

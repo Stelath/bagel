@@ -1,12 +1,12 @@
 const std = @import("std");
 const sdl = @import("sdl");
-const mixer = @import("../audio/mixer.zig");
+const audio = @import("audio");
 
 pub const Speaker = struct {
     stream: *sdl.SDL_AudioStream,
 
-    pub fn open(m: *mixer.Mixer) ?Speaker {
-        const spec: sdl.SDL_AudioSpec = .{ .format = sdl.SDL_AUDIO_F32, .channels = 2, .freq = mixer.rate };
+    pub fn open(m: *audio.Mixer) ?Speaker {
+        const spec: sdl.SDL_AudioSpec = .{ .format = sdl.SDL_AUDIO_F32, .channels = 2, .freq = audio.rate };
         if (sdl.SDL_InitSubSystem(sdl.SDL_INIT_AUDIO)) {
             if (sdl.SDL_OpenAudioDeviceStream(sdl.SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, pull, m)) |stream| {
                 if (sdl.SDL_ResumeAudioStreamDevice(stream)) return .{ .stream = stream };
@@ -26,7 +26,7 @@ pub const Speaker = struct {
         var left: usize = @intCast(@max(more, 0));
         while (left > 0) {
             const part = buffer[0..@min(buffer.len, std.mem.alignForward(usize, left, 8) / 4)];
-            @as(*mixer.Mixer, @ptrCast(@alignCast(m.?))).mix(part);
+            @as(*audio.Mixer, @ptrCast(@alignCast(m.?))).mix(part);
             if (!sdl.SDL_PutAudioStreamData(stream, part.ptr, @intCast(part.len * 4))) return;
             left -|= part.len * 4;
         }

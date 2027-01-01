@@ -15,6 +15,8 @@ pub const plain = parts.plain;
 pub const varied = parts.varied;
 pub const dome = parts.dome;
 pub const planet = parts.planet;
+pub const nature = parts.nature;
+pub const footsteps = parts.footsteps;
 
 pub const Gpu = parts.Gpu;
 pub const Kit = parts.Kit;
@@ -100,8 +102,9 @@ pub fn build(b: *std.Build) void {
     const tests = b.createModule(.{ .root_source_file = b.path("src/tests.zig"), .target = b.graph.host });
     const baked = bakedModule(b, b);
     tests.addImport("baked", baked);
-    tests.addImport("world_format", worldFormat(b, b));
     tests.addImport("light", lightModule(b, b));
+    const core: Core = .of(b, b, b.graph.host);
+    core.into(tests);
     tests.addAnonymousImport("wave", .{ .root_source_file = breakingWave(b, b) });
     const meshoptimizer_lib = meshoptimizer(b, b);
     const engine_parts = partsModule(b, &.{}, .{}, .{ .wide_lens = true, .plumes = true });
@@ -176,10 +179,14 @@ pub fn build(b: *std.Build) void {
     const format = b.createModule(.{ .root_source_file = b.path("src/world/baked.zig"), .target = b.graph.host });
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "baked-test", .root_module = format })).step);
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "light-format-test", .root_module = b.createModule(.{ .root_source_file = b.path("src/render/light.zig"), .target = b.graph.host }) })).step);
-    const baker = b.createModule(.{ .root_source_file = b.path("tools/light/bake.zig"), .target = b.graph.host, .optimize = .ReleaseSafe, .imports = &.{ .{ .name = "baked", .module = baked }, .{ .name = "light", .module = lightModule(b, b) }, .{ .name = "math", .module = b.createModule(.{ .root_source_file = b.path("src/math/math.zig") }) } } });
+    const baker = b.createModule(.{ .root_source_file = b.path("tools/light/bake.zig"), .target = b.graph.host, .optimize = .ReleaseSafe, .imports = &.{ .{ .name = "baked", .module = baked }, .{ .name = "light", .module = lightModule(b, b) }, .{ .name = "math", .module = core.math } } });
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "light-test", .root_module = baker })).step);
-    const world_format = b.createModule(.{ .root_source_file = b.path("src/world/format.zig"), .target = b.graph.host });
-    step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "world-format-test", .root_module = world_format })).step);
+    const links = b.addRunArtifact(b.addExecutable(.{ .name = "links", .root_module = b.createModule(.{ .root_source_file = b.path("tools/links.zig"), .target = b.graph.host }) }));
+    links.addDirectoryArg(b.path("src"));
+    links.has_side_effects = true;
+    step.dependOn(&links.step);
+    for ([_][]const u8{ "math-test", "world-format-test", "audio-test", "nature-test", "footsteps-test" }, [_]*std.Build.Module{ core.math, core.world_format, core.audio, extraModule(b, b, core, nature), extraModule(b, b, core, footsteps) }) |name, module|
+        step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = name, .root_module = module })).step);
 }
 
 pub fn addGame(b: *std.Build, game: Game) void {
@@ -401,6 +408,29 @@ fn bakedModule(b: *std.Build, engine: *std.Build) *std.Build.Module {
     return b.createModule(.{ .root_source_file = engine.path("src/world/baked.zig") });
 }
 
+const Core = struct {
+    math: *std.Build.Module,
+    world_format: *std.Build.Module,
+    audio: *std.Build.Module,
+
+    fn of(b: *std.Build, engine: *std.Build, target: ?std.Build.ResolvedTarget) Core {
+        const math = b.createModule(.{ .root_source_file = engine.path("src/math/math.zig"), .target = target });
+        const world_format = b.createModule(.{ .root_source_file = engine.path("src/world/format.zig"), .target = target });
+        const audio = b.createModule(.{ .root_source_file = engine.path("src/audio/audio.zig"), .target = target, .imports = &.{ .{ .name = "math", .module = math }, .{ .name = "world_format", .module = world_format } } });
+        return .{ .math = math, .world_format = world_format, .audio = audio };
+    }
+
+    fn into(core: Core, module: *std.Build.Module) void {
+        inline for (@typeInfo(Core).@"struct".field_names) |name| module.addImport(name, @field(core, name));
+    }
+};
+
+fn extraModule(b: *std.Build, engine: *std.Build, core: Core, p: Package) *std.Build.Module {
+    const module = b.createModule(.{ .root_source_file = p.file orelse engine.path(b.fmt("extras/{s}/{s}.zig", .{ p.module, p.module })), .target = core.math.resolved_target });
+    core.into(module);
+    return module;
+}
+
 fn lightModule(b: *std.Build, engine: *std.Build) *std.Build.Module {
     return b.createModule(.{ .root_source_file = engine.path("src/render/light.zig") });
 }
@@ -410,7 +440,7 @@ fn bakeLight(b: *std.Build, engine: *std.Build, exe: *std.Build.Step.Compile, l:
         .root_source_file = engine.path("tools/light/main.zig"),
         .target = b.graph.host,
         .optimize = .ReleaseFast,
-        .imports = &.{ .{ .name = "baked", .module = bakedModule(b, engine) }, .{ .name = "light", .module = lightModule(b, engine) }, .{ .name = "math", .module = b.createModule(.{ .root_source_file = engine.path("src/math/math.zig") }) } },
+        .imports = &.{ .{ .name = "baked", .module = bakedModule(b, engine) }, .{ .name = "light", .module = lightModule(b, engine) }, .{ .name = "math", .module = Core.of(b, engine, null).math } },
     }) });
     const look = b.addRunArtifact(exe);
     look.addArg("--light-scene");
@@ -689,7 +719,7 @@ fn stepsModule(b: *std.Build, bagel: *std.Build.Module, game: Game, kit: Kit) *s
     var here: std.ArrayList(Package) = .empty;
     var left_out: std.StringHashMapUnmanaged(void) = .empty;
     for (game.use) |p| {
-        if (p.part.shades() or left_out.contains(p.module)) continue;
+        if ((p.part != .rebuild and p.part != .between) or left_out.contains(p.module)) continue;
         if (list.import_table.get(p.module) == null) {
             const made = if (p.make) |make|
                 (if (kit.gpu == .webgpu) null else make(b, kit)) orelse {
@@ -783,7 +813,7 @@ fn addImports(engine: *std.Build, slangc: *std.Build.Step.Run, name: []const u8)
     while (lines.next()) |line| if (std.mem.startsWith(u8, line, "import ")) {
         const imported = std.mem.trim(u8, std.mem.sliceTo(line["import ".len..], ';'), " ");
         if (std.mem.eql(u8, imported, "parts")) {
-            for (parts.all) |p| slangc.addFileInput(engine.path(engine.fmt("shaders/{s}.slang", .{p.module})));
+            for (parts.shading) |p| slangc.addFileInput(engine.path(engine.fmt("shaders/{s}.slang", .{p.module})));
             continue;
         }
         if (std.mem.eql(u8, imported, "extras")) continue;
@@ -831,6 +861,8 @@ fn entryModule(
     bagel.addOptions("build_options", options);
     bagel.addImport("baked", bakedModule(b, engine.builder));
     bagel.addImport("light", lightModule(b, engine.builder));
+    const core: Core = .of(b, engine.builder, target);
+    core.into(bagel);
     bagel.addImport("packages", stepsModule(b, bagel, game, .{ .target = target, .optimize = optimize, .gpu = gpu }));
     const raw = for (game.use) |p| {
         if (p.raw) break true;
@@ -838,9 +870,7 @@ fn entryModule(
     addShaders(b, engine, bagel, gpu, loose_shaders, raw, partsModule(b, game.use, game.clashes, game.extras), game.extras);
 
     const embedded = gpu == .webgpu;
-    const format = worldFormat(b, engine.builder);
-    bagel.addImport("world_format", format);
-    bagel.addImport("world_files", worldFiles(b, engine.builder, format, if (embedded) game.web_world orelse game.world else game.world, embedded));
+    bagel.addImport("world_files", worldFiles(b, engine.builder, core.world_format, if (embedded) game.web_world orelse game.world else game.world, embedded));
     var list: std.Io.Writer.Allocating = .init(b.allocator);
     const w = &list.writer;
     w.print("pub const embedded = {};\npub const names: []const []const u8 = &.{{", .{embedded}) catch @panic("OOM");
@@ -864,6 +894,7 @@ fn entryModule(
         .imports = &.{.{ .name = "bagel", .module = bagel }},
     });
     for (game.data) |d| game_module.addImport(d.name, b.createModule(.{ .root_source_file = d.file }));
+    for (game.use) |p| if (p.part == .extra) game_module.addImport(p.module, extraModule(b, engine.builder, core, p));
 
     return b.createModule(.{
         .root_source_file = engine.path(entry),

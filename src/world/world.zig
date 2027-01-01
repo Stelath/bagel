@@ -1,7 +1,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const format = @import("world_format");
-const math = @import("../math/math.zig");
+const math = @import("math");
 
 pub const hysteresis: f32 = 32;
 

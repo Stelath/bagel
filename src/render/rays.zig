@@ -2,7 +2,7 @@ const std = @import("std");
 const gpu = @import("../gpu.zig");
 const baked = @import("baked");
 const shared = @import("shared.zig");
-const math = @import("../math/math.zig");
+const math = @import("math");
 const render = @import("renderer.zig");
 
 const detail = 0.001;

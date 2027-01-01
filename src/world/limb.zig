@@ -1,5 +1,5 @@
 const std = @import("std");
-const math = @import("../math/math.zig");
+const math = @import("math");
 const rigged = @import("baked").rigged;
 const V = math.Vec3;
 const Move = rigged.Move;

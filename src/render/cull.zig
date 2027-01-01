@@ -1,5 +1,5 @@
 const std = @import("std");
-const math = @import("../math/math.zig");
+const math = @import("math");
 const Instance = @import("shared.zig").Instance;
 
 pub fn visible(planes: [6]math.Vec4, bounds: math.Vec4, instance: Instance) bool {

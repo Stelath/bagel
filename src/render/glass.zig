@@ -1,6 +1,6 @@
 const std = @import("std");
 const gpu = @import("../gpu.zig");
-const math = @import("../math/math.zig");
+const math = @import("math");
 const lod = @import("lod.zig");
 const shared = @import("shared.zig");
 const mesh = @import("mesh.zig");

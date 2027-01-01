@@ -1,6 +1,6 @@
 const std = @import("std");
 const gpu = @import("../gpu.zig");
-const math = @import("../math/math.zig");
+const math = @import("math");
 const render = @import("renderer.zig");
 
 const size = [3]u32{ 128, 64, 128 };

@@ -1,7 +1,7 @@
 const std = @import("std");
 const Ground = @import("world_format").Ground;
-const shallows = @import("../world/shallows.zig");
-const air = @import("air.zig");
+const shallows = @import("world_format").shallows;
+const air = @import("audio").air;
 const smooth = air.smooth;
 const lerp = std.math.lerp;
 

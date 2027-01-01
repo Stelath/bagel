@@ -33,6 +33,19 @@ bagel.addGame(b, .{ .name = "sled", .root = b.path("game.zig"), .extras = .{ .wi
 
 Asked for in the game and not in its build, they fail with `error.WideLensLeftOut` and `error.PlumesLeftOut`.
 
+Others are Zig a game calls itself. They stand in [extras/](../extras), each a module with one public file. A game lists them in `use` and imports them by name; one it does not list is never compiled:
+
+```zig
+bagel.addGame(b, .{ .name = "hike", .root = b.path("game.zig"), .use = &.{ bagel.nature, bagel.footsteps } });
+```
+
+| Extra | What it brings |
+| --- | --- |
+| `bagel.nature` | The [sound of the open air](audio.md): wind, water, rain, thunder, birds, insects |
+| `bagel.footsteps` | The sound of walking, by what is underfoot |
+
+An extra gets the engine's core modules, `audio`, `math` and `world_format`, and nothing else, so it cannot reach into the engine or into another extra: the game passes one what the other knows. For one of your own, `.{ .part = .extra, .name = "Forge", .module = "forge", .file = b.path("forge.zig") }`.
+
 ## Finishes
 
 `bagel.layered` and `bagel.varied` do nothing until a material asks for it. A [material from code](materials.md) says so in its own file. For any other, and to change one as the game runs, there is `setFinish`:
