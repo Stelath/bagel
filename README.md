@@ -215,7 +215,9 @@ So can people: `bagel.makePerson` makes a head and shoulders with skin, eyes and
 | `src/render` | The renderer; each `*test.zig` is a part of the `--smoke` self-test |
 | `src/gpu` | The Metal, Vulkan and WebGPU backends behind `src/gpu.zig` |
 | `packages` | Packages a game may add: DLSS, FSR and MetalFX ([docs/packages.md](docs/packages.md)) |
+| `src/audio` | The mixer and the sound scene every game has |
 | `src/world`, `src/platform`, `src/math`, `src/entry` | World streaming and scatter, windows and input, maths, the desktop and browser entry points |
+| `extras` | Parts a game may list: the sounds of nature and of footsteps, glass and windows ([docs/packages.md](docs/packages.md)) |
 | `shaders` | Slang shaders for every backend, and Metal's mesh shaders |
 | `tools/bake` | The mesh, texture and ground baker, run at build time |
 | `tools/material` | Textures from code: what a material file imports, run at build time |
@@ -235,4 +237,4 @@ So can people: `bagel.makePerson` makes a head and shoulders with skin, eyes and
 - [Forest rendering](docs/forest-rendering.md): how the image is made, measurements and limits.
 - [Water](docs/water.md): the sea, streams and falls, and what moves them.
 - [Loose ground and grains](docs/loose-ground.md): snow, sand and mud that keep their tracks, what flies from them, and what it costs.
-- [Audio](docs/audio.md): the mixer, the sounds of the open air and recording them.
+- [Audio](docs/audio.md): the mixer, sounds of your own, the sounds of the open air and recording them.

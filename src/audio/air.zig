@@ -1,7 +1,7 @@
 const std = @import("std");
 const mixer = @import("mixer.zig");
 const Ground = @import("world_format").Ground;
-const math = @import("../math/math.zig");
+const math = @import("math");
 const Vec3 = math.Vec3;
 const hash = math.hash;
 

@@ -1,7 +1,8 @@
 const std = @import("std");
 const gpu = @import("../gpu.zig");
 const Shading = @import("shading.zig").Shading;
-const math = @import("../math/math.zig");
+const math = @import("math");
+const format = @import("world_format");
 const shared = @import("shared.zig");
 const lod = @import("lod.zig");
 const terrain = @import("terrain.zig");
@@ -31,8 +32,7 @@ pub const Params = extern struct {
 
 pub const Tile = extern struct { origin: [2]f32, first: u32, end: u32, bank: [4]f32 };
 
-const water = @import("water.zig");
-pub const tile_side = water.level_side;
+pub const tile_side = format.stream_level_side;
 pub const max_tiles = 8192;
 const chunk = 512;
 pub const capacity = [3]u32{ 33 << 10, 80 << 10, 396 << 10 };
@@ -249,7 +249,7 @@ pub const Grass = struct {
         allocator.free(g.growing);
     }
 
-    pub fn prepare(g: *Grass, d: *gpu.Device, t: *const terrain.Terrain, v: lod.View, sun: math.Vec3, w: shared.Wind, levels: ?*const water.Levels, comptime sky: anytype) !void {
+    pub fn prepare(g: *Grass, d: *gpu.Device, t: *const terrain.Terrain, v: lod.View, sun: math.Vec3, w: shared.Wind, levels: ?*const format.StreamLevels, comptime sky: anytype) !void {
         g.tiles.clearRetainingCapacity();
         g.picked = 0;
         const scale = @min(2, v.proj_px / reference_px);
@@ -278,7 +278,7 @@ pub const Grass = struct {
         return first;
     }
 
-    fn pick(g: *Grass, t: *const terrain.Terrain, v: lod.View, levels: ?*const water.Levels) void {
+    fn pick(g: *Grass, t: *const terrain.Terrain, v: lod.View, levels: ?*const format.StreamLevels) void {
         const ground = t.selection.ground;
         const u = t.selection.uniform;
         const e = v.eye;

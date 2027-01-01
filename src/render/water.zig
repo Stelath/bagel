@@ -1,6 +1,6 @@
 const std = @import("std");
 const gpu = @import("../gpu.zig");
-const math = @import("../math/math.zig");
+const math = @import("math");
 const format = @import("world_format");
 const lod = @import("lod.zig");
 const Sea = @import("sea.zig").Sea;
@@ -154,19 +154,11 @@ fn hidden(ground: format.Ground, eye: math.Vec3, q: math.Vec3) bool {
     return false;
 }
 
-pub fn inFrustum(min: math.Vec3, max: math.Vec3, planes: [6]math.Vec4) bool {
-    for (planes) |p| {
-        const corner: math.Vec3 = .{ if (p[0] >= 0) max[0] else min[0], if (p[1] >= 0) max[1] else min[1], if (p[2] >= 0) max[2] else min[2] };
-        if (math.dot(math.xyz(p), corner) + p[3] < 0) return false;
-    }
-    return true;
-}
-
 pub fn visibleChunks(chunks: []const Chunk, ground: ?format.Ground, v: lod.View, out: []u32) usize {
     var count: usize = 0;
     for (chunks, 0..) |c, i| {
         const nearest = @min(@max(v.eye, c.min), c.max);
-        if (math.length(nearest - v.eye) > range or !inFrustum(c.min, c.max, v.planes)) continue;
+        if (math.length(nearest - v.eye) > range or !v.sees(c.min, c.max)) continue;
         if (ground) |g| {
             for (c.probes[0..c.probe_count]) |q| {
                 if (!hidden(g, v.eye, q)) break;
@@ -178,11 +170,8 @@ pub fn visibleChunks(chunks: []const Chunk, ground: ?format.Ground, v: lod.View,
     return count;
 }
 
-pub const Levels = std.AutoHashMapUnmanaged([2]i32, f32);
-pub const level_side = 4;
-
-fn indexLevels(allocator: std.mem.Allocator, r: Ribbon) !Levels {
-    var result: Levels = .empty;
+fn indexLevels(allocator: std.mem.Allocator, r: Ribbon) !format.StreamLevels {
+    var result: format.StreamLevels = .empty;
     errdefer result.deinit(allocator);
     var triangles = std.mem.window(u32, r.indices, 3, 3);
     while (triangles.next()) |tri| {
@@ -193,7 +182,7 @@ fn indexLevels(allocator: std.mem.Allocator, r: Ribbon) !Levels {
             const v = r.vertices[idx][0];
             top = @max(top, v[1]);
             for ([_]f32{ v[0], v[2] }, 0..) |coord, axis| {
-                const cell: i32 = @intFromFloat(@floor(coord / level_side));
+                const cell: i32 = @intFromFloat(@floor(coord / format.stream_level_side));
                 lo[axis] = @min(lo[axis], cell);
                 hi[axis] = @max(hi[axis], cell);
             }
@@ -211,7 +200,7 @@ fn indexLevels(allocator: std.mem.Allocator, r: Ribbon) !Levels {
 }
 
 pub const Water = struct {
-    levels: Levels,
+    levels: format.StreamLevels,
     on: bool = true,
     ripples: bool = true,
     step: f32 = clock_step,

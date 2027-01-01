@@ -1,9 +1,8 @@
 const std = @import("std");
-const math = @import("../math/math.zig");
-const bend = @import("../render/bend.zig");
+const math = @import("math");
 const rigged = @import("baked").rigged;
 const V = math.Vec3;
-const Move = bend.Move;
+const Move = rigged.Move;
 const Shape = rigged.Shape;
 const Bone = rigged.Bone;
 
@@ -28,7 +27,7 @@ pub const Life = struct {
         return .{ .luck = .init(seed) };
     }
 
-    pub fn advance(l: *Life, rig: *const rigged.Header, mood: Mood, dt: f32) bend.Stance {
+    pub fn advance(l: *Life, rig: *const rigged.Header, mood: Mood, dt: f32) rigged.Stance {
         const luck = l.luck.random();
         l.seconds += dt;
         l.rests -= dt;
@@ -40,7 +39,7 @@ pub const Life = struct {
             l.rests = 0.25 + (if (mood.at == null) @as(f32, 1.3) else 0.7) * luck.floatExp(f32);
         }
 
-        var out: bend.Stance = .{};
+        var out: rigged.Stance = .{};
         l.breath += dt * (14 + 20 * mood.effort) / 60;
         l.breath -= @floor(l.breath);
         const air = (0.5 + 0.7 * mood.effort) * if (l.breath < 0.4) smooth(l.breath / 0.4) else 1 - smooth((l.breath - 0.4) / 0.6);
@@ -48,7 +47,7 @@ pub const Life = struct {
 
         var moves: [rigged.joints]Move = undefined;
         for (&moves, rig.joint, 0..) |*m, joint, i| {
-            const parent = if (joint.parent < 0) bend.still else moves[@intCast(joint.parent)];
+            const parent = if (joint.parent < 0) rigged.still else moves[@intCast(joint.parent)];
             const bone: Bone = @fromBackingInt(@as(u32, @intCast(i)));
             if (bone == .left_eye or bone == .right_eye) {
                 m.* = after(parent, l.look(rig, parent, i - @backingInt(Bone.left_eye), mood.at, leaps, dt));
@@ -118,7 +117,7 @@ pub const Life = struct {
     }
 };
 
-fn set(s: *bend.Stance, shape: Shape, much: f32) void {
+fn set(s: *rigged.Stance, shape: Shape, much: f32) void {
     s.shapes[@backingInt(shape)] = much;
 }
 fn smooth(t: f32) f32 {

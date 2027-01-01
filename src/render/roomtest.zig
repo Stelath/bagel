@@ -1,7 +1,7 @@
 const std = @import("std");
 const baked = @import("baked");
 const gpu = @import("../gpu.zig");
-const math = @import("../math/math.zig");
+const math = @import("math");
 const render = @import("renderer.zig");
 const gi = @import("gi.zig");
 const rooms = @import("rooms.zig");
@@ -29,7 +29,7 @@ const fov = std.math.pi / 3.0;
 const places = [4]math.Vec3{ .{ 0, 0, 0 }, .{ 40, 0, 0 }, .{ 120, 0, 0 }, .{ 80, 0, 0 } };
 const boxed = 2;
 const glazed = 3;
-const pane: @import("panes.zig").Pane = .{
+const pane: @import("glazing.zig").Glazing = .{
     .corner = places[glazed] + math.Vec3{ -window[0], -window[1], pane_z },
     .across = .{ 2 * window[0], 0, 0 },
     .up = .{ 0, 2 * window[1], 0 },
@@ -92,7 +92,7 @@ pub const RoomTest = struct {
             const id = try addRoom(&r, allocator, blocks);
             try r.addInstances(allocator, id, &.{.{ .position = place, .scale = 1, .rotation = .{ 0, 0, 0, 1 } }});
         }
-        try r.drawPanes(allocator, &.{pane}, &.{ 255, 255, 255, 0 });
+        _ = try r.glazing.add(pane);
         return .{ .allocator = allocator, .device = device, .renderer = r };
     }
 

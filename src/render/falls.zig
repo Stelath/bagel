@@ -1,9 +1,8 @@
 const std = @import("std");
 const gpu = @import("../gpu.zig");
-const math = @import("../math/math.zig");
+const math = @import("math");
 const lod = @import("lod.zig");
 const falling = @import("world_format").falling;
-const inFrustum = @import("water.zig").inFrustum;
 const Pour = @import("live.zig").Pour;
 
 pub const Strand = struct {
@@ -170,7 +169,7 @@ pub const Falls = struct {
         self.sheet_count = 0;
         var blocks: u32 = 0;
         for (self.strands, self.bounds, 0..) |s, box, i| {
-            if (!inFrustum(box[0], box[1], v.planes)) continue;
+            if (!v.sees(box[0], box[1])) continue;
             const nearest = @min(@max(v.eye, box[0]), box[1]);
             const share = keptShare(v.proj_px / @max(math.length(nearest - v.eye), 0.1));
             const kept = @max(@as(f32, @floatFromInt(s.drops)) * share, @min(block, @as(f32, @floatFromInt(s.drops))));
@@ -192,7 +191,7 @@ pub const Falls = struct {
             const length = math.length(line);
             const along = line / @as(math.Vec3, @splat(length));
             const pad: math.Vec3 = @splat(s.width / 2 + s.depth);
-            if (!inFrustum(@min(s.from, s.to) - pad, @max(s.from, s.to) + pad, v.planes)) continue;
+            if (!v.sees(@min(s.from, s.to) - pad, @max(s.from, s.to) + pad)) continue;
             const outward = math.normalize(s.outward - along * @as(math.Vec3, @splat(math.dot(s.outward, along))));
             data[sheets_at + 4 * self.sheet_count ..][0..4].* = .{
                 .{ s.from[0], s.from[1], s.from[2], s.width / 2 },

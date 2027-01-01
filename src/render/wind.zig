@@ -1,5 +1,5 @@
 const std = @import("std");
-const math = @import("../math/math.zig");
+const math = @import("math");
 const shared = @import("shared.zig");
 const Environment = @import("environment.zig").Environment;
 

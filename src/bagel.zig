@@ -23,8 +23,7 @@ pub const SelfTest = @import("render/selftest.zig").SelfTest;
 pub const split = @import("render/split.zig");
 pub const platform = @import("platform/window.zig");
 pub const Speaker = @import("platform/speaker.zig").Speaker;
-pub const audio = @import("audio/mixer.zig");
-pub const nature = @import("audio/nature.zig");
+pub const audio = @import("audio");
 const input = @import("platform/input.zig");
 pub const Input = input.Input;
 pub const Key = input.Key;
@@ -34,24 +33,30 @@ pub const name: []const u8 = @import("build_options").name;
 pub const baked_light: bool = @import("build_options").baked_light;
 pub const mesh_names = files.names;
 
-pub const math = @import("math/math.zig");
+pub const math = @import("math");
 pub const Vertex = mesh.Vertex;
 pub const Mesh = mesh.Mesh;
 pub const Instance = shared.Instance;
+pub const DrawArgs = shared.DrawArgs;
+pub const LodView = @import("render/lod.zig").View;
 pub const Culling = shared.Culling;
 pub const Shadows = shadow.Settings;
 pub const Show = shadow.Show;
 pub const IndirectLight = @import("render/gi.zig").Settings;
 pub const settled_frames = @import("render/rooms.zig").settled + 16;
-pub const Glass = @import("render/glass.zig").Glass;
-pub const GlassId = @import("render/glass.zig").GlassId;
+pub const Stage = @import("render/stage.zig").Stage;
+pub const Extras = @import("render/stage.zig").Extras;
+pub const LayerOf = @import("render/stage.zig").LayerOf;
+pub const expectLayout = shared.expectLayout;
+pub const expectConstants = shared.expectConstants;
+pub const mipTexture = @import("render/mips.zig").mipTexture;
 pub const Person = struct { mesh: MeshId, rig: baked.rigged.Header, bend: usize };
 pub const Life = @import("world/life.zig").Life;
 pub const Mood = @import("world/life.zig").Mood;
 pub const pointArm = @import("world/limb.zig").pointArm;
 pub const Arm = @import("world/limb.zig").Arm;
 pub const Bone = baked.rigged.Bone;
-pub const Stance = @import("render/bend.zig").Stance;
+pub const Stance = baked.rigged.Stance;
 pub const Finish = baked.Finish;
 pub const MeshId = @import("render/renderer.zig").MeshId;
 pub const Environment = environment.Environment;
@@ -145,7 +150,8 @@ pub const PlumeJet = @import("render/plume.zig").Jet;
 
 pub const Pack = @import("render/pack.zig").Desc;
 
-pub const Pane = @import("render/panes.zig").Pane;
+pub const Glazing = @import("render/glazing.zig").Glazing;
+pub const GlazingId = @import("render/glazing.zig").GlazingId;
 
 pub const Post = @import("render/live.zig").Post;
 
@@ -448,7 +454,7 @@ pub const App = struct {
     }
 
     pub fn addMesh(self: *App, m: Mesh) !MeshId {
-        try mesh.validate(m);
+        try m.validate();
         return self.renderer.addMesh(self.allocator, .{ .vertices = m.vertices, .indices = m.indices, .bounds = mesh.boundingSphere(m.vertices), .color = m.color });
     }
 
@@ -473,6 +479,11 @@ pub const App = struct {
         const rig: baked.rigged.Rig = try .read(bytes);
         const id = try self.addBakedMesh(mesh_name);
         return .{ .mesh = id, .rig = rig.header, .bend = try self.renderer.bend(self.allocator, id, .{ .person = rig }, reach) };
+    }
+
+    pub fn conditions(self: *const App) audio.Conditions {
+        const e = self.environment;
+        return .{ .hour = e.time_of_day, .seconds = e.seconds, .wind_speed = e.weather.wind_speed, .wind_direction = e.weather.wind_direction };
     }
 
     pub fn stand(self: *App, person: Person, stance: Stance) void {
@@ -501,26 +512,18 @@ pub const App = struct {
         try bakedlight.writeScene(self.allocator, self.io, r, self.environment, sky, path);
     }
 
-    pub fn addGlass(self: *App, m: Mesh, glass: Glass, instances: []const Instance) !GlassId {
-        try mesh.validate(m);
-        return self.renderer.addGlass(self.allocator, m, glass, instances);
+    pub fn extras(self: *App) *Extras {
+        return &self.renderer.extras;
     }
 
-    pub fn moveGlass(self: *App, id: GlassId, to: Instance) !void {
-        const g = if (self.renderer.glass) |*g| g else return error.InvalidGlass;
-        if (id >= g.pieces.items.len) return error.InvalidGlass;
-        g.move(self.renderer.device, id, to);
-    }
-
-    pub fn addBakedGlass(self: *App, mesh_name: []const u8, glass: Glass, instances: []const Instance) !GlassId {
-        const a = self.allocator;
+    pub fn readMesh(self: *App, a: std.mem.Allocator, mesh_name: []const u8) !Mesh {
         const blob = try files.load(self.io, a, mesh_name);
         defer files.free(a, blob);
         const from = baked.read(blob) catch unreachable;
         var vertices: std.ArrayList(Vertex) = .empty;
-        defer vertices.deinit(a);
+        errdefer vertices.deinit(a);
         var indices: std.ArrayList(u32) = .empty;
-        defer indices.deinit(a);
+        errdefer indices.deinit(a);
         for (0..from.places.len + 1) |n| {
             const place: ?baked.Place = if (n == 0) null else from.places[n - 1];
             const shape = if (place) |p| from.part(p.part) else from;
@@ -530,7 +533,9 @@ pub const App = struct {
                 for (shape.indices[c.index_offset..][0 .. c.triangleCount() * 3]) |i| try indices.append(a, first + i);
             };
         }
-        return self.addGlass(.{ .vertices = vertices.items, .indices = indices.items }, glass, instances);
+        const corners = try vertices.toOwnedSlice(a);
+        errdefer a.free(corners);
+        return .{ .vertices = corners, .indices = try indices.toOwnedSlice(a) };
     }
 
     pub fn setFinish(self: *App, m: MeshId, material: u32, finish: Finish) !void {
@@ -663,12 +668,12 @@ pub const App = struct {
         if (self.renderer.pack) |*p| p.setSolids(solids);
     }
 
-    pub fn drawPanes(self: *App, panes: []const Pane, dirt: []const u8) !void {
-        try self.renderer.drawPanes(self.allocator, panes, dirt);
+    pub fn addGlazing(self: *App, glazing: Glazing) error{TooMuchGlazing}!GlazingId {
+        return self.renderer.glazing.add(glazing);
     }
 
-    pub fn setPane(self: *App, i: usize, pane: Pane) void {
-        self.renderer.panes.?.panes[i] = pane;
+    pub fn moveGlazing(self: *App, id: GlazingId, to: Glazing) void {
+        self.renderer.glazing.all[id] = to;
     }
 
     pub fn loadWorld(self: *App) !void {

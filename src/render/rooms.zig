@@ -1,10 +1,10 @@
 const std = @import("std");
 const gpu = @import("../gpu.zig");
-const math = @import("../math/math.zig");
+const math = @import("math");
 const shared = @import("shared.zig");
 const render = @import("renderer.zig");
 const sky = @import("sky.zig");
-const panes = @import("panes.zig");
+const glazing = @import("glazing.zig");
 
 pub const dims = [3]i32{ 128, 64, 128 };
 const cell_count = 128 * 64 * 128;
@@ -110,7 +110,7 @@ pub const Rooms = struct {
         }.pipeline;
         var self: Rooms = .{
             .uniforms = undefined,
-            .cells = try d.createBuffer(.{ .size = cell_words * 4 + @sizeOf(panes.LightWords), .usage = storage }),
+            .cells = try d.createBuffer(.{ .size = cell_words * 4 + @sizeOf(glazing.LightWords), .usage = storage }),
             .faces = try d.createBuffer(.{ .size = (sides.len + 1) * face_capacity * 16, .usage = storage }),
             .measured = try d.createBuffer(.{ .size = (sides.len + 1) * face_capacity * 16, .usage = storage }),
             .work = try d.createBuffer(.{ .size = work_words * 4, .usage = storage }),
@@ -147,7 +147,7 @@ pub const Rooms = struct {
     pub fn draw(self: *Rooms, r: *render.Renderer, frame: *gpu.Frame, eye: math.Vec3, grid: gpu.Buffer, sun: f32, changed: bool, traced: bool) !void {
         const d = r.device;
         try self.bind(r, grid);
-        if (r.panes) |p| d.writeBuffer(self.cells, cell_words * 4, std.mem.sliceAsBytes(panes.lightWords(p.panes)[0 .. 1 + 14 * p.panes.len]));
+        r.glazing.writeLight(d, self.cells, cell_words * 4);
         const groups = &self.groups.?;
         var build: ?Build = null;
         var built: usize = 0;

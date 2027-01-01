@@ -1,11 +1,7 @@
 const std = @import("std");
 const baked = @import("baked");
 
-pub const Instance = extern struct {
-    position: [3]f32,
-    scale: f32,
-    rotation: [4]f32,
-};
+pub const Instance = @import("world_format").Instance;
 
 pub const Motion = extern struct {
     key: u32,
@@ -437,8 +433,12 @@ pub const Meshlet = extern struct {
 };
 
 pub fn expectMirrored(comptime file: []const u8, rows: anytype) !void {
+    try expectConstants(file, @embedFile(file), rows);
+}
+
+pub fn expectConstants(file: []const u8, source: []const u8, rows: anytype) !void {
     inline for (rows) |row| {
-        const text = try written(@embedFile(file), row[0]);
+        const text = try written(source, row[0]);
         const plain = @typeInfo(@TypeOf(row[1])) != .array;
         const values = if (plain) .{row[1]} else row[1];
         var parts = std.mem.splitScalar(u8, if (plain) text else text[std.mem.indexOfScalar(u8, text, '(').? + 1 .. text.len - 1], ',');
@@ -550,7 +550,7 @@ test "layouts match slangc's reflection" {
         try expectLayout(@import("bend.zig").Uniform, bend.value, "bent");
         const rig = try parse("rig", format);
         defer rig.deinit();
-        try expectLayout(@import("bend.zig").Stance, rig.value, "stance");
+        try expectLayout(baked.rigged.Stance, rig.value, "stance");
         const canopy = try parse("canopy", format);
         defer canopy.deinit();
         try expectLayout(View, canopy.value, "view");
@@ -579,9 +579,6 @@ test "layouts match slangc's reflection" {
         const falls = try parse("falls", format);
         defer falls.deinit();
         try expectLayout(@import("falls.zig").Uniform, falls.value, "falls");
-        const glass = try parse("glass", format);
-        defer glass.deinit();
-        try expectLayout(@import("glass.zig").Uniform, glass.value, "piece");
         const sea = try parse("sea", format);
         defer sea.deinit();
         try expectLayout(@import("sea.zig").Uniform, sea.value, "sea");
@@ -612,7 +609,7 @@ fn parse(comptime shader: []const u8, comptime format: []const u8) !std.json.Par
     return std.json.parseFromSlice(std.json.Value, std.testing.allocator, @embedFile("reflection/" ++ shader ++ "/" ++ format), .{});
 }
 
-fn expectLayout(comptime T: type, reflection: std.json.Value, parameter: []const u8) !void {
+pub fn expectLayout(comptime T: type, reflection: std.json.Value, parameter: []const u8) !void {
     const s = for (reflection.object.get("parameters").?.array.items) |p| {
         if (!std.mem.eql(u8, p.object.get("name").?.string, parameter)) continue;
         const ty = p.object.get("type").?.object;

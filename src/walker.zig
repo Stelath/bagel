@@ -1,5 +1,5 @@
 const std = @import("std");
-const math = @import("math/math.zig");
+const math = @import("math");
 const Input = @import("platform/input.zig").Input;
 const Key = @import("platform/input.zig").Key;
 

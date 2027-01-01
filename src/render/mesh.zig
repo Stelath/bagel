@@ -1,5 +1,5 @@
 const std = @import("std");
-const math = @import("../math/math.zig");
+const math = @import("math");
 
 pub const Vertex = extern struct {
     position: [3]f32,
@@ -10,12 +10,12 @@ pub const Mesh = struct {
     vertices: []const Vertex,
     indices: []const u32,
     color: [3]f32 = @splat(0.5),
-};
 
-pub fn validate(mesh: Mesh) error{InvalidMesh}!void {
-    if (mesh.indices.len == 0 or mesh.indices.len % 3 != 0) return error.InvalidMesh;
-    for (mesh.indices) |i| if (i >= mesh.vertices.len) return error.InvalidMesh;
-}
+    pub fn validate(mesh: Mesh) error{InvalidMesh}!void {
+        if (mesh.indices.len == 0 or mesh.indices.len % 3 != 0) return error.InvalidMesh;
+        for (mesh.indices) |i| if (i >= mesh.vertices.len) return error.InvalidMesh;
+    }
+};
 
 pub fn boundingSphere(vertices: []const Vertex) math.Vec4 {
     var lo: math.Vec3 = @splat(std.math.inf(f32));
@@ -68,8 +68,8 @@ test "bounding sphere" {
 }
 
 test "validate" {
-    try validate(box);
-    try std.testing.expectError(error.InvalidMesh, validate(.{ .vertices = box.vertices, .indices = box.indices[0..4] }));
-    try std.testing.expectError(error.InvalidMesh, validate(.{ .vertices = box.vertices[0..23], .indices = box.indices }));
-    try std.testing.expectError(error.InvalidMesh, validate(.{ .vertices = box.vertices, .indices = &.{} }));
+    try box.validate();
+    try std.testing.expectError(error.InvalidMesh, Mesh.validate(.{ .vertices = box.vertices, .indices = box.indices[0..4] }));
+    try std.testing.expectError(error.InvalidMesh, Mesh.validate(.{ .vertices = box.vertices[0..23], .indices = box.indices }));
+    try std.testing.expectError(error.InvalidMesh, Mesh.validate(.{ .vertices = box.vertices, .indices = &.{} }));
 }

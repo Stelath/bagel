@@ -1,8 +1,7 @@
 const std = @import("std");
 const gpu = @import("../gpu.zig");
-const math = @import("../math/math.zig");
+const math = @import("math");
 const format = @import("world_format");
-const water = @import("water.zig");
 const Renderer = @import("renderer.zig").Renderer;
 
 const wide = 64;
@@ -281,7 +280,7 @@ pub const Live = struct {
         return out;
     }
 
-    fn wet(self: *Live, level: f32, levels: *const water.Levels) bool {
+    fn wet(self: *Live, level: f32, levels: *const format.StreamLevels) bool {
         const probes = 24;
         var fresh = false;
         self.salt = false;
@@ -289,12 +288,12 @@ pub const Live = struct {
             const x = self.detail.cell() * @as(f32, @floatFromInt(self.corner[0])) + wide * (@as(f32, @floatFromInt(i)) + 0.5) / probes;
             const z = self.detail.cell() * @as(f32, @floatFromInt(self.corner[1])) + wide * (@as(f32, @floatFromInt(k)) + 0.5) / probes;
             self.salt = self.salt or self.ground.height(x, z) < level;
-            fresh = fresh or levels.contains(.{ @intFromFloat(@floor(x / water.level_side)), @intFromFloat(@floor(z / water.level_side)) });
+            fresh = fresh or levels.contains(.{ @intFromFloat(@floor(x / format.stream_level_side)), @intFromFloat(@floor(z / format.stream_level_side)) });
         };
         return self.salt or fresh;
     }
 
-    pub fn prepare(self: *Live, d: *gpu.Device, eye: math.Vec3, forward: math.Vec3, seconds: f64, sea: ?SeaState, levels: *const water.Levels) bool {
+    pub fn prepare(self: *Live, d: *gpu.Device, eye: math.Vec3, forward: math.Vec3, seconds: f64, sea: ?SeaState, levels: *const format.StreamLevels) bool {
         self.steps = 0;
         const cell = self.detail.cell();
         const step = self.detail.step();

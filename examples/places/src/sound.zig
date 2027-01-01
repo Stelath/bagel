@@ -1,6 +1,7 @@
 const std = @import("std");
 const bagel = @import("bagel");
-const nature = bagel.nature;
+const nature = @import("nature");
+const Footsteps = @import("footsteps").Footsteps;
 
 pub const Frame = struct { x: f32, z: f32, yaw: f32 };
 
@@ -12,19 +13,19 @@ const trees = [3][]const Patch{
 };
 const flowers = [3][]const Patch{ &.{}, &.{ .{ .right = 2, .ahead = 12, .radius = 14, .height = 1 }, .{ .right = 16, .ahead = 24, .radius = 14, .height = 1 } }, &.{} };
 
-pub var air: nature.Nature = undefined;
+var scene: bagel.audio.Scene = undefined;
+var land: nature.Land = undefined;
+var elements: nature.Elements = undefined;
+var life: nature.Life = undefined;
+var footsteps: Footsteps = undefined;
+var rain: f32 = 0;
 
 pub fn init(app: *bagel.App, w: *bagel.World, frames: [3]Frame) !void {
     const m = app.audio orelse return;
     const a = w.arena.allocator();
-    const side: usize = w.index.texels;
-    var maps: nature.Maps = .{ .side = side, .spacing = w.index.map_spacing };
-    inline for (.{ .{ "grass", "ground_meadow" }, .{ "litter", "ground_litter" }, .{ "rock", "ground_rock" }, .{ "sand", "ground_sand" } }) |n| @field(maps, n[0]) = try w.readMap(a, n[1]);
-    const cover = try map(a, w, frames, trees, false, .cover);
-    maps.cover = cover;
-    maps.conifer = try map(a, w, frames, trees, true, .cover);
-    maps.crowns = try map(a, w, frames, trees, false, .height);
-    maps.flowers = try map(a, w, frames, flowers, false, .cover);
+    footsteps = .{ .grid = w.index.grid(), .wet = wet };
+    inline for (.{ .{ "grass", "ground_meadow" }, .{ "litter", "ground_litter" }, .{ "rock", "ground_rock" }, .{ "sand", "ground_sand" } }) |n| @field(footsteps, n[0]) = try w.readMap(a, n[1]);
+    footsteps.flowers = try map(a, w, frames, flowers, false, .cover);
     var falls: std.ArrayList(nature.Fall) = .empty;
     if (app.renderer.falls) |f| for (f.strands) |s| {
         const path = &s.paths[0];
@@ -32,28 +33,41 @@ pub fn init(app: *bagel.App, w: *bagel.World, frames: [3]Frame) !void {
         const flow = 7e-5 * @as(f32, @floatFromInt(s.drops)) / path.life;
         try falls.append(a, .{ .foot = foot, .height = path.steps[0].at[1] - foot[1], .flow = flow, .pool = 0.3 });
     };
-    air = try .init(a, m, .{
-        .ground = w.ground,
-        .maps = maps,
+    scene = .init(m, w.ground);
+    land = .{
+        .grid = footsteps.grid,
+        .grass = footsteps.grass,
+        .sand = footsteps.sand,
+        .flowers = footsteps.flowers,
+        .cover = try map(a, w, frames, trees, false, .cover),
+        .conifer = try map(a, w, frames, trees, true, .cover),
+        .crowns = try map(a, w, frames, trees, false, .height),
         .falls = falls.items,
-        .shore = try nature.shore.shores(a, w.ground, 0, 4),
-        .calls = &.{ .song, .trill, .seesaw, .tumble, .dove, .owl, .flute, .cuckoo, .drum, .lark, .gull, .mew, .piper, .sandpiper },
-    });
+        .shore = try nature.shores(a, w.ground, 0, 4),
+    };
+    elements = try .init(a, &land);
+    life = .{ .land = &land, .species = &nature.birds.all };
+}
+
+fn wet(s: *const bagel.audio.Scene) bagel.audio.Wet {
+    return land.wetness(s);
 }
 
 pub fn update(app: *bagel.App, sea: bagel.WorldSea, dt: f32) void {
     const m = app.audio orelse return;
     if (app.input.pressed(.m)) m.muted.store(!m.muted.raw, .monotonic);
-    air.sea = .{ .swell = sea.swell, .period = sea.period };
-    air.rain = if (app.input.held(.r)) @min(60, @max(air.rain, 1) * @exp(0.13 * dt)) else if (air.rain < 0.1) 0 else air.rain * @exp(-0.4 * dt);
-    if (air.rain > 12) {
+    land.sea = .{ .swell = sea.swell, .period = sea.period };
+    rain = if (app.input.held(.r)) @min(60, @max(rain, 1) * @exp(0.13 * dt)) else if (rain < 0.1) 0 else rain * @exp(-0.4 * dt);
+    if (rain > 12) {
         next_flash -= dt;
         if (next_flash < 0) {
             next_flash = 11;
-            air.thunder(m, app.camera.position + bagel.math.Vec3{ 30_000 / air.rain, 0, 600 });
+            nature.thunder(&scene, app.camera.position + bagel.math.Vec3{ 30_000 / rain, 0, 600 });
         }
     }
-    air.update(m, app.camera.position, app.camera.target, app.environment, true, dt);
+    var conditions = app.conditions();
+    conditions.rain = rain;
+    scene.update(app.camera.position, app.camera.target, conditions, true, dt, .{ &elements, &footsteps, &life });
 }
 var next_flash: f32 = 2;
 
