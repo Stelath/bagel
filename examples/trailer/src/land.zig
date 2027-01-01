@@ -1,5 +1,6 @@
 const std = @import("std");
 const bagel = @import("bagel");
+const GrainKind = @import("loose").GrainKind;
 const kit = @import("kit.zig");
 const math = bagel.math;
 const place = @import("place.zig");
@@ -267,7 +268,7 @@ pub fn dogTrail(s: *Stage) !void {
     s.move = snowing;
 }
 
-pub const flakes = [_]bagel.GrainKind{.{ .count = 30_000, .colour = .{ 0.8, 0.82, 0.86 }, .density = 25, .forward = 0.2, .bounce = 0, .flies = 1.4, .lies = 0 }};
+pub const flakes = [_]GrainKind{.{ .count = 30_000, .colour = .{ 0.8, 0.82, 0.86 }, .density = 25, .forward = 0.2, .bounce = 0, .flies = 1.4, .lies = 0 }};
 
 fn snowing(s: *Stage, t: f32) !void {
     const State = struct {
@@ -277,7 +278,7 @@ fn snowing(s: *Stage, t: f32) !void {
     State.last = t;
     const share = if (gone < 0 or gone > 3) 1 else @min(s.app.frame_seconds, 0.05) / flakes[0].flies;
     const e = s.eye(t);
-    for ([_]f32{ -4.5, 4.5 }) |side| s.app.throwGrains(.{ .kind = stage.firstOf(&flakes), .count = @intFromFloat(@round(3500 * share)), .at = e.at + V{ side, 1, -7.5 }, .round = 4.2, .velocity = .{ 0, -1.4, 0 }, .scatter = 0.9, .size = .{ 0.002, 0.0055 }, .uneven = 0 });
+    for ([_]f32{ -4.5, 4.5 }) |side| s.app.extras().loose.throw(.{ .kind = stage.firstOf(&flakes), .count = @intFromFloat(@round(3500 * share)), .at = e.at + V{ side, 1, -7.5 }, .round = 4.2, .velocity = .{ 0, -1.4, 0 }, .scatter = 0.9, .size = .{ 0.002, 0.0055 }, .uneven = 0 });
 }
 
 fn on(x: f32, z: f32, turn: f32, scale: f32) bagel.Instance {

@@ -107,7 +107,7 @@ float sunVisibilityUv(float3 position, float3 geo, float2 screen_uv, out uint ca
 #if defined(WEATHER) && !defined(MEAN_CLOUDS)
     visible *= cloudShadow(position);
 #endif
-    if (PLUMES) visible *= throughVeil(position);
+    if (VEILS) visible *= throughVeil(position);
     return visible;
 }
 
@@ -152,9 +152,9 @@ float sunInAir(float3 p) {
         if (any(abs(q.xy) >= 0.995) || q.z < 0 || q.z > 1) continue;
         float2 suv = q.xy * float2(0.5,-0.5) + 0.5;
         float lit = shadow_maps.SampleCmpLevelZero(shadow_compare, float3(suv, float(k)), q.z);
-        return PLUMES ? lit * throughVeil(p) : lit;
+        return VEILS ? lit * throughVeil(p) : lit;
     }
-    return PLUMES ? throughVeil(p) : 1;
+    return VEILS ? throughVeil(p) : 1;
 }
 
 float shadowedAir(float3 dir, float reach, float jitter, int taps) {

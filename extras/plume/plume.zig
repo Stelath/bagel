@@ -1,13 +1,8 @@
 const std = @import("std");
-const gpu = @import("../gpu.zig");
+const bagel = @import("bagel");
 const math = @import("math");
-const shared = @import("shared.zig");
-const render = @import("renderer.zig");
-const flow = @import("flow.zig");
-const volume = @import("volume.zig");
-const viewOf = @import("grains.zig").viewOf;
-const Groups = @import("lens.zig").Lens.Groups;
-const Environment = @import("environment.zig").Environment;
+const gpu = bagel.gpu;
+const flow = bagel.flow;
 
 pub const Box = struct {
     cells: [3]u32 = .{ 96, 48, 320 },
@@ -32,13 +27,13 @@ pub const Jet = struct {
     uneven: f32 = 0.6,
 };
 
-pub const max_jets = 16;
+const max_jets = 16;
 const noise_side = 128;
 const light_rounds = 3;
 const lights = 8;
 
 const JetRow = extern struct { at: [4]f32, along: [4]f32, moved: [4]f32, velocity: [4]f32 };
-pub const Row = extern struct {
+const Row = extern struct {
     corner: [4]f32 = @splat(0),
     was: [4]f32 = @splat(0),
     wind: [4]f32 = @splat(0),
@@ -54,7 +49,44 @@ pub const Row = extern struct {
     jets: [max_jets]JetRow = undefined,
 };
 
-pub const Plume = struct {
+pub const Layer = struct {
+    cloud: ?Plume = null,
+    about: bool = false,
+
+    pub fn draw(self: *Layer, app: *bagel.App, box: ?Box) !void {
+        const d = app.renderer.device;
+        if (self.cloud) |*p| p.deinit(d);
+        self.cloud = null;
+        if (box) |b| self.cloud = try .init(d, b);
+    }
+
+    pub fn throw(self: *Layer, jet: Jet) void {
+        self.cloud.?.throw(jet);
+    }
+
+    pub fn sweep(self: *Layer) void {
+        if (self.cloud) |*p| p.sweep();
+    }
+
+    pub fn restart(self: *Layer, _: *bagel.App) !void {
+        self.sweep();
+    }
+
+    pub fn deinit(self: *Layer, d: *gpu.Device, _: std.mem.Allocator) void {
+        if (self.cloud) |*p| p.deinit(d);
+    }
+
+    pub fn simulate(self: *Layer, stage: *bagel.Stage) !void {
+        self.about = if (self.cloud) |*p| p.left > 0 else false;
+        if (self.about) try self.cloud.?.step(stage);
+    }
+
+    pub fn afterSmoothing(self: *Layer, stage: *bagel.Stage) !void {
+        if (self.about) try self.cloud.?.draw(stage);
+    }
+};
+
+const Plume = struct {
     box: Box,
     row: Row = .{},
     jet_count: u32 = 0,
@@ -69,7 +101,7 @@ pub const Plume = struct {
     matter: [2]gpu.Texture,
     now: u1 = 0,
     lit: gpu.Texture,
-    light: volume.Grid,
+    light: bagel.Volume,
     cells: gpu.ComputePipeline,
     cells_groups: ?[2]gpu.BindGroup = null,
     noise: gpu.Texture,
@@ -89,10 +121,11 @@ pub const Plume = struct {
     light_groups: ?[2][2]gpu.BindGroup = null,
     draw_pipelines: [2]gpu.RenderPipeline,
     canvas: ?struct { size: [2]u32, picture: gpu.Texture, depth: gpu.Texture } = null,
-    draw_groups: [2][2]Groups = @splat(@splat(.{})),
+    draw_groups: [2][2]bagel.PictureGroups = @splat(@splat(.{})),
     depth: ?gpu.Texture = null,
 
-    pub fn init(d: *gpu.Device, box: Box, sky_bindings: []const gpu.Binding) !Plume {
+    pub fn init(d: *gpu.Device, box: Box) !Plume {
+        const sky_bindings = &bagel.Stage.light_bindings;
         const count = box.cells[0] * box.cells[1] * box.cells[2];
         if (count == 0 or box.cells[0] % 2 != 0 or box.cells[1] % 2 != 0 or box.cells[2] % 2 != 0 or count % 128 != 0) return error.PlumeCells;
         const uniform = try d.createBuffer(.{ .size = @sizeOf(Row), .usage = .{ .uniform = true, .copy_dst = true } });
@@ -108,7 +141,7 @@ pub const Plume = struct {
         const make_noise = try flow.compute(d, @embedFile("shaders/plumenoise"), &.{.image}, &.{});
         const veil_pipeline = try d.createRenderPipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/plumeveil")), .vertex_entry = "vs_main", .fragment_entry = "fs_main", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &.{ .uniform, .texture, .texture, .texture, .sampler } });
         const lit = try flow.volume(d, box.cells);
-        const light: volume.Grid = try .init(d, .{ box.cells[0] / 2, box.cells[1] / 2, box.cells[2] / 2 }, clamped);
+        const light: bagel.Volume = try .init(d, .{ box.cells[0] / 2, box.cells[1] / 2, box.cells[2] / 2 }, clamped);
         var veil_groups: [2]gpu.BindGroup = undefined;
         for (&veil_groups, matter) |*g, m| g.* = try d.createBindGroup(veil_pipeline, &.{ .{ .buffer = uniform }, .{ .texture = m }, .{ .texture = lit }, .{ .texture = light.many }, .{ .sampler = clamped } });
         var step_groups: [2]gpu.BindGroup = undefined;
@@ -127,12 +160,12 @@ pub const Plume = struct {
             l.* = try flow.compute(d, @embedFile("shaders/plumelight" ++ suffix), &.{ .uniform, .texture, .texture, .sampler, .sampler, .image }, sky_bindings);
             v.* = try d.createRenderPipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/plumeview" ++ suffix)), .vertex_entry = "vs_main", .fragment_entry = "fs_main", .color_format = .rgba16_float, .depth = .{ .compare = .always, .write = true }, .cull_mode = .none, .bindings = all[0 .. own.len + sky_bindings.len] });
         }
-        var projection: flow.Projection = try .init(d, uniform, next, air, count, "_plume");
+        var projection: flow.Projection = try .init(d, uniform, next, air, count, .{ @embedFile("shaders/plumepress_first"), @embedFile("shaders/plumepress"), @embedFile("shaders/plumepress_turn"), @embedFile("shaders/plumepress_last") });
         projection.turns = box.turns;
         return .{
             .box = box,
             .uniform = uniform,
-            .view = try d.createBuffer(.{ .size = @sizeOf(shared.View), .usage = .{ .uniform = true, .copy_dst = true } }),
+            .view = try d.createBuffer(.{ .size = @sizeOf(bagel.View.Row), .usage = .{ .uniform = true, .copy_dst = true } }),
             .air = air,
             .next = next,
             .matter = matter,
@@ -177,10 +210,6 @@ pub const Plume = struct {
         self.jet_count = 0;
     }
 
-    pub fn about(self: *const Plume) bool {
-        return self.left > 0;
-    }
-
     fn cornerAt(box: Box, eye: math.Vec3) [3]i32 {
         var at: [3]i32 = undefined;
         inline for (&at, 0..) |*c, a| c.* = @intFromFloat(@floor((if (a == 1) box.ground + box.from[1] else eye[a] + box.from[a]) / box.cell));
@@ -205,9 +234,14 @@ pub const Plume = struct {
         return rows;
     }
 
-    pub fn step(self: *Plume, d: *gpu.Device, frame: *gpu.Frame, r: *render.Renderer, eye: math.Vec3, e: Environment) !void {
+    fn step(self: *Plume, s: *bagel.Stage) !void {
+        const d = s.device;
+        const frame = s.frame;
+        const r = s.renderer;
+        const e = s.environment;
+        const eye = s.unjittered.lod.eye;
         const b = self.box;
-        const seconds = @min(r.frame_seconds, 0.05);
+        const seconds = @min(s.seconds, 0.05);
         self.left -= seconds;
         const last = self.at;
         self.at = cornerAt(b, eye);
@@ -230,9 +264,9 @@ pub const Plume = struct {
         row.turn[3] = @intFromBool(self.fresh);
         const sides: [2]f32 = .{ @as(f32, @floatFromInt(b.cells[0])) * b.cell + 2 * lights, @as(f32, @floatFromInt(b.cells[2])) * b.cell + 2 * lights };
         row.glow = .{ row.corner[0] - lights, row.corner[2] - lights, 1 / sides[0], 1 / sides[1] };
-        row.sun = vec4(e.sunLight(@max(eye[1], 0)) / @as(math.Vec3, @splat(render.light_unit)), 0);
+        row.sun = vec4(e.sunLight(@max(eye[1], 0)) / @as(math.Vec3, @splat(bagel.light_unit)), 0);
         row.clock = .{ seconds, b.sinks, b.torn, 0 };
-        if (r.targets) |t| row.scene = .{ @floatFromInt(t.size[0]), @floatFromInt(t.size[1]), self.time, 0 };
+        row.scene = .{ @floatFromInt(s.size[0]), @floatFromInt(s.size[1]), self.time, 0 };
         d.writeBuffer(self.uniform, 0, std.mem.asBytes(row));
         const count = b.cells[0] * b.cells[1] * b.cells[2];
         if (!self.noisy) flow.run(frame, r, "plume noise", self.make_noise, self.noise_group, noise_side * noise_side * noise_side / 64);
@@ -243,27 +277,33 @@ pub const Plume = struct {
         self.now = ~self.now;
         row.veil = veilOf(b, row.corner[0..3].*, e.sunDirection());
         d.writeBuffer(self.uniform, @offsetOf(Row, "veil"), std.mem.asBytes(&row.veil));
-        var pass = frame.beginRenderPass(.{ .color = .{ .texture = r.sky.tables, .load = .load } });
-        r.label("plume shadow");
+        var pass = frame.beginRenderPass(.{ .color = .{ .texture = s.light.tables, .load = .load } });
+        s.passes.label("plume shadow");
         pass.setPipeline(self.veil_pipeline);
         pass.setBindGroup(self.veil_groups[self.now]);
         pass.draw(12, 1);
         pass.end();
+        if (self.left > 0) s.veil(.{ .rows = row.veil, .glow = row.glow });
         self.fresh = false;
         self.jet_count = 0;
     }
 
-    pub fn draw(self: *Plume, d: *gpu.Device, frame: *gpu.Frame, r: *render.Renderer, view: render.View, from: gpu.Texture, depth: gpu.Texture, weather: bool) !gpu.Texture {
+    fn draw(self: *Plume, s: *bagel.Stage) !void {
+        const d = s.device;
+        const frame = s.frame;
+        const r = s.renderer;
+        const from = s.colour;
+        const depth = s.depth;
         const out = d.size();
-        d.writeBuffer(self.view, 0, std.mem.asBytes(&viewOf(view, out)));
+        d.writeBuffer(self.view, 0, std.mem.asBytes(&s.unjittered.row(out)));
         if (self.light_groups == null) {
             var groups: [2][2]gpu.BindGroup = undefined;
             for (0..2) |w| for (0..2) |k| {
-                groups[w][k] = try d.createBindGroup(self.light_pipelines[w], &([_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .texture = self.matter[k] }, .{ .texture = self.noise }, .{ .sampler = self.clamped }, .{ .sampler = self.tiled }, .{ .texture = self.lit } } ++ r.sky.resources()));
+                groups[w][k] = try d.createBindGroup(self.light_pipelines[w], &([_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .texture = self.matter[k] }, .{ .texture = self.noise }, .{ .sampler = self.clamped }, .{ .sampler = self.tiled }, .{ .texture = self.lit } } ++ s.light.resources()));
             };
             self.light_groups = groups;
             var cells: [2]gpu.BindGroup = undefined;
-            for (&cells, self.matter) |*g, m| g.* = try d.createBindGroup(self.cells, &([_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .texture = m }, .{ .texture = self.lit }, .{ .texture = self.light.many }, .{ .sampler = self.clamped }, .{ .texture = self.light.cells } } ++ r.sky.resources()));
+            for (&cells, self.matter) |*g, m| g.* = try d.createBindGroup(self.cells, &([_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .texture = m }, .{ .texture = self.lit }, .{ .texture = self.light.many }, .{ .sampler = self.clamped }, .{ .texture = self.light.cells } } ++ s.light.resources()));
             self.cells_groups = cells;
         }
         if (self.canvas) |c| if (!std.meta.eql(c.size, out)) {
@@ -271,7 +311,7 @@ pub const Plume = struct {
             self.canvas = null;
         };
         if (self.canvas == null) self.canvas = .{ .size = out, .picture = try d.createTexture(.{ .width = out[0], .height = out[1], .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true } }), .depth = try d.createTexture(.{ .width = out[0], .height = out[1], .format = .depth32_float, .usage = .{ .render_target = true, .sampled = true } }) };
-        const w = @intFromBool(weather);
+        const w = @intFromBool(s.weather);
         flow.run(frame, r, "plume light", self.light_pipelines[w], self.light_groups.?[w][self.now], self.box.cells[0] * self.box.cells[1] * self.box.cells[2] / 64);
         flow.run(frame, r, "plume cells", self.cells, self.cells_groups.?[self.now], (self.box.cells[0] * self.box.cells[1] * self.box.cells[2] / 8 + 63) / 64);
         var moved: [3]f32 = undefined;
@@ -282,18 +322,16 @@ pub const Plume = struct {
             self.draw_groups = @splat(@splat(.{}));
             self.depth = depth;
         }
-        const group = try self.draw_groups[w][self.now].get(d, self.draw_pipelines[w], from, &([_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .buffer = self.view }, .{ .texture = depth }, .{ .texture = from }, .{ .texture = self.matter[self.now] }, .{ .texture = self.lit }, .{ .texture = self.light.many }, .{ .texture = self.noise }, .{ .sampler = self.clamped }, .{ .sampler = self.tiled } } ++ r.sky.resources()));
+        const group = try self.draw_groups[w][self.now].get(d, self.draw_pipelines[w], from, &([_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .buffer = self.view }, .{ .texture = depth }, .{ .texture = from }, .{ .texture = self.matter[self.now] }, .{ .texture = self.lit }, .{ .texture = self.light.many }, .{ .texture = self.noise }, .{ .sampler = self.clamped }, .{ .sampler = self.tiled } } ++ s.light.resources()));
         var pass = frame.beginRenderPass(.{ .color = .{ .texture = self.canvas.?.picture }, .depth = .{ .texture = self.canvas.?.depth } });
-        r.label("plume");
+        s.passes.label("plume");
         pass.setPipeline(self.draw_pipelines[w]);
         pass.setBindGroup(group);
         pass.draw(3, 1);
         pass.end();
-        return self.canvas.?.picture;
-    }
-
-    pub fn seen(self: *const Plume, size: [2]u32) ?gpu.Texture {
-        return if (std.meta.eql(self.canvas.?.size, size)) self.canvas.?.depth else null;
+        s.colour = self.canvas.?.picture;
+        if (std.meta.eql(out, s.size)) s.depth = self.canvas.?.depth;
+        s.covered = true;
     }
 };
 
@@ -317,5 +355,5 @@ test "a plume's box goes by whole cells and stands on the ground" {
     const box: Box = .{ .cell = 0.5, .from = .{ -4, -0.5, -8 }, .ground = 100 };
     try std.testing.expectEqual([3]i32{ -8, 199, -16 }, Plume.cornerAt(box, .{ 0.1, 50, 0.2 }));
     try std.testing.expectEqual([3]i32{ -7, 199, -17 }, Plume.cornerAt(box, .{ 0.6, 70, -0.2 }));
-    try shared.expectMirrored("plume.slang", .{ .{ "PLUME_JETS", max_jets }, .{ "PLUME_NOISE", noise_side } });
+    try bagel.expectConstants("plume.slang", @embedFile("plume.slang"), .{ .{ "PLUME_JETS", max_jets }, .{ "PLUME_NOISE", noise_side } });
 }

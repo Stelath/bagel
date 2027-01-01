@@ -31,6 +31,8 @@ const no_ground = .{ -100, 1000 };
 const below = 2;
 const above = 40;
 
+pub const Veil = struct { rows: [3][4]f32, glow: [4]f32 };
+
 pub const Settings = struct {
     enabled: bool = true,
     fine_casters: bool = false,
@@ -404,10 +406,10 @@ pub const Cascades = struct {
             if (r.terrain) |*t| try c.drawTerrain(r, frame, t, l, &p);
             if (r.stream.?.instance_count > 0) try c.drawCascades(r, frame, view, l, &p);
         }
-        if (r.plume) |*cloud| if (lit and cloud.about()) {
+        if (r.veil) |veil| if (lit) {
             p.veiled = 1;
-            p.veil = cloud.row.veil;
-            p.glow = cloud.row.glow;
+            p.veil = veil.rows;
+            p.glow = veil.glow;
         };
         p.contact = @intFromBool(lit and r.shadows.contact);
         const traced = if (r.clipmap.rooms) |x| x.rays != null and r.gi.enabled and r.gi.rays > 0 else false;

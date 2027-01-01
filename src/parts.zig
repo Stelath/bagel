@@ -22,7 +22,7 @@ pub const Gpu = enum { metal, vulkan, webgpu };
 
 pub const Kit = struct { target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, gpu: Gpu };
 
-pub const Shader = struct { name: []const u8, suffix: []const u8 = "", defines: []const []const u8 = &.{}, only: ?Gpu = null };
+pub const Shader = struct { name: []const u8, suffix: []const u8 = "", defines: []const []const u8 = &.{}, only: ?Gpu = null, raw: bool = false };
 
 pub const Package = struct {
     part: Part,
@@ -32,6 +32,7 @@ pub const Package = struct {
     make: ?*const fn (*std.Build, Kit) ?*std.Build.Module = null,
     spreads: bool = false,
     planet: bool = false,
+    veils: bool = false,
     raw: bool = false,
     shaders: []const Shader = &.{},
 };
@@ -62,6 +63,60 @@ pub const nature: Package = .{ .part = .extra, .name = "Nature", .module = "natu
 pub const footsteps: Package = .{ .part = .extra, .name = "Footsteps", .module = "footsteps" };
 pub const windows: Package = .{ .part = .extra, .name = "Windows", .module = "windows", .shaders = &.{ .{ .name = "windows" }, .{ .name = "windows", .suffix = "_rooms", .defines = &.{ "WEATHER", "ROOMS" } } } };
 pub const glass: Package = .{ .part = .extra, .name = "Glass", .module = "glass", .shaders = &.{ .{ .name = "glass" }, .{ .name = "glass", .suffix = "_weather", .defines = &.{"WEATHER"} } } };
+pub const marks: Package = .{ .part = .extra, .name = "Marks", .module = "marks", .shaders = &.{.{ .name = "marks" }} };
+pub const loose: Package = .{ .part = .extra, .name = "Loose", .module = "loose", .shaders = &.{
+    .{ .name = "grainborn" },
+    .{ .name = "grainempty" },
+    .{ .name = "grainfly" },
+    .{ .name = "grainclear" },
+    .{ .name = "graindraw" },
+    .{ .name = "graindraw", .suffix = "_weather", .defines = &.{"WEATHER"} },
+    .{ .name = "grainlarge" },
+    .{ .name = "grainlarge", .suffix = "_front", .defines = &.{"FRONT"} },
+    .{ .name = "grainlay" },
+    .{ .name = "grainprobe" },
+    .{ .name = "grainprobe", .suffix = "_take", .defines = &.{"TAKE"} },
+    .{ .name = "veilclear" },
+    .{ .name = "flowstep" },
+    .{ .name = "airpress" },
+    .{ .name = "airpress", .suffix = "_first", .defines = &.{"FIRST"} },
+    .{ .name = "airpress", .suffix = "_turn", .defines = &.{"TURN"} },
+    .{ .name = "airpress", .suffix = "_last", .defines = &.{"LAST"} },
+    .{ .name = "flowlight" },
+    .{ .name = "flowlight", .suffix = "_weather", .defines = &.{"WEATHER"} },
+    .{ .name = "flowfrost" },
+    .{ .name = "flowfrost", .suffix = "_weather", .defines = &.{"WEATHER"} },
+    .{ .name = "packtiles" },
+    .{ .name = "packtiles", .suffix = "_list", .defines = &.{"LIST"} },
+    .{ .name = "packpress" },
+    .{ .name = "packpress", .suffix = "_throw", .defines = &.{"THROW"} },
+    .{ .name = "packflow" },
+    .{ .name = "packflow", .suffix = "_move", .defines = &.{"MOVE"} },
+    .{ .name = "packshape" },
+    .{ .name = "packshape", .suffix = "_clear", .defines = &.{"CLEAR"} },
+    .{ .name = "packdraw", .raw = true },
+    .{ .name = "packdraw", .suffix = "_weather", .defines = &.{"WEATHER"}, .raw = true },
+    .{ .name = "packtake" },
+    .{ .name = "packtake", .suffix = "_landed", .defines = &.{"LANDED"} },
+    .{ .name = "packlift" },
+    .{ .name = "packprobe" },
+} };
+pub const plume: Package = .{ .part = .extra, .name = "Plume", .module = "plume", .veils = true, .shaders = &.{
+    .{ .name = "plumenoise" },
+    .{ .name = "plumestep" },
+    .{ .name = "plumecarry" },
+    .{ .name = "plumepress" },
+    .{ .name = "plumepress", .suffix = "_first", .defines = &.{"FIRST"} },
+    .{ .name = "plumepress", .suffix = "_turn", .defines = &.{"TURN"} },
+    .{ .name = "plumepress", .suffix = "_last", .defines = &.{"LAST"} },
+    .{ .name = "plumelight" },
+    .{ .name = "plumelight", .suffix = "_weather", .defines = &.{"WEATHER"} },
+    .{ .name = "plumecells" },
+    .{ .name = "plumeveil" },
+    .{ .name = "plumeview" },
+    .{ .name = "plumeview", .suffix = "_weather", .defines = &.{"WEATHER"} },
+} };
+pub const extras = [_]Package{ nature, footsteps, glass, windows, marks, loose, plume };
 pub const shading = [_]Package{ realistic, haze, dust, daylight, lamps, cel, layered, people, plain, varied, dome, planet };
 
 pub fn clash(use: []const Package, clashes: Clashes) ?[2]Package {

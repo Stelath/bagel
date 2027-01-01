@@ -45,7 +45,7 @@ static const uint VEIL_ROW = 2 * CLOUD_ROW;
 static const uint2 VEIL_MAP = uint2(256, 384);
 static const uint GLOW_ROW = VEIL_ROW + VEIL_MAP.y + 8;
 static const uint2 GLOW_MAP = uint2(64, 128);
-static const uint2 SKY_SIZE = uint2(max(SKY_VIEW_SIZE.x, HAZE_ATLAS.x), (PLUMES ? 4 : 2) * CLOUD_ROW);
+static const uint2 SKY_SIZE = uint2(max(SKY_VIEW_SIZE.x, HAZE_ATLAS.x), (VEILS ? 4 : 2) * CLOUD_ROW);
 
 float2 hazeUv(float2 uv, uint k) {
     float2 corner = float2(k % HAZE_ROW, k / HAZE_ROW) * HAZE_SIZE + float2(0, HAZE_TOP);

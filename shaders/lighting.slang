@@ -527,7 +527,7 @@ float3 answer<A : ISurface>(Surface s, float2 uv, float3 v, float gloss, float2 
             a.open = lerp(a.open, open * folded, shadow.baked);
         }
     }
-    if (PLUMES) {
+    if (VEILS) {
         float4 cloud = fromVeil(at);
         a.light = a.light * cloud.a + cloud.rgb;
         a.open = a.open * cloud.a + cloud.rgb;

@@ -147,8 +147,8 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     }
     float3 sun = sky.sun_illuminance.rgb * l.seen * exp(-l.deep);
     float3 around = giAt(g.at) * lerp(1, l.open, 0.8) + sky.sun_illuminance.rgb * PI * (scattered(l, 0));
-    float4 cloud = PLUMES ? fromVeil(g.at) : float4(0, 0, 0, 1);
-    if (PLUMES) around = around * cloud.a + cloud.rgb;
+    float4 cloud = VEILS ? fromVeil(g.at) : float4(0, 0, 0, 1);
+    if (VEILS) around = around * cloud.a + cloud.rgb;
     float3 pale = k.colour.rgb / PI;
     if (wide > 0) there *= 1 - goneOver(wide, at, 0.75);
     float loose = hash01(uint2(g.seed, 0), 5);

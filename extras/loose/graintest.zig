@@ -1,6 +1,7 @@
 const std = @import("std");
-const gpu = @import("../gpu.zig");
-const render = @import("renderer.zig");
+const bagel = @import("bagel");
+const Grains = @import("grains.zig").Grains;
+const gpu = bagel.gpu;
 
 const clods = 20 * 20;
 const frames = 90;
@@ -11,7 +12,7 @@ const least_change = 0.1;
 pub const GrainTest = struct {
     allocator: std.mem.Allocator,
     device: *gpu.Device,
-    renderer: render.Renderer,
+    renderer: bagel.Renderer,
     ask: gpu.ComputePipeline,
     ask_group: gpu.BindGroup,
     take: gpu.ComputePipeline,
@@ -22,16 +23,16 @@ pub const GrainTest = struct {
     bright: [blown.len]?u64 = @splat(null),
 
     pub fn init(allocator: std.mem.Allocator, d: *gpu.Device) !GrainTest {
-        var r = try render.Renderer.init(d);
+        var r = try bagel.Renderer.init(d);
         r.taa.on = false;
         r.gi.enabled = false;
         r.meter.on = false;
-        try r.drawGrains(&.{
+        r.extras.loose.grains = try Grains.init(d, &.{
             .{ .count = 1024, .colour = @splat(0.9), .density = 900, .bounce = 0, .friction = 1 },
             .{ .count = 1024, .colour = @splat(0.9), .density = 900, .many = 16000, .apart = .{ 0.015, 0.06 }, .flies = 0.5 },
             .{ .count = 1024, .colour = @splat(0.9), .density = 900, .many = 200_000, .apart = .{ 0.1, 0 }, .flies = 0.2 },
         });
-        const g = &r.grains.?;
+        const g = &r.extras.loose.grains.?;
         g.setSolids(&.{.{ .at = .{ 0, -0.5, 0 }, .half = .{ 4, 0.5, 4 } }});
         g.fed = true;
         const ask = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/grainprobe")), .entry = "cs_main", .workgroup_size = 64, .bindings = &.{ .storage, .storage } });
@@ -78,8 +79,8 @@ pub const GrainTest = struct {
             std.log.info("self-test grains: of {d} clods laid in births {d} came to rest in landings, {d} under where they were; {d} pixels black without bounced light; what wide puffs leave in the air changes a colour by {d:.2} of 255 (over {d}): {s}", .{ clods, got[0], got[1], self.black.?, change, least_change, if (pass) "pass" else "FAIL" });
             return pass;
         }
-        if (self.drawn == falling / 2) self.renderer.grains.?.throw(.{ .kind = 1, .count = 200, .at = .{ 0, 1.5, 0 }, .round = 0.5, .size = .{ 0.0001, 0.0002 } });
-        if (self.drawn == blown[0]) self.renderer.grains.?.throw(.{ .kind = 2, .count = 1000, .at = .{ 0, 1.5, 0 }, .round = 1.2, .size = .{ 0.0001, 0.0002 } });
+        if (self.drawn == falling / 2) self.renderer.extras.loose.throw(.{ .kind = 1, .count = 200, .at = .{ 0, 1.5, 0 }, .round = 0.5, .size = .{ 0.0001, 0.0002 } });
+        if (self.drawn == blown[0]) self.renderer.extras.loose.throw(.{ .kind = 2, .count = 1000, .at = .{ 0, 1.5, 0 }, .round = 1.2, .size = .{ 0.0001, 0.0002 } });
         if (self.drawn == 2) run(&f, self.ask, self.ask_group, std.math.divCeil(u32, clods, 64) catch unreachable);
         try self.renderer.render(self.allocator, &f, .init(d.size(), .{ 0, 3, -6 }, .{ 0, 0, 0 }, std.math.pi / 3.0, 0.1), .{ .weather = .{ .wind_speed = 0 } });
         run(&f, self.take, self.take_group, 16);

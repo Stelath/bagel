@@ -23,15 +23,14 @@ bagel.addGame(b, .{ .name = "toon", .root = b.path("game.zig"), .use = &.{bagel.
 Some tools do not take over a part: they add lines to the shaders of many. A game that wants one says so in its build, and all others are built without:
 
 ```zig
-bagel.addGame(b, .{ .name = "sled", .root = b.path("game.zig"), .extras = .{ .wide_lens = true, .plumes = true } });
+bagel.addGame(b, .{ .name = "sled", .root = b.path("game.zig"), .extras = .{ .wide_lens = true } });
 ```
 
 | Extra | What it allows |
 | --- | --- |
 | `wide_lens` | `app.environment.lens.wide`: the true picture of a fisheye or an action camera |
-| `plumes` | `app.drawPlume` and `app.throwPlume`: [thick clouds](loose-ground.md#thick-clouds) of powder, dust or ash |
 
-Asked for in the game and not in its build, they fail with `error.WideLensLeftOut` and `error.PlumesLeftOut`.
+Asked for in the game and not in its build, it fails with `error.WideLensLeftOut`.
 
 Others are Zig a game calls itself. They stand in [extras/](../extras), each a module with one public file. A game lists them in `use` and imports them by name; one it does not list is never compiled:
 
@@ -45,6 +44,9 @@ bagel.addGame(b, .{ .name = "hike", .root = b.path("game.zig"), .use = &.{ bagel
 | `bagel.footsteps` | The sound of walking, by what is underfoot |
 | `bagel.glass` | [Bottles, lenses and thick panes](#lamps-and-dust) that bend and mirror |
 | `bagel.windows` | [Flat windows](#lamps-and-dust) that mirror and carry dirt |
+| `bagel.loose` | [Snow, sand and mud](loose-ground.md) that keep their tracks, and grains that fly |
+| `bagel.plume` | [Thick clouds](loose-ground.md#thick-clouds) of powder, dust or ash |
+| `bagel.marks` | [Footprints and tyre tracks](loose-ground.md#prints-without-the-rest) on a world's ground |
 
 An extra gets what a game gets, `bagel`, and the core modules `audio`, `math` and `world_format`. The engine's inner files and other extras are out of its reach: the game passes one what the other knows. For one of your own, `.{ .part = .extra, .name = "Forge", .module = "forge", .file = b.path("forge.zig") }`.
 
@@ -54,11 +56,17 @@ An extra that draws has a public `Layer`, a struct whose fields all have default
 
 | Moment | When it is called | What it may do |
 | --- | --- | --- |
+| `simulate(layer, stage)` | Before anything is drawn | Move what moves by itself: `stage.seconds`, `stage.environment`. `stage.colour` and `stage.depth` still hold the last frame |
+| `depth(layer, stage, pass)` | With what is solid, before the shadows | Draw its own solids into the pass, for their depth |
 | `shadow(layer, stage)` | After the shadows and the bounced light, before anything has its colour | Work out light of its own. `stage.mirror` draws what flat glazing mirrors |
+| `surface(layer, stage, pass)` | With what is solid, when it gets its colour | Draw the same solids again, lit |
 | `colour(layer, stage)` | After all that is solid has its colour, before the water | Draw onto `stage.colour` |
 | `seeThrough(layer, stage)` | After the water, before the lens | Draw a new picture from `stage.colour` and `stage.depth` and put it in their place |
+| `afterSmoothing(layer, stage)` | After the anti-aliasing and the motion blur | The same, for what smoothing would wipe out. Set `stage.covered` if it hides what lies behind |
 
-`bagel.Stage` holds the device, the frame, the camera, the light and the pictures so far. `stage.renewed` changes when those pictures are made anew, as after a change of size; what an extra made to fit them has to go then. `stage.passes.label` names a pass for `--passes`, one call for each. A `deinit(layer, device, allocator)` is called at the end.
+`bagel.Stage` holds the device, the frame, the camera, the light and the pictures so far. `stage.renewed` changes when those pictures are made anew, as after a change of size; what an extra made to fit them has to go then. `stage.passes.label` names a pass for `--passes`, one call for each. A `deinit(layer, device, allocator)` is called at the end, and a `restart(layer, app)` when the game starts over. `tests`, a list of structs with `init`, `frame` and `deinit`, joins the self-test.
+
+A cloud that dims the sun for others hands `stage.veil` the map of what it lets through, and sets `.veils = true` in its package; the shaders of games without one never ask.
 
 Its shaders lie beside its file and are listed in its package, `.shaders = &.{.{ .name = "forge" }}`; the extra reads one with `@embedFile("shaders/forge")`. They can import the engine's.
 

@@ -1,7 +1,7 @@
 const std = @import("std");
 const baked = @import("baked");
-const Renderer = @import("render/renderer.zig").Renderer;
-const View = @import("render/renderer.zig").View;
+pub const Renderer = @import("render/renderer.zig").Renderer;
+pub const View = @import("render/renderer.zig").View;
 const list_count = @import("render/renderer.zig").list_count;
 const mesh = @import("render/mesh.zig");
 const shared = @import("render/shared.zig");
@@ -31,6 +31,7 @@ pub const Walker = @import("walker.zig").Walker;
 pub const MouseButton = input.MouseButton;
 pub const name: []const u8 = @import("build_options").name;
 pub const baked_light: bool = @import("build_options").baked_light;
+pub const in_browser = @import("build_options").gpu == .webgpu;
 pub const mesh_names = files.names;
 
 pub const math = @import("math");
@@ -46,10 +47,16 @@ pub const IndirectLight = @import("render/gi.zig").Settings;
 pub const settled_frames = @import("render/rooms.zig").settled + 16;
 pub const Stage = @import("render/stage.zig").Stage;
 pub const Extras = @import("render/stage.zig").Extras;
+pub const Quality = @import("render/stage.zig").Quality;
 pub const LayerOf = @import("render/stage.zig").LayerOf;
 pub const expectLayout = shared.expectLayout;
 pub const expectConstants = shared.expectConstants;
 pub const mipTexture = @import("render/mips.zig").mipTexture;
+pub const Shading = @import("render/shading.zig").Shading;
+pub const PictureGroups = @import("render/lens.zig").Lens.Groups;
+pub const flow = @import("render/flow.zig");
+pub const Volume = @import("render/volume.zig").Grid;
+pub const light_unit = @import("render/renderer.zig").light_unit;
 pub const Person = struct { mesh: MeshId, rig: baked.rigged.Header, bend: usize };
 pub const Life = @import("world/life.zig").Life;
 pub const Mood = @import("world/life.zig").Mood;
@@ -139,17 +146,6 @@ pub const Strand = @import("render/falls.zig").Strand;
 pub const Sheet = @import("render/falls.zig").Sheet;
 pub const falling = @import("world_format").falling;
 
-pub const Mark = @import("render/marks.zig").Mark;
-
-pub const GrainKind = @import("render/grains.zig").Kind;
-pub const GrainSource = @import("render/grains.zig").Source;
-pub const Solid = @import("render/grains.zig").Solid;
-
-pub const PlumeBox = @import("render/plume.zig").Box;
-pub const PlumeJet = @import("render/plume.zig").Jet;
-
-pub const Pack = @import("render/pack.zig").Desc;
-
 pub const Glazing = @import("render/glazing.zig").Glazing;
 pub const GlazingId = @import("render/glazing.zig").GlazingId;
 
@@ -201,8 +197,6 @@ pub const Picture = steps.Picture;
 pub fn findMeshes(elsewhere: []const [:0]const u8) void {
     files.elsewhere = elsewhere;
 }
-
-pub const Quality = enum { auto, ultra, native, high, balanced, fast };
 
 pub const App = struct {
     pub fn setUpscaler(self: *App, name_of: []const u8) error{NoSuchUpscaler}!void {
@@ -318,9 +312,7 @@ pub const App = struct {
             w.time = 0;
             w.live.restart();
         }
-        if (r.grains) |*g| g.restart();
-        if (r.plume) |*p| p.sweep();
-        if (r.pack) |*p| try p.again(r.device, self.allocator, p.desc);
+        try @import("render/stage.zig").restart(&r.extras, self);
         r.meter.restart(r.device);
         if (self.steady != null) {
             self.steady = .{};
@@ -371,13 +363,7 @@ pub const App = struct {
             .ultra => .{ .side = 768, .foam_side = 3072, .flecks = 9 << 16, .clumps = 1 << 15 },
             else => .{},
         };
-        self.renderer.loose = switch (quality) {
-            .ultra => .{ .cell = 0.0075, .grains = 1.6 },
-            .high => .{ .cell = 0.0125, .grains = 0.6 },
-            .balanced => .{ .cell = 0.0125, .grains = 0.75 },
-            .fast => .{ .cell = 0.02, .grains = 0.35 },
-            else => .{},
-        };
+        self.renderer.quality = quality;
         self.error_px = switch (quality) {
             .high => 1.5,
             .fast => 2,
@@ -637,35 +623,6 @@ pub const App = struct {
 
     pub fn drawFalls(self: *App, strands: []const Strand, sheets: []const Sheet) !void {
         try self.renderer.drawFalls(self.allocator, strands, sheets);
-    }
-
-    pub fn drawMarks(self: *App, marks: []const Mark, stamps: []const u8, side: u32, lighter: f32) !void {
-        try self.renderer.drawMarks(self.allocator, marks, stamps, side, lighter);
-    }
-
-    pub fn drawGrains(self: *App, kinds: []const GrainKind) !void {
-        try self.renderer.drawGrains(kinds);
-    }
-
-    pub fn throwGrains(self: *App, source: GrainSource) void {
-        self.renderer.grains.?.throw(source);
-    }
-
-    pub fn drawPlume(self: *App, box: ?PlumeBox) !void {
-        try self.renderer.drawPlume(box);
-    }
-
-    pub fn throwPlume(self: *App, jet: PlumeJet) void {
-        self.renderer.plume.?.throw(jet);
-    }
-
-    pub fn layPack(self: *App, pack: ?Pack) !void {
-        try self.renderer.layPack(self.allocator, pack);
-    }
-
-    pub fn setSolids(self: *App, solids: []const Solid) void {
-        if (self.renderer.grains) |*g| g.setSolids(solids);
-        if (self.renderer.pack) |*p| p.setSolids(solids);
     }
 
     pub fn addGlazing(self: *App, glazing: Glazing) error{TooMuchGlazing}!GlazingId {

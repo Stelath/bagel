@@ -22,7 +22,7 @@ const irradiance_size = 32;
 const dome_size = 32;
 const haze_atlas = .{ 256, 128 };
 const cloud_row = sky_view_size[1] + irradiance_size + haze_atlas[1];
-const tables_size = .{ haze_atlas[0], (if (@import("build_options").plumes) 4 else 2) * cloud_row };
+const tables_size = .{ haze_atlas[0], (if (@import("build_options").veils) 4 else 2) * cloud_row };
 
 pub const cloud_step = 0.5;
 

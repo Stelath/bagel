@@ -134,20 +134,21 @@ fn ridden(t: f32) f32 {
     return t * (0.26 + 0.0017 * t);
 }
 
-fn meet(st: *Stage, t: f32, box: bagel.PlumeBox) !void {
+fn meet(st: *Stage, t: f32, box: @import("plume").Box) !void {
     const eyes = flown(t);
     const him = flying(eyes, camera.eye(&beside, &.{}, t).turn);
     try st.put(st.movers[5], him);
     try st.put(st.movers[6], him);
     const app = st.app;
-    if (app.renderer.plume == null) try app.drawPlume(box);
-    app.renderer.plume.?.box.ground = box.ground;
+    const plume = &app.extras().plume;
+    if (plume.cloud == null) try plume.draw(app, box);
+    plume.cloud.?.box.ground = box.ground;
     const went = eyes - flown(t - 1);
     const feet = him.position + V{ 0, 0.05, 0.1 };
     const frames = std.math.clamp(t - smoked, 0, 2);
     smoked = t;
     if (frames > 0) for ([_]f32{ -0.16, 0.16 }) |x|
-        app.throwPlume(.{ .at = feet + V{ x, 0, 0 }, .round = 0.18, .moved = went * splat(frames), .velocity = went * splat(4), .turmoil = 2.2, .thick = 7, .uneven = 0.8 });
+        plume.throw(.{ .at = feet + V{ x, 0, 0 }, .round = 0.18, .moved = went * splat(frames), .velocity = went * splat(4), .turmoil = 2.2, .thick = 7, .uneven = 0.8 });
     try bicycle.put(st, 0, .{ .position = onFly(1.13, 10.44 - ridden(t)) + V{ 0, 0.03, 0 }, .scale = 1, .rotation = turned(1.5, 0, 0) }, ridden(t), 0);
 }
 

@@ -1,5 +1,6 @@
 const std = @import("std");
 const bagel = @import("bagel");
+const GrainKind = @import("loose").GrainKind;
 const kit = @import("kit.zig");
 const stage = @import("stage.zig");
 const Stage = stage.Stage;
@@ -157,7 +158,7 @@ fn forest(s: *Stage, spot: Spot, middle: V, reach: f32, count: usize, trees: [3]
     }
 }
 
-pub const grains = [_]bagel.GrainKind{
+pub const grains = [_]GrainKind{
     .{ .count = 160_000, .colour = .{ 0.95, 0.97, 0.99 }, .density = 700, .forward = 0.5, .many = 16000, .apart = .{ 0.015, 0.06 }, .bounce = 0, .friction = 0.8, .flies = 4, .lies = 0 },
     .{ .count = 700_000, .colour = .{ 0.93, 0.95, 0.97 }, .density = 700, .forward = 0.6, .glint = 1, .bounce = 0.05, .friction = 0.7, .flies = 1.6, .lies = 0 },
     .{ .count = 160_000, .colour = .{ 0.60, 0.56, 0.50 }, .density = 280, .forward = 0.05, .bounce = 0.12, .friction = 0.62, .flies = 5, .lies = 2 },
@@ -171,7 +172,7 @@ fn lay(s: *Stage, at: Loose) !void {
     const heights = try s.a.alloc(f32, pack_side * pack_side);
     const step = at.wide / @as(f32, pack_side - 1);
     for (heights, 0..) |*h, i| h.* = at.at(@as(f32, @floatFromInt(i % pack_side)) * step - at.wide / 2, @as(f32, @floatFromInt(i / pack_side)) * step - at.wide / 2 - 10);
-    try s.app.layPack(.{ .corner = .{ -at.wide / 2, -at.wide / 2 - 10 }, .spacing = step, .size = @splat(pack_side), .heights = heights, .deep = loose - 0.05, .colour = .{ 0.86, 0.88, 0.9 }, .uneven = at.uneven, .stands = 4, .flies = &.{
+    try s.app.extras().loose.lay(s.app, .{ .corner = .{ -at.wide / 2, -at.wide / 2 - 10 }, .spacing = step, .size = @splat(pack_side), .heights = heights, .deep = loose - 0.05, .colour = .{ 0.86, 0.88, 0.9 }, .uneven = at.uneven, .stands = 4, .flies = &.{
         .{ .kind = 0, .part = 0.008, .size = sizes[0] },
         .{ .kind = 1, .part = 0.12, .size = sizes[1] },
         .{ .kind = 2, .part = 0.2, .size = sizes[2] },
@@ -490,7 +491,7 @@ const Tow = struct {
         const z = -pace * t;
         const x = side(t);
         const way: V = .{ 30 * (x - side(t - 1)), 0, -30 * pace };
-        s.app.setSolids(&.{.{ .at = on(x, z - 0.5) + V{ 0, 0.14, 0 }, .half = .{ 0.4, 0.09, 0.5 }, .velocity = way }});
+        s.app.extras().loose.setSolids(&.{.{ .at = on(x, z - 0.5) + V{ 0, 0.14, 0 }, .half = .{ 0.4, 0.09, 0.5 }, .velocity = way }});
 
         const sled = on(0.1 + aside * t, z - rope);
         const heading = turned(slews, 0, 0);
@@ -512,20 +513,20 @@ const Tow = struct {
         }
 
         const moved: V = .{ aside * frames, 0, -pace * frames };
-        if (s.app.renderer.plume == null) try s.app.drawPlume(.{ .cells = .{ 128, 48, 288 }, .cell = 0.08, .from = .{ -7.7, -0.2, -14.5 }, .ground = on(0, z)[1], .torn = 1, .thins = 1.5, .colour = .{ 0.960, 0.953, 0.951 } });
-        s.app.renderer.plume.?.box.ground = on(0, z)[1];
+        if (s.app.extras().plume.cloud == null) try s.app.extras().plume.draw(s.app, .{ .cells = .{ 128, 48, 288 }, .cell = 0.08, .from = .{ -7.7, -0.2, -14.5 }, .ground = on(0, z)[1], .torn = 1, .thins = 1.5, .colour = .{ 0.960, 0.953, 0.951 } });
+        s.app.extras().plume.cloud.?.box.ground = on(0, z)[1];
         const grows = smooth(-8, 8, t);
         if (frames > 0) {
-            s.app.throwPlume(.{ .at = sled - ahead * splat(0.4) - right * splat(1.05) + V{ 0, 0.35, 0 }, .along = ahead * splat(0.7) - V{ 0, 0.15, 0 }, .round = 0.6 + 0.3 * grows, .moved = moved, .velocity = V{ 0, 4.7 + 0.4 * grows, -3 } + right * splat(3.2 + 1.2 * grows), .turmoil = 8 + 4.5 * grows, .thick = 22, .uneven = 2 });
-            s.app.throwPlume(.{ .at = sled - ahead * splat(0.4) - right * splat(1.05) + V{ 0, 0.35, 0 }, .along = ahead * splat(0.7), .round = 0.8, .moved = moved, .velocity = V{ 0, 6 + 4 * grows, -3 } + right * splat(3.2 + 1.2 * grows), .turmoil = 9, .thick = 1, .uneven = 1.4 });
-            s.app.throwPlume(.{ .at = sled + ahead * splat(0.2) + right * splat(0.6) + V{ 0, 0.12, 0 }, .along = ahead * splat(0.4), .round = 0.4, .moved = moved, .velocity = V{ 0, 0.8, -4 } + right * splat(5), .turmoil = 3, .thick = 20, .uneven = 0.6 });
+            s.app.extras().plume.throw(.{ .at = sled - ahead * splat(0.4) - right * splat(1.05) + V{ 0, 0.35, 0 }, .along = ahead * splat(0.7) - V{ 0, 0.15, 0 }, .round = 0.6 + 0.3 * grows, .moved = moved, .velocity = V{ 0, 4.7 + 0.4 * grows, -3 } + right * splat(3.2 + 1.2 * grows), .turmoil = 8 + 4.5 * grows, .thick = 22, .uneven = 2 });
+            s.app.extras().plume.throw(.{ .at = sled - ahead * splat(0.4) - right * splat(1.05) + V{ 0, 0.35, 0 }, .along = ahead * splat(0.7), .round = 0.8, .moved = moved, .velocity = V{ 0, 6 + 4 * grows, -3 } + right * splat(3.2 + 1.2 * grows), .turmoil = 9, .thick = 1, .uneven = 1.4 });
+            s.app.extras().plume.throw(.{ .at = sled + ahead * splat(0.2) + right * splat(0.6) + V{ 0, 0.12, 0 }, .along = ahead * splat(0.4), .round = 0.4, .moved = moved, .velocity = V{ 0, 0.8, -4 } + right * splat(5), .turmoil = 3, .thick = 20, .uneven = 0.6 });
         }
-        if (frames > 0) s.app.throwPlume(.{ .at = sled - ahead * splat(0.9) - right * splat(1.5) + V{ 0, 0.7, 0 }, .along = ahead * splat(0.8), .round = 0.9, .moved = moved, .velocity = V{ 0, 2.2, -2 } + right * splat(1.6), .turmoil = 4.5, .thick = 28 * (1 - 0.6 * grows), .uneven = 0.15 });
+        if (frames > 0) s.app.extras().plume.throw(.{ .at = sled - ahead * splat(0.9) - right * splat(1.5) + V{ 0, 0.7, 0 }, .along = ahead * splat(0.8), .round = 0.9, .moved = moved, .velocity = V{ 0, 2.2, -2 } + right * splat(1.6), .turmoil = 4.5, .thick = 28 * (1 - 0.6 * grows), .uneven = 0.15 });
         const from = sled - ahead * splat(0.6) - right * splat(0.4) + V{ 0, 0.4, 0 };
-        s.app.throwGrains(.{ .kind = 2, .count = @intFromFloat(60 * frames), .at = from, .along = ahead * splat(0.5), .round = 0.2, .moved = moved, .velocity = V{ 0, 5, -4 } - right * splat(2.5), .scatter = 2.2, .size = sizes[2], .uneven = 0.8 });
-        s.app.throwGrains(.{ .kind = 2, .count = @intFromFloat((4800 + 7200 * smooth(8, 20, t)) * frames), .at = on(Tow.went(z - 4) - 1.2, z - 4) + V{ 0, 1.1, 0 }, .along = .{ 0, 0, 5 }, .round = 0.9, .moved = moved, .velocity = .{ -0.8, 1.4, -3 }, .scatter = 1.8, .size = .{ 0.002, 0.012 }, .uneven = 0.9 });
-        s.app.throwGrains(.{ .kind = 1, .count = @intFromFloat(1500 * frames), .at = from, .along = ahead * splat(0.5), .round = 0.3, .moved = moved, .velocity = V{ 0, 4.8, -3 } - right * splat(2.6), .scatter = 1.3, .size = .{ 0.003, 0.009 }, .uneven = 0.9 });
-        s.app.throwGrains(.{ .kind = 1, .count = @intFromFloat(45_000 * (1 + 6 * grows) * frames), .at = from, .along = ahead * splat(0.5), .round = 0.3, .moved = moved, .velocity = V{ 0, 5.5, -4 } - right * splat(2.5), .scatter = 2.2, .size = sizes[1], .uneven = 0.8 });
+        s.app.extras().loose.throw(.{ .kind = 2, .count = @intFromFloat(60 * frames), .at = from, .along = ahead * splat(0.5), .round = 0.2, .moved = moved, .velocity = V{ 0, 5, -4 } - right * splat(2.5), .scatter = 2.2, .size = sizes[2], .uneven = 0.8 });
+        s.app.extras().loose.throw(.{ .kind = 2, .count = @intFromFloat((4800 + 7200 * smooth(8, 20, t)) * frames), .at = on(Tow.went(z - 4) - 1.2, z - 4) + V{ 0, 1.1, 0 }, .along = .{ 0, 0, 5 }, .round = 0.9, .moved = moved, .velocity = .{ -0.8, 1.4, -3 }, .scatter = 1.8, .size = .{ 0.002, 0.012 }, .uneven = 0.9 });
+        s.app.extras().loose.throw(.{ .kind = 1, .count = @intFromFloat(1500 * frames), .at = from, .along = ahead * splat(0.5), .round = 0.3, .moved = moved, .velocity = V{ 0, 4.8, -3 } - right * splat(2.6), .scatter = 1.3, .size = .{ 0.003, 0.009 }, .uneven = 0.9 });
+        s.app.extras().loose.throw(.{ .kind = 1, .count = @intFromFloat(45_000 * (1 + 6 * grows) * frames), .at = from, .along = ahead * splat(0.5), .round = 0.3, .moved = moved, .velocity = V{ 0, 5.5, -4 } - right * splat(2.5), .scatter = 2.2, .size = sizes[1], .uneven = 0.8 });
     }
 };
 

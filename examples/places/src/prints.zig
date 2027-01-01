@@ -1,5 +1,6 @@
 const std = @import("std");
 const bagel = @import("bagel");
+const Mark = @import("marks").Mark;
 const built = @import("built.zig");
 const math = bagel.math;
 
@@ -17,7 +18,7 @@ pub fn press(app: *bagel.App, world: *const bagel.World, p: built.Photo) !void {
     const texels = try a.alloc(u8, 4 * side * side * std.enums.values(kinds).len);
     defer a.free(texels);
     draw(texels);
-    var marks: std.ArrayList(bagel.Mark) = .empty;
+    var marks: std.ArrayList(Mark) = .empty;
     defer marks.deinit(a);
     var prng = std.Random.DefaultPrng.init(0x7072696e74);
     const rng = prng.random();
@@ -54,10 +55,10 @@ pub fn press(app: *bagel.App, world: *const bagel.World, p: built.Photo) !void {
             });
         }
     }
-    try app.drawMarks(marks.items, texels, side, 1.45);
+    try app.extras().marks.draw(app, marks.items, texels, side, 1.45);
 }
 
-fn drive(world: *const bagel.World, p: built.Photo, a: std.mem.Allocator, marks: *std.ArrayList(bagel.Mark)) !void {
+fn drive(world: *const bagel.World, p: built.Photo, a: std.mem.Allocator, marks: *std.ArrayList(Mark)) !void {
     const lines = [_][]const [2]f32{
         &.{ .{ 0.440, 0.900 }, .{ 0.477, 0.864 }, .{ 0.561, 0.809 }, .{ 0.627, 0.770 }, .{ 0.687, 0.735 }, .{ 0.748, 0.697 }, .{ 0.790, 0.668 }, .{ 0.802, 0.652 } },
         &.{ .{ 0.462, 0.910 }, .{ 0.512, 0.866 }, .{ 0.582, 0.819 }, .{ 0.650, 0.777 }, .{ 0.708, 0.741 }, .{ 0.768, 0.703 }, .{ 0.806, 0.674 }, .{ 0.814, 0.655 } },

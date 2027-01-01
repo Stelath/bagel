@@ -176,5 +176,5 @@ pub fn build(b: *std.Build) void {
         set.height = .{ .cwd_relative = b.fmt("{s}Displacement.jpg", .{stem}) };
         set.max_texture_size = 2048;
     }
-    bagel.addGame(b, .{ .name = "places", .root = b.path("src/game.zig"), .use = &.{ bagel.nature, bagel.footsteps }, .meshes = found.items, .baked = blobs, .ground = sets, .world = world, .data = &.{.{ .name = "water", .file = water }} });
+    bagel.addGame(b, .{ .name = "places", .root = b.path("src/game.zig"), .use = &.{ bagel.nature, bagel.footsteps, bagel.marks }, .meshes = found.items, .baked = blobs, .ground = sets, .world = world, .data = &.{.{ .name = "water", .file = water }} });
 }
