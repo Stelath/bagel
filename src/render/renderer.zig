@@ -19,9 +19,11 @@ const gi = @import("gi.zig");
 const Meter = @import("meter.zig").Meter;
 const world = @import("../world/world.zig");
 const Taa = @import("taa.zig").Taa;
-const Lens = @import("lens.zig").Lens;
+const lens_layer = @import("lens.zig");
+const Lens = lens_layer.Lens;
 const Between = @import("between.zig").Between;
 const wind = @import("wind.zig");
+const Land = @import("rays.zig").Rays.Land;
 const hairs = @import("hairs.zig");
 const water = @import("water.zig");
 const stage_layer = @import("stage.zig");
@@ -29,10 +31,6 @@ const falls = @import("falls.zig");
 const skin_layer = @import("skin.zig");
 const bend_layer = @import("bend.zig");
 const glazing_layer = @import("glazing.zig");
-const marks_layer = @import("marks.zig");
-const grain_layer = @import("grains.zig");
-const plume_layer = @import("plume.zig");
-const pack_layer = @import("pack.zig");
 const live = @import("live.zig");
 const sea_layer = @import("sea.zig");
 const world_format = @import("world_format");
@@ -111,6 +109,21 @@ pub const View = struct {
             },
             .ray = .{ right * splat(t * aspect), up * splat(t), forward },
         };
+    }
+
+    pub const Row = shared.View;
+
+    pub fn row(v: View, out: [2]u32) Row {
+        var r = std.mem.zeroes(Row);
+        r.view_proj = @bitCast(v.unjittered);
+        r.eye = vec4(v.lod.eye);
+        r.ray_x = vec4(v.ray[0]);
+        r.ray_y = vec4(v.ray[1]);
+        r.ray_z = vec4(v.ray[2]);
+        r.size = .{ @floatFromInt(out[0]), @floatFromInt(out[1]) };
+        r.proj_px = v.lod.proj_px;
+        r.near = v.lod.near;
+        return r;
     }
 
     pub fn through(v: View, by: f32) View {
@@ -213,6 +226,7 @@ pub const Renderer = struct {
     wind: std.ArrayList([]wind.Response) = .empty,
     wind_now: shared.Wind = .{},
     wind_went: f32 = 0,
+    before_sky: usize = 0,
     passes: stage_layer.Passes = .{},
     extras: stage_layer.Extras = .{},
     renewed: u32 = 0,
@@ -257,13 +271,9 @@ pub const Renderer = struct {
     cascade: ?@import("cascade.zig").Cascade = null,
     surf: ?@import("surf.zig").Surf = null,
     plunge: ?@import("plunge.zig").Plunge = null,
-    marks: ?marks_layer.Marks = null,
-    grains: ?grain_layer.Grains = null,
-    plume: ?plume_layer.Plume = null,
-    loose: pack_layer.Loose = .{},
-    pack: ?pack_layer.Pack = null,
-    spare_pack: ?pack_layer.Pack = null,
-    grain_tone: ?struct { picture: gpu.Texture, group: gpu.BindGroup } = null,
+    quality: stage_layer.Quality = .auto,
+    laid: ?Land = null,
+    veil: ?shadow.Veil = null,
     glazing: glazing_layer.Layer,
 
     const GpuMesh = union(enum) {
@@ -588,16 +598,11 @@ pub const Renderer = struct {
         self.meshes.deinit(allocator);
         self.sets.deinit(allocator);
         if (self.terrain) |*t| t.deinit(allocator);
-        if (self.pack) |*p| p.deinit(self.device, allocator);
-        if (self.spare_pack) |*p| p.deinit(self.device, allocator);
         if (self.streamed) |*s| s.deinit(allocator);
         if (self.clipmap.rooms) |*x| if (x.rays) |*rays| rays.deinit(allocator);
         if (self.stream) |s| allocator.destroy(s);
         if (self.canopy) |*c| c.deinit(allocator);
         if (self.water) |*w| w.deinit(allocator);
-        if (self.marks) |*m| m.deinit(self.device);
-        if (self.grains) |*g| g.deinit(self.device);
-        if (self.plume) |*p| p.deinit(self.device);
         stage_layer.deinit(&self.extras, self.device, allocator);
         self.readers.deinit(allocator);
         if (self.falls) |*f| f.deinit(allocator);
@@ -665,48 +670,16 @@ pub const Renderer = struct {
         self.stirWater();
     }
 
-    pub fn drawMarks(self: *Renderer, allocator: std.mem.Allocator, marks: []const marks_layer.Mark, stamps: []const u8, side: u32, lighter: f32) !void {
+    pub fn setMarks(self: *Renderer, squares: gpu.Texture) !void {
         const t = if (self.terrain) |*t| t else return error.NoWorldDrawn;
-        const new: marks_layer.Marks = try .init(self.device, allocator, marks, stamps, side, lighter);
-        try t.setMarks(self.device, new.squares, sky_bindings, self.sky.resources());
-        if (self.marks) |*m| m.deinit(self.device);
-        self.marks = new;
+        try t.setMarks(self.device, squares, sky_bindings, self.sky.resources());
     }
 
-    pub fn layPack(self: *Renderer, allocator: std.mem.Allocator, desc: ?pack_layer.Desc) !void {
-        if (self.pack) |p| self.spare_pack = p;
-        self.pack = null;
-        if (desc) |new| {
-            if (self.spare_pack != null and std.meta.eql(self.spare_pack.?.desc.size, new.size)) {
-                try self.spare_pack.?.again(self.device, allocator, new);
-                self.pack = self.spare_pack;
-            } else {
-                self.pack = try .init(self.device, allocator, new, self.view_buffer, &sky_bindings, &self.sky.resources());
-                if (self.spare_pack) |*p| p.deinit(self.device, allocator);
-            }
-            self.spare_pack = null;
-        }
-        if (self.grains) |*g| g.sweep();
-        if (self.plume) |*p| p.sweep();
+    pub fn setLaid(self: *Renderer, allocator: std.mem.Allocator, land: ?Land) void {
+        self.laid = land;
         if (self.clipmap.rooms) |*x| if (x.rays) |*rays| {
             rays.deinit(allocator);
             x.rays = null;
-        };
-    }
-
-    pub fn drawPlume(self: *Renderer, box: ?plume_layer.Box) !void {
-        if (comptime !@import("build_options").plumes) return error.PlumesLeftOut;
-        if (self.plume) |*p| p.deinit(self.device);
-        self.plume = null;
-        if (box) |b| self.plume = try .init(self.device, b, &sky_bindings);
-    }
-
-    pub fn drawGrains(self: *Renderer, grains: []const grain_layer.Kind) !void {
-        const new: grain_layer.Grains = try .init(self.device, grains, &sky_bindings);
-        if (self.grains) |*g| g.deinit(self.device);
-        self.grains = new;
-        for ([_]*?pack_layer.Pack{ &self.pack, &self.spare_pack }) |pack| if (pack.*) |*p| {
-            p.traded = null;
         };
     }
 
@@ -1050,10 +1023,6 @@ pub const Renderer = struct {
         }));
         if (self.terrain) |*t| {
             t.prepare(d, view.view_proj, v, view.ray, size, self.wind_now);
-            if (self.marks) |*m| if (m.follow(d, frame, v.eye)) |squares| {
-                t.ground.marks = squares;
-                d.writeBuffer(t.ground_buffer, 0, std.mem.asBytes(&t.ground));
-            };
         }
         if (self.canopy) |*c| c.prepare(d, &self.terrain.?.selection, v, self.far.handover);
         if (self.grass) |*g| {
@@ -1096,21 +1065,38 @@ pub const Renderer = struct {
             d.writeBuffer(stream.args, 0, std.mem.asBytes(&args));
         }
 
-        if (self.grains) |*g| if (self.pack) |*p| if (p.throws(environment.weather.wind_speed)) g.keepUp();
-        if (self.grains) |*g| g.detail = self.loose.grains;
-        const grainy = if (self.grains) |*g| g.about() else false;
-        if (self.grains) |*g| if (!grainy) g.forget();
-        const plumy = if (self.plume) |*p| p.about() else false;
-        if (plumy) try self.plume.?.step(d, frame, self, unjittered.lod.eye, environment);
-        if (grainy) try self.grains.?.move(d, frame, self, unjittered, environment, @import("lens.zig").smeared(environment.lens.shutter, self.frame_seconds));
-
-        if (self.pack) |*p| try p.move(d, allocator, frame, self, v, self.frame_seconds, grainy);
+        var stage: stage_layer.Stage = .{
+            .renderer = self,
+            .device = d,
+            .frame = frame,
+            .allocator = allocator,
+            .view = v,
+            .ray = view.ray,
+            .unjittered = unjittered,
+            .size = size,
+            .seconds = self.frame_seconds,
+            .shutter = lens_layer.smeared(environment.lens.shutter, self.frame_seconds),
+            .environment = &environment,
+            .quality = self.quality,
+            .uniform = self.view_buffer,
+            .light = &self.sky,
+            .rooms = null,
+            .glazing = self.glazing.list(),
+            .weather = self.sky.weather,
+            .guides = guides,
+            .colour = targets.scene,
+            .depth = targets.depth,
+            .renewed = self.renewed,
+            .passes = &self.passes,
+        };
+        self.veil = null;
+        try stage_layer.each(&self.extras, .simulate, .{&stage});
 
         const cascade = if (self.water) |*w| if (w.on and w.sea != null and w.sea.?.on) w.sea.?.settings.cascade else null else null;
         if (cascade) |c| {
-            if (self.cascade == null) self.cascade = try .init(d);
+            if (self.cascade == null) self.cascade = try .init(d, allocator);
             self.water.?.live.drawn = false;
-            try self.cascade.?.advance(self, frame, c, v.eye, view.ray[2], self.water.?.sea.?.settings.level, self.water.?.sea.?.settings.wind(), environment.seconds, environment.sunDirection(), targets.size, targets.scene, targets.depth, targets.water.?.sea.?);
+            try self.cascade.?.advance(self, frame, c, v.eye, view.ray, self.water.?.sea.?.settings.level, self.water.?.sea.?.settings.wind(), environment.seconds, environment.sunDirection(), targets.size, targets.scene, targets.depth, targets.water.?.sea.?);
         } else if (self.cascade) |*c| c.fresh = true;
         if (cascade == null) if (self.water) |*w| if (w.sea) |*s| if (s.settings.plunge) |wave| {
             if (self.plunge == null) self.plunge = try .init(d);
@@ -1131,7 +1117,9 @@ pub const Renderer = struct {
 
         if (self.bender) |*b| b.draw(d, frame);
 
+        self.before_sky = self.passes.count;
         self.sky.update(frame, environment, unjittered, salt);
+        stage.weather = self.sky.weather;
         if (wind_pipelines) |p| {
             d.writeBuffer(p.last, 0, std.mem.asBytes(&self.taa.last_wind));
             var stand = frame.beginComputePass();
@@ -1176,7 +1164,7 @@ pub const Renderer = struct {
         });
         self.label("visibility 1");
         if (self.terrain) |*t| t.draw(&pass, t.id_pipeline, t.id_group);
-        if (self.pack) |*p| p.draw(&pass, null, false);
+        try stage_layer.each(&self.extras, .depth, .{ &stage, &pass });
         if (self.canopy) |*c| c.draw(&pass, c.id_pipeline, c.id_group);
         if (grass) |g| g.draw(&pass, g.pipelines().id, g.id_group);
         self.drawLists(&pass, 0, if (occluding) list_count else 2 * list_count);
@@ -1221,26 +1209,9 @@ pub const Renderer = struct {
             self.label("grass light");
             g.lightBlades(frame, self.sky.weather);
         }
-        var stage: stage_layer.Stage = .{
-            .renderer = self,
-            .device = d,
-            .frame = frame,
-            .allocator = allocator,
-            .view = v,
-            .ray = view.ray,
-            .size = size,
-            .uniform = self.view_buffer,
-            .light = &self.sky,
-            .rooms = if (self.gi.enabled and self.gi.rooms) if (self.clipmap.rooms) |*x| &x.near else null else null,
-            .glazing = self.glazing.list(),
-            .weather = self.sky.weather,
-            .colour = targets.scene,
-            .depth = targets.depth,
-            .renewed = self.renewed,
-            .passes = &self.passes,
-        };
+        stage.rooms = if (self.gi.enabled and self.gi.rooms) if (self.clipmap.rooms) |*x| &x.near else null else null;
         self.glazing.mirrored = false;
-        try stage_layer.each(&self.extras, .shadow, &stage);
+        try stage_layer.each(&self.extras, .shadow, .{&stage});
         const beside: [3]gpu.ColorTarget = if (self.taa.guides) |g| g.targets() else undefined;
         pass = frame.beginRenderPass(.{
             .color = .{ .texture = targets.scene },
@@ -1270,7 +1241,7 @@ pub const Renderer = struct {
             pass.drawIndexedIndirect(set.args, 0);
         }
         if (self.terrain) |*t| t.draw(&pass, (if (weather) t.weather_pipeline else t.pipeline).of(guides), t.group);
-        if (self.pack) |*p| p.draw(&pass, weather, guides);
+        try stage_layer.each(&self.extras, .surface, .{ &stage, &pass });
         if (self.canopy) |*c| c.draw(&pass, (if (weather) c.weather_pipeline else c.pipeline).of(guides), c.group);
         if (grass) |g| g.draw(&pass, (if (weather) g.pipelines().weather_draw else g.pipelines().draw).of(guides), g.group);
         pass.end();
@@ -1283,7 +1254,7 @@ pub const Renderer = struct {
             self.label("falls");
             f.draw(frame, targets.scene, targets.falls.?, weather);
         };
-        try stage_layer.each(&self.extras, .colour, &stage);
+        try stage_layer.each(&self.extras, .colour, .{&stage});
         std.debug.assert(std.meta.eql(stage.colour, targets.scene) and std.meta.eql(stage.depth, targets.depth));
 
         var scene = targets.scene;
@@ -1318,7 +1289,7 @@ pub const Renderer = struct {
         }
         stage.colour = scene;
         stage.depth = depth;
-        try stage_layer.each(&self.extras, .seeThrough, &stage);
+        try stage_layer.each(&self.extras, .seeThrough, .{&stage});
         depth = stage.depth;
         if (!std.meta.eql(stage.colour, scene)) {
             scene = stage.colour;
@@ -1344,7 +1315,7 @@ pub const Renderer = struct {
             self.taa.wants_motion = blurs or self.between.wanted();
             const rolling: ?gpu.Texture = if (cascade == null) if (self.water) |*w| if (w.sea) |*s| if (s.on and s.settings.plunge != null) self.plunge.?.moves else null else null else null else null;
             const lively: ?*const live.Live = if (rolling != null) null else if (self.water) |*w| if (w.live.drawn) &w.live else null else null;
-            const moving: ?Taa.Wind = if (lively != null or cascade != null or rolling != null or self.taa.packaged() or self.taa.wants_motion or self.taa.transform_count != 0 or wind.on(self.taa.last_wind) or windy or (grass != null and wind.on(self.wind_now))) .{ .wind = self.wind_now, .water = if (lively) |l| l.window(self.frame_seconds) else .{ 0, 0, 0, if (cascade != null or rolling != null) -1 else 0 }, .opaque_scene = targets.scene, .resources = .{
+            const moving: ?Taa.Wind = if (lively != null or cascade != null or rolling != null or self.taa.packaged() or self.taa.wants_motion or self.taa.transform_count != 0 or wind.on(self.taa.last_wind) or windy or (grass != null and wind.on(self.wind_now))) .{ .wind = self.wind_now, .water = if (lively) |l| l.window(self.frame_seconds) else .{ if (cascade != null) @floatFromInt(self.cascade.?.each) else 2, 0, 0, if (cascade != null or rolling != null) -1 else 0 }, .opaque_scene = targets.scene, .resources = .{
                 .{ .texture = targets.ids },                                  .{ .buffer = stream.draws },    .{ .buffer = stream.clusters }, .{ .buffer = stream.instances },                        .{ .buffer = stream.materials },
                 .{ .buffer = if (grass) |g| g.blades else stream.instances }, .{ .buffer = stream.vertices }, .{ .buffer = stream.indices },  .{ .buffer = self.taa.transforms orelse stream.draws }, .{ .texture = if (lively) |l| if (throws) self.surf.?.moves else l.flow else if (cascade != null) self.cascade.?.bodies.?[1] else rolling orelse targets.scene },
             }, .far = if (stream.far_level_count > 0) .{ .resources = .{ .{ .texture = targets.ids }, .{ .buffer = stream.instances }, .{ .buffer = stream.far_list }, .{ .buffer = stream.voxels } }, .positions = stream.far_positions } else null } else null;
@@ -1356,21 +1327,19 @@ pub const Renderer = struct {
             self.label(if (self.taa.open) |o| o.package.step.name else "taa");
         }
         var from = if (self.taa.on) self.taa.resolved() else scene;
-        if (lens) |l| {
-            if (self.taa.on and blurs) {
-                from = try l.smear(d, frame, from, self.taa.motion.?.texture, depth, size);
-                for (0..2) |_| self.label("motion blur");
-            }
-            if (plumy) from = try self.plume.?.draw(d, frame, self, unjittered, from, targets.depth, weather);
-            if (grainy) from = try self.grains.?.draw(d, frame, self, unjittered, from, targets.depth, if (plumy) self.plume.?.seen(size) else null, size, weather);
-            if (environment.lens.glare > 0 or environment.lens.droplets > 0 and environment.lens.droplet_blur > 0) for (0..try l.spread(d, frame, if (plumy) from else scene, depth, from)) |_| self.label("glare");
-            tone_group = try l.toneGroup(d, self.tone_buffer, from, self.meter.adapted);
-        } else if (grainy or plumy) {
-            if (plumy) from = try self.plume.?.draw(d, frame, self, unjittered, from, targets.depth, weather);
-            if (grainy) from = try self.grains.?.draw(d, frame, self, unjittered, from, targets.depth, if (plumy) self.plume.?.seen(size) else null, size, weather);
-            if (self.grain_tone == null or !std.meta.eql(self.grain_tone.?.picture, from)) self.grain_tone = .{ .picture = from, .group = try d.createBindGroup(self.tone_pipeline, &.{ .{ .buffer = self.tone_buffer }, .{ .texture = from }, .{ .buffer = self.meter.adapted } }) };
-            tone_group = self.grain_tone.?.group;
+        if (blurs and self.taa.on) {
+            from = try lens.?.smear(d, frame, from, self.taa.motion.?.texture, depth, size);
+            for (0..2) |_| self.label("motion blur");
         }
+        stage.colour = from;
+        stage.depth = targets.depth;
+        try stage_layer.each(&self.extras, .afterSmoothing, .{&stage});
+        const over = !std.meta.eql(stage.colour, from);
+        from = stage.colour;
+        if (lens) |l| {
+            if (environment.lens.glare > 0 or environment.lens.droplets > 0 and environment.lens.droplet_blur > 0) for (0..try l.spread(d, frame, if (stage.covered) from else scene, depth, from)) |_| self.label("glare");
+            tone_group = try l.toneGroup(d, self.tone_buffer, from, self.meter.adapted);
+        } else if (over) tone_group = (try self.readersOf(allocator, from)).tone;
         if (self.taa.on and self.taa.open == null and !blurs)
             d.writeBuffer(self.tone_buffer, @offsetOf(shared.Tone, "regain"), std.mem.asBytes(&self.taa.worn));
         const drawn = try self.between.target(d, frame, if (self.taa.on and self.taa.fixed == null) &self.taa.picture else null);

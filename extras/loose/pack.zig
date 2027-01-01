@@ -1,13 +1,11 @@
 const std = @import("std");
-const gpu = @import("../gpu.zig");
-const Shading = @import("shading.zig").Shading;
+const bagel = @import("bagel");
 const math = @import("math");
-const lod = @import("lod.zig");
-const render = @import("renderer.zig");
 const grains = @import("grains.zig");
-const shared = @import("shared.zig");
+const gpu = bagel.gpu;
+const Shading = bagel.Shading;
 
-pub const Loose = struct {
+pub const Detail = struct {
     cell: f32 = 0.01,
     grains: f32 = 1,
 };
@@ -34,7 +32,7 @@ pub const Flyer = extern struct {
     size: [2]f32 = @splat(0),
 };
 
-pub const Row = extern struct {
+const Row = extern struct {
     ground: [4]f32,
     look: [4]f32,
     ways: [4]f32,
@@ -142,8 +140,11 @@ pub const Pack = struct {
     const Traded = struct { with: gpu.Buffer, press: Pass, landed: Pass, meet: Pass, lift: Pass };
     const Pass = struct { pipeline: gpu.ComputePipeline, group: gpu.BindGroup };
 
-    pub fn init(d: *gpu.Device, allocator: std.mem.Allocator, desc: Desc, view: gpu.Buffer, sky_bindings: []const gpu.Binding, sky: []const gpu.Resource) !Pack {
-        if (@import("build_options").gpu == .webgpu) return error.PackOnTheWeb;
+    pub fn init(r: *bagel.Renderer, allocator: std.mem.Allocator, desc: Desc) !Pack {
+        if (bagel.in_browser) return error.PackOnTheWeb;
+        const d = r.device;
+        const sky_bindings = &bagel.Stage.light_bindings;
+        const sky = &r.sky.resources();
         const laid: Laid = try .of(allocator, desc);
         errdefer allocator.free(laid.desc.heights);
         const n = desc.size;
@@ -166,7 +167,7 @@ pub const Pack = struct {
         const tile_args = try d.createBuffer(.{ .size = 12, .usage = .{ .storage = true, .indirect = true, .copy_dst = true, .copy_src = true } });
 
         const node_rows = try d.createBuffer(.{ .size = max_nodes * @sizeOf(Node), .usage = .{ .storage = true, .copy_dst = true } });
-        const args = try d.createBuffer(.{ .size = @sizeOf(shared.DrawArgs), .usage = .{ .indirect = true, .copy_dst = true } });
+        const args = try d.createBuffer(.{ .size = @sizeOf(bagel.DrawArgs), .usage = .{ .indirect = true, .copy_dst = true } });
         var corners: [quads * quads * 6]u32 = undefined;
         for (0..quads) |k| for (0..quads) |i| {
             const a: u32 = @intCast(k * (quads + 1) + i);
@@ -198,9 +199,10 @@ pub const Pack = struct {
             .cull_mode = .back,
             .bindings = bindings[0 .. drawn.len + sky_bindings.len],
         };
-        const plain: Shading = try .init(d, shading, "packdraw");
+        const plain: Shading = try .with(d, shading, @embedFile("shaders/packdraw"), if (Shading.guides) @embedFile("shaders/packdraw_raw") else "");
+        const stormy: Shading = try .with(d, shading, @embedFile("shaders/packdraw_weather"), if (Shading.guides) @embedFile("shaders/packdraw_weather_raw") else "");
         var resources: [32]gpu.Resource = undefined;
-        const own = [_]gpu.Resource{ .{ .buffer = view }, .{ .buffer = uniform }, .{ .texture = heights }, .{ .texture = shape }, .{ .texture = farther }, .{ .sampler = try d.createSampler(.{}) }, .{ .buffer = node_rows } };
+        const own = [_]gpu.Resource{ .{ .buffer = r.view_buffer }, .{ .buffer = uniform }, .{ .texture = heights }, .{ .texture = shape }, .{ .texture = farther }, .{ .sampler = try d.createSampler(.{}) }, .{ .buffer = node_rows } };
         @memcpy(resources[0..own.len], &own);
         @memcpy(resources[own.len..][0..sky.len], sky);
         return .{
@@ -232,7 +234,7 @@ pub const Pack = struct {
             .args = args,
             .id = id,
             .id_group = try d.createBindGroup(id, &own),
-            .shade = .{ plain, try .init(d, shading, "packdraw_weather") },
+            .shade = .{ plain, stormy },
             .shade_group = try d.createBindGroup(plain.light, resources[0 .. own.len + sky.len]),
         };
     }
@@ -248,6 +250,12 @@ pub const Pack = struct {
         self.steepest = laid.steepest;
         self.row.cell = old.cell;
         self.row.frame = old.frame;
+        self.awake = settles;
+    }
+
+    pub fn restart(self: *Pack) void {
+        self.row.solids = 0;
+        self.row.fresh = 1;
         self.awake = settles;
     }
 
@@ -284,50 +292,53 @@ pub const Pack = struct {
             .press = try passOf(d, @embedFile("shaders/packpress_throw"), 256, &.{ .uniform, .texture, .texture, .storage, .storage, .storage, .storage, .storage, .storage, .uniform, .storage, .storage }, &.{ u, heights, farther, .{ .buffer = self.solid_rows }, .{ .buffer = self.places }, .{ .buffer = self.listed }, .{ .buffer = self.heaps }, fallen, lively, f, births, tally }),
             .landed = try passOf(d, @embedFile("shaders/packtake_landed"), 64, &.{ .uniform, .uniform, .texture, .texture, .storage, .storage, .storage, .storage }, &.{ u, f, heights, shape, fallen, lively, .{ .buffer = g.landings }, tally }),
             .meet = try passOf(d, @embedFile("shaders/packtake"), 64, &.{ .uniform, .uniform, .texture, .texture, .storage, .storage, .storage }, &.{ u, f, heights, shape, fallen, lively, .{ .buffer = g.grains } }),
-            .lift = try passOf(d, @embedFile("shaders/packlift"), 64, &.{ .uniform, .uniform, .texture, .texture, .texture, .storage, .storage, .uniform, .storage }, &.{ u, f, heights, shape, farther, births, tally, .{ .buffer = g.flow.uniform }, .{ .buffer = g.flow.handed } }),
+            .lift = try passOf(d, @embedFile("shaders/packlift"), 64, &.{ .uniform, .uniform, .texture, .texture, .texture, .storage, .storage, .uniform, .storage }, &.{ u, f, heights, shape, farther, births, tally, .{ .buffer = g.air.uniform }, .{ .buffer = g.air.handed } }),
         };
         return self.traded.?;
     }
 
-    pub fn move(self: *Pack, d: *gpu.Device, allocator: std.mem.Allocator, frame: *gpu.Frame, r: *render.Renderer, view: lod.View, seconds: f32, grainy: bool) !void {
+    pub fn move(self: *Pack, s: *bagel.Stage, detail: Detail, flying: ?*const grains.Grains) !void {
+        const d = s.device;
+        const view = s.view;
         const p = &self.row;
-        try self.select(allocator, view, r.loose.cell);
+        try self.select(s.allocator, view, detail.cell);
         d.writeBuffer(self.node_rows, 0, std.mem.sliceAsBytes(self.nodes.items));
-        d.writeBuffer(self.args, 0, std.mem.asBytes(&shared.DrawArgs{ .index_count = quads * quads * 6, .instance_count = @intCast(self.nodes.items.len) }));
-        if (p.cell != r.loose.cell) {
-            p.cell = r.loose.cell;
+        d.writeBuffer(self.args, 0, std.mem.asBytes(&bagel.DrawArgs{ .index_count = quads * quads * 6, .instance_count = @intCast(self.nodes.items.len) }));
+        if (p.cell != detail.cell) {
+            p.cell = detail.cell;
             p.fresh = 1;
             self.awake = settles;
         }
-        p.detail = r.loose.grains;
+        p.detail = detail.grains;
         for (p.flies[0..p.flyers], self.flies[0..p.flyers]) |*to, from| to.size = grains.sized(from.size, p.detail);
         const metres = p.cell * tile;
         const corner = [2]i32{ @intFromFloat(@round(view.eye[0] / metres) - tiles / 2), @intFromFloat(@round(view.eye[2] / metres) - tiles / 2) };
         const moved = p.fresh != 0 or !std.meta.eql(corner, p.corner);
         p.corner = corner;
-        p.seconds = @min(seconds, 0.05);
+        p.seconds = @min(s.seconds, 0.05);
         p.frame += 1;
         d.writeBuffer(self.uniform, 0, std.mem.asBytes(p));
-        const traded = if (grainy) try self.trade(d, &r.grains.?) else null;
-        if (traded) |t| {
-            run(frame, r, t.landed, grains.max_landings / 64);
-            run(frame, r, t.meet, (r.grains.?.flight.total + 63) / 64);
-            const w = r.grains.?.flight.wind;
-            if (p.flyers > 0 and w[0] * w[0] + w[2] * w[2] > calm * calm) run(frame, r, t.lift, @intFromFloat(@as(f32, lifts / 64) * p.detail));
+        const traded = if (flying) |g| try self.trade(d, g) else null;
+        if (flying) |g| {
+            const t = traded.?;
+            run(s, t.landed, grains.max_landings / 64);
+            run(s, t.meet, (g.flight.total + 63) / 64);
+            const w = g.flight.wind;
+            if (p.flyers > 0 and w[0] * w[0] + w[2] * w[2] > calm * calm) run(s, t.lift, @intFromFloat(@as(f32, lifts / 64) * p.detail));
         }
         if (self.awake == 0 and !moved and traded == null) return;
         self.awake -|= 1;
         if (p.solids > 0) d.writeBuffer(self.solid_rows, 0, std.mem.sliceAsBytes(self.solids[0..p.solids]));
         d.writeBuffer(self.tile_args, 0, std.mem.sliceAsBytes(&[3]u32{ 0, 1, 1 }));
-        if (p.fresh != 0) run(frame, r, self.clear, side * side / 256);
-        run(frame, r, self.wake, tiles * tiles / 64);
-        run(frame, r, self.list, tiles * tiles / 64);
-        self.each(frame, r, if (traded) |t| t.press else self.press);
+        if (p.fresh != 0) run(s, self.clear, side * side / 256);
+        run(s, self.wake, tiles * tiles / 64);
+        run(s, self.list, tiles * tiles / 64);
+        self.each(s, if (traded) |t| t.press else self.press);
         for (0..slides) |_| {
-            self.each(frame, r, self.send);
-            self.each(frame, r, self.take);
+            self.each(s, self.send);
+            self.each(s, self.take);
         }
-        self.each(frame, r, self.shape_pass);
+        self.each(s, self.shape_pass);
         p.fresh = 0;
     }
 
@@ -338,7 +349,7 @@ pub const Pack = struct {
         pass.drawIndexedIndirect(self.args, 0);
     }
 
-    fn select(self: *Pack, allocator: std.mem.Allocator, view: lod.View, cell: f32) !void {
+    fn select(self: *Pack, allocator: std.mem.Allocator, view: bagel.LodView, cell: f32) !void {
         self.nodes.clearRetainingCapacity();
         const s = quads * cell * finest * @as(f32, 1 << (levels - 1));
         const a = self.desc;
@@ -350,7 +361,7 @@ pub const Pack = struct {
         }
     }
 
-    fn descend(self: *Pack, allocator: std.mem.Allocator, view: lod.View, cell: f32, x: f32, z: f32, level: u5) !void {
+    fn descend(self: *Pack, allocator: std.mem.Allocator, view: bagel.LodView, cell: f32, x: f32, z: f32, level: u5) !void {
         const a = self.desc;
         const between = cell * finest * @as(f32, @floatFromInt(@as(u32, 1) << level));
         const s = quads * between;
@@ -374,9 +385,9 @@ pub const Pack = struct {
         return self.desc.heights[at[1] * self.desc.size[0] + at[0]];
     }
 
-    fn each(self: *const Pack, frame: *gpu.Frame, r: *render.Renderer, what: Pass) void {
-        var pass = frame.beginComputePass();
-        r.label("pack");
+    fn each(self: *const Pack, s: *bagel.Stage, what: Pass) void {
+        var pass = s.frame.beginComputePass();
+        s.passes.label("pack");
         pass.setPipeline(what.pipeline);
         pass.setBindGroup(what.group);
         pass.dispatchIndirect(self.tile_args, 0);
@@ -384,9 +395,9 @@ pub const Pack = struct {
     }
 };
 
-fn run(frame: *gpu.Frame, r: *render.Renderer, what: Pack.Pass, count: u32) void {
-    var pass = frame.beginComputePass();
-    r.label("pack");
+fn run(s: *bagel.Stage, what: Pack.Pass, count: u32) void {
+    var pass = s.frame.beginComputePass();
+    s.passes.label("pack");
     pass.setPipeline(what.pipeline);
     pass.setBindGroup(what.group);
     pass.dispatch(count);
@@ -399,5 +410,13 @@ fn passOf(d: *gpu.Device, code: []const u8, size: u32, bindings: []const gpu.Bin
 }
 
 test "shaders repeat these constants" {
-    try shared.expectMirrored("pack.slang", .{ .{ "PACK_SIDE", side }, .{ "PACK_TILE", tile }, .{ "PACK_MOVING", moving } });
+    try bagel.expectConstants("pack.slang", @embedFile("pack.slang"), .{ .{ "PACK_SIDE", side }, .{ "PACK_TILE", tile }, .{ "PACK_MOVING", moving } });
+}
+
+test "the shaders read the structs as they are written" {
+    inline for (.{ "metal", "spirv", "wgsl" }) |format| {
+        const press = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, @embedFile("reflection/packpress/" ++ format), .{});
+        defer press.deinit();
+        try bagel.expectLayout(Row, press.value, "pack");
+    }
 }

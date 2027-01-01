@@ -1,6 +1,6 @@
 const std = @import("std");
-const gpu = @import("../gpu.zig");
-const render = @import("renderer.zig");
+const bagel = @import("bagel");
+const gpu = bagel.gpu;
 
 const dragged = 60;
 const settled = 100;
@@ -10,7 +10,7 @@ const ground: @import("pack.zig").Desc = .{ .corner = .{ -60, -60 }, .spacing = 
 pub const PackTest = struct {
     allocator: std.mem.Allocator,
     device: *gpu.Device,
-    renderer: render.Renderer,
+    renderer: bagel.Renderer,
     probe: gpu.ComputePipeline,
     group: gpu.BindGroup,
     found: gpu.Buffer,
@@ -19,14 +19,14 @@ pub const PackTest = struct {
     reads: u32 = 0,
 
     pub fn init(allocator: std.mem.Allocator, d: *gpu.Device) !PackTest {
-        var r = try render.Renderer.init(d);
+        var r = try bagel.Renderer.init(d);
         r.taa.on = false;
         r.gi.enabled = false;
         r.meter.on = false;
-        try r.layPack(allocator, ground);
+        try r.extras.loose.layIn(&r, allocator, ground);
         const probe = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/packprobe")), .entry = "cs_main", .workgroup_size = 256, .bindings = &.{ .storage, .storage } });
         const found = try d.createBuffer(.{ .size = 12, .usage = .{ .storage = true, .copy_dst = true, .copy_src = true } });
-        return .{ .allocator = allocator, .device = d, .renderer = r, .probe = probe, .group = try d.createBindGroup(probe, &.{ .{ .buffer = r.pack.?.heaps }, .{ .buffer = found } }), .found = found };
+        return .{ .allocator = allocator, .device = d, .renderer = r, .probe = probe, .group = try d.createBindGroup(probe, &.{ .{ .buffer = r.extras.loose.pack.?.heaps }, .{ .buffer = found } }), .found = found };
     }
 
     pub fn deinit(self: *PackTest) void {
@@ -42,7 +42,7 @@ pub const PackTest = struct {
             self.got[self.reads] = std.mem.bytesToValue([3]i32, (d.readback() orelse return null)[0..12]);
             self.drawn += 1;
             self.reads += 1;
-            if (self.reads == 2) try self.renderer.layPack(self.allocator, null);
+            if (self.reads == 2) try self.renderer.extras.loose.layIn(&self.renderer, self.allocator, null);
             if (self.reads < 3) return null;
             const one, const got, const again = self.got;
             const pass = one[0] == 0 and one[1] < -500 and one[1] >= -800 and one[2] > 100 and got[1] < @divTrunc(one[1] * 6, 10) and again[1] == 0;
@@ -51,8 +51,8 @@ pub const PackTest = struct {
         }
         const t = @as(f32, @floatFromInt(self.drawn)) / 60;
         self.renderer.frame_seconds = 1.0 / 60.0;
-        if (self.drawn == last + 5) try self.renderer.layPack(self.allocator, ground);
-        if (self.renderer.pack) |*p| p.setSolids(if (self.drawn < dragged) &.{.{ .at = .{ 0, 0.05, t * 2 - 1 }, .half = .{ 0.3, 0.1, 0.05 }, .velocity = .{ 0, 0, 2 } }} else &.{});
+        if (self.drawn == last + 5) try self.renderer.extras.loose.layIn(&self.renderer, self.allocator, ground);
+        self.renderer.extras.loose.setSolids(if (self.drawn < dragged) &.{.{ .at = .{ 0, 0.05, t * 2 - 1 }, .half = .{ 0.3, 0.1, 0.05 }, .velocity = .{ 0, 0, 2 } }} else &.{});
         const x: f32 = if (self.drawn > settled and self.drawn <= settled + away) 30 else 0;
         try self.renderer.render(self.allocator, &f, .init(d.size(), .{ x, 3, -6 }, .{ x, 0, 0 }, std.math.pi / 3.0, 0.1), .{ .weather = .{ .wind_speed = 0 } });
         self.drawn += 1;

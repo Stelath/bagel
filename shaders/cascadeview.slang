@@ -20,6 +20,14 @@ Texture2D<float4> waves;
 Texture3D<float4> air;
 Texture3D<float4> light;
 
+float3 roundIt(float3 p,float3 r) {
+    float2 off=p.xz-b.rim.xy, way=r.xz/max(length(r.xz),0.001);
+    float across=dot(off,way), rim=lipAt(b,alongRim(b,off)), to=sqrt(max(across*across-dot(off,off)+rim*rim,1))-across;
+    float high=to*r.y/max(length(r.xz),0.001)/(b.rim.w-b.pool.x);
+    float stands=alongRim(b,off+to*way)<1 ? 1-smoothstep(0.35,1.05,high) : 0;
+    return lerp(skyDiffuse(r),b.foam.rgb*(0.3*sky.sun_illuminance.rgb+0.6*skyIrradiance(float3(0,1,0)))/PI,stands);
+}
+
 float3 rayLight(float3 n,float3 ray,float alpha,float visibility) {
     float3 h=normalize(b.sun.xyz-ray);
     float nh=saturate(dot(h,n));
@@ -76,7 +84,7 @@ float3 pool(float3 p,float3 ray) {
     fft*=saturate(0.4/(3*covers)-0.33);
     streaks*=saturate(2.1/(3*covers)-0.33);
     long_*=saturate(5.5/(3*covers)-0.33);
-    float2 grad=float2(way.y,-way.x)*(0.5*long_.x+0.25*streaks.y)+way*0.1*long_.y+0.09*fft.xy+0.16*swell.xy+0.2*a.xy+0.12*m.zw+0.04*n.yz+radial(b,u)*slope;
+    float2 grad=float2(way.y,-way.x)*(0.25*long_.x+0.2*streaks.y)+0.12*fft.xy+0.2*swell.xy+0.75*a.xy+0.45*m.zw+0.08*n.yz+radial(b,u)*slope;
     float3 normal=normalize(float3(grad.x,1,grad.y));
     float2 origin=bentSun(q);
     float2 dx=bentSun(q+float2(0.12,0))-origin;
@@ -90,20 +98,18 @@ float3 pool(float3 p,float3 ray) {
     }
     float foam=1-exp(-max(0,flow.w+flow.z*0.4+gas*0.32-0.09)*(1.3+a.x+m.y+n.z));
     foam*=smoothstep(-9,-2,d)*(1-smoothstep(14,34,d));
-    foam=max(foam,0.4*smoothstep(0.02,0.5,streaks.x+0.6*long_.z)*(0.6+m.x));
+    foam=max(foam,0.15*smoothstep(0.02,0.5,streaks.x+0.6*long_.z)*(0.6+m.x));
     float2 crossing=delta+b.sun.xz*(b.rim.w-b.pool.x)/max(0.03,b.sun.y);
     float visibility=1-smoothstep(-22,1,length(crossing)-lipAt(b,alongRim(b,crossing)));
     float3 over=airUv(b,p+float3(0,b.grid.z,0));
     if(all(over>0) && all(over<1)) visibility*=exp(-0.06*light.SampleLevel(linearClamp,over,0).y);
     float shade=0.25+0.75*visibility;
     float3 glitter=rayLight(normal,ray,0.16,0.03*visibility);
-    float3 reflection;
-    float confidence;
     float3 r=reflect(ray,normal);
-    if(trace(view,scene,depth,p,r,0.5,reflection,confidence)) {
-        float fresnel=0.0204+0.9796*pow(1-saturate(-dot(normal,ray)),5);
-        glitter+=confidence*fresnel*(reflection-skyDiffuse(r));
-    }
+    float3 around=roundIt(p,r), reflection;
+    float confidence;
+    if(trace(view,scene,depth,p,r,0.5,reflection,confidence)) around=lerp(around,reflection,confidence);
+    glitter+=(0.0204+0.9796*pow(1-saturate(-dot(normal,ray)),5))*(around-skyDiffuse(r));
     float3 seen=lerp(clear*shade+glitter,0.16*float3(0.78,1,1.03)*(shade*sky.sun_illuminance.rgb+skyIrradiance(normal)),foam);
     return lerp(seen,0.045*float3(0.6,1,1.25)*sky.sun_illuminance.g,0.3);
 }

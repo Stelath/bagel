@@ -8,6 +8,7 @@ const snow = @import("snow.zig");
 var frame: f32 = 0;
 var runs = true;
 var stepped = false;
+var pictures_a_frame: f32 = 1;
 var early: f32 = 0;
 var snowed = false;
 
@@ -69,6 +70,10 @@ pub fn option(name: []const u8, value: []const u8) !bool {
         sets = value;
         return true;
     }
+    if (std.mem.eql(u8, name, "--slices")) {
+        pictures_a_frame = try std.fmt.parseFloat(f32, value);
+        return true;
+    }
     if (!std.mem.eql(u8, name, "--film")) return false;
     frame = try std.fmt.parseFloat(f32, value);
     early += 1;
@@ -83,7 +88,7 @@ pub fn init(app: *bagel.App) !void {
     app.setQuality(.native);
     app.setEffects(.{ .shadows = true, .soft_shadows = true, .leaf_folds = true, .voxel_switch_px = 3 });
     app.camera.near = 0.03;
-    try app.drawGrains(&@import("stage.zig").grains);
+    try app.extras().loose.drawGrains(app, &@import("stage.zig").grains);
 }
 
 fn once(in: *const bagel.Input, key: bagel.Key) bool {
@@ -96,16 +101,16 @@ pub fn update(app: *bagel.App, dt: f32) !void {
     if (app.bench_view) |v| if (dt == 0 and !stepped) {
         if (v >= 1000 + shots.frames or v >= shots.all.len and v < 1000) return error.InvalidView;
         frame = @floatFromInt(if (v < 1000) shots.all[v].from else v - 1000);
-        app.frame_seconds = 1.0 / shots.rate;
+        app.frame_seconds = 1.0 / (shots.rate * pictures_a_frame);
     };
     if (once(&app.input, .space)) runs = !runs;
     const now = shots.at(frame);
     if (once(&app.input, .right)) frame = @floatFromInt(shots.end(now) % shots.frames);
     if (once(&app.input, .left)) frame = @floatFromInt(shots.all[now -| 1].from);
     if (stepped) {
-        app.frame_seconds = 1.0 / shots.rate;
+        app.frame_seconds = 1.0 / (shots.rate * pictures_a_frame);
         if (dt > 0 or app.input.fresh.count() > 0) {
-            if (early > 0) early -= 1 else frame += 1;
+            if (early > 0) early -= 1 / pictures_a_frame else frame += 1 / pictures_a_frame;
         }
     } else if (runs) frame += dt * shots.rate;
     if (app.bench_view) |v| if (v < shots.all.len and shots.at(frame) != v) {
@@ -122,7 +127,7 @@ fn show(app: *bagel.App) !void {
     if (cut) {
         if (showing != null) {
             if (stage.strands.len + stage.sheets.len > 0) try app.drawFalls(&.{}, &.{});
-            app.renderer.grains.?.sweep();
+            app.extras().loose.sweep();
             try stage.strike();
         }
         const s = try build(app, i);
@@ -140,8 +145,8 @@ fn show(app: *bagel.App) !void {
         app.error_px = 1 - 0.7 * s.shot.bend;
         app.renderer.gi.enabled = s.bounce;
         if (snowed and !s.snows) {
-            app.setSolids(&.{});
-            try app.layPack(null);
+            app.extras().loose.setSolids(&.{});
+            try app.extras().loose.lay(app, null);
         }
         snowed = s.snows;
         showing = i;

@@ -1,6 +1,7 @@
 const std = @import("std");
-const gpu = @import("../gpu.zig");
+const bagel = @import("bagel");
 const math = @import("math");
+const gpu = bagel.gpu;
 
 pub const Mark = struct {
     x: f32,
@@ -12,14 +13,34 @@ pub const Mark = struct {
     stamp: u32 = 0,
 };
 
-pub const Row = extern struct { place: [4]f32, shape: [4]f32 };
-pub const Square = extern struct { corner: [2]f32, side: f32, pad: f32 = 0 };
+const Row = extern struct { place: [4]f32, shape: [4]f32 };
+const Square = extern struct { corner: [2]f32, side: f32, pad: f32 = 0 };
 
 const texels = 2048;
 const sides = [2]f32{ 16, 64 };
 const step = 1.0 / 32.0;
 
-pub const Marks = struct {
+pub const Layer = struct {
+    marks: ?Marks = null,
+
+    pub fn draw(self: *Layer, app: *bagel.App, marks: []const Mark, stamps: []const u8, side: u32, lighter: f32) !void {
+        const d = app.renderer.device;
+        const new: Marks = try .init(d, app.allocator, marks, stamps, side, lighter);
+        try app.renderer.setMarks(new.squares);
+        if (self.marks) |*m| m.deinit(d);
+        self.marks = new;
+    }
+
+    pub fn deinit(self: *Layer, d: *gpu.Device, _: std.mem.Allocator) void {
+        if (self.marks) |*m| m.deinit(d);
+    }
+
+    pub fn simulate(self: *Layer, stage: *bagel.Stage) !void {
+        if (self.marks) |*m| if (m.follow(stage.device, stage.frame, stage.view.eye)) |squares| stage.moveMarks(squares);
+    }
+};
+
+const Marks = struct {
     count: u32,
     lighter: f32,
     squares: gpu.Texture,
@@ -127,4 +148,13 @@ test "a square holds the eye near its middle and moves by whole texels" {
         const t = c[0] / side * texels;
         try std.testing.expectEqual(@round(t), t);
     };
+}
+
+test "the shaders read the structs as they are written" {
+    inline for (.{ "metal", "spirv", "wgsl" }) |format| {
+        const marks = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, @embedFile("reflection/marks/" ++ format), .{});
+        defer marks.deinit();
+        try bagel.expectLayout(Square, marks.value, "square");
+        try bagel.expectLayout(Row, marks.value, "marks");
+    }
 }

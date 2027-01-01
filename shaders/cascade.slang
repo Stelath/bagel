@@ -7,15 +7,36 @@ struct Basin {
     float4 foam;
     float4 clear;
     float4 weft;
-    float4 weft_was;
+    float2 weft_was;
+    float shot_stretches;
+    float spray_quarter;
     float4 bends[16];
     float4 turn;
     float4x4 was;
+    float2 lap_weft;
+    float lap_ends;
+    float lap_lasts;
+    float2 sight_counted;
+    float2 sight_standing;
+    float takes;
+    float take;
+    float cells_age;
+    float spray_beside;
 };
+float2 quarter(Basin b) { uint i=uint(b.spray_quarter); return float2(i==1 || i==2,i==1 || i==3); }
 struct Parcel {
     float4 at;
     float4 velocity;
 };
+struct Shot {
+    float3 head;
+    float wide;
+    float3 root;
+    float thick;
+    float whole, since_apart, seed, _pad;
+};
+static const uint STRETCH_SHOTS = 4;
+int lastShotOfStretch(int i) { return i|(int(STRETCH_SHOTS)-1); }
 static const uint3 BOX = uint3(128,40,128);
 static const uint GLASS = 128*40*128*5;
 float2 radial(Basin b, float u) {
@@ -50,6 +71,11 @@ float3 drifting(Basin b) { return float3(-0.2*b.arc.z,2.6,-0.2*b.arc.w); }
 float4 rough(Texture2D<float4> noise, SamplerState wrap, float2 q) {
     float2 f = frac(q);
     return noise.SampleLevel(wrap,(floor(q)+f*f*(3-2*f)+0.5)/256,0)-0.5;
+}
+float billow(Texture2D<float4> heaps, SamplerState linearClamp, float3 p) {
+    float z=frac(p.y)*36, slice=min(floor(z),35), three=floor(slice/3), at=slice-3*three;
+    float4 v=heaps.SampleLevel(linearClamp,(float2(fmod(three,4),floor(three/4))*42+1+frac(p.xz)*40)/float2(168,126),0);
+    return lerp(at<1 ? v.x : at<2 ? v.y : v.z,at<1 ? v.y : at<2 ? v.z : v.w,z-slice);
 }
 float4 eddy(Texture2D<float4> noise, SamplerState wrap, float3 q) {
     float2 uv = q.xy + floor(q.z)*float2(37,17);
@@ -100,18 +126,26 @@ static const float WIDENS = 860;
 static const float BEFORE=33;
 static const float COUNTED=16777216;
 static const float ABOVE=1.5;
+static const uint STRETCH_PARCELS = 65536;
+static const float TORN_DIMS_A_METRE=900;
+uint2 tiled(uint lot,uint within,uint2 size) { uint wide=(size.x+7)/8; return 8*uint2(lot%wide,lot/wide)+uint2(within%8,within/8); }
+uint3 blocked(uint lot,uint within,uint3 block,uint3 size) {
+    uint3 n=size/block;
+    return block*uint3(lot%n.x,lot/n.x%n.y,lot/(n.x*n.y))+uint3(within%block.x,within/block.x%block.y,within/(block.x*block.y));
+}
 float weaveRow(Basin b) { return (sqrt(b.rim.w-b.pool.x+2*ABOVE)-sqrt(ABOVE))/float(WEAVE.y); }
 float weaveDeep(float3 q) { return 0.04*(1+0.75*fallen(q)); }
-float3 weaveSize(Basin b,float4 weft,float3 q) {
+float3 weaveSize(Basin b,float2 weft,float3 q) {
     float off=(q.x-weft.x)/(FINEST*WIDENS);
     return float3(FINEST*sqrt(1+off*off),2*sqrt(max(q.y,-ABOVE)+2*ABOVE)*weaveRow(b),weaveDeep(q));
 }
-float3 weaveAt(Basin b,float4 weft,float3 q) {
+float3 weaveAt(Basin b,float2 weft,float3 q) {
     float off=(q.x-weft.x)/(FINEST*WIDENS);
     return float3(weft.y+WIDENS*sign(off)*log(abs(off)+sqrt(1+off*off)),
         (sqrt(max(q.y,-ABOVE)+2*ABOVE)-sqrt(ABOVE))/weaveRow(b),
         BEFORE+(q.z-b.pool.y*fallen(q))/weaveDeep(q));
 }
+uint begun(uint lots,uint take,uint takes) { return uint(max(0,int(5*take*lots/(4*takes))-int(lots/4))); }
 uint weaveIndex(uint3 c) { return c.x+WEAVE.x*(c.y+WEAVE.y*c.z); }
 void ledges(Texture2D<float4> noise,SamplerState wrap,float along,out float4 shelves,out float4 steps,out float4 rills) {
     shelves=rough(noise,wrap,float2(along/7.3,61));

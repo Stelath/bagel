@@ -25,8 +25,8 @@ pub const strands = [_]Strand{
 };
 
 const Traced = extern struct {
-    paths: [strands.len]bagel.falling.Paths,
-    sheets: [(water.len - @sizeOf([strands.len]bagel.falling.Paths)) / @sizeOf(Sheet)]Sheet,
+    paths: [strands.len]bagel.waterfall_paths.Paths,
+    sheets: [(water.len - @sizeOf([strands.len]bagel.waterfall_paths.Paths)) / @sizeOf(Sheet)]Sheet,
 };
 const Sheet = extern struct { from: [3]f32, to: [3]f32, outward: [3]f32, width: f32, foam: f32 };
 const water = @embedFile("water");

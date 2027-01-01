@@ -7,6 +7,8 @@ pub const Vec4 = @Vector(4, f32);
 pub const Quat = @Vector(4, f32);
 pub const Mat4 = [4]Vec4;
 
+pub const gravity = 9.81;
+
 pub fn dot(a: Vec3, b: Vec3) f32 {
     return @reduce(.Add, a * b);
 }
@@ -87,6 +89,16 @@ pub fn frustumPlanes(view_proj: Mat4) [6]Vec4 {
         if (len > 0) p.* /= @as(Vec4, @splat(len));
     }
     return planes;
+}
+
+pub fn hash(x: u32, y: u32, salt: u32) f32 {
+    var h = x *% 0x8da6b343 ^ y *% 0xd8163841 ^ salt *% 0xcb1ab31f;
+    h ^= h >> 16;
+    h *%= 0x7feb352d;
+    h ^= h >> 15;
+    h *%= 0x846ca68b;
+    h ^= h >> 16;
+    return @as(f32, @floatFromInt(h >> 8)) / 16777216;
 }
 
 const expectApprox = std.testing.expectApproxEqAbs;

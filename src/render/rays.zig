@@ -29,7 +29,7 @@ pub const Rays = struct {
     lands: u32,
     parts: []const u32,
 
-    const Land = struct { corner: [2]f32, spacing: f32, size: [2]u32, heights: []const f32 };
+    pub const Land = struct { corner: [2]f32, spacing: f32, size: [2]u32, heights: []const f32 };
 
     pub const bindings = [_]gpu.Binding{ .rays, .storage, .storage, .storage, .storage, .texture, .texture, .texture, .texture, .sampler, .storage, .storage } ++ @as([8]gpu.Binding, @splat(.texture)) ++ [_]gpu.Binding{ .storage, .storage, .storage, .storage, .storage, .storage };
     pub const held_size = 32;
@@ -47,8 +47,8 @@ pub const Rays = struct {
             lands[land_count] = .{ .corner = .{ g.origin, g.origin }, .spacing = g.spacing, .size = .{ @intCast(g.n), @intCast(g.n) }, .heights = g.h };
             land_count += 1;
         }
-        if (r.pack) |*p| {
-            lands[land_count] = .{ .corner = p.desc.corner, .spacing = p.desc.spacing, .size = p.desc.size, .heights = p.desc.heights };
+        if (r.laid) |land| {
+            lands[land_count] = land;
             land_count += 1;
         }
         const parts = try allocator.alloc(u32, r.baked.items.len);

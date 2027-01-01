@@ -20,8 +20,7 @@ const ShadowTest = @import("shadowtest.zig").ShadowTest;
 const DepthTest = @import("depthtest.zig").DepthTest;
 const VolumeTest = @import("volumetest.zig").VolumeTest;
 const VolumeLightTest = @import("volumelighttest.zig").VolumeLightTest;
-const GrainTest = @import("graintest.zig").GrainTest;
-const PackTest = @import("packtest.zig").PackTest;
+const extra_tests = @import("stage.zig").tests;
 const TaaTest = @import("taatest.zig").TaaTest;
 const GiTest = @import("gitest.zig").GiTest;
 const RoomTest = @import("roomtest.zig").RoomTest;
@@ -236,7 +235,7 @@ const no_occlusion: shared.Culling = .{ .instances = false, .clusters = false };
 
 const Read = enum { none, buffer, pixels, ids, scene, probes };
 
-const turns = [_]type{ FarTest, GroundTest, ShadowTest, TaaTest, GrassTest, GiTest, RoomTest, WaterTest, WeatherTest, WindTest, GrainTest, PackTest, WorldTest };
+const turns = [_]type{ FarTest, GroundTest, ShadowTest, TaaTest, GrassTest, GiTest, RoomTest, WaterTest, WeatherTest, WindTest } ++ extra_tests ++ [_]type{WorldTest};
 
 pub const SelfTest = struct {
     pub const frame_limit = 4000 + FarTest.frame_allowance + RoomTest.frame_allowance;
@@ -539,7 +538,6 @@ pub const SelfTest = struct {
             inline 0...turns.len - 1 => |i| {
                 if (comptime switch (turns[i]) {
                     FarTest, GrassTest, GiTest, WindTest, WorldTest => files.names.len == 0,
-                    PackTest => @import("build_options").gpu == .webgpu,
                     else => false,
                 }) {
                     self.turn += 1;

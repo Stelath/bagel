@@ -1,6 +1,6 @@
 const std = @import("std");
 const Ground = @import("world_format").Ground;
-const shallows = @import("world_format").shallows;
+const shallow_waves = @import("world_format").shallow_waves;
 const air = @import("audio").air;
 const smooth = air.smooth;
 const lerp = std.math.lerp;
@@ -22,7 +22,7 @@ pub const Shore = struct {
     const reach = 40;
 };
 
-const gravity = 9.81;
+const gravity = @import("math").gravity;
 
 const trains = [_][4]f32{
     .{ 1, 0.24, 0.1, -0.09 },     .{ 1.1875, 0.21, -0.15, 0.2 }, .{ 0.875, 0.19, 0.04, 0.24 },
@@ -135,7 +135,7 @@ pub fn shores(allocator: std.mem.Allocator, ground: Ground, level: f32, spacing:
             const px = s.at[0] + s.out[0] * @as(f32, @floatFromInt(m));
             const pz = s.at[1] + s.out[1] * @as(f32, @floatFromInt(m));
             depth.* = @max(level - ground.height(px, pz), 0);
-            if (m > 0) time += 1 / shallows.speed((s.depth[m - 1] + depth.*) / 2);
+            if (m > 0) time += 1 / shallow_waves.speed((s.depth[m - 1] + depth.*) / 2);
             if (m > 1 and depth.* == 0) time = 1000;
             arrival.* = time;
             early.* = earlyAt(px, pz);

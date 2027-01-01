@@ -47,8 +47,8 @@ const Bay = struct {
     }
 
     fn move(s: *Stage, _: f32) !void {
-        if (s.app.renderer.plume == null) {
-            try s.app.drawPlume(.{ .cells = .{ 256, 40, 256 }, .cell = 0.4, .from = .{ -51.2, 0, -92 }, .ground = 0, .torn = 0.9, .thins = 0, .sinks = 0, .colour = .{ 0.99999, 0.99999, 0.99999 } });
+        if (s.app.extras().plume.cloud == null) {
+            try s.app.extras().plume.draw(s.app, .{ .cells = .{ 256, 40, 256 }, .cell = 0.4, .from = .{ -51.2, 0, -92 }, .ground = 0, .torn = 0.9, .thins = 0, .sinks = 0, .colour = .{ 0.99999, 0.99999, 0.99999 } });
             filled = 0;
         }
         if (filled < 20) for (0..16) |n| {
@@ -60,7 +60,7 @@ const Bay = struct {
             const big = 0.5 + 0.5 * stage.hash(k, 7);
             const round = 1.6 + 3.4 * big * big;
             const top = 5.2 + 7.5 * smooth(-4, -34, x) + 1.8 * stage.noise(x / 9, z / 9);
-            s.app.throwPlume(.{ .at = .{ x, @max(round * 0.6, top - round - 3.0 * (0.5 + 0.5 * stage.hash(k, 15))), z }, .along = .{ round * 0.9, 0.3 * stage.hash(k, 17), 0.5 * stage.hash(k, 19) }, .round = round, .velocity = .{ 1.6 * stage.hash(k, 9), 0.7, 1.2 * stage.hash(k, 11) }, .turmoil = 3.5, .thick = (0.5 + 1.1 * (0.5 + 0.5 * stage.hash(k, 21))) * @as(f32, if (z < edge) 0.35 else 1), .uneven = 0.7 });
+            s.app.extras().plume.throw(.{ .at = .{ x, @max(round * 0.6, top - round - 3.0 * (0.5 + 0.5 * stage.hash(k, 15))), z }, .along = .{ round * 0.9, 0.3 * stage.hash(k, 17), 0.5 * stage.hash(k, 19) }, .round = round, .velocity = .{ 1.6 * stage.hash(k, 9), 0.7, 1.2 * stage.hash(k, 11) }, .turmoil = 3.5, .thick = (0.5 + 1.1 * (0.5 + 0.5 * stage.hash(k, 21))) * @as(f32, if (z < edge) 0.35 else 1), .uneven = 0.7 });
         };
         filled += 1;
     }
