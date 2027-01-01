@@ -42,17 +42,16 @@ void born(inout Parcel p,uint i,float age,float now) {
 static const uint LIST=1024;
 static const uint COARSE=256;
 static const uint NONE=0xffffffff;
-groupshared uint cells[LIST];
-groupshared uint sums[LIST];
-groupshared uint coarse[COARSE];
-groupshared uint much[COARSE*4];
+groupshared Atomic<uint> cells[LIST];
+groupshared Atomic<uint> sums[LIST];
+groupshared Atomic<uint> coarse[COARSE];
+groupshared Atomic<uint> much[COARSE*4];
 static const uint TORN_KEY=0x80000000;
 uint placeOf(uint3 c) { return (c.x&7)|((c.y&7)<<3)|((c.z&15)<<6); }
 bool summed(uint at,uint key,uint counts) {
-    uint was;
-    InterlockedCompareExchange(cells[at],NONE,key,was);
+    uint was=cells[at].compareExchange(NONE,key);
     if(was!=NONE && was!=key) return false;
-    InterlockedAdd(sums[at],counts);
+    sums[at].add(counts);
     return true;
 }
 void addWater(uint3 c,uint counts) {
@@ -67,9 +66,8 @@ void addTorn(uint3 c,uint counts) {
 void shove(uint3 c,uint counts,int3 momentum) {
     uint k=c.x+WEAVE.x/2*(c.y+WEAVE.y/2*c.z);
     uint4 all=uint4(counts,asuint(momentum));
-    uint was, at=(c.x&3)|((c.y&3)<<2)|((c.z&15)<<4);
-    InterlockedCompareExchange(coarse[at],NONE,k,was);
-    if(was==NONE || was==k) { [unroll] for(uint n=0;n<4;n++) InterlockedAdd(much[4*at+n],all[n]); return; }
+    uint at=(c.x&3)|((c.y&3)<<2)|((c.z&15)<<4), was=coarse[at].compareExchange(NONE,k);
+    if(was==NONE || was==k) { [unroll] for(uint n=0;n<4;n++) much[4*at+n].add(all[n]); return; }
     [unroll] for(uint n=0;n<4;n++) push[4*k+n].add(all[n]);
 }
 
@@ -118,9 +116,9 @@ bool step(uint i,out Parcel p,out float loose) {
 [numthreads(256,1,1)]
 void cs_main(uint3 lot:SV_GroupID,uint within:SV_GroupIndex) {
     uint n;
-    for(n=within;n<LIST;n+=256) { cells[n]=NONE; sums[n]=0; }
-    coarse[within]=NONE;
-    for(n=within;n<COARSE*4;n+=256) much[n]=0;
+    for(n=within;n<LIST;n+=256) { cells[n].store(NONE); sums[n].store(0); }
+    coarse[within].store(NONE);
+    for(n=within;n<COARSE*4;n+=256) much[n].store(0);
     GroupMemoryBarrierWithGroupSync();
     Parcel p;
     float loose;
@@ -142,6 +140,6 @@ void cs_main(uint3 lot:SV_GroupID,uint within:SV_GroupIndex) {
         }
     }
     GroupMemoryBarrierWithGroupSync();
-    for(n=within;n<LIST;n+=256) if(sums[n]>0) { uint i=cells[n]; if(i>=TORN_KEY) torn[i^TORN_KEY].add(sums[n]); else water[i].add(sums[n]); }
-    if(coarse[within]!=NONE) [unroll] for(uint k=0;k<4;k++) push[4*coarse[within]+k].add(much[4*within+k]);
+    for(n=within;n<LIST;n+=256) if(sums[n].load()>0) { uint i=cells[n].load(); if(i>=TORN_KEY) torn[i^TORN_KEY].add(sums[n].load()); else water[i].add(sums[n].load()); }
+    if(coarse[within].load()!=NONE) [unroll] for(uint k=0;k<4;k++) push[4*coarse[within].load()+k].add(much[4*within+k].load());
 }
