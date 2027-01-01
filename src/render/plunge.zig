@@ -22,7 +22,7 @@ pub const Settings = struct {
     }
 };
 
-const gravity = 9.81;
+const gravity = @import("math").gravity;
 const shape: breaker.Shape = .{};
 const edge = 1.52;
 const rolls = 0.04757;

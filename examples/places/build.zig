@@ -93,9 +93,11 @@ pub fn build(b: *std.Build) void {
         }
     }.path;
     const noise = b.createModule(.{ .root_source_file = forest(b, "world/noise.zig") });
+    const format = bagel.worldFormatModule(b);
     const imports: []const std.Build.Module.Import = &.{
         .{ .name = "noise", .module = noise },
-        .{ .name = "world_format", .module = bagel.worldFormatModule(b) },
+        .{ .name = "world_format", .module = format },
+        .{ .name = "math", .module = format.import_table.get("math").? },
         .{ .name = "baked", .module = bagel.bakedFormatModule(b) },
         .{ .name = "water", .module = b.createModule(.{ .root_source_file = b.path("src/falls.zig") }) },
     };

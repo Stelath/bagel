@@ -1,7 +1,7 @@
 const std = @import("std");
+const gravity = @import("math").gravity;
 
 const Vec3 = @Vector(3, f32);
-pub const gravity = 9.81;
 pub const per_strand = 32;
 const max_steps = 8;
 

@@ -1,8 +1,8 @@
 const std = @import("std");
 const builtin = @import("builtin");
 
-pub const falling = @import("falling.zig");
-pub const shallows = @import("shallows.zig");
+pub const shallow_waves = @import("shallow_waves.zig");
+pub const waterfall_paths = @import("waterfall_paths.zig");
 
 comptime {
     std.debug.assert(builtin.cpu.arch.endian() == .little);

@@ -7,6 +7,8 @@ pub const Vec4 = @Vector(4, f32);
 pub const Quat = @Vector(4, f32);
 pub const Mat4 = [4]Vec4;
 
+pub const gravity = 9.81;
+
 pub fn dot(a: Vec3, b: Vec3) f32 {
     return @reduce(.Add, a * b);
 }

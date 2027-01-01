@@ -2,11 +2,11 @@ const std = @import("std");
 const gpu = @import("../gpu.zig");
 const math = @import("math");
 const lod = @import("lod.zig");
-const falling = @import("world_format").falling;
+const waterfall_paths = @import("world_format").waterfall_paths;
 const Pour = @import("live.zig").Pour;
 
 pub const Strand = struct {
-    paths: *const falling.Paths,
+    paths: *const waterfall_paths.Paths,
     velocity: [2]f32,
     width: f32 = 0.3,
     spread: f32 = 0.35,
@@ -15,15 +15,15 @@ pub const Strand = struct {
     mist: f32 = 0.1,
 
     pub fn foot(s: Strand) Pour {
-        var ends: [falling.per_strand][2]f32 = undefined;
+        var ends: [waterfall_paths.per_strand][2]f32 = undefined;
         var middle: [2]f32 = .{ 0, 0 };
         for (&ends, s.paths) |*e, *p| {
             const at = p.place(p.life);
             e.* = .{ at[0], at[2] };
-            for (&middle, e) |*m, v| m.* += v / falling.per_strand;
+            for (&middle, e) |*m, v| m.* += v / waterfall_paths.per_strand;
         }
         var spread: f32 = 0;
-        for (ends) |e| spread += std.math.pow(f32, std.math.hypot(e[0] - middle[0], e[1] - middle[1]), 2) / falling.per_strand;
+        for (ends) |e| spread += std.math.pow(f32, std.math.hypot(e[0] - middle[0], e[1] - middle[1]), 2) / waterfall_paths.per_strand;
         return .{ .at = middle, .radius = @sqrt(spread), .weight = 0.1 * @min(1, @sqrt(@as(f32, @floatFromInt(s.drops)) / 15_000)) };
     }
 };
@@ -45,7 +45,7 @@ pub const Uniform = extern struct {
 };
 
 comptime {
-    std.debug.assert(@sizeOf(falling.Path) == 25 * 16);
+    std.debug.assert(@sizeOf(waterfall_paths.Path) == 25 * 16);
 }
 
 pub const max_strands = 64;
@@ -92,7 +92,7 @@ pub const Falls = struct {
         errdefer allocator.free(veils);
         const bounds = try allocator.alloc([2]math.Vec3, strands.len);
         for (streams, bounds, 0..) |s, *box, i| {
-            d.writeBuffer(self.data, paths_at * 16 + i * @sizeOf(falling.Paths), std.mem.asBytes(s.paths));
+            d.writeBuffer(self.data, paths_at * 16 + i * @sizeOf(waterfall_paths.Paths), std.mem.asBytes(s.paths));
             box.* = boundsOf(s);
         }
         self.deinit(allocator);
@@ -113,7 +113,7 @@ pub const Falls = struct {
         };
         self.uniform = try d.createBuffer(.{ .size = @sizeOf(Uniform), .usage = .{ .uniform = true, .copy_dst = true } });
         errdefer d.destroyBuffer(self.uniform);
-        self.data = try d.createBuffer(.{ .size = paths_at * 16 + max_strands * @sizeOf(falling.Paths), .usage = .{ .storage = true, .copy_dst = true } });
+        self.data = try d.createBuffer(.{ .size = paths_at * 16 + max_strands * @sizeOf(waterfall_paths.Paths), .usage = .{ .storage = true, .copy_dst = true } });
         errdefer d.destroyBuffer(self.data);
         try self.set(d, allocator, strands, sheets);
         errdefer self.deinit(allocator);
@@ -247,12 +247,12 @@ test "far strands keep their water in fewer drops, and the box holds the paths" 
     try std.testing.expectApproxEqAbs(@as(f32, 0.5), keptShare(full_scale / 2.0), 1e-6);
     try std.testing.expect(keptShare(0) > 0);
     const Flat = struct {
-        pub fn hit(_: @This(), a: math.Vec3, b: math.Vec3) ?falling.Hit {
+        pub fn hit(_: @This(), a: math.Vec3, b: math.Vec3) ?waterfall_paths.Hit {
             return if (b[1] < 0) .{ .share = a[1] / (a[1] - b[1]), .normal = .{ 0, 1, 0 } } else null;
         }
     };
     var rng = std.Random.DefaultPrng.init(1);
-    const paths = falling.trace(.{ .from = .{ 0, 10, 0 }, .velocity = .{ 0.8, 0, 0 }, .width = 0.4, .spread = 0.4, .threads = 4 }, rng.random(), Flat{});
+    const paths = waterfall_paths.trace(.{ .from = .{ 0, 10, 0 }, .velocity = .{ 0.8, 0, 0 }, .width = 0.4, .spread = 0.4, .threads = 4 }, rng.random(), Flat{});
     const box = boundsOf(.{ .paths = &paths, .velocity = .{ 0.8, 0 } });
     for (&paths) |*p| for ([_]f32{ 0, 0.5, 1 }) |share| {
         const at = p.place(p.life * share);
