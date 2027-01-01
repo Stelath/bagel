@@ -1,19 +1,11 @@
-//! The self-test's check of grains that other shaders bear and take up again (shaders/grainprobe.slang): a square of clods laid
-//! in `Grains.births` falls a metre onto a slab, and each must come to rest once, in `Grains.landings`, under where it was.
-//! Bounced light is off, and no pixel may be black for it while they fall through dust. Then puffs as wide as the air's cells
-//! from the first are thrown and gone at once: what they stood for must hang in the air.
-
 const std = @import("std");
 const gpu = @import("../gpu.zig");
 const render = @import("renderer.zig");
 
 const clods = 20 * 20;
 const frames = 90;
-/// The frame looked at, all of them in the air.
 const falling = 20;
-/// The frame wide puffs are thrown in, and one after they are gone.
 const blown = [_]u32{ 60, 75 };
-/// How much a pixel's three colours change on the average at least, of 255 each.
 const least_change = 0.1;
 
 pub const GrainTest = struct {
@@ -27,7 +19,6 @@ pub const GrainTest = struct {
     found: gpu.Buffer,
     drawn: u32 = 0,
     black: ?u32 = null,
-    /// All the colours of the picture before the wide puffs and after.
     bright: [blown.len]?u64 = @splat(null),
 
     pub fn init(allocator: std.mem.Allocator, d: *gpu.Device) !GrainTest {
@@ -35,7 +26,6 @@ pub const GrainTest = struct {
         r.taa.on = false;
         r.gi.enabled = false;
         r.meter.on = false;
-        // Heavy as they are made to be, the slab stops them dead.
         try r.drawGrains(&.{
             .{ .count = 1024, .colour = @splat(0.9), .density = 900, .bounce = 0, .friction = 1 },
             .{ .count = 1024, .colour = @splat(0.9), .density = 900, .many = 16000, .apart = .{ 0.015, 0.06 }, .flies = 0.5 },
@@ -64,7 +54,6 @@ pub const GrainTest = struct {
         self.renderer.deinit(self.allocator);
     }
 
-    /// Renders one frame. Returns null until the readback is checked, then whether the check passed.
     pub fn frame(self: *GrainTest) !?bool {
         const d = self.device;
         var f = try d.beginFrame() orelse return null;
@@ -91,7 +80,6 @@ pub const GrainTest = struct {
         }
         if (self.drawn == falling / 2) self.renderer.grains.?.throw(.{ .kind = 1, .count = 200, .at = .{ 0, 1.5, 0 }, .round = 0.5, .size = .{ 0.0001, 0.0002 } });
         if (self.drawn == blown[0]) self.renderer.grains.?.throw(.{ .kind = 2, .count = 1000, .at = .{ 0, 1.5, 0 }, .round = 1.2, .size = .{ 0.0001, 0.0002 } });
-        // The first frame has no depth yet, and moves nothing.
         if (self.drawn == 2) run(&f, self.ask, self.ask_group, std.math.divCeil(u32, clods, 64) catch unreachable);
         try self.renderer.render(self.allocator, &f, .init(d.size(), .{ 0, 3, -6 }, .{ 0, 0, 0 }, std.math.pi / 3.0, 0.1), .{ .weather = .{ .wind_speed = 0 } });
         run(&f, self.take, self.take_group, 16);

@@ -1,5 +1,3 @@
-//! The same paint as `white_panel` from another day: a little greyer.
-
 const material = @import("material");
 const white = @import("white_panel.zig");
 

@@ -1,4 +1,3 @@
-// How much of a plume lies between each cell of its air and the sun (src/render/plume.zig).
 import shared;
 import sky;
 import shadow;
@@ -13,7 +12,7 @@ Texture3D<float4> matter;
 Texture3D<float4> noise;
 SamplerState clamped;
 SamplerState tiled;
-[format("rgba16f")] WTexture3D<float4> lit; // x how much, in optical depths, y the share of the sun that other things leave it, z how thick it is about there
+[format("rgba16f")] WTexture3D<float4> lit;
 
 [shader("compute")]
 [numthreads(64, 1, 1)]

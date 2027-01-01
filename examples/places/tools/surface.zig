@@ -1,8 +1,5 @@
-//! A smooth ground through points measured off a photo: a thin-plate spline, height as a function of the plane.
-
 const std = @import("std");
 
-/// Metres right of the camera, ahead of it, and up.
 pub const Point = [3]f32;
 
 pub fn Surface(comptime n: usize) type {
@@ -24,14 +21,13 @@ pub fn Surface(comptime n: usize) type {
                 }
                 a[i][m] = p[2];
             }
-            // Gauss-Jordan with partial pivoting.
             for (0..m) |c| {
                 var best = c;
                 for (c + 1..m) |r| if (@abs(a[r][c]) > @abs(a[best][c])) {
                     best = r;
                 };
                 std.mem.swap([m + 1]f64, &a[c], &a[best]);
-                std.debug.assert(@abs(a[c][c]) > 1e-9); // two points in one place, or all on a line
+                std.debug.assert(@abs(a[c][c]) > 1e-9);
                 for (0..m) |r| if (r != c) {
                     const f = a[r][c] / a[c][c];
                     for (c..m + 1) |k| a[r][k] -= f * a[c][k];

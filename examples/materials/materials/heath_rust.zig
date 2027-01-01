@@ -1,5 +1,3 @@
-//! Low heath of the mountains in early autumn: crowberry and dwarf birch turned rust, dry grass through it, moss in its hollows.
-
 const std = @import("std");
 const material = @import("material");
 const smooth = material.smooth;
@@ -9,13 +7,11 @@ const shade = material.shade;
 pub const size = .{ 2.4, 2.4 };
 pub const finish: material.Finish = .{ .vary = 0.9, .specular = 0.35 };
 
-/// What grows where, in linear colour, dark and light of each.
 pub const Growth = struct {
     leaf: [2]material.Color = .{ .{ 0.068, 0.036, 0.011 }, .{ 0.260, 0.128, 0.032 } },
     other: [2]material.Color = .{ .{ 0.052, 0.046, 0.011 }, .{ 0.200, 0.150, 0.034 } },
     grass: [2]material.Color = .{ .{ 0.160, 0.110, 0.032 }, .{ 0.420, 0.310, 0.120 } },
     moss: material.Color = .{ 0.036, 0.036, 0.009 },
-    /// Blades to a square metre, and metres that they are long.
     blades: f32 = 2200,
     long: f32 = 0.09,
 };
@@ -29,7 +25,6 @@ pub fn grown(m: material.Maker, g: Growth) !material.Surface {
     const patch = try m.noise(.{ .size = .{ 0.34, 0.30 }, .seed = 2, .octaves = 5, .gain = 0.6 });
     const grain = try m.noise(.{ .size = .{ 0.012, 0.012 }, .seed = 3, .octaves = 4, .gain = 0.8 });
     const bend: material.Bend = .{ .x = try m.scale(patch, 0.03), .y = try m.scale(hump, 0.03) };
-    // Cushions, each a plant.
     const plants = try m.cells(.{ .size = .{ 0.13, 0.12 }, .seed = 4, .bend = bend });
     const out = try m.surface();
     for (out.height, out.color, out.roughness, hump, plants.inside, plants.id, grain) |*h, *c, *r, u, in, id, n| {

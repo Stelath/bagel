@@ -1,5 +1,3 @@
-//! `stony_trail.zig` in a country of ochre sandstone: hardly a stone in it, for that rock falls to dust.
-
 const material = @import("material");
 const trail = @import("stony_trail.zig");
 

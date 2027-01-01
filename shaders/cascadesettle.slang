@@ -1,6 +1,3 @@
-// The falling water at the picture's own size, out of the quarter of its pixels that shaders/cascadevolume.slang marched
-// this frame and what those before it left, which falls with the water. The anti-aliasing cannot do that: it clips what it
-// keeps to a picture that would already be smooth.
 import shared;
 import cascade;
 ConstantBuffer<View> view;
@@ -21,7 +18,6 @@ static const float HALF=2;
 #else
 static const float HALF=1;
 #endif
-/// What was kept at `px`, in pixels: Catmull-Rom from five taps, as shaders/taa.slang reads its history.
 float4 sharp(float2 px) {
     float2 size=ceil(view.size/HALF);
     float2 t1=floor(px-0.5)+0.5, f=px-t1;
@@ -47,7 +43,6 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float each=b.weft.w;
 #endif
     int2 last=int2((size+uint(each)-1)/uint(each))-1;
-    // Texel c of the march went through pixel each*c + turn.xy, which was drawn turn.zw off its place.
 #ifdef HAZE
     float2 at=(float2(p)-(each>1 ? quarter(b) : float2(0)))/each;
 #else
@@ -64,7 +59,6 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         now+=w.x*w.y*v;
         low=min(low,v);
         high=max(high,v);
-        // The edges of near water go with it; what is mostly air says nothing of how it moves.
         float4 there=far.Load(k);
         float away=v.a<0.5 ? there.x : 1e6+there.x;
         if(there.x>0 && away<nearest) { nearest=away; moved=there.yzw; }
@@ -75,7 +69,6 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         float4 clip=mul(b.was,float4(was,1));
         float2 uv=clip.xy/max(clip.w,1e-6)*float2(0.5,-0.5)+0.5;
         if(clip.w>0 && all(uv>=0) && all(uv<=1)) {
-            // A thread may lie between what was marched.
             float4 more=0.25*(high-low);
             float4 then=clamp(sharp(uv*size),low-more,high+more);
 #ifndef HAZE
@@ -86,7 +79,6 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
                 if(still.a<then.a) then=still;
             }
 #endif
-            // Marched through this very pixel it counts, and else it is a guess from its neighbours.
             float2 own=saturate(1-2*abs(float2(c)-at));
 #ifdef HAZE
             now=lerp(then,now,each<2 ? 1 : lerp(0.1,1,own.x*own.y));

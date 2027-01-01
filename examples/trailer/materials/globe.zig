@@ -1,9 +1,6 @@
-//! shortcut: sea and cloud painted on the small globe that stands in for the planet; goes when the sky draws one.
-
 const material = @import("material");
 const smooth = material.smooth;
 
-/// A metre is 45 km.
 pub const size = .{ 242.5, 242.5 };
 
 pub fn make(m: material.Maker) !material.Surface {

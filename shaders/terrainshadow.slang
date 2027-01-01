@@ -1,13 +1,9 @@
-// The terrain's shadow, as a grid of heights a point must reach to see the sun (src/render/shadow.zig). cs_sweep
-// walks every line of the grid down the sun's rays, a thread a line stepping a texel along the major axis, and
-// carries the height of the ray that grazes the highest ground behind it, falling by the sun's slope each step
-// (after Timonen and Westerholm 2010, "Scalable Height Field Self-Shadowing"). shadowlayer.slang then writes the
-// heights into the shadow maps' terrain layer.
+// After Timonen and Westerholm 2010, "Scalable Height Field Self-Shadowing".
 import shared;
 import heightfield;
 
 ConstantBuffer<Sweep> sweep;
-RWStructuredBuffer<float> shade_heights; // row by row, z down the rows
+RWStructuredBuffer<float> shade_heights;
 ConstantBuffer<Terrain> terrain;
 [format("r16ui")] Texture2D<uint> heights;
 
@@ -17,11 +13,8 @@ void cs_sweep(uint3 id : SV_DispatchThreadID) {
     if (id.x >= sweep.lines) return;
     int n = int(sweep.n);
     bool x_major = abs(sweep.dir.x) >= abs(sweep.dir.y);
-    // One texel along the major axis, and what the minor axis moves with it.
     float2 d = sweep.dir / (x_major ? abs(sweep.dir.x) : abs(sweep.dir.y));
     float slope = x_major ? d.y : d.x;
-    // Lines start on the edge the rays come in at, one a texel apart across the minor axis, so every texel is met
-    // once; those starting off the grid enter it further on.
     float minor = float(id.x) - (slope > 0 ? float(n) * slope : 0);
     bool forward = (x_major ? d.x : d.y) > 0;
     float fall = length(d) * sweep.texel * sweep.fall;

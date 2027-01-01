@@ -1,5 +1,3 @@
-// Relight a world-aligned volume from the same extinction and bounced
-// radiance cells as the per-pixel cone gather. One thread per cosine lobe.
 import shared;
 import cones;
 import sky;
@@ -22,7 +20,6 @@ void cs_main(uint3 tid : SV_DispatchThreadID) {
     uint face = tid.x % 6;
     float3 n = 0;
     n[face / 2] = (face & 1) == 0 ? 1 : -1;
-    // A fixed rotation per world cell prevents changes when the clipmap scrolls.
     Gi settings = params;
     settings.frame = 0;
     settings.cones = 8;

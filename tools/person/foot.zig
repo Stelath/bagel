@@ -1,6 +1,3 @@
-//! What a foot has and the model leaves out: its toes, which the model runs together, their nails and folds, tendons and veins.
-//! All of it is laid out from the ball's joint of a foot as it stands.
-
 const std = @import("std");
 const vec = @import("material").space;
 const surface = @import("surface.zig");
@@ -10,8 +7,6 @@ const splat = vec.splat;
 const smooth = vec.smooth;
 const line = hand.line;
 
-/// Metres out from the ball's joint and ahead of it, on a foot whose ankle is `long` from there: where the gap between two toes
-/// begins, and where it ends.
 const gaps = [4][2][2]f32{
     .{ .{ -0.012, 0.020 }, .{ -0.005, 0.068 } },
     .{ .{ 0.002, 0.026 }, .{ 0.007, 0.066 } },
@@ -19,7 +14,6 @@ const gaps = [4][2][2]f32{
     .{ .{ 0.028, 0.005 }, .{ 0.032, 0.050 } },
 };
 const long = 0.148;
-/// The toes' tips, and how wide and long half a nail and a nail are.
 const tips = [5]struct { at: [2]f32, nail: [2]f32 }{
     .{ .at = .{ -0.0155, 0.0665 }, .nail = .{ 0.0078, 0.0125 } },
     .{ .at = .{ 0.000, 0.0650 }, .nail = .{ 0.0046, 0.0070 } },
@@ -27,7 +21,6 @@ const tips = [5]struct { at: [2]f32, nail: [2]f32 }{
     .{ .at = .{ 0.0255, 0.0510 }, .nail = .{ 0.0040, 0.0058 } },
     .{ .at = .{ 0.0395, 0.0345 }, .nail = .{ 0.0036, 0.0052 } },
 };
-/// Half as wide as the toes on either side of a gap, and how deep it is.
 const round = 0.0068;
 const depth = 0.0070;
 
@@ -37,7 +30,6 @@ pub const Foot = struct {
     lean: f32,
     seed: u32,
 
-    /// Of the skin at `p`, which faces along `n`, as it stands.
     pub fn at(f: Foot, p: V, n: V) hand.Marks {
         var out: hand.Marks = .{};
         const side = std.math.sign(f.ball[0]);
@@ -54,7 +46,6 @@ pub const Foot = struct {
             const t = (z - g[0][1]) / (g[1][1] - g[0][1]);
             const from = x - std.math.lerp(g[0][0], g[1][0], t);
             if (from > 0) toe = k + 1;
-            // Two toes are two rounds that touch.
             const near = 1 - @min(@abs(from) / round, 1);
             const begun = smooth(-0.10, 0.30, t);
             out.swell -= depth * begun * (1 - @sqrt(1 - 0.92 * near * near)) / (1 - @sqrt(0.08));
@@ -62,7 +53,6 @@ pub const Foot = struct {
         }
         const tip = tips[toe];
         const back = tip.at[1] - z;
-        // How far along the toe, from its tip to where it leaves the foot.
         const root = tip.at[1] - gaps[@min(toe, 3)][0][1];
         const on = smooth(root, 0.7 * root, back);
         const mid = if (toe == 0) 0.62 * root else 0.52 * root;
@@ -74,7 +64,6 @@ pub const Foot = struct {
         out.crease += 0.00028 * joint * line(@mod((back - mid + 0.0006 * wave) / 0.0021, 1) - 0.5, 0.17);
         hand.nail(&out, across / tip.nail[0], (back - 0.0032) / tip.nail[1], tip.nail, smooth(0.05, 0.4, top), if (toe == 0) 1 else 0);
 
-        // Tendons run from the ankle's front to each toe, and veins cross over them.
         const behind = smooth(0.030, 0.005, z) * smooth(0.2, 0.7, top);
         const share = std.math.clamp((z + 0.10) / 0.12, 0, 1);
         for (tips) |t| out.swell += f.lean * 0.0009 * behind * share * line(x - std.math.lerp(-0.012, t.at[0], share), 0.0021);
@@ -84,7 +73,6 @@ pub const Foot = struct {
     }
 };
 
-/// Pushes toes and all into the points of `s`.
 pub fn shape(s: surface.Surface, feet: *const [2]Foot) void {
     for (s.points, s.normals) |*p, n| if (p[1] < 0.2) {
         p.* += n * splat(feet[if (p[0] > 0) 0 else 1].at(p.*, n).swell);

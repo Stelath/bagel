@@ -1,6 +1,3 @@
-//! What moves a person as the game runs, written beside the mesh (src/render/rigged.zig): the points of the model's own net as he
-//! was baked, the joints they hang on, and where the shapes of a face take them.
-
 const std = @import("std");
 const material = @import("material");
 const vec = material.space;
@@ -11,10 +8,8 @@ const Surface = @import("surface.zig").Surface;
 const V = vec.V;
 const splat = vec.splat;
 
-/// A shape moves no point of it by less, metres.
 const least = 3e-5;
 
-/// `named` is the head with a shape for each name OpenXR has; `stands` is how he was baked, by `moves` if he poses; `hairs` are from `rooted`.
 pub fn make(gpa: std.mem.Allocator, whole: model.Npz, named: model.Npz, body: model.Body, stands: pose.Skeleton, moves: ?[]const pose.Move, hairs: []const u16) !rigged.Rig {
     const count = model.body_vertices;
     var header: rigged.Header = .{ .points = count, .hairs = @intCast(hairs.len), .deltas = undefined, .joint = undefined, .eyes = undefined };
@@ -22,8 +17,6 @@ pub fn make(gpa: std.mem.Allocator, whole: model.Npz, named: model.Npz, body: mo
         j.* = .{ .place = place, .parent = parent, .turn = .{ t[0][0], t[1][0], t[2][0], t[0][1], t[1][1], t[2][1], t[0][2], t[1][2], t[2][2] } };
     }
 
-    // The model shares a limb's twist out over bones of their own between its joints.
-    // shortcut: here those go with the joint, so an arm that is turned as the game runs pinches; share it out once arms move.
     const controls = try whole.array(i32, "deformation_rig/control_joint_indices");
     const weights = try whole.array(f32, "deformation_rig/skinning_weights");
     if (weights.len != controls.len * count) return error.BadSkeleton;
@@ -43,7 +36,6 @@ pub fn make(gpa: std.mem.Allocator, whole: model.Npz, named: model.Npz, body: mo
     for (points[count + 1 ..], hairs) |*p, i| p.first = i;
 
     for (&header.eyes, body.eyes) |*to, e| {
-        // The white itself, clear of the cornea's bulge.
         const middle: [3]f32 = stands.carried(pose.head, e.middle);
         to.* = middle ++ [1]f32{e.outside[60]};
     }
@@ -58,7 +50,6 @@ pub fn make(gpa: std.mem.Allocator, whole: model.Npz, named: model.Npz, body: mo
             for (raw, rest, torso) |*d, at, of_torso| d.* = breath(at, stands.rest[3], of_torso);
         } else {
             const k = try named.row("expression_names", rows, @tagName(shape));
-            // Shut is shut, however far the lids were open as he was made.
             const less: ?[]const V = switch (shape) {
                 .eyes_closed_l => body.opened[0],
                 .eyes_closed_r => body.opened[1],
@@ -93,7 +84,6 @@ pub fn make(gpa: std.mem.Allocator, whole: model.Npz, named: model.Npz, body: mo
     return .{ .header = header, .points = points, .deltas = deltas.items };
 }
 
-/// Has the vertices of `mesh` in its parts `names` go with moves of hairs, and says which points of the net those are of.
 pub fn rooted(gpa: std.mem.Allocator, mesh: material.Mesh, names: []const []const u8) ![]const u16 {
     var roots: std.AutoArrayHashMapUnmanaged(u16, void) = .empty;
     const done = try gpa.alloc(bool, mesh.positions.items.len);
@@ -109,14 +99,12 @@ pub fn rooted(gpa: std.mem.Allocator, mesh: material.Mesh, names: []const []cons
     return roots.keys();
 }
 
-/// Where a full breath takes the point `at` of the trunk, all of whose weight hangs on it at `share` 1: out, in front most.
 fn breath(at: V, chest: V, share: f32) V {
     const out = V{ at[0], 0, at[2] - chest[2] };
     const way = out / splat(@max(vec.length(out), 1e-4));
     return (way * splat(0.007 * (0.35 + 0.65 * vec.smooth(-0.3, 0.7, way[2]))) + V{ 0, 0.0025, 0 }) * splat(vec.smooth(0.2, 1, share));
 }
 
-/// What the model's raised cheeks leave out: the pad of flesh under the eye whose middle is `eye` comes up and forward.
 fn bunched(at: V, eye: V) V {
     const side: f32 = if (eye[0] > 0) 1 else -1;
     const q = (at - eye) * V{ side, 1, 1 };
@@ -126,7 +114,6 @@ fn bunched(at: V, eye: V) V {
     return V{ side * 0.0008, 0.0022, 0.0036 } * splat(pad);
 }
 
-/// The four largest of `shares`, of 255 together.
 fn most(shares: [rigged.joints]f32, bones: *[4]u8, of: *[4]u8) void {
     var left = shares;
     var sum: f32 = 0;
@@ -146,12 +133,9 @@ fn most(shares: [rigged.joints]f32, bones: *[4]u8, of: *[4]u8) void {
     of[0] = rest;
 }
 
-/// The model's net, and where its points come to lie once `Surface.finer` has rounded it: what of the mesh goes with a point
-/// then lies on it, folds and all.
 const Net = struct {
     quads: []const [4]u32,
     faces: []f32,
-    /// The points beside each along an open edge: two, or none.
     ends: []std.ArrayList(u32),
 
     fn init(gpa: std.mem.Allocator, body: model.Body) !Net {
@@ -166,7 +150,6 @@ const Net = struct {
         for (body.quads) |q| for (0..4) |k| {
             const a = q[k];
             const b = q[(k + 1) % 4];
-            // The quad across an edge goes along it the other way.
             if (ways.contains(.{ b, a })) continue;
             try n.ends[a].append(gpa, b);
             try n.ends[b].append(gpa, a);
@@ -174,7 +157,6 @@ const Net = struct {
         return n;
     }
 
-    /// The limit of Catmull and Clark's rules, which is as good for changes of place as for places.
     fn settled(n: Net, gpa: std.mem.Allocator, at: []const V) ![]V {
         const sums = try gpa.alloc(V, at.len);
         @memset(sums, @splat(0));
@@ -188,8 +170,6 @@ const Net = struct {
     }
 };
 
-/// For each point of the skin two of its neighbours that lie across it from each other, as nearly as may be, and two across the
-/// other way. Where there are none it is its own, and it goes only with its joints.
 fn across(gpa: std.mem.Allocator, quads: []const [4]u32, points: []const V) ![][4]u16 {
     const around = try gpa.alloc(std.ArrayList(u16), points.len);
     @memset(around, .empty);
@@ -208,7 +188,6 @@ fn across(gpa: std.mem.Allocator, quads: []const [4]u32, points: []const V) ![][
                 o[0..2].* = .{ a, b };
             }
         };
-        // On an open edge the point itself is one end of the other way.
         try near.append(gpa, @intCast(i));
         const one = vec.unit(points[o[1]] - points[o[0]]);
         var widest: f32 = 0;
@@ -240,7 +219,6 @@ test "hairs go with moves of their own" {
 test "a point's neighbours lie across it both ways, and its bones share all of it" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
-    // Three by three points in a plane.
     var points: [9]V = undefined;
     for (&points, 0..) |*p, i| p.* = .{ @floatFromInt(i % 3), @floatFromInt(i / 3), 0 };
     var quads: [4][4]u32 = undefined;
@@ -249,10 +227,8 @@ test "a point's neighbours lie across it both ways, and its bones share all of i
     const a = points[near[4][1]] - points[near[4][0]];
     const b = points[near[4][3]] - points[near[4][2]];
     try std.testing.expectApproxEqAbs(@as(f32, 4), vec.length(vec.cross(a, b)), 1e-5);
-    // A corner's two neighbours are one way, and from it to one of them the other.
     try std.testing.expect(vec.length(vec.cross(points[near[0][1]] - points[near[0][0]], points[near[0][3]] - points[near[0][2]])) > 0.9);
 
-    // Rounded over and over the net's points come to lie where they settle.
     points[4][2] = 1;
     points[8][2] = 1;
     var uvs: [4][4][2]f32 = @splat(@splat(@splat(0)));

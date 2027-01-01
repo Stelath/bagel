@@ -1,5 +1,3 @@
-//! The same paint in a dull violet grey.
-
 const material = @import("material");
 const white = @import("white_panel.zig");
 

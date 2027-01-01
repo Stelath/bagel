@@ -1,14 +1,8 @@
-// The self-test's probe of the sky: pixel x of a one-row target answers probe x, through the seam's own functions
-// and the transmittance table, so the checks see what shading sees.
 import shared;
 import air;
 import sky;
 
-/// Mirrored by `shared.Probe` in src/render/shared.zig.
 struct Probe {
-    // kind 0: transmittance at radius x km and cosine y, with the ground and the top at radii z and w km;
-    // 1: skyRadiance along xyz; 2: skyIrradiance facing xyz; 3: applyHaze of `colour` at xyz;
-    // 4: the sky's light that indirect light is made of, along xyz; 5: the sun's.
     float4 at;
     float4 colour;
     uint kind;

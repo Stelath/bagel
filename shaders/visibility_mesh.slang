@@ -1,7 +1,3 @@
-// Vulkan VK_EXT_mesh_shader visibility pass for NVIDIA RTX and AMD RDNA2+: one 32-thread mesh workgroup per
-// selected (instance, cluster) pair. Mirrors shaders/visibility_mesh.metal. Never run on an AMD card yet, which may prefer the
-// triangles that are kept packed first, not culled one by one. Not for the wind, which shaders/visibility.slang draws: so long a
-// vertex's work is a third dearer here.
 import shared;
 
 ConstantBuffer<View> view;
@@ -44,7 +40,6 @@ bool triangleVisible(float4 c0, float4 c1, float4 c2, float2 size, bool cull_bac
     return true;
 }
 
-// What the fragment stage reads: it may not see which primitives are culled.
 struct FInOpaque {
     nointerpolation uint id : ID;
 };
@@ -199,8 +194,6 @@ uint fs_alpha(VOutAlpha v, FInAlpha p) : SV_Target {
     if ((bayer(px) ^ view.dither) < dither) discard;
     Material m = materials[p.mat_dither & 0xffffffu];
     float4 base = materialTexel(m.base_color_texture, 1, b0, b1, b2, b3, material_sampler, v.uv, ddx(v.uv), ddy(v.uv));
-    // Projection jitter already samples the leaf outline. Limit stochastic
-    // coverage changes on backlit foliage with nearly constant mip alpha.
     float threshold = cutoffAt(m.alpha_cutoff, px);
     if (m.two_sided != 0) threshold = lerp(m.alpha_cutoff, threshold, 0.18);
     if (base.a * m.base_color_factor.a < threshold) discard;

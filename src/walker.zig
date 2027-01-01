@@ -1,20 +1,14 @@
-//! Someone on foot, by keyboard and mouse: W A S D walk, shift hurries, and the pointer looks about while the right button is
-//! held. Where a step may lead and how high the eye is, the game says.
-
 const std = @import("std");
 const math = @import("math/math.zig");
 const Input = @import("platform/input.zig").Input;
 const Key = @import("platform/input.zig").Key;
 
 pub const Walker = struct {
-    /// Radians, from +x towards +z, and up from level.
     yaw: f32 = 0,
     pitch: f32 = 0,
-    /// Metres a second.
     walks: f32 = 1.3,
     hurries: f32 = 4,
 
-    /// Turns the head as `in` asks, and returns the level step of `dt` seconds.
     pub fn step(self: *Walker, in: *const Input, dt: f32) math.Vec3 {
         if (in.buttonHeld(.right)) {
             self.yaw += in.mouse_delta[0] * 0.003;
@@ -27,12 +21,10 @@ pub const Walker = struct {
         if (in.held(.s)) way -= ahead;
         if (in.held(.d)) way += right;
         if (in.held(.a)) way -= right;
-        // Two keys that cancel leave less than rounding.
         if (math.length(way) < 0.5) return @splat(0);
         return math.normalize(way) * @as(math.Vec3, @splat((if (in.held(.left_shift)) self.hurries else self.walks) * @min(dt, 0.1)));
     }
 
-    /// Which way it looks, 1 long.
     pub fn look(self: Walker) math.Vec3 {
         return .{ @cos(self.pitch) * @cos(self.yaw), @sin(self.pitch), @cos(self.pitch) * @sin(self.yaw) };
     }

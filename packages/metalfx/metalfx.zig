@@ -1,5 +1,3 @@
-//! MetalFX's temporal scaler and frame interpolator, as steps of the picture (docs/packages.md).
-
 const std = @import("std");
 const bagel = @import("bagel");
 const gpu = bagel.gpu;
@@ -13,9 +11,7 @@ const rgba16_float: usize = 115;
 const rg16_float: usize = 65;
 const depth32_float: usize = 252;
 
-/// An MTLFX descriptor for pictures like `p`, to be released, or an error where the system or the card has no such thing.
 fn descriptor(d: *gpu.Device, p: bagel.Picture, comptime kind_name: [:0]const u8, format: usize) !Id {
-    // Loaded and not linked: a game may run where the system has none. It stays loaded, as its classes do.
     _ = try std.DynLib.open("/System/Library/Frameworks/MetalFX.framework/MetalFX");
     const kind = gpu.backend.class(kind_name) orelse return error.NoMetalFx;
     if (!msg(bool, kind, "supportsDevice:", .{d.raw().device})) return error.NoMetalFx;
@@ -47,7 +43,6 @@ fn draw(self: *anyopaque, frame: *gpu.Frame, p: bagel.Picture) !void {
     encode(self, frame, p);
 }
 
-/// Hands over what both take, and has the work done.
 fn encode(self: Id, frame: *gpu.Frame, p: bagel.Picture) void {
     var pass = frame.beginRaw();
     defer pass.end();
@@ -63,8 +58,7 @@ fn encode(self: Id, frame: *gpu.Frame, p: bagel.Picture) void {
 fn openFrames(d: *gpu.Device, _: *gpu.Frame, p: bagel.Picture) !*anyopaque {
     const desc = try descriptor(d, p, "MTLFXFrameInterpolatorDescriptor", msg(usize, p.color, "pixelFormat", .{}));
     defer msg(void, desc, "release", .{});
-    // macOS 27's keeps the last picture itself.
-    // shortcut: nothing on macOS 26, whose interpolator wants that picture from us; keep a copy here if games need it there.
+    // macOS 27's keeps the last picture itself; macOS 26's wants it from us.
     if (!msg(bool, desc, "respondsToSelector:", .{gpu.backend.selector("setRequiresPrevColorTexture:")})) return error.NoMetalFx;
     msg(void, desc, "setRequiresPrevColorTexture:", .{false});
     const maker = msg(Id, desc, "newFrameInterpolatorWithDevice:", .{d.raw().device}) orelse return error.NoMetalFx;
@@ -80,7 +74,6 @@ fn drawFrames(self: *anyopaque, frame: *gpu.Frame, p: bagel.Picture) !void {
     msg(void, maker, "setShouldResetHistory:", .{p.reset});
     msg(void, maker, "setDeltaTime:", .{p.seconds});
     msg(void, maker, "setNearPlane:", .{p.near});
-    // There is none; as far as a 32-bit depth tells things apart.
     msg(void, maker, "setFarPlane:", .{p.near * 1e7});
     msg(void, maker, "setFieldOfView:", .{std.math.radiansToDegrees(p.fov_y)});
     msg(void, maker, "setAspectRatio:", .{aspect});
@@ -89,7 +82,6 @@ fn drawFrames(self: *anyopaque, frame: *gpu.Frame, p: bagel.Picture) !void {
     view[3] = .{ 0, 0, 0, 1 };
     for (p.eye, view[0..3]) |e, column| view[3] -= column * @as(@Vector(4, f32), @splat(e));
     const up = 1 / @tan(p.fov_y / 2);
-    // A matrix goes in the four registers that four vectors do.
     msg(void, maker, "setWorldToViewMatrix:", .{ view[0], view[1], view[2], view[3] });
     msg(void, maker, "setViewToClipMatrix:", .{
         @Vector(4, f32){ up / aspect, 0, 0, 0 }, @Vector(4, f32){ 0, up, 0, 0 }, @Vector(4, f32){ 0, 0, 0, 1 }, @Vector(4, f32){ 0, 0, p.near, 0 },

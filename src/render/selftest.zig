@@ -1,56 +1,3 @@
-//! The engine self-test, run by `--smoke`. It advances one frame per `frame` call and only polls readbacks,
-//! so the browser can drive it from its frame callback. Every line it prints ends in pass or FAIL.
-//!
-//! First, volumetest.zig's checks of 3D textures that compute writes and of indirect dispatch, and depthtest.zig's of depth
-//! arrays, depth bias and compare samplers; and between them volumelighttest.zig's of the light in a thick cloud.
-//!
-//! Culling, over 1,000,000 boxes and three fixed cameras: (a) the GPU's visible count against the CPU
-//! reference, within 0.1 percent, and (b) a frame with culling on is pixel-identical to one with culling off.
-//!
-//! Clustered LOD, on the game's first baked mesh, loaded as the game would load it, over a small forest of it
-//! and three fixed cameras: (c) the GPU's pair count equals the CPU reference; (d) a frame at one pixel of
-//! error loses at most `max_coverage_loss` of the pixels a frame at full detail covers; (e) pair lists of tiny
-//! capacity keep exactly that many pairs and report the rest dropped; (f) as the camera backs away from a lone
-//! instance, drawn triangles never rise.
-//!
-//! The shading path, milestone 5 part 2's checks by their numbers there: (1) the resolve matches a forward
-//! reference drawing the same pairs, on the forest with its alpha-tested leaves and on a copy whose materials
-//! are all opaque; (2) every id the visibility pass writes names a pair and triangle that exist, and a CPU
-//! rasteriser of one small mesh gives the same id at every pixel away from its edges; (3) through a probe of the
-//! sky's own functions at noon and sunset, the transmittance table matches the CPU's, the sun's colour comes out
-//! white at noon and red low down, and the sky's radiance is within range of a CPU port of the reference
-//! implementation; (5) black seen through more and more air rises towards the horizon behind it and haze at 0 m
-//! changes nothing; the irradiance table holds the reference's sky-to-sun ratio, its ground bounce and no seams,
-//! and agrees with the exposure meter's sky; (4) a white rough
-//! surface facing the noon sun reads the light the sun and sky give it, and comes out of the tone curve at
-//! the value the CPU expects, and a white furnace of the specular lobe stays at or under 1; (6) a leaf lit from
-//! behind is brighter than an opaque card in its place, no brighter than the same leaf lit from the front and at
-//! least half as bright.
-//!
-//! Textures: (g) a texture array whose every mip level and layer is a different flat colour is drawn on quads
-//! sized to pick each level, and every quad must come back in the colour of its level and layer; and (h), on a
-//! small baked mesh of two quads in two materials, each with a texture of four coloured quadrants, every
-//! quadrant must come back in the colours of its own material's texture, factor and alpha test.
-//!
-//! Occlusion culling: occlusiontest.zig's checks, on the forest from `lod_cameras`, turning a quarter each frame
-//! inside it and stepping through a trunk.
-//!
-//! The far field: fartest.zig's checks, on each of the game's baked meshes.
-//!
-//! Then temporal anti-aliasing's: taatest.zig's checks, on a scene of its own. Every line before them draws without
-//! it, since they compare pixels and ids drawn at pixel centres, but for the occlusion checks, which draw under jitter.
-//! Every line before the indirect light's draws without it too, so their light is the open sky's they were made for.
-//!
-//! Then the indirect light's: gitest.zig's checks, on the game's first baked mesh on a ground of its own.
-//!
-//! Then the water's: watertest.zig's checks, on a stream of its own.
-//!
-//! Then the weather's: weathertest.zig's checks, on a ground of its own; and graintest.zig's, of grains other shaders bear;
-//! and packtest.zig's, of ploughed ground.
-//!
-//! When the game has a world, grasstest.zig's checks of grass on its ground, after the anti-aliasing's; and with a
-//! baked mesh too, worldtest.zig's checks of the world, last.
-
 const std = @import("std");
 const baked = @import("baked");
 const gpu = @import("../gpu.zig");
@@ -82,7 +29,6 @@ const WaterTest = @import("watertest.zig").WaterTest;
 const WeatherTest = @import("weathertest.zig").WeatherTest;
 const WindTest = @import("windtest.zig").WindTest;
 
-/// Noon at midsummer, 45 degrees north, exposed for full sun.
 const environment: Environment = .{};
 
 const instance_count = 1_000_000;
@@ -97,42 +43,27 @@ const cameras = [_]Camera{
     .{ .eye = .{ 300, 150, 300 }, .target = .{ 250, 0, 200 } },
 };
 
-/// Over the forest: from its edge, from above, and from inside it.
 const lod_cameras = [_]Camera{
     .{ .eye = .{ 0, 8, -110 }, .target = .{ 0, 6, 0 } },
     .{ .eye = .{ 150, 120, 150 }, .target = .{ 0, 0, 0 } },
     .{ .eye = .{ 12.5, 4, 12.5 }, .target = .{ 60, 6, 40 } },
 };
 
-/// Seven by seven instances 25 m apart around the origin, then one lone instance far from them.
 const forest_side = 7;
 const lone: math.Vec3 = .{ 0, 0, -10_000 };
-/// Camera distances from the lone instance for check (f), doubling each step.
 const distance_steps = 10;
 const first_distance = 12;
-/// Pairs each list holds in check (e).
 const tiny_capacity = 100;
-/// Most of the pixels covered at full detail that may go uncovered at one pixel of error. The losses
-/// measured on the test tree are recorded in docs/plan.md.
 const max_coverage_loss = 0.2;
 
-/// Check (1): the forest with leaves, then the copy without alpha tests, each from these of `lod_cameras`.
 const reference_cameras = [_]usize{ 0, 2 };
-/// A pixel differs when a channel of the resolve's frame and the reference's is further apart than this, of
-/// 255; at most `max_differing` of the pixels the forest covers may. Measured: under 0.01% differ, all on
-/// edges, where the two rasterise a triangle's coverage a little differently.
 const differ_by = 8;
 const max_differing = 0.001;
 
-/// Check (2b): a grid of `grid_side` by `grid_side` quads, one cluster, tilted towards the camera.
 const grid_side = 4;
 const grid_camera: Camera = .{ .eye = .{ 0.3, 0.6, 2.2 }, .target = .{ 0, 0, 0 } };
-/// Pixels whose centre is nearer than this to an edge of the grid's triangles, in pixels, are not compared.
 const edge_margin = 1;
 
-/// Checks (4) and (6): quads of `probe_side` metres, each its own baked mesh, `probe_spacing` apart, seen from
-/// `probe_distance` along their normal: the white one facing the sun, then the leaf and the opaque card
-/// facing away from it.
 const probe_side = 1;
 const probe_spacing = 1000;
 const probe_distance = 3;
@@ -140,38 +71,25 @@ const white_material: baked.Material = .{ .metallic_factor = 0, .roughness_facto
 const leaf_color = [4]f32{ 0.2, 0.5, 0.1, 1 };
 const leaf_material: baked.Material = .{ .base_color_factor = leaf_color, .metallic_factor = 0, .roughness_factor = 0.6, .alpha_cutoff = 0.5, .two_sided = 1 };
 const card_material: baked.Material = .{ .base_color_factor = leaf_color, .metallic_factor = 0, .roughness_factor = 0.6 };
-/// How far the white quad's light may be from the CPU's, as a share of it; and its output, of 255.
 const energy_tolerance = 0.01;
-/// Most a furnace albedo may read: 1, and float rounding, which is about 1e-5 at the smoothest lobe, where each
-/// sample's weight is a ratio of two nearly equal tiny numbers.
 const furnace_limit = 1.001;
-/// 256 albedos of the round lobe, 64 of a brushed surface's, and 2 of how far that is from the round one where it is not brushed.
 const furnace_values = 256 + 64 + 2;
 const output_tolerance = 2;
-/// A thin leaf passes on about as much light as it reflects, so lit from behind it reads at least this share of
-/// itself lit from the front.
 const min_transmitted = 0.5;
 
-/// Check (g): a square sRGB texture array of `texture_size` texels with a full mip chain.
 const texture_size: usize = 64;
 const texture_levels = std.math.log2_int(usize, texture_size) + 1;
 const texture_layers = 3;
-/// Per channel, for the sRGB decode and the surface's rounding.
 const color_tolerance = 2;
-/// The alpha shaders/sampling.slang's fs_blend writes.
 const blend_alpha = 0.25;
-/// What check (g) clears the surface to.
 const quads_clear: [4]f64 = .{ 0.05, 0.05, 0.08, 1 };
 
 const Quad = extern struct { rect: [4]f32, layer: u32, unused: [3]u32 = @splat(0) };
 
-/// The colour of one level and layer as stored, sRGB-encoded. Decoded, red steps at least 12 apart per level
-/// and green 48 per layer; blue decodes to about half, so a texture read without the sRGB decode fails.
 fn texel(level: usize, layer: usize) [4]u8 {
     return .{ @intCast(255 - level * 36), @intCast(layer * 120), 188, 255 };
 }
 
-/// Pixel rectangle of the quad of `level` and `layer`: one texel per pixel at that level, so the GPU picks it.
 fn quadRect(level: usize, layer: usize) [4]f32 {
     var x: f32 = 8;
     for (0..level) |l| x += @floatFromInt((texture_size >> @intCast(l)) + 8);
@@ -179,30 +97,19 @@ fn quadRect(level: usize, layer: usize) [4]f32 {
     return .{ x, @floatFromInt(8 + layer * (texture_size + 8)), side, side };
 }
 
-/// Check (h): stored sRGB texels of each material's texture, per quadrant: top left, top right, bottom left,
-/// bottom right. The second material's texture is clear in two quadrants, where its alpha test must discard.
 const quadrant_texels = [2][4][4]u8{
     .{ .{ 255, 0, 0, 255 }, .{ 0, 255, 0, 255 }, .{ 0, 0, 255, 255 }, .{ 255, 255, 0, 255 } },
     .{ .{ 255, 255, 255, 0 }, .{ 0, 255, 255, 255 }, .{ 255, 255, 255, 255 }, .{ 255, 255, 255, 0 } },
 };
-/// Which of red, green and blue (bits 2, 1, 0) each quadrant comes back with, after the second material's
-/// factor of (1, 0, 1, 1) and its alpha test; none where nothing was drawn.
 const quadrant_channels = [2][4]u3{ .{ 0b100, 0b010, 0b001, 0b110 }, .{ 0b000, 0b001, 0b101, 0b000 } };
-/// A channel of the lit colour counts as present above this share of the pixel's brightest channel.
 const channel_present = 0.25;
-/// Texture sides: the arrays' layers, then each material's texture, one larger and one smaller than a layer.
 const material_layer_size = 16;
 const material_texture_sides = [2]u32{ 32, 8 };
-/// The two quads, each `quad_side` square at z = 0, with their centres at these x.
 const quad_x = [2]f32{ -0.55, 0.55 };
 const quad_side: f32 = 0.9;
-/// The mesh is placed twice, once from each `MaterialMesh` order.
 const material_instances = [2]math.Vec3{ .{ 0, 0.55, 0 }, .{ 0, -0.55, 0 } };
 const material_camera: Camera = .{ .eye = .{ 0, 0, 3.2 }, .target = .{ 0, 0, 0 } };
 
-/// Check (h)'s mesh: quad 0 is one cluster in an opaque one-sided material, quad 1 another in a two-sided
-/// material alpha-tested at 0.5, each material with its texture. `reversed` stores the materials and
-/// textures in the opposite order and points the clusters at them, which must draw the same.
 const MaterialMesh = struct {
     vertices: [8]baked.Vertex,
     indices: [12]u32,
@@ -222,13 +129,11 @@ const MaterialMesh = struct {
         const h = quad_side / 2;
         var offset: usize = 0;
         for (0..2) |i| {
-            // Where material and texture `i` are stored.
             const at = if (reversed) 1 - i else i;
             const x = quad_x[i];
             const corners = [4][2]f32{ .{ x - h, h }, .{ x + h, h }, .{ x - h, -h }, .{ x + h, -h } };
             for (corners, 0..) |c, k| m.vertices[i * 4 + k] = .{ .position = .{ c[0], c[1], 0 }, .normal = .{ 0, 0, 1 }, .u = @floatFromInt(k % 2), .v = @floatFromInt(k / 2) };
             const v: u32 = @intCast(i * 4);
-            // Counter-clockwise seen from +z.
             m.indices[i * 6 ..][0..6].* = .{ v, v + 2, v + 3, v, v + 3, v + 1 };
             const sphere: [4]f32 = .{ x, 0, 0, h * std.math.sqrt2 };
             m.clusters[i] = .{ .self_sphere = sphere, .parent_sphere = sphere, .self_error = 0, .parent_error = std.math.floatMax(f32), .index_offset = @intCast(i * 6), .triangle_count_material = baked.Cluster.pack(2, @intCast(at)) };
@@ -254,8 +159,6 @@ const MaterialMesh = struct {
     }
 };
 
-/// A mesh of `quads` side by side quads, `size` metres each, in the plane z = 0 facing +z, as one cluster of
-/// one material, with no textures. Quad i spans x and y from -size/2 to size/2 in a grid `side` quads wide.
 pub fn GridMesh(comptime side: usize) type {
     return struct {
         vertices: [side * side * 4]baked.Vertex,
@@ -292,43 +195,26 @@ fn srgbToLinear(c: u8) f32 {
     return if (v <= 0.04045) v / 12.92 else std.math.pow(f32, (v + 0.055) / 1.055, 2.4);
 }
 
-/// The rotation that turns +z to the unit vector `n`.
 fn facing(n: math.Vec3) math.Quat {
     const z: math.Vec3 = .{ 0, 0, 1 };
     return math.axisAngle(math.normalize(math.cross(z, n)), std.math.acos(math.dot(z, n)));
 }
 
-/// The sky's checks look from here, level and away from the sun.
 const sky_eye: math.Vec3 = .{ 0, 1.7, 0 };
-/// Sunset: the sun 1.9 degrees up.
-/// Its stronger light from overhead changes what level ground gets, and nothing that is seen of the sky.
 const sunset: Environment = .{ .time_of_day = 19.5, .sky_light = 3 };
-/// Check (3)'s references, radiance per unit of sun illuminance at the top of the air, from a CPU port of the
-/// reference implementation's model (Hillaire 2020, sebh/UnrealEngineSkyAtmosphere) in f64, with its parameters,
-/// 2000 steps a ray and a 32x32 multiple-scattering table from 256 directions: at the zenith, 5 degrees up towards
-/// the sun and away from it, and level away from it. Noon is `environment`'s sun, 68.44 degrees up.
+/// From a CPU port of the reference implementation's model (Hillaire 2020, sebh/UnrealEngineSkyAtmosphere).
 const sky_reference = struct {
     const noon = [4]math.Vec3{ .{ 0.009472, 0.017917, 0.038748 }, .{ 0.043205, 0.074435, 0.109604 }, .{ 0.040043, 0.069760, 0.104000 }, .{ 0.065561, 0.084613, 0.099843 } };
     const sunset = [4]math.Vec3{ .{ 0.0017785, 0.0022254, 0.0038599 }, .{ 0.090423, 0.039432, 0.014216 }, .{ 0.021617, 0.015655, 0.0082518 }, .{ 0.018006, 0.0072147, 0.0030541 } };
-    /// Light scattered into a level ray away from the noon sun over 1 km and 10 km, in lux per steradian.
     const haze = [2]math.Vec3{ .{ 112.60, 225.85, 514.11 }, .{ 1056.4, 2048.9, 4294.2 } };
-    /// The sky's illuminance on level ground at noon over the sun's, in luminance.
     const sky_to_sun = 0.0899;
 };
-/// Off the horizon; level rays cross 1000 km of air at sunset in the sky view's 32 steps, so they get twice it.
 const sky_tolerance = 0.05;
 const haze_tolerance = 0.1;
-/// Check (3): transmittance from the table at these heights (m) and cosines, against `Atmosphere.transmittance`. The last
-/// two are what a ray from space meets: through the air's edge, 40 and 16 km up at its lowest.
 const transmittance_probes = [_][2]f32{ .{ 0, 1 }, .{ 0, 0.5 }, .{ 0, 0 }, .{ 2000, 1 }, .{ 2000, 0.5 }, .{ 2000, 0 }, .{ 99_000, -0.135 }, .{ 99_000, -0.16 } };
-/// Check (5): a black object straight ahead at these distances, in m.
 const haze_distances = [_]f32{ 0, 100, 300, 1000, 3000, 10_000, 30_000 };
-/// What shading's haze must leave unchanged at the eye.
 const haze_colour: [4]f32 = .{ 0.25, 0.5, 1, 0 };
-/// The irradiance table's seams, each sampled by two normals `seam_step` apart: on and beside the sun's azimuth and
-/// the opposite one, level and 45 degrees up, then across the poles straight up and straight down.
 const seam_step = 0.25 * std.math.rad_per_deg;
-/// Probes in the order `skyProbes` lists them.
 const probe_count = 64;
 const Probes = struct {
     const transmittance = 0;
@@ -346,78 +232,53 @@ const Probes = struct {
     const end = seams + 12;
 };
 
-/// Culling without its occlusion tests, for checks against the CPU reference.
 const no_occlusion: shared.Culling = .{ .instances = false, .clusters = false };
 
-/// What a step reads back.
 const Read = enum { none, buffer, pixels, ids, scene, probes };
 
-/// The checks kept in files of their own, in the order they run. Each is made when its turn comes and then gives the card its
-/// memory back: all of them at once do not fit in 8 GB.
 const turns = [_]type{ FarTest, GroundTest, ShadowTest, TaaTest, GrassTest, GiTest, RoomTest, WaterTest, WeatherTest, WindTest, GrainTest, PackTest, WorldTest };
 
 pub const SelfTest = struct {
-    // The rest of the suite has a fixed budget. FarTest visits every baked mesh.
     pub const frame_limit = 4000 + FarTest.frame_allowance + RoomTest.frame_allowance;
 
     allocator: std.mem.Allocator,
     device: *gpu.Device,
     renderer: render.Renderer,
     instances: []render.Instance,
-    /// Draws the two placements of check (h)'s mesh.
     material_renderer: render.Renderer,
-    /// The grid of check (2b).
     raster_renderer: render.Renderer,
-    /// The white quad, the leaf and the card of checks (4) and (6), in that order.
     probe_renderer: render.Renderer,
-    /// Draw only the forest and the lone instance, of the game's mesh and of its copy with every material
-    /// opaque; null when the game has no baked mesh.
     lod_renderer: ?render.Renderer = null,
     opaque_renderer: ?render.Renderer = null,
     lod_blob: []const u8 = &.{},
     lod_mesh: baked.Mesh = undefined,
     lod_instances: []render.Instance = &.{},
-    /// A camera for the box and forest steps, a distance for the backing-away steps.
     index: usize = 0,
     step: Step = .count,
     pending: bool = false,
-    /// The first frame of a pair of frames compared.
     first_pixels: []u8 = &.{},
-    /// Triangles drawn at the current, previous and first distance.
     triangles: u32 = 0,
     last_triangles: u32 = std.math.maxInt(u32),
     first_triangles: u32 = 0,
-    /// Check (2a): the frozen pair lists' arguments and pairs.
     frozen_args: [2 * render.list_count]shared.ClusterArgs = undefined,
     frozen_pairs: []shared.Pair = &.{},
-    /// Check (4): the white quad's light; check (6): the luminance of the leaf from behind and of the card.
     energy: math.Vec3 = @splat(0),
     leaf_back: f32 = 0,
-    /// Check (1): pixels the forest covers.
     covered: usize = 0,
     card_back: f32 = 0,
     failed: bool = false,
-    /// Check (g).
     quads: struct { pipeline: gpu.RenderPipeline, group: gpu.BindGroup, blend: gpu.RenderPipeline, blend_group: gpu.BindGroup, screen: gpu.Buffer, indices: gpu.Buffer, args: gpu.Buffer },
-    /// The occlusion checks on the forest, before the world's; null when the game has no baked mesh.
     occlusion: ?occlusion_test.OcclusionTest = null,
     occlusion_shots: []occlusion_test.Shot = &.{},
-    /// Which of `turns` it is, that check once made, and what the card held before it.
     turn: usize = 0,
     running: ?*anyopaque = null,
     held: usize = 0,
     io: std.Io,
-    /// The checks of what compute writes, before all others; null once done.
     volume_test: ?VolumeTest = null,
-    /// The check of light in a thick cloud, after it; null once done.
     volume_light_test: ?VolumeLightTest = null,
-    /// The checks of depth arrays, after it; null once done.
     depth_test: ?DepthTest,
-    /// Check (4)'s furnace: a compute pipeline writing `furnace_values` numbers (shaders/furnace.slang).
     furnace: struct { pipeline: gpu.ComputePipeline, group: gpu.BindGroup, albedo: gpu.Buffer },
-    /// The sky's checks: `probe_count` `shared.Probe`s answered into a row of `target`, through `probe_renderer`'s sky.
     probe: struct { pipeline: gpu.RenderPipeline, group: gpu.BindGroup, probes: gpu.Buffer, target: gpu.Texture },
-    /// Check (4): the sky's irradiance on the white quad, as `skyIrradiance` gives it.
     sky_irradiance: math.Vec3 = @splat(0),
 
     const Step = enum {
@@ -452,13 +313,9 @@ pub const SelfTest = struct {
         done,
     };
 
-    /// In place: this struct holds a dozen renderers, and made on the stack and returned by value its copies
-    /// overflowed the browser's.
+    /// Made on the stack and returned by value, its copies overflowed the browser's.
     pub fn init(self: *SelfTest, allocator: std.mem.Allocator, io: std.Io, device: *gpu.Device) !void {
         self.* = .{ .allocator = allocator, .io = io, .device = device, .renderer = undefined, .instances = undefined, .material_renderer = undefined, .raster_renderer = undefined, .probe_renderer = undefined, .quads = undefined, .furnace = undefined, .probe = undefined, .depth_test = null };
-        // Every renderer here draws without temporal anti-aliasing: its lines compare pixels and ids drawn at pixel
-        // centres, one frame at a time. The occlusion checks turn it on for theirs, and taatest.zig has its own.
-        // Nor with indirect light, whose lines are gitest.zig's.
         self.renderer = try render.Renderer.init(device);
         const renderer = &self.renderer;
         errdefer renderer.deinit(allocator);
@@ -467,7 +324,6 @@ pub const SelfTest = struct {
         const box = try renderer.addMesh(allocator, .{ .vertices = mesh.box.vertices, .indices = mesh.box.indices, .bounds = box_bounds });
         const instances = try allocator.alloc(render.Instance, instance_count);
         errdefer allocator.free(instances);
-        // From 1 or 2 two boxes tie in depth at a pixel of camera 2: the one the cull pass lists first shows, and its order changes.
         var prng: std.Random.DefaultPrng = .init(3);
         const random = prng.random();
         for (instances) |*inst| {
@@ -479,7 +335,6 @@ pub const SelfTest = struct {
             };
         }
         try renderer.addInstances(allocator, box, instances);
-        // Freed with a write still to be copied: nothing after it may notice.
         const passing = try device.createBuffer(.{ .size = 256, .usage = .{ .storage = true, .copy_dst = true } });
         device.writeBuffer(passing, 0, &@as([256]u8, @splat(1)));
         device.destroyBuffer(passing);
@@ -490,9 +345,7 @@ pub const SelfTest = struct {
         material_renderer.taa.on = false;
         material_renderer.gi.enabled = false;
         material_renderer.texture_size = material_layer_size;
-        // One taken away again, which must leave no trace in what the others look like.
         material_renderer.removeMesh(allocator, try material_renderer.addBakedMesh(allocator, (MaterialMesh.init(false)).mesh()));
-        // The reversed mesh first, so the other's materials and layers start past it in the stream.
         for ([_]bool{ true, false }, material_instances) |reversed, position| {
             const m: MaterialMesh = .init(reversed);
             const id = try material_renderer.addBakedMesh(allocator, m.mesh());
@@ -535,7 +388,7 @@ pub const SelfTest = struct {
         }
         const blob = try files.load(io, allocator, files.names[0]);
         errdefer files.free(allocator, blob);
-        self.lod_mesh = baked.read(blob) catch unreachable; // checked by `load`
+        self.lod_mesh = baked.read(blob) catch unreachable;
         const trees = try allocator.alloc(render.Instance, forest_side * forest_side + 1);
         errdefer allocator.free(trees);
         for (trees[0 .. trees.len - 1], 0..) |*inst, i| {
@@ -554,7 +407,6 @@ pub const SelfTest = struct {
         lod_renderer.gi.enabled = false;
         _ = try lod_renderer.addBakedMesh(allocator, self.lod_mesh);
         try lod_renderer.addInstances(allocator, 0, trees);
-        // Clusters at every distance for the checks of clustered LOD and shading; the far field's have their own.
         lod_renderer.far.switch_px = 0;
         var opaque_renderer = try render.Renderer.init(device);
         errdefer opaque_renderer.deinit(allocator);
@@ -571,7 +423,6 @@ pub const SelfTest = struct {
         _ = try opaque_renderer.addBakedMesh(allocator, opaque_mesh);
         try opaque_renderer.addInstances(allocator, 0, trees);
         opaque_renderer.far.switch_px = 0;
-        // Frames compared one with another each draw every shadow cascade for their own camera.
         lod_renderer.shadows.cache = false;
         opaque_renderer.shadows.cache = false;
         self.lod_renderer = lod_renderer;
@@ -598,7 +449,6 @@ pub const SelfTest = struct {
         self.renderer.deinit(self.allocator);
     }
 
-    /// Renders one frame. Returns null while checks remain, then whether all of them passed.
     pub fn frame(self: *SelfTest) !?bool {
         if (self.volume_test) |*t| {
             const passed = try t.frame() orelse return null;
@@ -621,7 +471,6 @@ pub const SelfTest = struct {
         if (self.step == .done and self.occlusion_shots.len > 0) {
             if (self.occlusion == null) {
                 self.lod_renderer.?.far = .{};
-                // The step before left it shading forward, where nothing draws in pass one and the pyramid stays empty.
                 self.lod_renderer.?.reference = false;
                 self.occlusion = try .init(self.allocator, self.device, &self.lod_renderer.?, "forest", self.occlusion_shots);
             }
@@ -656,8 +505,6 @@ pub const SelfTest = struct {
             else => {
                 r.capacity = if (s == .overflow) tiny_capacity else render.pair_capacity;
                 r.reference = s == .reference_image;
-                // Counts against the CPU reference, which has no occlusion, and the grid's ids, which pass two would
-                // put at the far end of its list.
                 r.culling = switch (s) {
                     .pairs, .detail_image, .lod_image, .overflow, .distance_count, .distance_image, .raster => no_occlusion,
                     else => .{},
@@ -681,18 +528,15 @@ pub const SelfTest = struct {
                 .scene => f.readTexture(t.?.scene),
                 .probes => f.readTexture(self.probe.target),
             }
-            // Selection fills the lists in no fixed order, so the next frames keep this one's for check (2a).
             if (s == .id_args) r.freeze = true;
         }
         f.present();
         return null;
     }
 
-    /// One frame of the check whose turn it is. Null until the last has ended.
     fn takeTurn(self: *SelfTest) !?bool {
         switch (self.turn) {
             inline 0...turns.len - 1 => |i| {
-                // Where the game lacks what it looks at, it does not even compile.
                 if (comptime switch (turns[i]) {
                     FarTest, GrassTest, GiTest, WindTest, WorldTest => files.names.len == 0,
                     PackTest => @import("build_options").gpu == .webgpu,
@@ -715,7 +559,7 @@ pub const SelfTest = struct {
         }
     }
 
-    /// Null where the game has no world to check. On the heap, as one more renderer in this struct overflows the browser's stack.
+    /// On the heap, as one more renderer in this struct overflows the browser's stack.
     fn make(self: *SelfTest, comptime T: type) !?*T {
         const a = self.allocator;
         const t = try a.create(T);
@@ -736,7 +580,6 @@ pub const SelfTest = struct {
         return t;
     }
 
-    /// Ends the check that is running, if one is, and frees all it made.
     fn end(self: *SelfTest) void {
         const p = self.running orelse return;
         switch (self.turn) {
@@ -763,7 +606,6 @@ pub const SelfTest = struct {
         };
     }
 
-    /// The renderer the current step draws with.
     fn target(self: *SelfTest) *render.Renderer {
         return switch (self.step) {
             .count, .culled_image, .unculled_image, .texture, .blend, .furnace, .done => &self.renderer,
@@ -775,7 +617,6 @@ pub const SelfTest = struct {
         };
     }
 
-    /// The view the current step draws and checks.
     fn view(self: *SelfTest) render.View {
         const i = self.index;
         const sun = environment.sunDirection();
@@ -796,7 +637,6 @@ pub const SelfTest = struct {
             .texture, .blend, .furnace, .done => cameras[2],
         };
         var v: render.View = .init(self.device.size(), c.eye, c.target, std.math.pi / 3.0, 0.1);
-        // A plane of (0, 0, 0, 1) keeps everything, so culling off runs the same passes.
         if (self.step == .unculled_image) v.lod.planes = @splat(.{ 0, 0, 0, 1 });
         if (self.step == .detail_image) v.lod.threshold_px = 0;
         return v;
@@ -828,10 +668,8 @@ pub const SelfTest = struct {
                 for (0..pixels) |p| differ += @intFromBool(!std.mem.eql(u8, bytes[p * 4 ..][0..4], self.first_pixels[p * 4 ..][0..4]));
                 const same_size = bytes.len == self.first_pixels.len;
                 self.freeFirst();
-                // The boxes cover much of every camera's frame, and the sky is one colour.
                 const drawn = pixels - countEqual(bytes, bytes[0..4]);
                 self.index += 1;
-                // One pixel in a million may differ: at sizes the boxes' seed was not chosen for, two faces may tie in depth and show in whichever order the cull pass listed them (a wrongly culled box changes thousands).
                 self.report(same_size and differ <= pixels / 1_000_000 and drawn > 0, "camera {d}: culling on vs off: {d} of {d} pixels differ (at most {d} allowed), {d} pixels unlike the top left one", .{ i, differ, pixels, pixels / 1_000_000, drawn });
                 self.step = if (self.index < cameras.len) .count else if (self.lod_renderer == null) .texture else .pairs;
                 if (self.step == .pairs) self.index = 0;
@@ -883,7 +721,6 @@ pub const SelfTest = struct {
                 const covered = std.mem.bytesAsSlice(u32, bytes).len - countEqual(bytes, std.mem.asBytes(&@as(u32, render.no_id)));
                 const triangles = self.triangles;
                 const per_pixel = @as(f64, @floatFromInt(triangles)) / @as(f64, @floatFromInt(@max(covered, 1)));
-                // Never rises, and has fallen by the last step.
                 const pass = triangles <= self.last_triangles and triangles > 0 and (i + 1 < distance_steps or triangles < self.first_triangles);
                 self.report(pass, "lone instance at {d} m: {d} triangles, {d} pixels covered, {d:.1} triangles per pixel", .{ distance(i), triangles, covered, per_pixel });
                 self.last_triangles = triangles;
@@ -929,7 +766,6 @@ pub const SelfTest = struct {
                 const width = size[0];
                 const bgra = self.device.colorFormat() == .bgra8_unorm;
                 var right: usize = 0;
-                // The first quad that came back wrong, and what it held.
                 var wrong: ?struct { level: usize, layer: usize, got: [3]u8, want: [3]u8 } = null;
                 for (0..texture_levels) |level| for (0..texture_layers) |layer| {
                     const r = quadRect(level, layer);
@@ -945,7 +781,6 @@ pub const SelfTest = struct {
                         w.* = @intFromFloat(@round(255 * if (blend) blend_alpha * colour + (1 - blend_alpha) * @as(f32, @floatCast(under)) else colour));
                         ok = ok and @abs(@as(i32, w.*) - g) <= color_tolerance;
                     }
-                    // Blending leaves the target's alpha, the clear colour's 1.
                     if (blend) ok = ok and p[3] >= 255 - color_tolerance;
                     if (ok) right += 1 else if (wrong == null) wrong = .{ .level = level, .layer = layer, .got = got, .want = want };
                 };
@@ -1018,11 +853,9 @@ pub const SelfTest = struct {
                     most = @max(most, a);
                     least = @min(least, a);
                 }
-                // Albedo i is roughness (i / 16 + 1) / 16 at n.v (i % 16 + 0.5) / 16.
                 self.report(most <= furnace_limit and least > 0, "white furnace of the specular lobe over 16 roughnesses and 16 view angles: albedo from {d:.3} to {d:.6} (at roughness {d:.3}, n.v {d:.3}), at most {d} allowed", .{ least, most, @as(f32, @floatFromInt(at / 16 + 1)) / 16, (@as(f32, @floatFromInt(at % 16)) + 0.5) / 16, furnace_limit });
                 most = 0;
                 least = 1;
-                // Each by itself: `@max` passes over what is not a number.
                 var sound = values[320] < 0.001 and values[321] < 0.001;
                 for (values[256..320]) |a| {
                     sound = sound and a > 0 and a <= furnace_limit;
@@ -1047,8 +880,6 @@ pub const SelfTest = struct {
         }
     }
 
-    /// Check (2a): every id of the frozen lists' frame names a kept pair, of an instance and cluster that
-    /// exist, in the list its material belongs to, and a triangle of that cluster.
     fn checkIds(self: *SelfTest, ids: []align(1) const u32) void {
         var drawn: usize = 0;
         var bad: usize = 0;
@@ -1060,7 +891,6 @@ pub const SelfTest = struct {
             const list = pair / render.pair_capacity;
             const ok = ok: {
                 if (list >= render.list_count) break :ok false;
-                // Pass one's from the list's start, pass two's from its end.
                 const at = pair % render.pair_capacity;
                 if (at >= self.frozen_args[list].draw.instance_count and at < render.pair_capacity - self.frozen_args[render.list_count + list].draw.instance_count) break :ok false;
                 const p = self.frozen_pairs[pair];
@@ -1080,12 +910,9 @@ pub const SelfTest = struct {
         self.report(drawn > 0 and bad == 0, "visibility ids, lod camera 2: {d} pixels drawn from {d} pairs in {d} lists, {d} name no kept pair and triangle (first {?x})", .{ drawn, kept, render.list_count, bad, first_bad });
     }
 
-    /// Check (2b): a CPU rasteriser of the grid gives the same id as the GPU at every pixel at least
-    /// `edge_margin` from any triangle edge: the triangle's own inside one, and none outside all of them.
     fn checkRaster(self: *SelfTest, v: render.View, size: [2]u32, ids: []align(1) const u32) void {
         const grid: GridMesh(grid_side) = .init(2, white_material);
         const inst = self.raster_renderer.baked_instances.items[0];
-        // Screen positions of the corners of each triangle.
         var tris: [grid_side * grid_side * 2][3][2]f32 = undefined;
         for (&tris, 0..) |*t, k| for (t, 0..) |*corner, j| {
             const p: math.Vec3 = grid.vertices[grid.indices[k * 3 + j]].position;
@@ -1099,7 +926,6 @@ pub const SelfTest = struct {
         var first_wrong: ?struct { x: usize, y: usize, got: u32, want: u32 } = null;
         for (0..size[1]) |y| for (0..size[0]) |x| {
             const p: [2]f32 = .{ @as(f32, @floatFromInt(x)) + 0.5, @as(f32, @floatFromInt(y)) + 0.5 };
-            // The triangle whose inside the pixel is in, by the margin; or whether it is outside all by the margin.
             var want: ?u32 = null;
             var clear = true;
             for (tris, 0..) |t, k| {
@@ -1108,7 +934,6 @@ pub const SelfTest = struct {
                 clear = clear and d < -edge_margin;
             }
             if (want == null and !clear) continue;
-            // The grid is the only pair, so it is pair 0 of list 0: its id is the triangle's index.
             const expect = want orelse render.no_id;
             if (want != null) inside += 1 else outside += 1;
             const got = ids[y * size[0] + x];
@@ -1123,15 +948,10 @@ pub const SelfTest = struct {
             self.report(inside > 1000 and outside > 1000, "CPU rasteriser of a {d}-triangle grid: the GPU's id matches at all {d} pixels inside triangles and {d} outside, away from edges", .{ tris.len, inside, outside });
     }
 
-    /// Check (4): the white quad faces the sun, seen from the sun's side straight on, so n.l = n.v = n.h = 1. At
-    /// roughness 1, GGX's D is 1 / pi and the visibility term 1 / 4, so with F0 = 0.04 the sun gives (1 + 0.01) / pi
-    /// of its light, as the CPU's transmittance gives it at the camera; the sky gives (1 + the lobe's albedo) / pi of
-    /// its irradiance, as shaders/sky.slang's skyIrradiance gives it, read by the probe at noon.
     fn checkEnergy(self: *SelfTest, output: [4]u8) void {
         const unit: f32 = render.light_unit;
         const sun = environment.sunLight(self.view().lod.eye[1]);
         const irradiance = self.sky_irradiance * @as(math.Vec3, @splat(unit));
-        // specularAlbedo of shaders/lighting.slang at roughness 1 and n.v 1: 0.04 * 0.45237 - 0.00237.
         const albedo: f32 = 0.04 * (0.468 - 1.04 * 0.015) + (1.04 * 0.015 - 0.018);
         const want = (sun * @as(math.Vec3, @splat(1.01)) + irradiance * @as(math.Vec3, @splat(1 + albedo))) / @as(math.Vec3, @splat(std.math.pi));
         const got = self.energy * @as(math.Vec3, @splat(unit));
@@ -1150,7 +970,6 @@ pub const SelfTest = struct {
         self.report(light_ok and output_ok, "white rough quad facing the noon sun: reads {d:.0} lux per steradian, CPU {d:.0} (within {d}%); exposed {d:.3}, comes out of AgX as {any}, CPU {any} (within {d})", .{ got, want, energy_tolerance * 100, exposed, rgb, expect, output_tolerance });
     }
 
-    /// Checks (3) and (5) and the irradiance table, from the probes of `skyProbes`, at sunset or noon.
     fn checkSky(self: *SelfTest, got: [probe_count]math.Vec3, noon: bool) void {
         const e = if (noon) environment else sunset;
         const name = if (noon) "noon" else "sunset";
@@ -1175,7 +994,6 @@ pub const SelfTest = struct {
             if (noon) "the zenith bluer than red, the horizon brighter than the zenith" else "redder and brighter towards the sun",
         });
 
-        // Check (5): black seen through more and more air approaches the horizon behind it.
         const hazes = got[Probes.haze..][0..haze_distances.len];
         var closer = hazes[0][0] == 0 and hazes[0][1] == 0 and hazes[0][2] == 0;
         for (hazes[0 .. hazes.len - 1], hazes[1..]) |near, far| inline for (0..3) |c| {
@@ -1188,14 +1006,12 @@ pub const SelfTest = struct {
         });
         if (noon) std.log.info("haze at noon: 1 km {any}, 10 km {any} lux per steradian; reference {any}, {any}; {d:.1}% apart", .{ hazes[3] * unit, hazes[5] * unit, sky_reference.haze[0], sky_reference.haze[1], haze_ref * 100 });
 
-        // The irradiance table: its level of light against the sun's, its ground bounce, and its seams.
         const up = got[Probes.up];
         const down = got[Probes.down];
         const level_sun = sun_cpu * top / unit * @as(math.Vec3, @splat(@max(e.sunDirection()[1], 0)));
         const bounce = e.ground_albedo * (level_sun + up / @as(math.Vec3, @splat(e.overhead())));
         var seam: f32 = 0;
         for (0..6) |k| seam = @max(seam, relative(got[Probes.seams + 2 * k], got[Probes.seams + 2 * k + 1]));
-        // The exposure meter's sky, on the CPU, against the table's.
         const meter = @abs(e.sun_illuminance * skyIlluminance(e.sunDirection()[1]) * e.overhead() / render.light_unit / luminance(up) - 1);
         if (noon) {
             const ratio = luminance(up) / luminance(level_sun);
@@ -1204,7 +1020,6 @@ pub const SelfTest = struct {
         } else self.report(luminance(up) > luminance(down) and relative(down, bounce) <= 0.05 and seam <= 0.01 and meter <= 0.05, "sky irradiance at sunset, three times as strong overhead: up {any} lux, more than down {any}, the ground's albedo times sun and sky (5% allowed); across its seams at most {d:.2}% apart, 1% allowed; the exposure meter's sky {d:.1}% off it, 5% allowed", .{ up * unit, down * unit, seam * 100, meter * 100 });
     }
 
-    /// The probes `checkSky` reads, for environment `e` seen from `sky_eye`.
     fn skyProbes(e: Environment) [probe_count]shared.Probe {
         var p: [probe_count]shared.Probe = @splat(.{ .at = @splat(0), .kind = .radiance });
         const a = e.atmosphere;
@@ -1212,7 +1027,6 @@ pub const SelfTest = struct {
             q.* = .{ .kind = .transmittance, .at = .{ (a.ground_radius + t[0]) / 1000, t[1], a.ground_radius / 1000, a.top_radius / 1000 } };
         const sun = e.sunDirection();
         p[Probes.sun] = .{ .kind = .transmittance, .at = .{ (a.ground_radius + sky_eye[1]) / 1000, sun[1], a.ground_radius / 1000, a.top_radius / 1000 } };
-        // The sun's azimuth, in radians from +x towards +z.
         const azimuth = std.math.atan2(sun[2], sun[0]);
         const low = 5 * std.math.rad_per_deg;
         p[Probes.zenith].at = .{ 0, 1, 0, 0 };
@@ -1224,7 +1038,6 @@ pub const SelfTest = struct {
         p[Probes.facing_sun] = .{ .kind = .irradiance, .at = vec4(sun) };
         for (haze_distances, p[Probes.haze..][0..haze_distances.len]) |d, *q| q.* = .{ .kind = .haze, .at = vec4(sky_eye + awayFromSun(e) * @as(math.Vec3, @splat(d))) };
         p[Probes.haze_at_eye] = .{ .kind = .haze, .at = vec4(sky_eye), .colour = haze_colour };
-        // The table folds azimuth about the sun's, so its seams are the fold's two edges and the poles.
         const h: f32 = seam_step / 2.0;
         const pole = std.math.pi / 2.0 - h;
         const across = [6][2][2]f32{
@@ -1259,7 +1072,6 @@ pub const SelfTest = struct {
         };
     }
 
-    /// After the sky's tables are drawn for the step's environment.
     fn drawProbes(self: *SelfTest, f: *gpu.Frame) void {
         const p = skyProbes(if (self.step == .sky_sunset) sunset else environment);
         self.device.writeBuffer(self.probe.probes, 0, std.mem.sliceAsBytes(&p));
@@ -1287,7 +1099,6 @@ pub const SelfTest = struct {
             @memset(level_pixels, texel(level, layer));
             device.writeTexture(texture, @intCast(level), @intCast(layer), std.mem.sliceAsBytes(level_pixels));
         };
-        // Nearest level, so a quad's level is picked even if the GPU's level of detail is a little off.
         const sampler = try device.createSampler(.{ .mip_filter = .nearest, .address_mode = .clamp_to_edge });
 
         var quads: [texture_levels * texture_layers]Quad = undefined;
@@ -1326,7 +1137,6 @@ pub const SelfTest = struct {
         };
     }
 
-    /// The texture quads over the clear colour, with `blend` a quarter of each over it.
     fn drawQuads(self: *SelfTest, f: *gpu.Frame, blend: bool) void {
         const q = self.quads;
         const size = self.device.size();
@@ -1360,14 +1170,11 @@ pub const SelfTest = struct {
     }
 
     fn report(self: *SelfTest, pass: bool, comptime fmt: []const u8, args: anytype) void {
-        // std.log rather than std.debug.print so the browser entry can forward it to the page.
         std.log.info("self-test " ++ fmt ++ ": {s}", args ++ .{if (pass) "pass" else "FAIL"});
         if (!pass) self.failed = true;
     }
 };
 
-/// The occlusion checks' shots of the forest: a cut to each of `lod_cameras`, turning inside it, walking through the
-/// trunk of `tree`, and up to that of `edge`, which hides trees that are voxels: half the forest, however large the `model`.
 fn forestShots(allocator: std.mem.Allocator, model: baked.Mesh, tree: render.Instance, edge: render.Instance) ![]occlusion_test.Shot {
     var shots: std.ArrayList(occlusion_test.Shot) = .empty;
     errdefer shots.deinit(allocator);
@@ -1375,8 +1182,6 @@ fn forestShots(allocator: std.mem.Allocator, model: baked.Mesh, tree: render.Ins
     try turnShots(allocator, &shots, lod_cameras[2].eye);
     try trunkShots(allocator, &shots, tree);
     const side: ?f32 = if (model.voxel_levels.len == 0) null else model.voxel_levels[0].voxel_size * @as(f32, @floatFromInt(@reduce(.Max, @as(@Vector(3, u32), model.voxel_levels[0].dims))));
-    // A trunk before the whole forest, each time then a step nearer: what it hid in the shot before is left out in the first
-    // frame. The first two are for a trunk so thick that the eye is inside it at the others.
     inline for (.{ 1.2, 1.0, 0.5, 0.4 }) |z| {
         const eye = @as(math.Vec3, edge.position) + math.Vec3{ 0, 1.5 * edge.scale, -z * edge.scale };
         try shots.append(allocator, .{ .eye = eye, .target = eye + math.Vec3{ 0.05, 0, 1 }, .name = std.fmt.comptimePrint("{d} m before a trunk at the forest's edge", .{z}), .again = z == 1.0 or z == 0.4, .reference = z == 1.0 or z == 0.4, .voxels_under = if (side) |s| s / 75 else null });
@@ -1384,7 +1189,6 @@ fn forestShots(allocator: std.mem.Allocator, model: baked.Mesh, tree: render.Ins
     return shots.toOwnedSlice(allocator);
 }
 
-/// Eight quarter turns at `eye`, one a frame.
 pub fn turnShots(allocator: std.mem.Allocator, shots: *std.ArrayList(occlusion_test.Shot), eye: math.Vec3) !void {
     inline for (1..9) |k| {
         const a = @as(f32, @floatFromInt(k)) * std.math.pi / 2.0;
@@ -1392,7 +1196,6 @@ pub fn turnShots(allocator: std.mem.Allocator, shots: *std.ArrayList(occlusion_t
     }
 }
 
-/// Walking through the trunk of `tree` 1.5 m up, a step a frame, so the eye is inside it for some.
 pub fn trunkShots(allocator: std.mem.Allocator, shots: *std.ArrayList(occlusion_test.Shot), tree: render.Instance) !void {
     inline for (.{ -2, -1, -0.5, -0.2, -0.1, 0, 0.1, 0.2, 0.5, 1, 2 }) |z| {
         const eye = @as(math.Vec3, tree.position) + math.Vec3{ 0, 1.5 * tree.scale, z * tree.scale };
@@ -1408,7 +1211,6 @@ fn probePosition(i: usize) math.Vec3 {
     return .{ @as(f32, @floatFromInt(i)) * probe_spacing, 0, 0 };
 }
 
-/// The pair lists' arguments, summed.
 fn sum(bytes: []const u8) struct { pairs: u32, kept: u32, triangles: u32 } {
     var s: @typeInfo(@TypeOf(sum)).@"fn".return_type.? = .{ .pairs = 0, .kept = 0, .triangles = 0 };
     for (std.mem.bytesAsSlice(shared.ClusterArgs, bytes[0 .. 2 * render.list_count * @sizeOf(shared.ClusterArgs)])) |a| {
@@ -1419,7 +1221,6 @@ fn sum(bytes: []const u8) struct { pairs: u32, kept: u32, triangles: u32 } {
     return s;
 }
 
-/// How many 4-byte pixels of `bytes` equal `pixel`.
 fn countEqual(bytes: []const u8, pixel: []const u8) usize {
     var n: usize = 0;
     for (0..bytes.len / 4) |p| n += @intFromBool(std.mem.eql(u8, bytes[p * 4 ..][0..4], pixel));
@@ -1430,7 +1231,6 @@ fn centre(size: [2]u32) usize {
     return size[1] / 2 * size[0] + size[0] / 2;
 }
 
-/// The index of the pixel `world` lands in.
 fn pixelOf(v: render.View, size: [2]u32, world: math.Vec3) usize {
     const clip = math.mulVec(v.view_proj, .{ world[0], world[1], world[2], 1 });
     const x: usize = @intFromFloat((clip[0] / clip[3] + 1) / 2 * @as(f32, @floatFromInt(size[0])));
@@ -1438,7 +1238,6 @@ fn pixelOf(v: render.View, size: [2]u32, world: math.Vec3) usize {
     return y * size[0] + x;
 }
 
-/// Pixel `p` of a readback of the scene target, in `render.light_unit`s.
 fn scenePixel(bytes: []const u8, p: usize) math.Vec3 {
     const h = std.mem.bytesAsSlice(f16, bytes[p * 8 ..][0..8]);
     return .{ h[0], h[1], h[2] };
@@ -1448,10 +1247,7 @@ fn luminance(c: math.Vec3) f32 {
     return math.dot(c, .{ 0.2126, 0.7152, 0.0722 });
 }
 
-/// The least distance in pixels from `p` to the edges of the front-facing triangle `t`, positive inside;
-/// negative infinity for a back face.
 fn edgeDistance(t: [3][2]f32, p: [2]f32) f32 {
-    // Pixel y runs down, so a counter-clockwise triangle in clip space has a negative area here.
     const area = (t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[1][1] - t[0][1]) * (t[2][0] - t[0][0]);
     if (area >= 0) return -std.math.inf(f32);
     var least = std.math.inf(f32);
@@ -1464,7 +1260,6 @@ fn edgeDistance(t: [3][2]f32, p: [2]f32) f32 {
     return least;
 }
 
-/// shaders/tone.slang's AgX, mirrored for check (4).
 fn agx(c: math.Vec3) math.Vec3 {
     const inset = [3]math.Vec3{ .{ 0.842479062253094, 0.0423282422610123, 0.0423756549057051 }, .{ 0.0784335999999992, 0.878468636469772, 0.0784336 }, .{ 0.0792237451477643, 0.0791661274605434, 0.879142973793104 } };
     const outset = [3]math.Vec3{ .{ 1.19687900512017, -0.0528968517574562, -0.0529716355144438 }, .{ -0.0980208811401368, 1.15190312990417, -0.0980434501171241 }, .{ -0.0990297440797205, -0.0989611768448433, 1.15107367264116 } };
@@ -1481,12 +1276,10 @@ fn agx(c: math.Vec3) math.Vec3 {
     return std.math.clamp(rowTimes(x, outset), @as(math.Vec3, @splat(0)), @as(math.Vec3, @splat(1)));
 }
 
-/// The row vector `v` times the matrix of rows `m`, as Slang's mul(v, m).
 fn rowTimes(v: math.Vec3, m: [3]math.Vec3) math.Vec3 {
     return m[0] * @as(math.Vec3, @splat(v[0])) + m[1] * @as(math.Vec3, @splat(v[1])) + m[2] * @as(math.Vec3, @splat(v[2]));
 }
 
-/// The unit vector `elevation` radians above the ground at `azimuth` radians from +x towards +z, as a probe's `at`.
 fn direction(azimuth: f32, elevation: f32) [4]f32 {
     return .{ @cos(elevation) * @cos(azimuth), @sin(elevation), @cos(elevation) * @sin(azimuth), 0 };
 }
@@ -1495,13 +1288,11 @@ fn vec4(v: math.Vec3) [4]f32 {
     return .{ v[0], v[1], v[2], 0 };
 }
 
-/// Level and away from `e`'s sun.
 fn awayFromSun(e: Environment) math.Vec3 {
     const sun = e.sunDirection();
     return math.normalize(math.Vec3{ -sun[0], 0, -sun[2] });
 }
 
-/// The largest difference between `a` and `b` over a channel, relative to `b`'s.
 fn relative(a: math.Vec3, b: math.Vec3) f32 {
     return @reduce(.Max, @abs(a - b) / b);
 }

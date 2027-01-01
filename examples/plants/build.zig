@@ -33,7 +33,6 @@ fn grown(b: *std.Build, name: []const u8, recipe: []const u8, life: bagel.Life) 
     });
 }
 
-/// What grows in the clearing (clearing.zig): its name, its recipe and how it does.
 const clearing = [_]struct { []const u8, []const u8, bagel.Life }{
     .{ "oak", "oak", .{} },
     .{ "oak_other", "oak", .{ .seed = 2 } },

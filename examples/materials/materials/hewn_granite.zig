@@ -1,5 +1,3 @@
-//! Pale granite as a mason split it for a kerb: grains of feldspar, quartz and mica, flat scars, and a century's grime.
-
 const material = @import("material");
 const smooth = material.smooth;
 const mix = material.mix;

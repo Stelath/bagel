@@ -1,6 +1,3 @@
-//! The self-test's check of light in a thick cloud (shaders/volumelayer.slang): a flat layer of droplets against what 100 000
-//! photons followed through one gave, and the light in its middle against diffusion's closed form.
-
 const std = @import("std");
 const gpu = @import("../gpu.zig");
 const render = @import("renderer.zig");
@@ -34,14 +31,11 @@ pub const VolumeLightTest = struct {
         };
     }
 
-    /// Renders one frame. Returns null until the readback is checked, then whether the check passed.
     pub fn frame(self: *VolumeLightTest, d: *gpu.Device, r: *render.Renderer) !?bool {
         var f = try d.beginFrame() orelse return null;
         defer f.present();
         if (self.run) {
             const got = std.mem.bytesToValue([6]f32, (d.readback() orelse return null)[0..24]);
-            // Both lobes over all ways; out of the top and the foot; in the middle, 1.007 of 2.0145 deep; and what level ground
-            // gathers of a sky as bright as it is high.
             const want = [6]f32{ 1, 1, 0.173, 0.208, 1.47, 2.0 / 3.0 };
             const within = [6]f32{ 1e-3, 1e-3, 0.1, 0.3, 0.02, 0.01 };
             var pass = true;

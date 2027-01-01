@@ -1,5 +1,3 @@
-//! The earth of `brown_heap.zig` rolled smooth by tyres.
-
 const material = @import("material");
 const trail = @import("stony_trail.zig");
 

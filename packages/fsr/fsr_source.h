@@ -1,5 +1,4 @@
-// Put before each of AMD's own files by build.zig, where they are built from source: what they take from Microsoft's compiler
-// and from a linked Vulkan loader, of which there is neither here.
+// What AMD's files take from Microsoft's compiler and from a linked Vulkan loader, of which there is neither here.
 #pragma once
 #include <cstdint>
 #include <cstdio>
@@ -16,8 +15,7 @@
 // AMD's size holds names of 2-byte characters; here they take 4.
 #undef FFX_SDK_DEFAULT_CONTEXT_SIZE
 #define FFX_SDK_DEFAULT_CONTEXT_SIZE (1024 * 256)
-// How many draws of an effect its views and descriptors outlive. The interpolation counts two for each of the engine's frames, of
-// which the card may still be at the last.
+// The interpolation counts two for each of the engine's frames.
 #undef FFX_MAX_QUEUED_FRAMES
 #define FFX_MAX_QUEUED_FRAMES 6
 
@@ -34,7 +32,7 @@ inline void strcpy_s(char *to, size_t size, const char *from) {
     to[size - 1] = 0;
 }
 
-// Those that AMD calls by name; fsr_source.cpp finds them.
+// Those that AMD calls by name.
 #define FSR_VULKAN(X) \
     X(vkGetDeviceProcAddr) X(vkCreateBuffer) X(vkGetPhysicalDeviceMemoryProperties) X(vkGetPhysicalDeviceProperties) \
     X(vkGetPhysicalDeviceProperties2) X(vkGetPhysicalDeviceFeatures) X(vkGetPhysicalDeviceFeatures2)

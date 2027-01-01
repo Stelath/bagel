@@ -1,4 +1,3 @@
-// Empties the grains' shadows (shaders/graindraw.slang).
 RWStructuredBuffer<uint> veil;
 
 [shader("compute")]

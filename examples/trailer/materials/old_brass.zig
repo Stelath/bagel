@@ -1,5 +1,3 @@
-//! The same in brass gone dark.
-
 const material = @import("material");
 const bare = @import("bare_metal.zig");
 

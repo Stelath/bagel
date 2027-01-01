@@ -1,6 +1,3 @@
-//! Moss, for whatever it grows on: that thing's own shape drawn again in the material `cushion`, swollen where moss thrives
-//! and sunk where it does not, with short shoots all over it. No plant of its own.
-
 const std = @import("std");
 const plant = @import("plant");
 const material = @import("material");
@@ -13,27 +10,19 @@ pub const shoot: plant.Shape = .{ .long = 0.01, .texels = 256, .wide = 0.4, .wid
 } };
 
 pub const Where = struct {
-    /// Metres from one shoot to the next. They are the longer, the further apart.
     apart: f32 = close,
-    /// How well it does: at 0 on top and in patches down the sides, at 1 all round.
     wet: f32 = 0,
-    /// Metres up to which it climbs.
     top: f32 = 1000,
-    /// Metres it is sunk where none grows: more than the furrows of what bears it are deep.
     under: f32 = 0.004,
-    /// Metres it stands off where it does best.
     thick: f32 = 0.026,
 
     const close = 0.0042;
 };
 
-/// Makes moss of all that is drawn in `cushion`, whose vertices start at `first`, with its shoots in the material `shoot`.
 pub fn grow(p: *plant.Plant, first: usize, where: Where) !void {
     const moss = swell(p, first, where);
     for (try p.over("cushion", .{ .apart = where.apart, .up = -0.5 })) |s| {
-        // On the cushion's side `way` leans off its bearer's, but by little.
         const thrives, _ = moss.thrives(s.at, s.way);
-        // Round the cushion they stand ever further apart, straight out of what bears it.
         const ring = material.smooth(-0.6, 0.05, thrives);
         if (p.random.float(f32) > ring * ring) continue;
         const long = p.between(0.006, 0.014) * (where.apart / Where.close) * (0.5 + 0.5 * ring);
@@ -44,7 +33,6 @@ pub fn grow(p: *plant.Plant, first: usize, where: Where) !void {
     }
 }
 
-/// Lifts what is drawn from the vertex `first` on where moss thrives, as snow lies too, and sinks the rest of it.
 pub fn swell(p: *plant.Plant, first: usize, where: Where) Moss {
     const moss: Moss = .{ .phase = p.stray(3), .where = where };
     for (p.mesh.positions.items[first..], p.mesh.normals.items[first..]) |*at, *n| {
@@ -59,7 +47,6 @@ pub fn swell(p: *plant.Plant, first: usize, where: Where) Moss {
     return moss;
 }
 
-/// The lowest `long` metres or more of a trunk, to be drawn again in `cushion`.
 pub fn foot(a: plant.Axis, long: f32) plant.Axis {
     var n: usize = 2;
     var sum = plant.length(a.points[1] - a.points[0]);
@@ -75,7 +62,6 @@ const Moss = struct {
     phase: V,
     where: Where,
 
-    /// Metres it stands above what bears it at `q`, whose side there faces `out`: less than 0 where none grows.
     fn thick(m: Moss, q: V, out: V) f32 {
         const well, const lumps = m.thrives(q, out);
         return m.where.thick * material.smooth(0, 0.7, well) * lumps - m.sunk(well);
@@ -85,7 +71,6 @@ const Moss = struct {
         return m.where.under * material.smooth(0.08, -0.05, well);
     }
 
-    /// How well it does there, from 0 on so well that it makes a cushion, and how lumpy that is, about 1.
     fn thrives(m: Moss, q: V, out: V) struct { f32, f32 } {
         const a = q * plant.splat(7) + m.phase;
         const b = q * plant.splat(31) + m.phase;
@@ -97,7 +82,6 @@ const Moss = struct {
     }
 };
 
-/// Between the shoots and beyond where they can be told apart.
 pub const Cushion = struct {
     pub const size = .{ 0.4, 0.4 };
     pub const cell = 0.008;

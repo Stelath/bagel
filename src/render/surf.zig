@@ -1,7 +1,3 @@
-//! White water over breaking waves: millions of parcels that the live water's crests throw forward (shaders/surfparcel.slang),
-//! which fly, meet, fill the roll that tumbles before the front and come to foam. They are counted into bricks of small cells that exist only
-//! where there are any (shaders/surfbricks.slang), and marched along each sightline (shaders/surfview.slang).
-//! A sea asks for them with `parcels`; without, nothing here is made or run.
 const std = @import("std");
 const gpu = @import("../gpu.zig");
 const Renderer = @import("renderer.zig").Renderer;
@@ -11,24 +7,17 @@ const Live = @import("live.zig").Live;
 const flow = @import("flow.zig");
 const R = gpu.Resource;
 
-/// Cells a side of a brick; how many bricks there are to a cell of the live water at most; how they lie in their texture; how
-/// many lie upwards. All but `finer` mirrored in shaders/surf.slang.
 const brick = 8;
 const finer = 2;
 const pool = [3]u32{ 128, 32, 32 };
 const tall = 48;
 const held = pool[0] * pool[1] * pool[2] * brick * brick * brick;
-/// Words of its `tally`, and where each indirect dispatch's three are, in bytes.
 const slots = 16;
 const at_clears = 16;
 const parcel_bytes = 32;
 
-/// Mirrors `Surf` in shaders/surf.slang.
 const Uniform = extern struct { corner: [4]f32, clock: [4]f32, eye: [4]f32, drops: [4]f32 };
 
-/// The passes: the tally begun, the roll mapped and the crests listed, the parcels' step; the bricks taken away, those wanted
-/// marked and numbered, what there is to clear and fill told; water and push cleared, the parcels counted, the counts of larger
-/// cells taken together, the texture filled.
 const passes = 12;
 
 pub const Surf = struct {
@@ -36,16 +25,12 @@ pub const Surf = struct {
     uniform: gpu.Buffer,
     buffers: [8]gpu.Buffer,
     texture: gpu.Texture,
-    /// The roll before the waves, for each cell of the live water.
     rolls: gpu.Texture,
-    /// How what is seen there goes, metres a second along x and z: the live water's `flow`, and the roll over it.
     moves: gpu.Texture,
     pipelines: [passes]gpu.ComputePipeline,
-    /// Those that read the live water, for each of the buffers it is in by turns.
     groups: [2][passes]gpu.BindGroup,
     views: [2]gpu.RenderPipeline,
     clamp: gpu.Sampler,
-    /// For the depth it was made with.
     view: ?gpu.BindGroup = null,
     last: f64 = 0,
 
@@ -119,15 +104,11 @@ pub const Surf = struct {
         d.destroyTexture(self.moves);
     }
 
-    /// After the live water's own steps.
     pub fn advance(self: *Surf, r: *Renderer, frame: *gpu.Frame, sea: *const Sea, live: *const Live, eye: @Vector(3, f32), seconds: f64) void {
-        // White water stands up to three times as high as the swell: over a high one, bricks twice as wide reach over it, and there
-        // are enough of them. shortcut: past 1.5 m of swell its top is cut off; wider ones yet, once a game has such a sea.
         const fine: u32 = if (sea.settings.swell > 0.5) finer / 2 else finer;
         const cell = live.detail.cell() / @as(f32, @floatFromInt(fine * brick));
         const u: Uniform = .{
             .corner = .{ live.detail.cell() * @as(f32, @floatFromInt(live.corner[0])), sea.settings.level - cell * brick * tall / 4, live.detail.cell() * @as(f32, @floatFromInt(live.corner[1])), cell },
-            // A higher sea has more white water to fill, and is seen from farther off.
             .clock = .{ @floatCast(@mod(seconds, 4096)), @floatCast(std.math.clamp(seconds - self.last, 0, 1.0 / 20.0)), 8e-9 * @max(1, sea.settings.swell / 0.23), @floatFromInt(self.count) },
             .eye = .{ eye[0], eye[1], eye[2], @floatFromInt(live.detail.side * fine) },
             .drops = .{ 0.0015, 1.5, 0, 0 },
@@ -152,7 +133,6 @@ pub const Surf = struct {
         }
     }
 
-    /// Over `scene`, which the sea is in.
     pub fn draw(self: *Surf, r: *Renderer, frame: *gpu.Frame, scene: gpu.Texture, depth: gpu.Texture, weather: bool) !void {
         const water = &r.water.?;
         if (self.view == null) self.view = try r.device.createBindGroup(self.views[0], &([_]R{ .{ .buffer = r.view_buffer }, .{ .buffer = self.uniform }, .{ .buffer = water.live.uniform }, .{ .buffer = water.sea.?.medium }, .{ .buffer = self.buffers[1] }, .{ .texture = self.texture }, .{ .sampler = self.clamp }, .{ .texture = depth } } ++ r.sky.resources()));

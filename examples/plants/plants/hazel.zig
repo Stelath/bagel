@@ -1,6 +1,3 @@
-//! A hazel of the shrub layer: arching stems from one stool, thin branches and big toothed leaves. `-Dwilt` turns them and
-//! lets them fall; at 1 it is winter's bare brush.
-
 const std = @import("std");
 const plant = @import("plant");
 const material = @import("material");
@@ -12,8 +9,6 @@ pub const materials = .{
     .young = plant.Leaf(young()),
 };
 
-// Outline and how much comes through as four scanned leaves have them, and their colour less the gloss in it, which the light adds
-// by itself, and a sixth of its red, by photographs; it holds them 20 degrees off level.
 const blade: plant.Shape = .{ .long = 0.1, .texels = 4096, .wide = 0.76, .widest = 0.55, .foot = 0.42, .tip = 0.72, .drawn = 0.055, .heart = 0.05, .stalk = 0.11, .teeth = 42, .bite = 0.045, .veins = 7, .slant = 0.8, .pleat = 0.0085, .curl = 0.35, .fold = 0.1, .roll = -0.12, .wave = 0.015, .ribbed = 2, .across = 4, .varied = 0.12, .tilt = .{ 20, 23 }, .roughness = 0.7, .through = .{ 1.4, 1.28, 0.06 }, .tones = &.{
     .{ .young = .{ 0.054, 0.106, 0.029 }, .old = .{ 0.056, 0.107, 0.029 }, .vein = .{ 0.056, 0.100, 0.030 }, .dry = 0.002, .spots = -0.1 },
     .{ .young = .{ 0.047, 0.097, 0.029 }, .old = .{ 0.050, 0.099, 0.029 }, .vein = .{ 0.052, 0.092, 0.029 }, .dry = 0.002, .spots = -0.5 },
@@ -24,7 +19,6 @@ const blade: plant.Shape = .{ .long = 0.1, .texels = 4096, .wide = 0.76, .widest
     .{ .young = .{ 0.15, 0.080, 0.032 }, .old = .{ 0.21, 0.12, 0.050 }, .vein = .{ 0.12, 0.07, 0.035 }, .edge = .{ 0.08, 0.045, 0.02 }, .dry = 0.08, .spots = 0.7 },
 } };
 
-/// The two or three at the end of a shoot that still grows: small, folded, deep in its pleats, yellow-green or reddish.
 fn young() plant.Shape {
     var s = blade;
     s.texels = 1024;
@@ -42,11 +36,9 @@ fn young() plant.Shape {
     return s;
 }
 
-/// A stool of slender stems, each with side shoots in two rows: 3 m high when grown and as wide, leaf on leaf from the ground up.
 pub fn make(p: *plant.Plant) !void {
     const stems: u32 = @intFromFloat(6 + 12 * @min(p.age, 1));
     const high = 3 * p.age;
-    // The stool they all come out of, a low knob of old wood.
     const old = @sqrt(@min(p.age, 1));
     try p.wood("bark", try p.grow(.{ .at = .{ 0, -0.2, 0 }, .long = 0.2 + 0.05 * old, .thick = .{ 0.13 * old, 0.06 * old }, .wander = 0.1, .steps = 4, .gnarl = 0.3, .foot = .{ .roots = 5, .reach = 1, .high = 0.55 } }));
     for (0..stems) |i| {
@@ -54,7 +46,6 @@ pub fn make(p: *plant.Plant) !void {
         const turn = plant.golden * @as(f32, @floatFromInt(i));
         const out: plant.V = .{ @cos(turn), 0, @sin(turn) };
         const lean = 0.05 + 0.5 * @sqrt(outward) + p.between(-0.05, 0.05);
-        // From wands to poles.
         const stout = 0.55 + 1.1 * p.random.float(f32) * p.random.float(f32) + 0.25 * (1 - outward);
         const stem = try p.grow(.{ .at = out * plant.splat(old * (0.02 + 0.09 * outward)) - plant.V{ 0, 0.08, 0 }, .way = plant.up + out * plant.splat(@tan(lean)), .long = high * (1 - 0.35 * outward) * @min(0.55 + 0.45 * stout, 1.05), .thick = .{ 0.0062 * high * stout, 0.0024 }, .wander = 0.2, .steps = 9, .foot = .{ .roots = 3, .high = 3 } });
         try p.wood("bark", stem);
@@ -65,7 +56,6 @@ pub fn make(p: *plant.Plant) !void {
                 try shoot(p, t.at, t.lean(if (t.t > 0.99) 0 else 0.8), 3 + p.random.uintLessThan(u32, 4));
         }
     }
-    // This year's, straight out of the stool.
     for (0..stems) |i| {
         const turn = plant.golden * @as(f32, @floatFromInt(i)) + 1;
         const out: plant.V = .{ @cos(turn), 0, @sin(turn) };
@@ -73,7 +63,6 @@ pub fn make(p: *plant.Plant) !void {
     }
 }
 
-/// A side shoot, which goes in a zigzag from leaf to leaf: they stand in two rows, the largest at its end.
 fn shoot(p: *plant.Plant, at: plant.V, way: plant.V, leaves: u32) !void {
     const side = plant.unit(plant.cross(plant.up, way) + p.stray(0.1));
     const fallen = material.smooth(0.3, 1, p.wilt);
@@ -89,14 +78,12 @@ fn shoot(p: *plant.Plant, at: plant.V, way: plant.V, leaves: u32) !void {
         twig.radii[i] = 0.0016 - 0.0007 * t;
         defer hand = -hand;
         const off = if (i == leaves) ahead else plant.unit(ahead * plant.splat(0.5) + side * plant.splat(0.85 * hand));
-        // The bud in the angle.
         const bud: plant.V = twig.points[i] + ahead * plant.splat(0.001);
         try p.wood("twig", .{ .points = try p.gpa.dupe(plant.V, &.{ bud, bud + plant.unit(ahead + off) * plant.splat(0.005) }), .radii = try p.gpa.dupe(f32, &.{ 0.00145, 0.0006 }) });
         if (p.random.float(f32) < fallen) continue;
         try p.leaf("leaf", twig.points[i], off, plant.up, large * (0.06 + 0.075 * t) * p.between(0.8, 1.2));
     }
     try p.wood("twig", twig);
-    // What still grows nods over from its end.
     if (p.wilt > 0 or p.random.float(f32) < 0.45) return;
     const tip: plant.Axis = .{ .points = try p.gpa.alloc(plant.V, 4), .radii = try p.gpa.dupe(f32, &.{ 0.0010, 0.0009, 0.0008, 0.0006 }) };
     var ahead = plant.unit(way + plant.up * plant.splat(0.6) + p.stray(0.1));

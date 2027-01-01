@@ -1,5 +1,3 @@
-//! `cliff_rock` as it lies where it was blasted out not long ago: sharp, still greyer than the hill. Its layers hardly show: on a stone a metre long they look like the grain of wood.
-
 const material = @import("material");
 const rock = @import("cliff_rock.zig");
 

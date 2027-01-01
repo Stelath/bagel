@@ -1,16 +1,10 @@
-"""Makes one glTF model of a scene from https://benedikt-bitterli.me/resources in its Tungsten form, with Python and Pillow:
-
-    python3 tools/import.py <scene>/scene.json <out>.glb [NODE=MeshNNN,MeshNNN...]
-
-All of it is one node, "room", but for the meshes named after others, which are left out of that. Prints the way to the
-sun, where the scene has one, and the camera."""
+# https://benedikt-bitterli.me/resources, in its Tungsten form.
 import io, json, math, os, struct, sys
 from array import array
 from PIL import Image
 
 
 def turned(t):
-    """Of a transform its rows: scale, then the turn (z, x, y in turn, degrees), then the place."""
     s, p = t.get("scale", 1), t.get("position", [0, 0, 0])
     s = s if isinstance(s, list) else [s] * 3
     (sx, cx), (sy, cy), (sz, cz) = [(math.sin(a), math.cos(a)) for a in map(math.radians, t.get("rotation", [0, 0, 0]))]
@@ -47,13 +41,10 @@ def read(path):
     return v, [struct.unpack_from("<3I", b, at + 8 + 16 * i) for i in range(t)]
 
 
-# Metres a loose sheet is thick: sides that share their corners would be simplified away as a body without any volume.
 SHEET = 0.002
 
 
 def faced(corners):
-    """The triangles, as triples of places in `corners`, with their fronts outwards where they close a body, and with both
-    sides where they are a loose sheet: the engine draws fronts only, and Tungsten either side."""
     root = list(range(len(corners)))
 
     def find(i):
@@ -77,7 +68,6 @@ def faced(corners):
         ways = [1 if corners[i][k] == min(edge) else -1 for i in near for k in range(3) if len(edge) == 2 and frozenset((corners[i][k], corners[i][(k + 1) % 3])) == edge]
         if sum(ways) != 0:
             loose.add(find(near[0]))
-    # Of each triangle: as it is, turned round.
     return [(True, True) if find(i) in loose else (volume[find(i)] > 0, volume[find(i)] <= 0) for i in range(len(corners))]
 
 
@@ -96,13 +86,11 @@ def material(m, images):
         p["metallicFactor"] = 1
     if kind != "lambert":
         p["roughnessFactor"] = math.sqrt(m["roughness"]) if "roughness" in m else 0.1
-    # No paint sends back all that falls on it.
     p["baseColorFactor"] = [min(a, 0.9) for a in albedo] + [1]
     return out
 
 
 def picture(path):
-    """The picture as a PNG as wide as high, a power of two, which the engine's textures have to be."""
     image = Image.open(path).convert("RGB")
     side = 1 << round(math.log2(max(image.size)))
     data = io.BytesIO()
@@ -133,7 +121,6 @@ def main(scene, out, nodes):
         if p["type"] != "mesh":
             continue
         m = p["bsdf"] if isinstance(p["bsdf"], dict) else known[p["bsdf"]]
-        # shortcut: glass is left out, add panes when a scene needs its shine
         if m["type"] in ("dielectric", "rough_dielectric", "thinsheet", "null"):
             continue
         name = os.path.basename(p["file"])[:-4]

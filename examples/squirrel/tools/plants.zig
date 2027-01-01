@@ -1,4 +1,4 @@
-//! What grows and lies on the forest floor, after `geo_floor.py` of the film (README.md).
+//! After `geo_floor.py` of the film (README.md).
 
 const std = @import("std");
 const layout = @import("layout");
@@ -25,7 +25,6 @@ pub fn make(t: Tool) !void {
     try acorn(t);
 }
 
-/// Four corners as a face seen from both sides.
 fn quad(m: *Mesh, name: []const u8, corners: [4]V, n: V, uvs: [4][2]f32) !void {
     const first: u32 = @intCast(m.positions.items.len);
     for (corners, uvs) |p, uv| _ = try m.vertex(p, n, uv);
@@ -33,7 +32,6 @@ fn quad(m: *Mesh, name: []const u8, corners: [4]V, n: V, uvs: [4][2]f32) !void {
     try m.triangle(name, .{ first, first + 2, first + 3 });
 }
 
-/// A tuft 27 mm across: shoots like small firs that lean out from its middle, their leaflets in a spiral.
 fn moss(t: Tool, i: usize) !void {
     var m = t.mesh();
     const shoots = 95;
@@ -52,7 +50,6 @@ fn moss(t: Tool, i: usize) !void {
             const s = 0.12 + 0.88 * @as(f32, @floatFromInt(j)) / (leaflets - 1);
             const at = root + way * splat(long * s) + bend * splat(s * s);
             const b = turn + golden * @as(f32, @floatFromInt(j));
-            // Flat out at the foot, closed into a bud at the tip.
             const out = unit(side * splat(@cos(b)) + cross(way, side) * splat(@sin(b)) + way * splat(0.55 + 1.6 * s * s * s));
             const reach = 0.0021 * (1.15 - 0.45 * s) * t.between(0.8, 1.2);
             const wide = unit(cross(out, way)) * splat(0.165 * reach);
@@ -63,7 +60,6 @@ fn moss(t: Tool, i: usize) !void {
     try t.write(m, t.numbered("moss_{d}", i));
 }
 
-/// A fern's frond a metre long that arches over from its foot along x.
 fn frond(t: Tool, i: usize) !void {
     var m = t.mesh();
     const n = 40;
@@ -103,7 +99,6 @@ fn frond(t: Tool, i: usize) !void {
                     const out = unit(across * splat(s) + along * splat(0.32));
                     const tip = at + out * splat(wide) - up * splat(0.18 * wide);
                     const middle = at + out * splat(0.62 * wide);
-                    // Each its own colour from rib to tip.
                     try quad(&m, "fern", .{ at - half * splat(0.9), middle - half * splat(1.02), tip + half * splat(0.1), at + half * splat(0.95) + out * splat(0.35 * wide) }, up + out * splat(0.25), .{ .{ tint, 0.9 }, .{ tint, 0.4 }, .{ tint, 0.05 }, .{ tint, 0.6 } });
                 }
             }
@@ -112,7 +107,6 @@ fn frond(t: Tool, i: usize) !void {
     try t.write(m, t.numbered("frond_{d}", i));
 }
 
-/// Three folded hearts on a stalk.
 fn sorrel(t: Tool, i: usize) !void {
     var m = t.mesh();
     const high = t.between(0.045, 0.080);
@@ -158,12 +152,10 @@ fn sorrel(t: Tool, i: usize) !void {
     try t.write(m, t.numbered("sorrel_{d}", i));
 }
 
-/// `p` turned by `a` about y.
 fn spin(p: V, a: f32) V {
     return .{ p[0] * @cos(a) - p[2] * @sin(a), p[1], p[0] * @sin(a) + p[2] * @cos(a) };
 }
 
-/// A turned shape of a mushroom's flesh, `rim` from its middle.
 fn turned(t: Tool, m: *Mesh, flesh: Flesh, knots: []const [2]f32, rows: usize, sides: u32, rim: ?f32) !usize {
     const profile = try t.gpa.alloc([2]f32, rows);
     for (profile, 0..) |*p, k| p.* = curve(knots, @as(f32, @floatFromInt(k)) / @as(f32, @floatFromInt(rows - 1)));
@@ -173,7 +165,6 @@ fn turned(t: Tool, m: *Mesh, flesh: Flesh, knots: []const [2]f32, rows: usize, s
     return first;
 }
 
-/// Catmull and Rom's curve through `knots` at `f`, 0 to 1.
 fn curve(knots: []const [2]f32, f: f32) [2]f32 {
     const at = f * @as(f32, @floatFromInt(knots.len - 1));
     const k: usize = @min(@as(usize, @intFromFloat(at)), knots.len - 2);
@@ -184,7 +175,6 @@ fn curve(knots: []const [2]f32, f: f32) [2]f32 {
     return p;
 }
 
-/// `n` gills under a cap, out from `a` to `b` (out and up), `deep` at the most.
 fn gills(m: *Mesh, flesh: Flesh, a: [2]f32, b: [2]f32, n: usize, deep: f32) !void {
     for (0..n) |k| {
         const turn = std.math.tau * @as(f32, @floatFromInt(k)) / @as(f32, @floatFromInt(n));
@@ -202,14 +192,12 @@ fn gills(m: *Mesh, flesh: Flesh, a: [2]f32, b: [2]f32, n: usize, deep: f32) !voi
     }
 }
 
-/// A small mushroom with a thin bell of a cap, which the light goes through.
 fn bonnet(t: Tool, i: usize) !void {
     var m = t.mesh();
     const r: f32 = if (i == 0) 0.0125 else 0.0100;
     const h = r * @as(f32, if (i == 0) 1.0 else 1.25);
     const high: f32 = if (i == 0) 0.052 else 0.043;
     const cap = try turned(t, &m, .bonnet, &.{ .{ r * 0.1, h * 0.82 }, .{ r * 0.45, h * 0.62 }, .{ r * 0.80, h * 0.27 }, .{ r * 0.965, -0.0002 }, .{ r, 0.0002 }, .{ r * 0.86, h * 0.33 }, .{ r * 0.55, h * 0.74 }, .{ r * 0.20, h }, .{ 1e-5, h * 1.02 } }, 40, 60, r);
-    // Creased over each gill.
     for (m.positions.items[cap..]) |*p| p[1] -= 0.00028 * std.math.clamp((std.math.hypot(p[0], p[2]) / r - 0.35) / 0.65, 0, 1) * (0.5 * @cos(30 * std.math.atan2(p[2], p[0])) + 0.5);
     try gills(&m, .bonnet_gill, .{ 0.0009, h * 0.74 }, .{ r * 0.955, h * 0.03 }, 30, h * 0.16);
     var points: [16]V = undefined;
@@ -228,7 +216,6 @@ fn bonnet(t: Tool, i: usize) !void {
     try t.write(m, t.numbered("bonnet_{d}", i));
 }
 
-/// A stout brown one, its cap 92 mm across.
 fn bolete(t: Tool) !void {
     var m = t.mesh();
     const r = 0.046;
@@ -248,7 +235,6 @@ fn wobble(m: *Mesh, first: usize, by: f32) void {
     }
 }
 
-/// The red one with white warts.
 fn agaric(t: Tool) !void {
     var m = t.mesh();
     const r = 0.040;
@@ -271,7 +257,6 @@ fn agaric(t: Tool) !void {
     try t.write(m, "agaric");
 }
 
-/// A ball of radii `size`, dented by up to `dent` of them in a pattern that `phase` picks.
 pub fn ball(m: *Mesh, name: []const u8, at: V, size: V, phase: V, dent: f32, rings: u32, sides: u32) !void {
     const first: u32 = @intCast(m.positions.items.len);
     for (0..rings) |j| for (0..sides + 1) |i| {
@@ -306,7 +291,6 @@ fn grass(t: Tool, i: usize) !void {
     try t.write(m, t.numbered("grass_{d}", i));
 }
 
-/// A dead twig, crooked and forked.
 fn stick(t: Tool, i: usize) !void {
     var m = t.mesh();
     const step = 0.004;
@@ -340,7 +324,6 @@ fn stick(t: Tool, i: usize) !void {
     try t.write(m, t.numbered("stick_{d}", i));
 }
 
-/// Bare soil at arm's length, 12 cm square: worn crumbs of every size, torn scraps of leaf and rootlets.
 fn crumbs(t: Tool, i: usize) !void {
     var m = t.mesh();
     for (0..1250) |_| {
@@ -349,7 +332,6 @@ fn crumbs(t: Tool, i: usize) !void {
         const first = m.positions.items.len;
         const rings: u32 = if (r < 0.0006) 4 else if (r < 0.0016) 6 else 11;
         try worn(t, &m, at, V{ r * t.between(0.85, 1.2), r * t.between(0.6, 0.95), r * t.between(0.7, 1.05) }, rings, 2 * rings - 3);
-        // Each crumb a column of its own.
         const tint = t.random.float(f32);
         for (m.uvs.items[first..]) |*uv| uv[0] = tint;
     }
@@ -389,7 +371,6 @@ fn crumbs(t: Tool, i: usize) !void {
     try t.write(m, t.numbered("crumbs_{d}", i));
 }
 
-/// A crumb: a polyhedron with worn edges.
 fn worn(t: Tool, m: *Mesh, at: V, size: V, rings: u32, sides: u32) !void {
     var faces: [11]V = undefined;
     for (&faces) |*f| f.* = t.way() / splat(t.between(0.60, 1.0));
@@ -418,7 +399,6 @@ fn worn(t: Tool, m: *Mesh, at: V, size: V, rings: u32, sides: u32) !void {
     for (0..rings - 1) |j| for (0..sides) |i| try m.cell("soil", first, sides, @intCast(i), @intCast(j));
 }
 
-/// An acorn 26 mm long on its side's axis, its tip up and its middle at the origin: nut, cup and stalk.
 fn acorn(t: Tool) !void {
     var m = t.mesh();
     const r = 0.0084;
@@ -430,7 +410,6 @@ fn acorn(t: Tool) !void {
     try m.lathe("nut", &profile, 72, .{ 1, 1 });
     for (m.uvs.items[from..], m.positions.items[from..]) |*uv, p| uv[1] = std.math.clamp((p[1] + 0.4 * l) / (0.945 * l), 0.01, 0.99);
 
-    // The cup's scales lie in the spiral that a pine cone's do.
     const cup = [_][2]f32{ .{ 1e-5, -0.0110 }, .{ 0.0035, -0.0108 }, .{ 0.0078, -0.0078 }, .{ 0.0098, -0.0022 }, .{ 0.0099, 0.0012 }, .{ 0.0093, 0.0017 }, .{ 0.0086, 0.0010 }, .{ 0.0084, -0.0040 } };
     const rows: usize = 170;
     const sides: usize = 260;

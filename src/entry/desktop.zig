@@ -1,5 +1,3 @@
-//! Desktop entry point. The engine owns `main`; the game supplies `init` and `update`.
-
 const std = @import("std");
 const bagel = @import("bagel");
 const game = @import("game");
@@ -7,28 +5,18 @@ const game = @import("game");
 const Window = bagel.platform.Window;
 
 const bench_frames = 300;
-/// Drawn before those of a view with light indoors, untimed.
 const warm_frames = 90;
-/// A driver that has not met the game yet compiles all its shaders before the first frame, as the self-test's checks do before theirs.
 const watchdog_seconds = 120;
 
-/// Frames the self-test or the benchmark has finished, for `watchdog`.
 var finished = std.atomic.Value(u32).init(0);
 
 pub fn main(init: std.process.Init) !u8 {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     var mode: []const u8 = "";
-    // With `--size WIDTHxHEIGHT` the drawable is exactly that many pixels, whatever the window and screen.
     var fixed_size: ?[2]u32 = null;
     var windowed = false;
-    // With `--sound` a `--sequence` also writes what it sounds like, as a WAV file beside it.
     var sound = false;
     var shot: Shot = .{};
-    // Diagnostics: `--passes` times the benchmark pass by pass, `--split` says where its triangles go, `--without
-    // PART` switches a part of culling, the sun's shadows or their cache, the indirect light, the scene's exposure
-    // meter, the anti-aliasing, the world's canopy, its water, the water's ripples, the water that moves by itself, its grass, the lens or the grade off, `--tint-cascades` tints the sun's light by its shadow
-    // cascade, `--error PX` draws clusters at that many pixels of error instead of one, `--switch PX` draws meshes from
-    // their voxel form below that many pixels (0: never), `--scale S` draws the scene at S of the surface.
     var passes = false;
     var split = false;
     var culling: bagel.Culling = .{};
@@ -89,7 +77,6 @@ pub fn main(init: std.process.Init) !u8 {
             continue;
         }
         if (std.mem.eql(u8, args[i], "--light-scene")) {
-            // For the build: writes what the light is baked from, with the meshes where the rest of the arguments say.
             if (i + 1 >= args.len) return usage();
             light_scene = args[i + 1];
             bagel.findMeshes(args[i + 2 ..]);
@@ -190,9 +177,7 @@ pub fn main(init: std.process.Init) !u8 {
             for (&look) |*v| v.* = std.fmt.parseFloat(f32, parts.next() orelse return usage()) catch return usage();
             shot.look = look;
         } else if (@hasDecl(game, "option") and try game.option(args[i], value orelse return usage())) {
-            // The game's own.
         } else if (!std.mem.eql(u8, args[i], "--size")) {
-            // A mistyped option must not turn a self-test into an ordinary windowed run.
             return usage();
         } else {
             i += 1;
@@ -218,19 +203,14 @@ pub fn main(init: std.process.Init) !u8 {
     }
     const smoke = std.mem.eql(u8, mode, "--smoke");
     const bench = std.mem.eql(u8, mode, "--bench");
-    // The self-test and the benchmark draw offscreen unless `--window` is given, so nothing on screen can slow
-    // or stop them and no window pops up.
     const offscreen = (smoke or bench or shot.path != null or light_scene != null) and !windowed;
-    // 1280 wide with the drawable's shape, so a `--size` frame shows unstretched.
     var window = try Window.open(bagel.name, if (offscreen) null else if (fixed_size) |s| .{ 1280, @max(1, 1280 * s[1] / s[0]) } else .{ 1280, 720 });
     defer window.close();
-    // After the window: the watchdog's clock is SDL's, and SDL set up from two threads at once leaks a copy of the
-    // environment.
+    // SDL set up from two threads at once leaks a copy of the environment.
     if (smoke or bench) (try std.Thread.spawn(.{}, watchdog, .{mode})).detach();
     var device = try bagel.gpu.Device.init(window.handle);
     defer device.deinit();
     if (fixed_size) |s| device.resize(s[0], s[1]);
-    // The self-test and the benchmark take no input.
     var ignored: bagel.Input = .{};
 
     if (smoke) {
@@ -257,7 +237,6 @@ pub fn main(init: std.process.Init) !u8 {
         if (sound) app.audio.?.lead = sound_frames;
     }
     defer if (app.audio) |m| init.gpa.destroy(m);
-    // Before the game's `init`, which may fit it to its world.
     if (weather) |w| app.environment.weather = w;
     if (wind) |speed| app.environment.weather.wind_speed = speed;
     try game.init(&app);
@@ -268,7 +247,6 @@ pub fn main(init: std.process.Init) !u8 {
         return 0;
     }
     if (bagel.baked_light and effects.baked_light != false) app.loadLight() catch |err| std.log.warn("the baked light is not there, so the live light does it all: {t}", .{err});
-    // An explicit clear-sky capture overrides a sample's default weather.
     if (weather) |w| if (!w.on()) {
         app.environment.weather = w;
         app.environment.exposure = app.environment.meteredExposure();
@@ -304,8 +282,6 @@ pub fn main(init: std.process.Init) !u8 {
     if (passes) device.timePasses(true);
 
     if (shot.path) |path| return writeFrames(&app, &device, init.io, path, shot);
-    // The benchmark measures views 0 to 2 of `App.bench_view`, one after the other, or `--view`'s, once its world is
-    // loaded.
     const views: []const u32 = if (shot.views.len > 0) shot.views else &.{ 0, 1, 2 };
     var measured: usize = 0;
     if (bench) try startBenchView(&app, views[0], shot);
@@ -315,7 +291,6 @@ pub fn main(init: std.process.Init) !u8 {
     var gpu_seconds: f64 = 0;
     var gpu_frames: u32 = 0;
     var samples: [bench_frames]u64 = undefined;
-    // Only play opens a device, once the game is ready.
     const speaker = if (app.audio) |m| bagel.Speaker.open(m) else null;
     defer if (speaker) |s| s.close();
     var breakdown: Breakdown = .{};
@@ -336,14 +311,13 @@ pub fn main(init: std.process.Init) !u8 {
             gpu_seconds = 0;
             gpu_frames = 0;
             breakdown = .{};
-            _ = device.gpuTime(); // a time from the readback frames of view 0
+            _ = device.gpuTime();
         }
         if (fixed_size == null and window.handle != null) {
             const s = window.pixelSize();
             if (s[0] > 0 and s[1] > 0 and !std.meta.eql(s, device.size())) device.resize(s[0], s[1]);
         }
         const now = bagel.platform.now();
-        // A fixed step in the benchmark so every run sees the same camera path.
         const dt: f32 = if (bench) @floatCast(shot.step) else @floatCast(@as(f64, @floatFromInt(now - last)) / std.time.ns_per_s);
         last = now;
         app.frame_seconds = dt;
@@ -366,15 +340,11 @@ pub fn main(init: std.process.Init) !u8 {
     return 0;
 }
 
-/// `--passes`: GPU time per kind of pass, summed over the benchmark's frames. A frame's times arrive with a later
-/// frame, so labels wait as long: even with a still camera the frames differ, by the shadows that are drawn again.
 const Breakdown = struct {
-    // Every label `Renderer.pass_labels` can hold, and the sky.
     names: [129][]const u8 = undefined,
     seconds: [129]f64 = @splat(0),
     count: usize = 0,
     frames: u32 = 0,
-    /// The labels of this frame and those before it, and how many each has.
     waiting: [lag + 1][128][]const u8 = undefined,
     waits: [lag + 1]?usize = @splat(null),
     firsts: [lag + 1]usize = @splat(0),
@@ -411,15 +381,6 @@ const Breakdown = struct {
     }
 };
 
-/// What `--frame FILE` draws: the game's first view, or bench view `--view N`, or `--look` from x,y,z towards
-/// x,y,z; several views, as `--view 9,12`, each into FILE with its number before the extension; at the game's time of
-/// day or `--time HOURS` with the exposure metered for it. With `--sequence N`, N frames
-/// one after the other, `--rate` a second (60), the camera moving by `--move DX,DY,DZ,TURN` (metres and radians to the right) each frame,
-/// written as FILE with its frame's number before the extension, and with `--between` as FILE_between_NNN what is shown before it.
-/// `--warm N` draws N more frames before those, neither written nor timed: smoke is in the air and snow thrown up by the first.
-/// `--show A,B,...` writes the last frame once more in each further view type, as FILE_B.
-/// `--reference` draws a 4x4 supersampled reference instead: 16 frames, each alone and at one point of a 4x4 grid in
-/// the pixel, averaged as displayed. `--steady` lets `Quality.auto` work in the benchmark and `--times`, as in play.
 const Shot = struct { key: ?bagel.Key = null, path: ?[]const u8 = null, views: []const u32 = &.{}, also: []const bagel.Show = &.{}, time: ?f32 = null, wind: ?f32 = null, look: ?[6]f32 = null, sequence: u32 = 0, warm: u32 = 0, stop: u32 = std.math.maxInt(u32), move: [4]f32 = @splat(0), reference: bool = false, times: bool = false, steady: bool = false, step: f64 = 1.0 / 60.0 };
 
 fn usage() u8 {
@@ -427,7 +388,6 @@ fn usage() u8 {
     return 2;
 }
 
-// Derive each pose from the same starting point so capture and benchmark paths agree.
 fn moveCamera(camera: *bagel.Camera, start: bagel.Camera, shot: Shot, frame: usize) void {
     if (frame == 0 or std.meta.eql(shot.move, [4]f32{ 0, 0, 0, 0 })) return;
     const n: f32 = @floatFromInt(@min(frame, shot.stop));
@@ -437,13 +397,10 @@ fn moveCamera(camera: *bagel.Camera, start: bagel.Camera, shot: Shot, frame: usi
     camera.target = camera.position + math.Vec3{ dir[0] * @cos(turn) - dir[2] * @sin(turn), dir[1], dir[0] * @sin(turn) + dir[2] * @cos(turn) };
 }
 
-/// Draws the views of `--frame`, all with one load of the game; each starts from the state the first did, so its
-/// frame is the one a run of its own draws.
 fn writeFrames(app: *bagel.App, device: *bagel.gpu.Device, io: std.Io, path: []const u8, shot: Shot) !u8 {
     if (shot.views.len < 2) return writeFrame(app, device, io, path, shot, if (shot.views.len == 1) shot.views[0] else null);
     const environment = app.environment;
     for (shot.views, 0..) |view, i| {
-        // Its file again; and a game told to go where it is keeps the hour instead of setting the place's own.
         if (i > 0 and view == shot.views[i - 1]) continue;
         app.environment = environment;
         app.input = .{};
@@ -455,13 +412,11 @@ fn writeFrames(app: *bagel.App, device: *bagel.gpu.Device, io: std.Io, path: []c
     return 0;
 }
 
-/// `path` with `n` before its extension.
 fn numbered(allocator: std.mem.Allocator, path: []const u8, comptime format: []const u8, n: usize) ![]u8 {
     const extension = std.fs.path.extension(path);
     return std.fmt.allocPrint(allocator, "{s}" ++ format ++ "{s}", .{ path[0 .. path.len - extension.len], n, extension });
 }
 
-/// Draws one view with its world loaded and writes the finished frame, read back from the GPU, as a PPM file.
 fn writeFrame(app: *bagel.App, device: *bagel.gpu.Device, io: std.Io, path: []const u8, shot: Shot, view: ?u32) !u8 {
     app.bench_view = view;
     try game.update(app, 0);
@@ -476,8 +431,6 @@ fn writeFrame(app: *bagel.App, device: *bagel.gpu.Device, io: std.Io, path: []co
         try game.update(app, 0);
     }
     try app.loadWorld();
-    // A few frames first: the sky's tables and the world's uploads settle. Then the anti-aliasing's history starts
-    // again and gathers 16 frames, the last read back.
     for (0..4) |_| try app.render();
     if (app.renderer.clipmap.rooms) |*rooms| if (!shot.reference) {
         rooms.near.hurry = true;
@@ -495,7 +448,6 @@ fn writeFrame(app: *bagel.App, device: *bagel.gpu.Device, io: std.Io, path: []co
     const start = app.camera;
     const settled = app.frame_seconds;
     for (0..shot.warm + @max(shot.sequence, 1)) |drawn| {
-        // Frame n is of the same moment at every rate: water moves before it is drawn, the wind after.
         if (drawn > 0) app.frame_seconds = shot.step;
         if (drawn == 1) app.environment.seconds += shot.step - settled;
         if (shot.key) |key| {
@@ -512,7 +464,6 @@ fn writeFrame(app: *bagel.App, device: *bagel.gpu.Device, io: std.Io, path: []co
         defer if (shot.sequence > 0) app.allocator.free(name);
         _ = try writePpm(device, io, name, if (shot.reference) try supersample(app, device, average) else try capture(app, device));
         if (app.renderer.between.made()) |made| if (shot.sequence > 0) {
-            // What is shown before it, half a frame earlier.
             const earlier = try numbered(app.allocator, path, "_between_{d:0>3}", n);
             defer app.allocator.free(earlier);
             var frame = try device.beginFrame() orelse return error.NoReadback;
@@ -543,8 +494,6 @@ fn writeFrame(app: *bagel.App, device: *bagel.gpu.Device, io: std.Io, path: []co
     return 0;
 }
 
-/// `--times`: draws the sequence as play does, with nothing read back, and writes a line for each frame: milliseconds since the
-/// last one, on the graphics card (of the last frame it finished) and in the game's own code.
 fn writeTimes(app: *bagel.App, device: *bagel.gpu.Device, io: std.Io, path: []const u8, shot: Shot) !u8 {
     const file = try std.Io.Dir.cwd().createFile(io, path, .{});
     defer file.close(io);
@@ -578,15 +527,12 @@ fn writeTimes(app: *bagel.App, device: *bagel.gpu.Device, io: std.Io, path: []co
 
 const math = bagel.math;
 
-/// Sound for a frame of a sequence, 60 a second.
 const sound_frames = bagel.audio.rate / 60;
 
-/// Lets the game place its sounds around the camera, if it makes any.
 fn listen(app: *bagel.App, dt: f32) void {
     if (@hasDecl(game, "listen")) if (app.audio != null) game.listen(app, dt);
 }
 
-/// `samples`, left and right in turn, as 16-bit PCM in `path` with .wav for its extension.
 fn writeWav(allocator: std.mem.Allocator, io: std.Io, path: []const u8, samples: []const f32) !void {
     const name = try std.fmt.allocPrint(allocator, "{s}.wav", .{path[0 .. path.len - std.fs.path.extension(path).len]});
     defer allocator.free(name);
@@ -600,7 +546,7 @@ fn writeWav(allocator: std.mem.Allocator, io: std.Io, path: []const u8, samples:
     try w.writeInt(u32, 36 + bytes, .little);
     try w.writeAll("WAVEfmt ");
     try w.writeInt(u32, 16, .little);
-    for ([_]u16{ 1, 2 }) |v| try w.writeInt(u16, v, .little); // PCM, stereo
+    for ([_]u16{ 1, 2 }) |v| try w.writeInt(u16, v, .little);
     for ([_]u32{ bagel.audio.rate, 4 * bagel.audio.rate }) |v| try w.writeInt(u32, v, .little);
     for ([_]u16{ 4, 16 }) |v| try w.writeInt(u16, v, .little);
     try w.writeAll("data");
@@ -609,9 +555,7 @@ fn writeWav(allocator: std.mem.Allocator, io: std.Io, path: []const u8, samples:
     try w.flush();
 }
 
-/// The frame as 16 frames, each alone and at one point of a 4x4 grid in the pixel, averaged as displayed, into `average`.
 fn supersample(app: *bagel.App, device: *bagel.gpu.Device, average: []u8) ![]const u8 {
-    // Subpixel samples share a single instant, including wind and exposure.
     const step = app.frame_seconds;
     defer app.frame_seconds = step;
     const t = &app.renderer.taa;
@@ -637,7 +581,6 @@ fn supersample(app: *bagel.App, device: *bagel.gpu.Device, average: []u8) ![]con
     return average;
 }
 
-/// Draws one frame and waits for it to be read back, so a sequence draws no frame between its captures.
 fn capture(app: *bagel.App, device: *bagel.gpu.Device) ![]const u8 {
     app.capture = true;
     try app.render();
@@ -668,8 +611,6 @@ fn writePpm(device: *bagel.gpu.Device, io: std.Io, path: []const u8, bytes: []co
     return 0;
 }
 
-/// Places the camera for bench view `v`, or at `--look` for every view, at the game's time of day or `--time`, and
-/// loads the world around it, so every run times the same scene.
 fn startBenchView(app: *bagel.App, v: u32, shot: Shot) !void {
     app.bench_view = v;
     app.renderer.taa.cut();
@@ -681,19 +622,16 @@ fn startBenchView(app: *bagel.App, v: u32, shot: Shot) !void {
         app.environment.exposure = app.environment.meteredExposure();
     }
     try app.loadWorld();
-    // Light indoors begins with every cell at once and live water with seconds of waves, which is not what a player's frames cost.
     for (0..warm_frames) |_| try app.render();
     app.renderer.cascades.redraws = 0;
     app.renderer.cascades.sweeps = 0;
 }
 
-/// The camera from x, y, z towards x, y, z, as `--look` gives them.
 fn lookFrom(app: *bagel.App, l: [6]f32) void {
     app.camera.position = l[0..3].*;
     app.camera.target = l[3..6].*;
 }
 
-/// Ends the program once no frame has finished for `watchdog_seconds`, so an automated run fails instead of hanging.
 fn watchdog(mode: []const u8) void {
     var seen = finished.load(.monotonic);
     var since = bagel.platform.now();
@@ -712,7 +650,6 @@ fn watchdog(mode: []const u8) void {
     }
 }
 
-/// One line for the view just measured.
 fn milliseconds(ns: u64) f64 {
     return @as(f64, @floatFromInt(ns)) / std.time.ns_per_ms;
 }
@@ -725,9 +662,7 @@ fn printBench(app: *bagel.App, device: *bagel.gpu.Device, offscreen: bool, start
         std.debug.print("GPU time unavailable, ", .{})
     else
         std.debug.print("{d:.2} ms of GPU time per frame on average over {d} timed frames, ", .{ gpu_seconds * std.time.ms_per_s / @as(f64, @floatFromInt(gpu_frames)), gpu_frames });
-    // Two numbers, never one: only the drawn ones answer the player.
     if (app.renderer.between.made() != null) std.debug.print("{d:.1} frames drawn a second and {d:.1} made to be shown, ", .{ std.time.ms_per_s / ms, 2 * std.time.ms_per_s / ms });
-    // Read back over a few more frames from the last camera.
     app.requestDrawStats();
     const stats = for (0..100) |_| {
         try app.render();

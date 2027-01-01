@@ -1,9 +1,5 @@
-//! Vectors, and noise in space, where `noise.zig` has it on a tile: what is painted on a mesh with images of its own is
-//! worked out where the surface lies, so that no seam of them shows.
-
 const std = @import("std");
 
-/// Metres; y is up.
 pub const V = @Vector(3, f32);
 
 pub fn splat(x: f32) V {
@@ -26,7 +22,6 @@ pub fn mix(a: V, b: V, t: f32) V {
 }
 pub const lerp = std.math.lerp;
 
-/// 0 up to `from`, 1 past `to`, a smooth step between; `from` may be the larger.
 pub fn smooth(from: f32, to: f32, x: f32) f32 {
     const t = std.math.clamp((x - from) / (to - from), 0, 1);
     return t * t * (3 - 2 * t);
@@ -45,7 +40,6 @@ fn part(h: u32, shift: u5) f32 {
     return @as(f32, @floatFromInt(h >> shift & 1023)) / 1023;
 }
 
-/// Smooth random bumps about 1 apart, of mean 0, seldom past 1 either way.
 pub fn noise(p: V, seed: u32) f32 {
     const f = @floor(p);
     const t = p - f;
@@ -67,7 +61,6 @@ pub fn noise(p: V, seed: u32) f32 {
     return 1.7 * lerp(lerp(x0, x1, s[1]), lerp(x2, x3, s[1]), s[2]);
 }
 
-/// `octaves` of it, each twice as fine and half as strong.
 pub fn layers(p: V, seed: u32, octaves: u32) f32 {
     var sum: f32 = 0;
     var by: f32 = 1;
@@ -80,8 +73,6 @@ pub fn layers(p: V, seed: u32, octaves: u32) f32 {
     return sum;
 }
 
-/// The distance to the nearest of points strewn about 1 apart, to the second nearest, a random number of the nearest and
-/// where it is.
 pub const Cell = struct { near: f32, next: f32, id: f32, at: V };
 pub fn cells(p: V, seed: u32) Cell {
     const f = @floor(p);

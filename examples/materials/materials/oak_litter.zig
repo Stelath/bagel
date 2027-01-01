@@ -1,6 +1,3 @@
-//! Oak leaves in winter, dry and brown, curled and torn, one autumn's on the crumbs of the last, with a few twigs between.
-//! Every leaf is a bent sheet that fell on those before it.
-
 const std = @import("std");
 const material = @import("material");
 const space = material.space;
@@ -22,16 +19,13 @@ pub fn make(m: material.Maker) !material.Surface {
         .{ .count = 15000, .long = .{ 0.030, 0.066 }, .age = .{ 0, 0.45 }, .torn = 0.45, .drape = 0.45, .twigs = 160 },
         .{ .count = 620, .long = .{ 0.050, 0.095 }, .age = .{ 0, 0.2 }, .torn = 0.2, .drape = 0.35, .twigs = 12, .curl = 1.1, .colors = .{ .{ 0.320, 0.222, 0.158 }, .{ 0.190, 0.124, 0.086 } } },
     }, 1);
-    // Rain and their own weight laid them down.
     const broad = try m.blur(out.height, 0.026);
     for (out.height, broad) |*h, b| h.* = 0.84 * (h.* - 0.88 * b);
-    // Little light gets down between them, and dust and rot stay there.
     const open = try m.openness(out.height, 0.012);
     for (out.color, open) |*c, o| c.* = shade(c.*, 0.58 + 0.42 * smooth(0.25, 0.85, o));
     return out;
 }
 
-/// Soil in crumbs, half of it last year's leaves.
 pub fn soil(m: material.Maker) !material.Surface {
     const swell = try m.noise(.{ .size = .{ 0.5, 0.5 }, .seed = 1, .octaves = 4 });
     const crumb = try m.noise(.{ .size = .{ 0.012, 0.012 }, .seed = 2, .octaves = 5, .gain = 0.75 });
@@ -44,43 +38,31 @@ pub fn soil(m: material.Maker) !material.Surface {
     return out;
 }
 
-/// One fall of leaves.
 pub const Falls = struct {
-    /// On the tile, and metres the smallest and the largest are long.
     count: u32,
     long: [2]f32,
-    /// 0 fallen today, 1 rotten.
     age: [2]f32 = .{ 0, 0.5 },
-    /// The share of them that lost pieces, and how much of them.
     torn: f32 = 0.3,
     drape: f32 = 0.4,
-    /// How much they curl.
     curl: f32 = 1,
-    /// Twigs that fall with them.
     twigs: u32 = 0,
-    /// The chance of each kind: lobed as an oak's, oval as a beech's, with fingers as a maple's.
     kinds: [3]f32 = .{ 0.84, 0.08, 0.08 },
-    /// Dry from the palest to the darkest, for `age` 0; the old go black.
     colors: [2]Color = .{ .{ 0.246, 0.162, 0.114 }, .{ 0.158, 0.101, 0.071 } },
 };
 
 const Kind = enum { oak, beech, maple, twig };
 const Leaf = struct {
     kind: Kind,
-    /// Metres from its stalk to its tip, and half its width.
     long: f32,
     wide: f32,
     color: Color,
     age: f32,
     torn: f32,
-    /// Where it is in the noise, so that no two are alike.
     own: V,
-    /// Lobes on each side, how deep the bays between them go, and how far they lean to the tip.
     lobes: f32,
     deep: f32,
     lean: f32,
 
-    /// Whether there is any of it `on[0]` of the way from its stalk to its tip and `on[1]` of the way to its side.
     pub fn has(l: Leaf, on: V) bool {
         if (l.kind == .twig) return true;
         const u = on[0];
@@ -90,12 +72,10 @@ const Leaf = struct {
         const q = V{ u * l.long, v * l.wide, 0 };
         const ragged = 0.024 * space.layers(q * space.splat(260) + l.own, 5, 3);
         if (l.outline(u, v) + ragged * (0.4 + l.age + l.torn) < 0) return false;
-        // What was eaten and broken off.
         const gone = space.layers(q * space.splat(34) + l.own, 6, 5) + 0.35 * smooth(0.35, 1, @abs(v)) + 0.3 * smooth(0.6, 1, u);
         return gone < 1.55 - 1.25 * l.torn;
     }
 
-    /// How far inside its edge a point is, as a share of its half width.
     fn outline(l: Leaf, u: f32, v: f32) f32 {
         const a = @abs(v);
         switch (l.kind) {
@@ -112,7 +92,6 @@ const Leaf = struct {
             },
             .beech => return @sqrt(@max(0, 1 - std.math.pow(f32, @abs(2 * u - 0.92) / 1.08, 2.3))) * (1 - 0.03 * tri(9 * u - 1.2 * a)) - a,
             else => {
-                // Widest past its middle, each lobe with bays of its own depth.
                 const body = std.math.pow(f32, smooth(-0.12, 0.68, u), 0.8) * @sqrt(@max(0, 1 - std.math.pow(f32, @max(0, u - 0.45) / 0.55, 2.4)));
                 const s: f32 = if (v < 0) 0.37 else 0;
                 const along = l.lobes * (u - l.lean * 0.5 * a) + s;
@@ -123,7 +102,6 @@ const Leaf = struct {
         }
     }
 
-    /// How near a vein is: 1 on the rib, less on the lesser ones, and how far between two of them.
     fn veins(l: Leaf, u: f32, v: f32) [2]f32 {
         const side = @abs(v) * l.wide;
         const rib = smooth(0.0011 * (1.25 - u), 0.0003, side);
@@ -158,7 +136,6 @@ const Leaf = struct {
         const slow = space.layers(q * space.splat(16) + l.own, 13, 3);
         const vein = l.veins(u, v);
         const edge = smooth(0.22, 0.0, l.outline(u, v));
-        // Its back is paler and dull, with the veins standing out; its face has them sunk.
         const back = on[2] < 0;
         var c = if (back) mix(l.color, .{ 0.235, 0.165, 0.115 }, 0.30) else l.color;
         c = shade(c, 1 + 0.15 * slow + 0.08 * blot + 0.04 * fine - 0.10 * smooth(0.12, 0, net));
@@ -181,7 +158,6 @@ pub fn leaves(m: material.Maker, out: material.Surface, falls: []const Falls, se
     var all: std.ArrayList(Leaf) = .empty;
     for (falls) |f| for (0..f.count + f.twigs) |k| {
         const fall: material.Fall = .{ .at = .{ r.float(f32) * m.size[0], r.float(f32) * m.size[1] }, .turn = std.math.tau * r.float(f32), .roam = 0.03, .tries = 6, .sunk = 0.33 + 0.2 * r.float(f32), .drape = f.drape * (0.4 + 1.2 * r.float(f32)) };
-        // Twigs come between the leaves, not after them.
         if (r.float(f32) * @as(f32, @floatFromInt(f.count + f.twigs)) < @as(f32, @floatFromInt(f.twigs)) and k > 0) {
             const long = 0.06 * @exp(0.6 * r.floatNorm(f32));
             const leaf: Leaf = .{ .kind = .twig, .long = long, .wide = 0.0009 + 0.012 * long * r.float(f32), .color = shade(mix(.{ 0.060, 0.042, 0.030 }, .{ 0.180, 0.140, 0.105 }, r.float(f32)), 1), .age = r.float(f32), .torn = 0, .own = at(r), .lobes = 0, .deep = 0, .lean = 0 };
@@ -228,7 +204,6 @@ fn at(r: std.Random) V {
     return .{ 90 * r.float(f32), 90 * r.float(f32), 90 * r.float(f32) };
 }
 
-/// A leaf as it dried: bent along its rib, rolled across it, and buckled between its veins.
 fn sheet(gpa: std.mem.Allocator, leaf: Leaf, curl: f32, r: std.Random) !material.Mesh {
     const rows = 40;
     const columns = 26;
@@ -243,7 +218,6 @@ fn sheet(gpa: std.mem.Allocator, leaf: Leaf, curl: f32, r: std.Random) !material
     var x: f32 = 0;
     var y: f32 = 0;
     for (0..rows + 1) |i| {
-        // The first of it is its stalk.
         const u = -0.22 + 1.22 * @as(f32, @floatFromInt(i)) / rows;
         const way = leaf.long * (bow * u + hook * u * @abs(u) * @max(0, u));
         const step = leaf.long * 1.22 / rows;

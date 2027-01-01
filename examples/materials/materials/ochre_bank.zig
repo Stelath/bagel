@@ -1,5 +1,3 @@
-//! The slopes about `ochre_way.zig`, where rain and falling clods are all that moves the earth.
-
 const material = @import("material");
 const trail = @import("stony_trail.zig");
 

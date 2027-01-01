@@ -3,13 +3,11 @@ const bagel = @import("bagel");
 
 pub fn build(_: *std.Build) void {}
 
-/// NVIDIA's DLSS in place of the engine's temporal anti-aliasing, on RTX cards (README.md).
 pub const upscaler: bagel.Package = .{ .part = .rebuild, .name = "dlss", .module = "dlss", .make = make };
 
-/// DLSS Ray Reconstruction, which also takes the grain out of light by rays, where the engine then does not.
 pub const denoiser: bagel.Package = .{ .part = .rebuild, .name = "dlss_rays", .module = "dlss", .make = make, .raw = true };
 
-/// DLSS Frame Generation: a picture between every two drawn ones, on RTX 40 cards and newer.
+/// On RTX 40 cards and newer.
 pub const frames: bagel.Package = .{ .part = .between, .name = "dlss_frames", .module = "dlss", .make = make };
 
 fn make(b: *std.Build, kit: bagel.Kit) ?*std.Build.Module {
@@ -24,7 +22,7 @@ fn make(b: *std.Build, kit: bagel.Kit) ?*std.Build.Module {
     const runtime = switch (target.os.tag) {
         .linux => runtime: {
             module.addObjectFile(sdk.path(b, "lib/Linux_x86_64/libnvsdk_ngx.a"));
-            // NGX is built with GNU's C++ library, whatever the game has.
+            // NGX is built with GNU's C++ library.
             module.addObjectFile(.{ .cwd_relative = b.option([]const u8, "dlss-cxx", "The target's libstdc++.so.6, for DLSS") orelse "/usr/lib/x86_64-linux-gnu/libstdc++.so.6" });
             break :runtime "lib/Linux_x86_64/rel";
         },

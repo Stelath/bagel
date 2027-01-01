@@ -1,5 +1,3 @@
-//! DLSS Super Resolution, Ray Reconstruction and Frame Generation through NGX (dlss.cpp), as steps of the picture (docs/packages.md).
-
 const std = @import("std");
 const vk = @import("vk");
 const bagel = @import("bagel");
@@ -9,7 +7,6 @@ pub const dlss: bagel.Step = .{ .name = "dlss", .extensions = extensions(.super_
 pub const dlss_rays: bagel.Step = .{ .name = "dlss_rays", .raw = true, .extensions = extensions(.ray_reconstruction), .open = openRays, .draw = drawRays, .close = close };
 pub const dlss_frames: bagel.Step = .{ .name = "dlss_frames", .extensions = extensions(.frame_generation), .open = openFrames, .draw = drawFrames, .close = close };
 
-/// As dlss.cpp has it.
 const Kind = enum(c_uint) { super_resolution, ray_reconstruction, frame_generation };
 
 extern fn dlss_extensions(instance: ?*anyopaque, physical: ?*anyopaque, kind: Kind, count: *u32) ?[*]const vk.VkExtensionProperties;

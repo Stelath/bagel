@@ -1,17 +1,14 @@
-// A plume's air a frame on (src/render/plume.zig): it carries itself, is driven by the jets, weighed down by what it holds, and
-// stops at the ground. shaders/flowpress.slang then frees it of pressure.
 import shared;
 import plume;
 
 ConstantBuffer<Plume> plume;
-Texture3D<float4> air; // xyz metres a second, w how fast eddies too small for the cells turn
-Texture3D<float4> matter; // x how thick, a metre; yzw metres it has been carried
+Texture3D<float4> air;
+Texture3D<float4> matter;
 Texture3D<float4> noise;
 SamplerState clamped;
 SamplerState tiled;
-[format("rgba16f")] WTexture3D<float4> next; // w below 0 where nothing blows
+[format("rgba16f")] WTexture3D<float4> next;
 
-/// Metres of the widest eddies the cells leave out.
 static const float EDDY = 0.5;
 
 float4 airAt(float3 p) {
@@ -28,7 +25,6 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     float3 p = plume.corner.xyz + (float3(c) + 0.5) * cell;
     float4 v = airAt(p - dt * airAt(p - 0.5 * dt * airAt(p).xyz).xyz);
     v.w = max(v.w, 0);
-    // Shear feeds the eddies, and they wear themselves out.
     float3 dx = airAt(p + float3(cell, 0, 0)).xyz - airAt(p - float3(cell, 0, 0)).xyz;
     float3 dy = airAt(p + float3(0, cell, 0)).xyz - airAt(p - float3(0, cell, 0)).xyz;
     float3 dz = airAt(p + float3(0, 0, cell)).xyz - airAt(p - float3(0, 0, cell)).xyz;
@@ -49,10 +45,8 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
         v.w = max(v.w, w * j.moved.w);
     }
 
-    // The box is let into the wind.
     float3 rim = min(float3(c), float3(plume.size.xyz - 1 - c)) / 4;
     v = lerp(float4(plume.wind.xyz, 0), v, saturate(min(rim.x, min(rim.y, rim.z))));
     v.xyz = clamp(v.xyz, -40, 40);
-    // shortcut: the ground is level, at one height; read the loose ground's tiles once a slope throws one up.
     next.Store(c, p.y < plume.was.w ? float4(0, 0, 0, -1) : v);
 }

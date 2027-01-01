@@ -1,5 +1,3 @@
-//! Brown earth as it was tipped: clods and crumbs, hardly a stone. `brown_bank.zig` is the same full of stones, `brown_way.zig` ridden smooth.
-
 const material = @import("material");
 const trail = @import("stony_trail.zig");
 

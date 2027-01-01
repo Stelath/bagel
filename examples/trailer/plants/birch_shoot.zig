@@ -1,10 +1,7 @@
-//! What comes up behind a mountain road's kerb: a few whips of birch from one root, knee to waist high, loose enough to see through.
-
 const plant = @import("plant");
 
 pub const materials = .{
     .bark = plant.Bark(.{ .size = .{ 0.1, 0.2 }, .texels = 256, .ridge = .{ 0.006, 0.05 }, .deep = 0.0002, .plate = .{ 0.005, 0.015 }, .lift = 0.0001, .furrow = .{ 0.050, 0.030, 0.022 }, .side = .{ 0.105, 0.066, 0.048 }, .crest = .{ 0.17, 0.125, 0.10 }, .algae = 0, .lichen = 0.1 }),
-    // Broad at the foot and coarsely toothed.
     .leaf = plant.Leaf(.{ .long = 0.065, .texels = 1024, .wide = 0.68, .widest = 0.34, .foot = 0.6, .tip = 1.0, .stalk = 0.2, .teeth = 7, .bite = 0.1, .veins = 6, .slant = 0.75, .curl = 0.3, .roll = -0.15, .rows = 1, .across = 1, .roughness = 0.45, .tones = &.{
         .{ .young = .{ 0.070, 0.129, 0.038 }, .old = .{ 0.094, 0.152, 0.044 }, .vein = .{ 0.132, 0.159, 0.104 } },
         .{ .young = .{ 0.051, 0.098, 0.032 }, .old = .{ 0.073, 0.120, 0.038 }, .vein = .{ 0.109, 0.137, 0.088 } },

@@ -1,6 +1,3 @@
-//! The placed instances grouped into the world's square regions, one file each. The file layout and
-//! its reader and writer are the engine's (`Region` in src/world/format.zig).
-
 const std = @import("std");
 const format = @import("world_format");
 const placement = @import("placement.zig");
@@ -13,9 +10,7 @@ const kind_count = placement.kind_count;
 pub const Grid = struct {
     side: usize,
     size: f32,
-    /// Instances sorted by region, then kind, keeping placement order inside each group.
     sorted: []Instance,
-    /// Start of each region's instances in `sorted`, per kind; one extra entry at the end.
     starts: []u32,
 
     pub fn deinit(g: Grid, gpa: std.mem.Allocator) void {
@@ -23,7 +18,6 @@ pub const Grid = struct {
         gpa.free(g.starts);
     }
 
-    /// `counts` must hold `kind_count` entries and outlive the result.
     pub fn region(g: Grid, ground: Ground, index: usize, counts: *[kind_count]u32) Region {
         const rx = index % g.side;
         const rz = index / g.side;
@@ -31,7 +25,6 @@ pub const Grid = struct {
         const extent = g.size / @as(f32, @floatFromInt(g.side));
         const x0 = @as(f32, @floatFromInt(rx)) * extent;
         const z0 = @as(f32, @floatFromInt(rz)) * extent;
-        // Height bounds from the ground samples on and inside the region's edges.
         var lo = std.math.inf(f32);
         var hi = -std.math.inf(f32);
         const s0: usize = @intFromFloat(@floor(z0 / ground.spacing));
@@ -54,7 +47,6 @@ pub const Grid = struct {
     }
 };
 
-/// Groups instances by region and kind with a stable counting sort.
 pub fn group(gpa: std.mem.Allocator, p: placement.Placed, size: f32, side: usize) !Grid {
     const buckets = side * side * kind_count;
     const starts = try gpa.alloc(u32, buckets + 1);

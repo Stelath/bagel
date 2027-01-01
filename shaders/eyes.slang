@@ -1,10 +1,8 @@
-// Sums up the frame's regions (shaders/regions.slang) before the anti-aliasing, from every fourth pixel each way: how
-// many there are, how bright, and the colour of the light on what they show, which the indirect light knows.
 // Each entry point uses a prefix of the bindings, as WebGPU's automatic layouts need.
 import shared;
 import regions;
 
-RWStructuredBuffer<Atomic<uint>> sums; // four to a region, in 1 / REGION_FIXED
+RWStructuredBuffer<Atomic<uint>> sums;
 ConstantBuffer<Tone> tone;
 StructuredBuffer<float> adapted;
 Texture2D<float4> scene;
@@ -31,7 +29,6 @@ void cs_sum(uint3 id : SV_DispatchThreadID) {
     float2 tint = 0;
     if (gi.on != 0) {
         float4 light = gi_light.Load(int3(min(px / max(gi.factor, 1), uint2(gi.size) - 1), 0));
-        // The sky has no surface and keeps its colour.
         float y = dot(light.rgb, LUMA);
         if (abs(light.a) < 60000 && y > 0) tint = clamp(log2(max(light.rb, 1e-6 * y) / y), -REGION_TINT, REGION_TINT);
     }

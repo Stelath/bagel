@@ -1,5 +1,3 @@
-//! The desktop's sound output: SDL's default device pulls from a `Mixer` on a thread of SDL's own.
-
 const std = @import("std");
 const sdl = @import("sdl");
 const mixer = @import("../audio/mixer.zig");
@@ -7,10 +5,8 @@ const mixer = @import("../audio/mixer.zig");
 pub const Speaker = struct {
     stream: *sdl.SDL_AudioStream,
 
-    /// Starts playing `m`, which must outlive the speaker. Null, with a line in the log, where there is no device.
     pub fn open(m: *mixer.Mixer) ?Speaker {
         const spec: sdl.SDL_AudioSpec = .{ .format = sdl.SDL_AUDIO_F32, .channels = 2, .freq = mixer.rate };
-        // `Window.close` shuts the subsystem down with the rest of SDL.
         if (sdl.SDL_InitSubSystem(sdl.SDL_INIT_AUDIO)) {
             if (sdl.SDL_OpenAudioDeviceStream(sdl.SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, pull, m)) |stream| {
                 if (sdl.SDL_ResumeAudioStreamDevice(stream)) return .{ .stream = stream };
@@ -21,7 +17,6 @@ pub const Speaker = struct {
         return null;
     }
 
-    /// Returns once `m` is no longer read.
     pub fn close(s: Speaker) void {
         sdl.SDL_DestroyAudioStream(s.stream);
     }

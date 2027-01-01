@@ -1,13 +1,3 @@
-//! `bake-ground [--normal gl|dx] [--max-texture-size N] [--mean R,G,B] [--material material.json] <metres> <base colour> <normal> <roughness> <height> <output> [depfile]`:
-//! bakes one ground set, the textures of one layer of a world's terrain, into the baked mesh format
-//! (src/render/baked.zig) through the mesh bake, so it shares its encoders, mip chains and limits. The set is a mesh
-//! of one tile: a square `metres` a side on y = 0 with texture coordinates 0 to 1, whose one material is the set:
-//! base colour (sRGB BC7) with the height in its alpha, normal map (BC5), and roughness in the green of its
-//! metallic-roughness texture (linear BC7), metallic 0. The four images are PNG or JPEG, square and the same
-//! size; the normal map's green points up the image (glTF's convention) unless --normal dx, the roughness and height are greyscale
-//! (their red is read), higher height is higher ground. `--mean` scales the base colour, each channel in linear,
-//! so that its mean is that linear colour, the colour the layer's far ground takes.
-
 const std = @import("std");
 const baked = @import("baked");
 const bake = @import("bake.zig");
@@ -16,14 +6,10 @@ const jpeg = @import("jpeg.zig");
 
 const usage = "usage: bake-ground [--normal gl|dx] [--max-texture-size N] [--mean R,G,B] [--material material.json] <metres> <base colour> <normal> <roughness> <height> <output> [depfile]\n";
 
-/// One set as the bake takes it: the tile and its three textures.
 pub const Set = struct {
     vertices: [4]baked.Vertex,
     textures: [3]bake.Texture,
 
-    /// From decoded base colour, normal, roughness and height images, whose pixels it takes over: height goes
-    /// into the base colour's alpha, roughness into the green of the metallic-roughness texture; the base colour
-    /// scaled to `mean` on average, if given.
     pub fn init(images: [4]png.Image, metres: f32, mean: ?[3]f32) !Set {
         const side = images[0].width;
         for (images) |i| if (i.width != side or i.height != side) return error.GroundImagesNotSquareOfOneSize;
@@ -59,7 +45,6 @@ pub const Set = struct {
             .{ .image = images[1], .srgb = false },
             .{ .image = images[2], .srgb = false },
         } };
-        // v grows with z, as the terrain shader's view from above reads the set.
         for (&s.vertices, [4][2]f32{ .{ 0, 0 }, .{ 1, 0 }, .{ 0, 1 }, .{ 1, 1 } }) |*v, c|
             v.* = .{ .position = .{ c[0] * metres, 0, c[1] * metres }, .normal = .{ 0, 1, 0 }, .u = c[0], .v = c[1] };
         return s;
@@ -68,7 +53,6 @@ pub const Set = struct {
     pub fn input(s: *const Set, max_texture_size: u32) bake.Input {
         return .{
             .vertices = &s.vertices,
-            // Counter-clockwise seen from above.
             .indices = &.{ 0, 2, 1, 1, 2, 3 },
             .materials = &.{.{ .base_color_texture = 0, .normal_texture = 1, .metallic_roughness_texture = 2, .metallic_factor = 0 }},
             .textures = &s.textures,
@@ -122,7 +106,6 @@ pub fn main(init: std.process.Init) !u8 {
         return 2;
     }
     const io = init.io;
-    // A material made from code knows its own size.
     const metres = if (made) |path| madeSize(io, arena, path) catch |err| {
         std.debug.print("bake-ground: {s}: {t}\n", .{ path, err });
         return 1;
@@ -160,7 +143,6 @@ pub fn main(init: std.process.Init) !u8 {
     }
     const m = try baked.readDetailed(result.blob);
     const seconds = @as(f64, @floatFromInt(start.untilNow(io, .awake).toNanoseconds())) / 1e9;
-    // To stdout, which a build keeps quiet; stderr output makes zig build report the step as a failed command.
     var buffer: [1024]u8 = undefined;
     var stdout = std.Io.File.stdout().writerStreaming(io, &buffer);
     const w = &stdout.interface;
@@ -180,7 +162,6 @@ fn madeSize(io: std.Io, arena: std.mem.Allocator, path: []const u8) !f32 {
     return if (size[0] == size[1]) size[0] else error.GroundTileNotSquare;
 }
 
-/// `path` as a make rule writes it: spaces escaped.
 fn escape(arena: std.mem.Allocator, path: []const u8) []const u8 {
     return std.mem.replaceOwned(u8, arena, path, " ", "\\ ") catch path;
 }
@@ -212,7 +193,6 @@ test "a ground set keeps its height in the base colour's alpha and its size in t
     try testing.expectEqual(@as(f32, 0), m.materials[0].metallic_factor);
     var decoded: [side * side * 4]u8 = undefined;
     baked.decodeLevel(.bc7_srgb, m.textureLevel(0, 0), side, side, &decoded);
-    // The height ramp survives in alpha within BC7's error; colour is untouched by it.
     for (0..side * side) |p| {
         try testing.expect(@abs(@as(i32, decoded[p * 4 + 3]) - @as(i32, @intCast(p % side * 16))) <= 8);
         try testing.expect(@abs(@as(i32, decoded[p * 4]) - 90) <= 4);

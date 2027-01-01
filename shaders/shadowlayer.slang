@@ -1,11 +1,9 @@
-// Writes the terrain's shadow heights, swept by terrainshadow.slang, into the shadow maps' terrain layer as depth,
-// which shading compares against (shadow.slang). Apart from the sweep so the heights are read only here: Vulkan
-// forbids writable storage in fragment shaders without fragmentStoresAndAtomics.
+// Vulkan forbids writable storage in fragment shaders without fragmentStoresAndAtomics.
 import shared;
 import heightfield;
 
 ConstantBuffer<Sweep> sweep;
-StructuredBuffer<float> shade_heights; // row by row, z down the rows
+StructuredBuffer<float> shade_heights;
 
 [shader("vertex")]
 float4 vs_layer(uint vid : SV_VertexID) : SV_Position {

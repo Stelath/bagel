@@ -1,9 +1,8 @@
-// The self-test's: the GPU's ground height at a list of points, for comparison with the CPU's `Ground.height`.
 import heightfield;
 
 ConstantBuffer<Terrain> terrain;
 [format("r16ui")] Texture2D<uint> heights;
-StructuredBuffer<float2> points; // world x and z, a whole number of workgroups of them
+StructuredBuffer<float2> points;
 RWStructuredBuffer<float> results;
 
 [shader("compute")]

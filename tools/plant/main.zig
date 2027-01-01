@@ -1,7 +1,3 @@
-//! `plant materials <output folder>`: makes the materials of the plant it is built with, the module `recipe`, each in a
-//! folder of its name (`material.write`). `plant mesh <seed> <age> <wilt> <output folder>`: grows
-//! one and writes plant.gltf, whose materials have those names. `bagel.makePlant` runs both.
-
 const std = @import("std");
 const material = @import("material");
 const plant = @import("plant");

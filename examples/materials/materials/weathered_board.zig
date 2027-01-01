@@ -1,6 +1,3 @@
-//! Sawn boards that have stood outside for years: grey, the soft wood between the rings washed out, short cracks along the
-//! grain, stained darker where water runs down. The grain goes down the tile.
-
 const material = @import("material");
 const smooth = material.smooth;
 const mix = material.mix;

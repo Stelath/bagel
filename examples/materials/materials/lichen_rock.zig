@@ -1,6 +1,3 @@
-//! Dark schist, split along its layers and cracked across them, under seven kinds of lichen: old black crust, smooth
-//! brown shields with pale rims, torn ash-grey, rough yellow-green, small pale rings, and specks of gold and rust.
-
 const material = @import("material");
 const smooth = material.smooth;
 const mix = material.mix;
@@ -13,13 +10,11 @@ pub fn make(m: material.Maker) !material.Surface {
     return grown(m, .{});
 }
 
-/// How much of each kind there is, 1 for what this rock has.
 pub const Kinds = struct { black: f32 = 1, brown: f32 = 1, ash: f32 = 1, green: f32 = 1, rings: f32 = 1, gold: f32 = 1, rust: f32 = 1 };
 
 pub fn grown(m: material.Maker, much: Kinds) !material.Surface {
     const out = try stone(m);
     const damp = try m.noise(.{ .size = .{ 0.6, 0.45 }, .seed = 20, .octaves = 4 });
-    // The pale ones want light, and keep out of the cracks.
     const open = try m.openness(out.height, 0.02);
     for (open) |*o| o.* = smooth(0.55, 0.95, o.*);
 
@@ -42,7 +37,6 @@ pub fn grown(m: material.Maker, much: Kinds) !material.Surface {
     return out;
 }
 
-/// The bare stone.
 pub fn stone(m: material.Maker) !material.Surface {
     const folds = try m.noise(.{ .size = .{ 0.5, 0.35 }, .seed = 1, .octaves = 3 });
     const rough = try m.noise(.{ .size = .{ 0.03, 0.02 }, .seed = 2, .octaves = 4, .gain = 0.6 });
@@ -50,9 +44,7 @@ pub fn stone(m: material.Maker) !material.Surface {
     const across: material.Bend = .{ .x = try m.field(), .y = try m.scale(rough, 0.0035) };
     for (across.x, folds, rough) |*x, f, r| x.* = 0.030 * f + 0.0035 * r;
     const joints = try m.cells(.{ .size = .{ 0.55, 0.38 }, .seed = 6, .bend = across });
-    // Each block between its joints has slipped and lies at a slant of its own.
     for (by.y, folds, rough, joints.tilt, joints.id) |*y, f, r, tilt, id| y.* = 0.026 * f + 0.0016 * r + 0.045 * tilt + 0.05 * id;
-    // It breaks into plates between its layers, and those into splinters.
     const layers = try m.bend(try m.noise(.{ .size = .{ 0.30, 0.011 }, .seed = 3, .octaves = 6, .gain = 0.62 }), by);
     const plates = try m.cells(.{ .size = .{ 0.26, 0.045 }, .seed = 4, .bend = by });
     const splinters = try m.cells(.{ .size = .{ 0.07, 0.016 }, .seed = 5, .bend = by });
@@ -79,7 +71,6 @@ pub fn stone(m: material.Maker) !material.Surface {
     return out;
 }
 
-/// The chance of a lichen: patches of ground it likes, from none where the noise is `from` to all where it is `to`.
 fn some(m: material.Maker, spread: [2]f32, seed: u32, octaves: u32, from: f32, to: f32, light: ?material.Field) !material.Field {
     const out = try m.noise(.{ .size = spread, .seed = seed, .octaves = octaves });
     for (out, 0..) |*v, i| v.* = smooth(from, to, v.*) * if (light) |l| l[i] else 1;

@@ -1,15 +1,10 @@
-// Sorts one pass's far entries from shaders/select.slang into the far list by voxel draw: a counting sort, the
-// counts already made by selection. Each workgroup sums the counts itself, so the pass needs no pass of its own
-// before it; the first writes where each draw's instances and splats start into the list's header, for
-// shaders/voxel.slang and the resolve. Pass two's start after pass one's, so this runs for pass two in every
-// frame that selects, with occlusion or without.
 import shared;
 
 ConstantBuffer<View> view;
-ConstantBuffer<List> pass; // `top` is the pass: 0 for one, 1 for two
+ConstantBuffer<List> pass;
 RWStructuredBuffer<Counts> counts;
-StructuredBuffer<uint> retest; // as shaders/select.slang's
-RWStructuredBuffer<uint> far_list; // see FAR_HEADER
+StructuredBuffer<uint> retest;
+RWStructuredBuffer<uint> far_list;
 
 groupshared uint starts[FAR_SLOTS];
 
@@ -33,7 +28,6 @@ void cs_main(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
         uint splats = 0;
         for (uint s = 0; s < (p + 1) * FAR_SLOTS; s++) {
             if (s % FAR_SLOTS >= pass.far_slots) {
-                // The resolve searches every slot's start: past the last in use it is to find none.
                 if (id.x == 0 && s >= p * FAR_SLOTS) far_list[2 * FAR_SLOTS + s] = splats;
                 continue;
             }

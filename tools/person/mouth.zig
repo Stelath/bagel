@@ -1,5 +1,3 @@
-//! Paints teeth, gums and tongue.
-
 const std = @import("std");
 const vec = @import("material").space;
 const surface = @import("surface.zig");
@@ -11,9 +9,7 @@ const splat = vec.splat;
 
 pub const Painter = struct {
     look: Look,
-    /// How far forward the teeth stand.
     front: f32,
-    /// The height at which the upper and the lower ones meet.
     meet: f32,
 
     pub fn of(s: surface.Surface, look: Look) Painter {
@@ -29,18 +25,14 @@ pub const Painter = struct {
         const seed: u32 = @truncate(s.look.seed +% 2100);
         const tooth = smooth(0.35, 0.75, skin.of(x.region, "teeth"));
         const stain = vec.noise(x.p * splat(260), seed);
-        // Dentine shows through towards the gum, and nothing but the mouth's dark through a thin edge.
         const neck = smooth(1.0, 0.72, skin.of(x.region, "teeth"));
         const old = smooth(20, 80, s.look.age);
-        // The ones at the corners are yellower.
         const dark = smooth(0.013, 0.020, @abs(x.p[0]));
-        // No two are of quite the same white.
         const own = vec.noise(.{ x.p[0] * 125, if (x.p[1] > s.meet) 3.5 else 9.5, 0.5 }, seed + 4);
         var color = V{ 0.60, 0.54, 0.43 } * splat(1 + 0.05 * stain + 0.10 * own);
         color = vec.mix(color, V{ 0.50, 0.40, 0.27 }, 0.45 * neck + 0.25 * dark + 0.4 * old);
         const flesh = V{ 0.46, 0.155, 0.135 } * splat(1 + 0.12 * vec.noise(x.p * splat(520), seed + 1));
         color = vec.mix(flesh, color, tooth);
-        // What lies further back gets little light, and lips that part do not say so to `shut`.
         const back = @max(smooth(0.007, 0.036, s.front - x.p[2]), 1 - x.open);
         return .{
             .color = color * splat(1 - 0.85 * back),

@@ -1,24 +1,18 @@
-// Where the live water (src/render/live.zig) meets the water around it. cs_sides draws the cells near the window's sides
-// towards the sea's own waves or the stream's flow after every step, which so run in and out; cs_move carries the cells
-// along when the window has moved, and fills those that are new. The first uses all but the last binding.
 import shared;
 import seawaves;
 import live;
 
 ConstantBuffer<Live> live;
-StructuredBuffer<float> bed; // shaders/livestep.slang's
+StructuredBuffer<float> bed;
 Texture2D<float4> still;
-Texture2D<float4> shore_map; // shaders/sea.slang's
-SamplerState shore_sampler; // linear, clamped to the edges
-RWStructuredBuffer<LiveCell> to; // as shaders/livestep.slang's `from`
+Texture2D<float4> shore_map;
+SamplerState shore_sampler;
+RWStructuredBuffer<LiveCell> to;
 StructuredBuffer<LiveCell> from;
 
-/// Cells over which the sides are drawn to the water around, and how much of the way at the very side a step.
-/// Mirrored in src/render/live.zig.
 static const uint SIDES = 16;
 static const float DRAWN = 0.15;
 
-/// The water at cell `c` over a bed at `z` as the sea and the streams have it `t` seconds on the shore waves' clock.
 LiveCell around(int2 c, float z, float t) {
     LiveCell o = { 0, 0, 0, 0, 0, 0, 0, 0, float2(0), float2(0), float2(0) };
     float4 s = still.Load(int3(c, 0));
@@ -54,7 +48,6 @@ void cs_sides(uint3 id : SV_DispatchThreadID) {
     int deep = int(id.x / live.side % SIDES);
     int last = int(live.side) - 1;
     int2 c = band == 0 ? int2(along, deep) : band == 1 ? int2(along, last - deep) : band == 2 ? int2(deep, along) : int2(last - deep, along);
-    // The corners are the first two bands'.
     if (band >= 2 && min(along, last - along) < int(SIDES)) return;
     int2 inside = min(c, last - c);
     float side = 1 - float(min(inside.x, inside.y)) / float(SIDES);

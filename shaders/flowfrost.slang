@@ -1,5 +1,3 @@
-// What the air about the eye adds to and takes from the view, up to each of a stack of slices (src/render/flow.zig): the
-// near part of puffs, which the eye may be inside, and all that hangs.
 import shared;
 import sky;
 import shadow;
@@ -13,9 +11,8 @@ ConstantBuffer<View> view;
 Texture3D<float4> thick;
 Texture3D<float4> lit;
 SamplerState air_sampler;
-[format("rgba16f")] WTexture3D<float4> frost; // rgb the light before a slice, w what comes through
+[format("rgba16f")] WTexture3D<float4> frost;
 
-/// Metres to read the air aside by, so that its edges billow finer than its cells are; it goes with the wind.
 float3 billows(float3 p) {
     float3 q = p - flow.carried.xyz + 500;
     float a = valueNoise(q.xz * 2.1 + q.y * float2(1.7, -1.2), 4096, 121);
@@ -36,7 +33,6 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     float3 dir = normalize(ray);
     float d = dot(dir, sky.sun_direction.xyz);
     float phase = lerp(0.08, 0.85 * hgPhase(0.72, d) + 0.15 * hgPhase(-0.2, d), flow.colour.w);
-    // From all over the picture: each place has it from what is seen behind, the ground or the sky, whose edge would show.
     float3 around = 0;
     float weight = 0;
     [unroll] for (uint j = 0; j < 12; j++) {

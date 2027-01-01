@@ -1,6 +1,3 @@
-//! The same river's gravel with its larger stones as shapes of their own, whole and undercut, half in the small ones: here is
-//! the small gravel they lie on, and how they lie. Their own image is river_bank_stones.zig.
-
 const std = @import("std");
 const material = @import("material");
 const gravel = @import("river_gravel.zig");
@@ -19,15 +16,11 @@ pub fn make(m: material.Maker) !material.Surface {
     return out;
 }
 
-/// The stones with a shape of their own, as many as their image has room for: the large ones in half of it, some in a
-/// quarter and many in the last.
 pub const count = large + middling + 64;
 const large = 8;
 const middling = 16;
 
-/// The square of the image that is stone `k`'s: its left, its top and its side.
 pub fn cell(k: u32) [3]f32 {
-    // In sixteenths of the image: its left, its top and its side.
     const at: [3]u32 = if (k < large) .{ 4 * (k % 4), 4 * (k / 4), 4 } else if (k < large + middling) .{ 2 * ((k - large) % 8), 8 + 2 * ((k - large) / 8), 2 } else .{ (k - large - middling) % 16, 12 + (k - large - middling) / 16, 1 };
     return .{ @as(f32, @floatFromInt(at[0])) / 16, @as(f32, @floatFromInt(at[1])) / 16, @as(f32, @floatFromInt(at[2])) / 16 };
 }
@@ -39,22 +32,17 @@ pub fn stone(k: u32) struct { material.Body, gravel.Stone } {
     return .{ both[0], both[1] };
 }
 
-/// Lets them fall on the finished ground, large before small, and adds them to `mesh`, once for each place `by` of the tile's
-/// corner, where they lie `within` metres of the mesh's middle.
 pub fn strew(m: material.Maker, height: material.Field, mesh: *material.Mesh, by: []const material.space.V, within: f32) !void {
     var pile: material.Pile = try .init(m, try m.gpa.dupe(f32, height));
     var random: std.Random.DefaultPrng = .init(77);
     const r = random.random();
-    // A flood sorts them: here they lie close, there the grit shows.
     const close = try m.noise(.{ .size = .{ 0.55, 0.40 }, .seed = 78, .octaves = 2 });
-    // How many, and which of them: from, and up to.
     for ([_][3]u32{ .{ 26, 0, large }, .{ 420, large, large + middling }, .{ 2300, large + middling, count }, .{ 170, large, count } }, 0..) |fall, k| for (0..fall[0]) |_| {
         const which = r.intRangeLessThan(u32, fall[1], fall[2]);
         const body = stone(which)[0];
         const long = 2 * body.half[0];
         const at: [2]f32 = .{ r.float(f32) * m.size[0], r.float(f32) * m.size[1] };
         if (k != 0 and r.float(f32) > material.smooth(-1.3, 0.7, m.sample(close, at))) continue;
-        // The last lie as they were thrown up, on the others.
         const id = try pile.stone(body, .{
             .at = at,
             .turn = std.math.tau * r.float(f32),

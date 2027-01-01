@@ -1,6 +1,3 @@
-//! Fallen leaves, a metre of them strewn over the ground, each curled its own way as it dried: bleached, brown and black
-//! ones, of beeches and of oaks.
-
 const std = @import("std");
 const plant = @import("plant");
 
@@ -25,7 +22,6 @@ pub fn make(p: *plant.Plant) !void {
         const first = p.mesh.positions.items.len;
         const oak = p.random.float(f32) < 0.3;
         try p.leaf(if (oak) "lobed" else "leaf", out * plant.splat(0.6 * @sqrt(p.random.float(f32))), .{ @cos(way), 0.2 * p.random.floatNorm(f32), @sin(way) }, face + p.stray(0.25), if (oak) p.between(0.045, 0.095) else p.between(0.024, 0.06));
-        // It lies on its lowest point, some of them on others.
         var low: f32 = 1;
         for (p.mesh.positions.items[first..]) |q| low = @min(low, q[1]);
         const lift = 0.001 + 0.012 * std.math.pow(f32, p.random.float(f32), 1.5) - low;

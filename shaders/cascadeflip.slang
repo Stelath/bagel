@@ -1,5 +1,3 @@
-// FLIP/PIC transfer in the moving water band. The same particles that supply the free surface
-// hand their momentum and entrained air to the basin when they land.
 import shared;
 import cascade;
 
@@ -44,7 +42,6 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float age=p.velocity.w;
     float3 uv=jetUv(b,q);
     if(fresh || any(uv<0.01) || any(uv>0.99) || age>b.grid.y+0.5) {
-        // Stratify the initial history so a cut does not have to wait a flight time to fill.
         uint2 key=uint2(id.x,uint(b.lap_ends*91));
         age=hash01(key,2)*(fresh ? b.grid.y : dt);
         float x=(float(id.x%384)+hash01(key,1))*cell;
@@ -66,7 +63,6 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     } else {
         float4 raw=before.SampleLevel(linearClamp,uv,0);
         float4 projected=after.SampleLevel(linearClamp,uv,0);
-        // Apply the grid velocity change to each particle. A small PIC share damps cell-scale ringing.
         if(raw.w>0.005) {
             float3 flip=v+(projected.xyz-raw.xyz)/raw.w;
             v=lerp(flip,projected.xyz/raw.w,0.075);
@@ -74,7 +70,6 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         v.y+=9.81*dt;
         float4 curl=eddy(noise,wrap,q*0.83+float3(0.2,-0.85,0.1)*b.lap_ends);
         v+=dt*float3(1.8*curl.y,0.55*curl.z,1.45*curl.x);
-        // In thin streams the colour-field gradient pulls the free edge back toward connected liquid.
         if(raw.w<2.5) {
             float3 d=1.0/float3(JET);
             float3 grad=float3(
@@ -88,7 +83,6 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         age+=dt;
         if(q.y>height && v.y>0) {
             land(q,v,2+6*mass);
-            // Only the faster fragments rebound. Others join the submerged flow and are recycled upstream.
             if(v.y>12 && hash01(uint2(id.x,0),11)<0.23) {
                 q.y=2*height-q.y;
                 v.y*=-0.31;

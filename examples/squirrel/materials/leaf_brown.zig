@@ -1,5 +1,3 @@
-//! A leaf of last month (oak_leaves.zig).
-
 const material = @import("material");
 const leaves = @import("oak_leaves.zig");
 

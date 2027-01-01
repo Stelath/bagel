@@ -1,5 +1,3 @@
-//! The oak at some twenty years: slim, its limbs still reaching up, and leafy nearly to the ground.
-
 const plant = @import("plant");
 const oak = @import("oak.zig");
 

@@ -1,5 +1,3 @@
-//! Red earth at the edge of a field, loose and fine.
-
 const material = @import("material");
 const trail = @import("stony_trail.zig");
 

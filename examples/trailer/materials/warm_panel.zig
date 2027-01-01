@@ -1,5 +1,3 @@
-//! The same paint, warmer: baked by the sun.
-
 const material = @import("material");
 const white = @import("white_panel.zig");
 

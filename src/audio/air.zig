@@ -1,6 +1,3 @@
-//! How sound crosses the open: the octaves everything that never stops is weighed in, what distance and the ground in
-//! between take from each, and how any number of such sources become noise in two ears.
-
 const std = @import("std");
 const mixer = @import("mixer.zig");
 const Ground = @import("world_format").Ground;
@@ -8,9 +5,7 @@ const math = @import("../math/math.zig");
 const Vec3 = math.Vec3;
 const hash = math.hash;
 
-/// The octaves around 63, 125, 250, 500, 1000, 2000, 4000, 8000 and 16000 Hz.
 pub const octaves = 9;
-/// A power, or a share of it, in each octave.
 pub const Spectrum = @Vector(octaves, f32);
 const middle: Spectrum = .{ 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16_000 };
 const sound_speed = 340.0;
@@ -19,14 +14,12 @@ comptime {
     std.debug.assert(mixer.bed_count == 2 * octaves);
 }
 
-/// Noise of this level between `low` and `high` Hz, going as the frequency to the power `tilt` between them, by octave.
 pub fn noise(comptime low: f64, comptime high: f64, comptime tilt: f64, comptime level: f64) Spectrum {
     return comptime blk: {
         @setEvalBranchQuota(100_000);
         var out: [octaves]f64 = @splat(0);
         var sum: f64 = 0;
         const parts = 6;
-        // From an octave under the lowest, whose power goes to it.
         for (0..(octaves + 1) * parts) |i| {
             const f = 1000 * @exp2((@as(f64, i) + 0.5) / parts - 5.5);
             const edges = (1 + std.math.pow(f64, low / f, 6)) * (1 + std.math.pow(f64, f / high, 6));
@@ -42,12 +35,10 @@ pub fn noise(comptime low: f64, comptime high: f64, comptime tilt: f64, comptime
 /// Decibels a metre of air takes at 20 degrees and 70% humidity (ISO 9613-1).
 const loss: Spectrum = .{ 0.00009, 0.00033, 0.00112, 0.00279, 0.00498, 0.00904, 0.02309, 0.07763, 0.28107 };
 
-/// The share of each octave left after `d` metres of air.
 pub fn reach(d: f32) Spectrum {
     return @exp(@as(Spectrum, @splat(-0.23026 * d)) * loss);
 }
 
-/// The share of the level, not the power, that a sound of `hz` keeps over `d` metres of air.
 pub fn carry(hz: f32, d: f32) f32 {
     const x = std.math.clamp(@log2(hz / 1000) + 4, 0, octaves - 1.001);
     const i: usize = @intFromFloat(x);
@@ -56,8 +47,6 @@ pub fn carry(hz: f32, d: f32) f32 {
     return @exp(-0.11513 * db * d);
 }
 
-/// Metres longer the way over the ground is than the straight line it blocks from `a` to `b`; 0 for a clear view.
-/// shortcut: only the height field stands in the way, no trunks, rocks or walls; ask the scene once it can be asked.
 pub fn detour(ground: Ground, a: Vec3, b: Vec3) f32 {
     const flat = std.math.hypot(b[0] - a[0], b[2] - a[2]);
     const steps: usize = @intFromFloat(@min(24, flat / 2));
@@ -70,26 +59,21 @@ pub fn detour(ground: Ground, a: Vec3, b: Vec3) f32 {
     return most;
 }
 
-/// The share of the power that bends over such a hill, after Maekawa: 1 at the edge of sight, less the higher the pitch.
-/// 25 dB at most, as in ISO 9613-2.
+/// After Maekawa; 25 dB at most, as in ISO 9613-2.
 pub fn behind(way: f32) Spectrum {
     const one: Spectrum = @splat(1);
     return @max(one / (one + @as(Spectrum, @splat(40.0 / sound_speed * way)) * middle), @as(Spectrum, @splat(0.003)));
 }
 
-/// The same for the level of a sound of `hz`.
 pub fn muffled(way: f32, hz: f32) f32 {
     return @sqrt(@max(1 / (1 + 40.0 / sound_speed * way * hz), 0.003));
 }
 
-/// Noise as two ears take it in, a power for each and what of it is the same in both.
 pub const Heard = struct {
     left: Spectrum = @splat(0),
     right: Spectrum = @splat(0),
     both: Spectrum = @splat(0),
 
-    /// One more source, at `pan` from -1 for the left to 1 for the right. The shorter the waves, the less an ear's share
-    /// matches the other's, unless it stands straight ahead; so sources spread out in front sound as wide as they are.
     pub fn add(h: *Heard, power: Spectrum, pan: f32) void {
         const g = mixer.Ears.at(pan, 1).gain;
         const late = middle * @as(Spectrum, @splat(0.0006 * pan));
@@ -98,14 +82,12 @@ pub const Heard = struct {
         h.both += power * @as(Spectrum, @splat(g[0] * g[1])) / (@as(Spectrum, @splat(1)) + @as(Spectrum, @splat(3)) * late * late);
     }
 
-    /// Noise all around, with `same` of its power alike in both ears.
     pub fn around(h: *Heard, left: Spectrum, right: Spectrum, same: f32) void {
         h.left += left;
         h.right += right;
         h.both += @sqrt(left * right) * @as(Spectrum, @splat(same));
     }
 
-    /// `o` as well, its level times `l` in the left ear and `r` in the right.
     pub fn plus(h: *Heard, o: Heard, l: Spectrum, r: Spectrum) void {
         h.left += o.left * l * l;
         h.right += o.right * r * r;
@@ -119,8 +101,6 @@ pub const Heard = struct {
         h.both += (to.both - h.both) * s;
     }
 
-    /// The levels of two beds of noise an octave that together give this: the root of the matrix the three powers make,
-    /// which moves smoothly as they do.
     pub fn levels(h: Heard, gain: f32) [mixer.bed_count][2]f32 {
         const tiny: Spectrum = @splat(1e-20);
         const s = @sqrt(@max(h.left * h.right - h.both * h.both, tiny));
@@ -129,7 +109,6 @@ pub const Heard = struct {
         const cross: [octaves]f32 = h.both * scale;
         const second: [octaves]f32 = (h.right + s) * scale;
         var out: [mixer.bed_count][2]f32 = undefined;
-        // Under a hundredth of a 16-bit step there is nothing to hear, and a silent bed costs nothing.
         for (0..octaves) |i| {
             out[2 * i] = if (first[i] < 3e-7) .{ 0, 0 } else .{ first[i], cross[i] };
             out[2 * i + 1] = if (second[i] < 3e-7) .{ 0, 0 } else .{ cross[i], second[i] };
@@ -138,7 +117,6 @@ pub const Heard = struct {
     }
 };
 
-/// Gives the mixer's beds their octaves, two of each. As steep at the edges as they are, they add up to an even spectrum.
 pub fn tune(m: *mixer.Mixer) void {
     var bands: [mixer.bed_count]mixer.Band = undefined;
     for (@as([octaves]f32, middle), 0..) |hz, i| {
@@ -165,14 +143,11 @@ pub fn field(x: f64, y: f64, period: u32, salt: u32) f32 {
     return lerp(lerp(hash(i, k, salt), hash(next_i, k, salt), u), lerp(hash(i, next_k, salt), hash(next_i, next_k, salt), u), t * t * (3 - 2 * t));
 }
 
-/// A smooth wander between -1 and 1, one turn a unit of `t`.
 pub fn sway(t: f64, salt: u32) f32 {
     const i: u32 = @truncate(@as(u64, @intFromFloat(t)));
     const s: f32 = @floatCast(t - @floor(t));
     return 2 * std.math.lerp(hash(i, 0, salt + 100), hash(i +% 1, 0, salt + 100), s * s * (3 - 2 * s)) - 1;
 }
-
-// Tests ------------------------------------------------------------------------------------------
 
 const testing = std.testing;
 
@@ -210,7 +185,6 @@ test "distance dulls, and a hill muffles the high notes most" {
     try testing.expectEqual(0, detour(ground, .{ 4, 1, 30 }, .{ 28, 1, 30 }));
     try testing.expectEqual(0, detour(ground, .{ 4, 12, 30 }, .{ 60, 12, 30 }));
     const way = detour(ground, .{ 12, 1, 30 }, .{ 52, 1, 30 });
-    // Over a wall 9 m above the line, 20 m from either end: twice 21.9 m instead of 40.
     try testing.expectApproxEqRel(2 * std.math.hypot(20.0, 9.0) - 40, way, 0.15);
     try testing.expect(behind(way)[0] > 8 * behind(way)[6] and behind(way)[0] < 0.05 and behind(0)[8] == 1);
 }

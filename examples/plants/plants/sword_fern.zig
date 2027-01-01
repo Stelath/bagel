@@ -1,5 +1,3 @@
-//! A sword fern: a thick sheaf of narrow upright fronds, each a rib with one rank of small plain leaflets to a side.
-
 const std = @import("std");
 const plant = @import("plant");
 

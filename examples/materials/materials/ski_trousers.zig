@@ -1,5 +1,3 @@
-//! Pale ski trousers, of the same shell as the jacket (shell_cloth.zig), with a breath of powder on them.
-
 const material = @import("material");
 const shell = @import("shell_cloth.zig");
 

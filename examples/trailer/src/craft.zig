@@ -1,5 +1,3 @@
-//! A capsule that parts from its service module above the Earth, seen from the module. Both are made by tools/craft.zig;
-//! camera, sun and drift are as measured in the reel.
 const std = @import("std");
 const bagel = @import("bagel");
 const stage = @import("stage.zig");
@@ -9,13 +7,10 @@ const V = stage.V;
 const splat = stage.splat;
 const turned = stage.turned;
 
-/// Chips of ice and paint that the bolts throw off as they let go. They hang in the sun, and it shines through them.
 pub const flecks = [_]bagel.GrainKind{
     .{ .count = 3_000_000, .colour = .{ 0.79, 0.84, 0.88 }, .density = 917, .forward = 0.5, .glint = 1, .flies = 8, .lies = 0, .adrift = true },
 };
 
-/// The craft's own axes, in which it was measured (x along it, towards the capsule), as they lie over the Earth, whose middle is
-/// straight down.
 const level: bagel.math.Quat = .{ -0.324415, 0, -0.160867, 0.932136 };
 
 fn over(p: V) V {
@@ -26,22 +21,17 @@ fn laid(i: bagel.Instance) bagel.Instance {
     return .{ .position = over(i.position), .scale = i.scale, .rotation = stage.times(level, i.rotation) };
 }
 
-/// The two where they are given, and what lies below.
 fn craft(s: *Stage, module: bagel.Instance, capsule: bagel.Instance) !void {
     air.airless(s);
     s.sun(91.56, 48.27, .clear);
     s.environment.exposure -= 1.9;
-    // The reel's edges take three pixels of 2560, and its whites burn out early.
     s.environment.lens.softness = 0.45;
-    // Space is not black here but a very dark green, and so is every shade.
     s.environment.grade.slope = .{ 1.07, 1.02, 1.028 };
     s.environment.grade.offset = .{ 0, 0.05, 0.042 };
     s.environment.grade.power = @splat(1.15);
-    // No air, so every bolt throws a shadow with a hard edge: by rays, which must know the bolts.
     s.app.renderer.shadows.contact = true;
     s.app.renderer.gi.ray_detail = 0.001;
     _ = try s.use("module", .ground, laid(module));
-    // shortcut: the ball stands in for the Earth where the package `planet` is not there; it goes once that is merged.
     if (@hasField(bagel.Environment, "planet")) {
         s.environment.atmosphere = .measured;
         s.environment.ground_albedo = .{ 0.2, 0.24, 0.3 };
@@ -50,7 +40,6 @@ fn craft(s: *Stage, module: bagel.Instance, capsule: bagel.Instance) !void {
     s.movers[0] = try s.addAt((try s.model("capsule")).?, laid(capsule));
 }
 
-/// Nothing holds it any more: it goes straight on and keeps turning.
 fn adrift(t: f32) bagel.Instance {
     return .{
         .position = V{ 0.907, -0.098, 0.397 } + V{ 0.01527, -0.00192, 0.00438 } * splat(t),
@@ -59,8 +48,6 @@ fn adrift(t: f32) bagel.Instance {
     };
 }
 
-/// Two seconds earlier, from the panel on the far side, which the sun does not reach: all that faces us has its light from
-/// the Earth. The craft is the same all round but for what is turned with it by `far`.
 pub fn capsuleJoint(s: *Stage) !void {
     s.turns = &.{};
     s.keys = &.{
@@ -77,17 +64,14 @@ pub fn capsuleJoint(s: *Stage) !void {
         .{ .frame = 58, .at = .{ -1.055, -4.208, -5.212 }, .yaw = 158.34, .pitch = 45.59, .roll = 171.34 },
     };
     const far = struct {
-        /// Half round the axis and a little less: `p`, given as this camera's side has it.
         fn side(p: bagel.Instance) bagel.Instance {
             const roll = turned(0, 171.4, 0);
             return .{ .position = bagel.math.rotate(roll, p.position), .scale = 1, .rotation = stage.times(roll, p.rotation) };
         }
-        /// Shut until the bolts let go. Its own far side is what this camera sees.
         fn capsule(t: f32) bagel.Instance {
             const since = @max(0, t - 5.7);
             return side(.{ .position = V{ -0.17, 0, 0 } + V{ 0.016, -0.0011, 0 } * splat(since), .scale = 1, .rotation = stage.times(turned(0.06 * since, 0, -0.061 * since), turned(0, -171.4, 0)) });
         }
-        /// The arm that held the cables swings out on a spring, a little too far, and back.
         fn arm(t: f32) bagel.Instance {
             const since = @max(0, t + 0.5);
             const left = @exp(-0.24 * since) * (@cos(0.3 * since) + 0.8 * @sin(0.3 * since));
@@ -99,7 +83,6 @@ pub fn capsuleJoint(s: *Stage) !void {
         fn move(st: *Stage, t: f32) !void {
             try st.put(st.movers[0], laid(capsule(t)));
             try st.put(st.movers[1], laid(arm(t)));
-            // What the bolts burnt off: thick over the joint, where the sun reaches it, and thin all round it, more and more.
             const S = struct {
                 var gas: [3]bagel.Dust = undefined;
                 var glow: [1]bagel.Lamp = undefined;
@@ -110,12 +93,9 @@ pub fn capsuleJoint(s: *Stage) !void {
                 .{ .centre = over(.{ 2.3, 1.4, -1.4 }), .half = @splat(2.9), .density = 0.0001 + 0.0011 * stage.smooth(0, 9, t) + 0.0011 * stage.smooth(8, 40, t), .puff = true },
             };
             st.environment.dust = &S.gas;
-            // The gas lights what stands beside it.
             S.glow = .{.{ .position = over(.{ 0.5, 1.15, -2.75 }), .light = splat(20_000 * stage.smooth(-2, 8, t)), .radius = 0.3, .reach = 4, .highlight = 0 }};
             st.lamps = &S.glow;
             if (t < 3) return;
-            // From beside the cone and every way, slowly, so that they fill all the air there is alike: where they come from and how
-            // fast was reckoned, not tried. The first are thrown harder: within a third of a second they are everywhere.
             const burst: f32 = if (t < 8) 2.8 else 1;
             for (0..18) |i| {
                 const a = std.math.degreesToRadians(-23 + 163.0 / 17.0 * @as(f32, @floatFromInt(i)));
@@ -128,14 +108,11 @@ pub fn capsuleJoint(s: *Stage) !void {
     _ = try s.use("socket", .ground, laid(far.side(stage.place.still)));
     s.movers[1] = try s.addAt((try s.model("arm")).?, laid(far.arm(0)));
     s.environment.exposure -= 1.9;
-    // Nothing in the reel is black here: gas and glass lift the darkest to a twentieth.
     s.environment.grade.slope = @splat(1);
     s.environment.grade.offset = .{ 0.055, 0.07, 0.078 };
-    // The camera takes the Earth's light for white here, nearly. The sun stands just past the edge, and its glass is clean.
     s.environment.grade.white = .{ 1.08, 1, 0.92 };
     s.environment.lens.glare = 0.001;
     s.environment.lens.softness = 0.7;
-    // As short as the flecks show: they are dots, not streaks.
     s.environment.lens.shutter = 1.0 / 1500.0;
     s.move = far.move;
 }

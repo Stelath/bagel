@@ -1,12 +1,7 @@
-//! The forest's broad-leaved tree where it has light all round: 12 m high and leafy almost to the ground, its leaves large and
-//! right on the branches, light enough to stand there by the thousand and to go to the browser.
-//! Its tones, like the fir's and the shrub's, are lighter than leaves are, for `Environment.foliage_variation` takes a third off.
-
 const plant = @import("plant");
 
 pub const materials = dressed(.{ 1, 1, 1 });
 
-/// Its bark, and its leaves with so much of the usual red, green and blue.
 pub fn dressed(comptime of: plant.V) struct { bark: type, leaf: type } {
     return .{
         .bark = plant.Bark(.{ .texels = 512 }),

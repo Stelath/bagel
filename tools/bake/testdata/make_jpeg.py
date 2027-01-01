@@ -1,13 +1,9 @@
-# Writes the JPEG fixtures of tools/bake/jpeg.zig's tests: `python3 make_jpeg.py .` in this folder, with
-# libjpeg-turbo's cjpeg and djpeg on the PATH (made with 3.2.1). Each jpeg_<name>.jpg comes with
-# jpeg_<name>.pnm, its pixels as `djpeg -nosmooth` decodes them (integer IDCT, chroma replicated), which the
-# test holds the decoder to. The other files are ones the decoder must refuse.
+# Needs libjpeg-turbo's cjpeg and djpeg on the PATH (made with 3.2.1).
 import os, subprocess, sys
 
 out = sys.argv[1]
 
 def pixel(x, y, w, h, c):
-    # Smooth ramps, a hard diagonal edge and a little texture, so every frequency and both chroma planes are used.
     ramp = [x * 255 // max(1, w - 1), y * 255 // max(1, h - 1), (x + y) * 255 // max(1, w + h - 2)][c]
     edge = 90 if (x * 2 + y) % 11 < 5 else -40
     tex = ((x * 37 + y * 61 + c * 23) * 7919) % 41 - 20
@@ -26,10 +22,9 @@ def run(args, stdout=None):
 
 scans = os.path.join(out, "scans.txt")
 with open(scans, "w") as f:
-    f.write("0;\n1;\n2;\n")  # sequential, one component per scan
+    f.write("0;\n1;\n2;\n")
 
 cases = [
-    # name, width, height, grey, cjpeg switches
     ("grey", 13, 11, True, ["-grayscale"]),
     ("444", 17, 9, False, ["-sample", "1x1"]),
     ("420", 21, 19, False, ["-sample", "2x2"]),

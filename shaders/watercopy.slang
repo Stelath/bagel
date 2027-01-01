@@ -1,4 +1,3 @@
-// The scene as it is, into the target the water is drawn over (src/render/water.zig), in the same pass.
 import shared;
 
 Texture2D<float4> scene;

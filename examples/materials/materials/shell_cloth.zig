@@ -1,13 +1,9 @@
-//! Shell cloth of a winter jacket: a close weave with a thicker thread every few millimetres that stops tears, softly crumpled.
-
 const material = @import("material");
 const smooth = material.smooth;
 
 pub const size = .{ 0.24, 0.24 };
-/// Dull: a matt nylon mirrors little of what is before it, and its fibres catch light from the side.
 pub const finish: material.Finish = .{ .specular = 0.5, .cloth = .{ 0.026, 0.05, 0.022 }, .cloth_roughness = 0.6 };
 
-/// Metres between the thicker threads; a whole number of them to the tile.
 const between = 0.006;
 
 pub fn make(m: material.Maker) !material.Surface {

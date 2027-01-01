@@ -1,13 +1,10 @@
-// The passes that build the atmosphere's tables of air.slang, each a full-screen triangle into one table.
-// src/render/sky.zig runs them when what they depend on changes. Each entry point uses a prefix of the bindings
-// below, as WebGPU's automatic layouts need: transmittance the first, multiple scattering the first three, the sky
-// view, the dome and the haze all four.
+// Each entry point uses a prefix of the bindings, as WebGPU's automatic layouts need.
 import shared;
 import air;
 
 ConstantBuffer<Air> params;
 Texture2D<float4> transmittance;
-SamplerState table_sampler; // linear, clamped to the edges
+SamplerState table_sampler;
 Texture2D<float4> multiscattering;
 
 [shader("vertex")]
@@ -15,9 +12,6 @@ float4 vs_main(uint vid : SV_VertexID) : SV_Position {
     return fullScreen(vid);
 }
 
-/// The share of light that crosses the air from a texel's radius and direction to the top of the atmosphere, by
-/// the midpoint rule over steps that grow with the square of the way, as `Atmosphere.transmittance` in
-/// src/render/environment.zig does.
 [shader("fragment")]
 float4 fs_transmittance(float4 position : SV_Position) : SV_Target {
     Air a = params;
@@ -25,7 +19,7 @@ float4 fs_transmittance(float4 position : SV_Position) : SV_Target {
     float r = at.x;
     float mu = at.y;
     float d = distanceOut(r, mu, a.top_radius);
-    const uint steps = 40; // as the reference's
+    const uint steps = 40;
     float3 depth = 0;
     for (uint i = 0; i < steps; i++) {
         float x = float(i) / steps;
@@ -36,9 +30,6 @@ float4 fs_transmittance(float4 position : SV_Position) : SV_Target {
     return float4(exp(-depth), 1);
 }
 
-/// Hillaire's multiple scattering: per height and sun angle, the light of all scattering orders past the first
-/// that reaches a point, isotropically, per unit of sun illuminance and of scattering coefficient (equations 5 to
-/// 10), from 64 directions of 20 steps each, as the reference's `NewMultiScattCS`.
 [shader("fragment")]
 float4 fs_multiscattering(float4 position : SV_Position) : SV_Target {
     Air a = params;
@@ -52,7 +43,6 @@ float4 fs_multiscattering(float4 position : SV_Position) : SV_Target {
     float3 multiple = 0;
     for (uint i = 0; i < side; i++) {
         for (uint j = 0; j < side; j++) {
-            // Uniform over the sphere.
             float azimuth = 2 * PI * (i + 0.5) / side;
             float mu = 1 - 2 * (j + 0.5) / side;
             float s = sqrt(1 - mu * mu);
@@ -64,18 +54,11 @@ float4 fs_multiscattering(float4 position : SV_Position) : SV_Target {
             multiple += o.multiple;
         }
     }
-    // Means over the sphere, each direction weighing the same: the second order and the share f_ms re-scattered.
     light /= side * side;
     multiple /= side * side;
     return float4(light / (1 - multiple), 1);
 }
 
-/// The sky around the camera by direction, in the sun's frame (its azimuth along +x): in-scattered light per unit
-/// of sun illuminance outside the atmosphere, with the sunlit ground where the ray meets it, as the reference's
-/// `SkyViewLutPS`; alpha is the mean transmittance to the ground, 0 for the sky, so the sky's light on the ground
-/// can be added where the table is read.
-/// Deviation from the reference: a fixed 32 steps instead of 4 to 14 by length, since the table is rebuilt only
-/// when the sun or the air changes, and a fixed count leaves no steps between texels.
 [shader("fragment")]
 float4 fs_sky_view(float4 position : SV_Position) : SV_Target {
     Air a = params;
@@ -90,7 +73,6 @@ float4 fs_sky_view(float4 position : SV_Position) : SV_Target {
     float t_max = ground ? distanceToGround(a.ground_radius, r, mu) : distanceOut(r, mu, a.top_radius);
     float3 eye = float3(0, r, 0);
     if (r > a.top_radius) {
-        // From space, the air alone.
         float2 air = across(r, mu, a.top_radius);
         if (air.y <= air.x) return 0;
         eye += air.x * dir;
@@ -100,8 +82,6 @@ float4 fs_sky_view(float4 position : SV_Position) : SV_Target {
     return float4(o.light, ground ? dot(o.transmittance, 1.0 / 3) : 0);
 }
 
-/// The whole sky's light on level ground, by `domeUv`: the illuminance of its upper half per unit of the sun's outside the
-/// atmosphere, for what is lit far from the camera.
 [shader("fragment")]
 float4 fs_dome(float4 position : SV_Position) : SV_Target {
     Air a = params;
@@ -113,7 +93,6 @@ float4 fs_dome(float4 position : SV_Position) : SV_Target {
     float3 light = 0;
     for (uint i = 0; i < n; i++) {
         for (uint j = 0; j < n; j++) {
-            // Half of the sky, for the other is its mirror image, each direction standing for as much of level ground's light.
             float mu = sqrt((j + 0.5) / n), azimuth = PI * (i + 0.5) / n;
             float3 dir = float3(cos(azimuth) * sqrt(1 - mu * mu), mu, sin(azimuth) * sqrt(1 - mu * mu));
             light += integrate(a, transmittance, multiscattering, table_sampler, float3(0, r, 0), dir, distanceOut(r, mu, a.top_radius), 20, true, true, true, false).light;
@@ -122,15 +101,12 @@ float4 fs_dome(float4 position : SV_Position) : SV_Target {
     return float4(light * PI / (n * n), 1);
 }
 
-/// The haze volume's layers, into the seam's texture from row HAZE_TOP: per texel of the view, the light scattered
-/// in along the view ray up to the layer's distance, per unit of sun illuminance outside the atmosphere, and the mean
-/// transmittance over it, as the reference's `RenderCameraVolumePS`.
 [shader("fragment")]
 float4 fs_haze(float4 position : SV_Position) : SV_Target {
     Air a = params;
     float2 at = position.xy - float2(0, HAZE_TOP);
-    if (at.y < 0 || at.x >= HAZE_ATLAS.x) discard; // the tables', drawn when the sun moves
-    if (at.y >= HAZE_ATLAS.y) discard; // the cloud map's, written once
+    if (at.y < 0 || at.x >= HAZE_ATLAS.x) discard;
+    if (at.y >= HAZE_ATLAS.y) discard;
     uint2 tile = uint2(at) / HAZE_SIZE;
     uint k = tile.y * HAZE_ROW + tile.x;
     float2 uv = (at - tile * HAZE_SIZE) / HAZE_SIZE;
@@ -138,7 +114,6 @@ float4 fs_haze(float4 position : SV_Position) : SV_Target {
     float3 origin = float3(0, a.camera_radius, 0);
     float x = float(k + 1) / HAZE_LAYERS;
     float t_max = HAZE_KM * x * x;
-    // A point under the ground moves up onto it, as in the reference.
     float3 end = origin + t_max * dir;
     if (length(end) < a.ground_radius) {
         end = normalize(end) * a.ground_radius;

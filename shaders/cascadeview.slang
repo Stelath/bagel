@@ -1,5 +1,3 @@
-// The falls' last pass: the pool, the river above the lip, and before them the falling water and the spray as their own
-// passes marched them (shaders/cascadevolume.slang, shaders/cascademist.slang).
 import shared;
 import sky;
 import waterlight;
@@ -15,9 +13,9 @@ Texture2D<float> grid;
 Texture2D<float2> moved;
 Texture2D<float4> scene;
 Texture2D<float4> mist;
-Texture2D<float4> body; // shaders/cascadesettle.slang's
+Texture2D<float4> body;
 Texture2D<float4> far;
-Texture2D<float4> away; // shaders/cascademist.slang's
+Texture2D<float4> away;
 Texture2D<float4> waves;
 Texture3D<float4> air;
 Texture3D<float4> light;
@@ -41,7 +39,6 @@ float3 rayLight(float3 n,float3 ray,float alpha,float visibility) {
     return skyDiffuse(refl)*(0.0204+0.9796*pow(1-saturate(-dot(ray,n)),5))+glint*visibility;
 }
 
-/// The river above the lip at `distance` metres, `upstream` of it.
 float3 above(float3 ray,float distance,float upstream) {
     float2 q=view.eye.xz+ray.xz*distance+float2(b.pool.z*b.pool.y,0);
     float4 a=rough(noise,wrap,q*0.54), m=rough(noise,wrap,q*1.8+a.xy);
@@ -55,7 +52,6 @@ float3 above(float3 ray,float distance,float upstream) {
     return lerp(water+rayLight(normal,ray,0.26,1),skyDiffuse(ray),1-exp(-0.0025*max(0,distance-120)));
 }
 
-// Flux focused by the refracted sun rays at one attenuation length below the surface.
 float2 bentSun(float2 q) {
     float4 a=rough(noise,wrap,q*0.64);
     float4 m=rough(noise,wrap,q*1.8+a.xy-b.pool.z*0.52);
@@ -78,11 +74,9 @@ float3 pool(float3 p,float3 ray) {
     float4 n=rough(noise,wrap,q*5.3+m.zw);
     float4 fft=waves.SampleLevel(wrap,q/5,0);
     float4 swell=rough(noise,wrap,q*float2(0.11,0.17)+0.3*a.xy);
-    // Long swells lie along the current that leaves through the gap in the rim, dark and smooth, with foam drawn out between them.
     float gap=b.arc.x+0.5*(6.283185-b.arc.y);
     float2 way=float2(cos(gap),sin(gap)), run=float2(dot(p.xz,way)-1.6*b.pool.z,dot(p.xz,float2(way.y,-way.x)));
     float4 long_=rough(noise,wrap,float2(run.x/23,run.y/5.5)+0.35*a.xy), streaks=rough(noise,wrap,float2(run.x/14,run.y/2.1)+long_.zw+0.2*m.xy);
-    // What is narrower than a pixel is not drawn: it would sparkle.
     float covers=length(p-view.eye.xyz)/(view.proj_px*max(0.15,-ray.y));
     a*=saturate(1.5/(3*covers)-0.33);
     m*=saturate(0.55/(3*covers)-0.33);
@@ -103,11 +97,9 @@ float3 pool(float3 p,float3 ray) {
         if(all(uv>0) && all(uv<1)) gas+=0.25*air.SampleLevel(linearClamp,uv,0).w;
     }
     float foam=1-exp(-max(0,flow.w+flow.z*0.4+gas*0.32-0.09)*(1.3+a.x+m.y+n.z));
-    // The strip ends there, and its last row would run on to the middle in streaks.
     foam*=smoothstep(-9,-2,d)*(1-smoothstep(14,34,d));
     foam=max(foam,0.15*smoothstep(0.02,0.5,streaks.x+0.6*long_.z)*(0.6+m.x));
     float2 crossing=delta+b.sun.xz*(b.rim.w-b.pool.x)/max(0.03,b.sun.y);
-    // Behind the crest, and under the bank of spray, which lets through what it only turned a little.
     float visibility=1-smoothstep(-22,1,length(crossing)-lipAt(b,alongRim(b,crossing)));
     float3 over=airUv(b,p+float3(0,b.grid.z,0));
     if(all(over>0) && all(over<1)) visibility*=exp(-0.06*light.SampleLevel(linearClamp,over,0).y);
@@ -119,7 +111,6 @@ float3 pool(float3 p,float3 ray) {
     if(trace(view,scene,depth,p,r,0.5,reflection,confidence)) around=lerp(around,reflection,confidence);
     glitter+=(0.0204+0.9796*pow(1-saturate(-dot(normal,ray)),5))*(around-skyDiffuse(r));
     float3 seen=lerp(clear*shade+glitter,0.16*float3(0.78,1,1.03)*(shade*sky.sun_illuminance.rgb+skyIrradiance(normal)),foam);
-    // Fine spray hangs over the water.
     return lerp(seen,0.045*float3(0.6,1,1.25)*sky.sun_illuminance.g,0.3);
 }
 
@@ -156,7 +147,7 @@ Out fs_main(float4 screen:SV_Position) {
     Out o;
     o.depth=depth.Load(px);
     o.colour=scene.Load(px);
-    float moves=0; // how much of this frame the anti-aliasing takes at least: what is no water keeps its history
+    float moves=0;
     if(z>max(o.depth,poolZ) && upstream>0) {
         o.depth=z;
         o.colour.rgb=above(ray,view.near/(z*along),upstream);
@@ -168,13 +159,12 @@ Out fs_main(float4 screen:SV_Position) {
     } else if(o.depth==0) o.colour.rgb=clouds(ray,o.colour.rgb);
     float4 fall=body.SampleLevel(linearClamp,pixel/view.size,0);
     o.colour.rgb=o.colour.rgb*fall.a+fall.rgb;
-    moves=lerp(0.2,moves,fall.a); // it takes its history along (shaders/taa.slang)
+    moves=lerp(0.2,moves,fall.a);
     float at=far.Load(int3(px.xy/int(b.weft.w),0)).x;
     if(fall.a<0.5 && at>0) o.depth=max(o.depth,min(1,view.near/(at*along)));
     float4 fog=mist.SampleLevel(linearClamp,pixel/view.size,0);
     o.colour.rgb=o.colour.rgb*fog.a+fog.rgb;
     moves=lerp(0.3,moves,fog.a);
-    // Where the spray hides what is behind it, the picture's memory goes by how the spray went by.
     float off=away.Load(int3(px.xy/2,0)).x;
     if(fog.a<0.5 && off>0) o.depth=max(o.depth,min(1,view.near/(off*along)));
     if(moves>0) o.colour.a=1+moves;

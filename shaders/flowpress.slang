@@ -1,5 +1,3 @@
-// The air's pressure, by turns over the cells as over a chessboard (red and black Gauss-Seidel, over-relaxed): with FIRST the
-// push together and apart it has to undo, and with LAST the air freed of it.
 import shared;
 #ifdef BASIN
 import cascade;
@@ -14,16 +12,15 @@ ConstantBuffer<Plume> plume;
 #define FLOW_SIZE plume.size.xyz
 #define FLOW_CELL plume.corner.w
 uint3 flowCell(uint i) { return uint3(i % plume.size.x, i / plume.size.x % plume.size.y, i / (plume.size.x * plume.size.y)); }
-// The box goes on every frame: its pressures stay where they are and it goes round among them.
 uint flowAt(uint3 c) { c = (c + plume.turn.xyz) % plume.size.xyz; return c.x + plume.size.x * (c.y + plume.size.y * c.z); }
 #else
 import flow;
 
 ConstantBuffer<Flow> flow;
 #endif
-Texture3D<float4> next; // shaders/flowstep.slang's, w below 0 where nothing blows
+Texture3D<float4> next;
 #ifdef FIRST
-RWStructuredBuffer<float2> pressure; // and what is to be undone
+RWStructuredBuffer<float2> pressure;
 #elif defined(LAST)
 StructuredBuffer<float2> pressure;
 [format("rgba16f")] WTexture3D<float4> air;
@@ -37,12 +34,10 @@ float4 at(int3 c) {
 
 static const int3 SIDES[6] = { int3(1, 0, 0), int3(-1, 0, 0), int3(0, 1, 0), int3(0, -1, 0), int3(0, 0, 1), int3(0, 0, -1) };
 
-/// The pressure beyond side `k` of `c`: outside the box none, inside what stands still its own.
 float beyond(int3 c, uint k, float own) {
     int3 n = c + SIDES[k];
     if (any(n < 0) || any(n >= int3(FLOW_SIZE))) return 0;
 #ifdef BASIN
-    // The air and submerged layer exchange momentum via particles, not pressure across the free surface: to air left to itself it is a floor.
     if ((c.y < 4) != (n.y < 4)) return c.y < 4 ? 0 : basin.clear.w * own;
 #endif
     if (at(n).w < 0) return own;
@@ -63,7 +58,6 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
 #endif
         apart += plus - minus;
     }
-    // The last frame's is a good beginning where the box has stayed.
 #ifdef BASIN
     float p = basin.sun.w>0 ? 0 : 0.9*pressure[id.x].x;
 #elif defined(PLUME)
@@ -98,7 +92,6 @@ static const int BLACK = 0;
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void cs_main(uint3 id : SV_DispatchThreadID) {
-    // Half as many threads as cells: each has a pair along x, and takes one of it.
     int3 c = int3(flowCell(id.x * 2));
     c.x += (c.y + c.z + BLACK) & 1;
     uint i = flowAt(uint3(c));

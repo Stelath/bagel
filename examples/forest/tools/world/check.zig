@@ -1,13 +1,9 @@
-//! The checks every generated world must pass, and numbers about it.
-
 const std = @import("std");
 const placement = @import("placement.zig");
 const density = @import("density.zig");
 const world_ = @import("world.zig");
 const World = world_.World;
 
-/// The exact tree count; every instance on the ground the CPU query gives, on ground no steeper than
-/// its kind allows, and out of the water by its kind's margin.
 pub fn verify(w: World) !void {
     const maps = w.densityMaps();
     var trees: usize = 0;
@@ -42,7 +38,6 @@ pub fn report(gpa: std.mem.Allocator, out: *std.Io.Writer, w: World, written: wo
         const gx = (g.h[z * g.n + r] - g.h[z * g.n + l]) / (@as(f32, @floatFromInt(r - l)) * g.spacing);
         const gz = (g.h[d * g.n + x] - g.h[u * g.n + x]) / (@as(f32, @floatFromInt(d - u)) * g.spacing);
         const s = @sqrt(gx * gx + gz * gz);
-        // tan 10, 25 and 40 degrees
         bins[if (s < 0.17633) 0 else if (s < 0.46631) 1 else if (s < 0.83910) 2 else 3] += 1;
     };
     const cells: f32 = @floatFromInt(g.n * g.n);

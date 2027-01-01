@@ -1,7 +1,3 @@
-// Draws grains into sums that shaders/grainlay.slang lays over the picture: how much each hides of the pixels it goes over
-// while the shutter is open, and the light it sends from there. Adding does not care which comes first, so nothing is
-// sorted. One too small to see hides its share of a pixel, so none flicker. Those many pixels wide are only lit here
-// and left to shaders/grainlarge.slang.
 import shared;
 import sky;
 import shadow;
@@ -14,8 +10,8 @@ import extras;
 
 ConstantBuffer<Flight> flight;
 ConstantBuffer<View> view;
-ConstantBuffer<View> before; // the last frame's
-Texture2D<float> depth; // the scene's, reversed
+ConstantBuffer<View> before;
+Texture2D<float> depth;
 StructuredBuffer<Grain> grains;
 RWStructuredBuffer<Atomic<uint>> sums;
 RWStructuredBuffer<uint> reached;
@@ -23,20 +19,16 @@ RWStructuredBuffer<Atomic<uint>> tally;
 RWStructuredBuffer<LargeGrain> large;
 RWStructuredBuffer<uint2> large_tiles;
 ConstantBuffer<Flow> flow;
-Texture3D<float4> lit; // shaders/flowlight.slang's
-Texture3D<float4> frost; // shaders/flowfrost.slang's
+Texture3D<float4> lit;
+Texture3D<float4> frost;
 SamplerState air_sampler;
-RWStructuredBuffer<Atomic<uint>> veil; // how thick grains lie before the sun, a square across its way
+RWStructuredBuffer<Atomic<uint>> veil;
 
-/// Metres before the eye at which grains are gone.
 static const float NEAREST = 0.08;
-/// Close by, some of what a puff stands for shows as this many specks, and the air holds the rest.
 static const uint SPECKS = 40;
 static const float SPECK_PART = 0.35;
-/// Pixels a grain may fill here, one thread for all.
 static const float MOST = 640;
 
-/// The share of a grain `ahead` metres off that shows at `p`, pixels.
 float shows(float2 p, float ahead, float radius) {
     float d = depth.Load(int3(int2(p * flight.scene / view.size), 0));
     if (d <= 0) return 1;
@@ -49,7 +41,6 @@ void lay(uint2 p, float hidden, float3 light, float loose) {
 
 void layThick(uint2 p, float thick, float3 light, float loose) {
     uint i = sumAt(p, flight.tiles);
-    // Rounded up or down by the grain's own number, so that the faintest count as much as they should.
     uint t = uint(thick * THICK_UNIT + loose);
     if (t == 0) return;
     uint2 tile = p / GRAIN_TILE;
@@ -61,7 +52,6 @@ void layThick(uint2 p, float thick, float3 light, float loose) {
     sums[i + 3].add(l.b);
 }
 
-/// Its shadow on what is seen, which shaders/grainlay.slang lays. That of a puff is the air's to throw.
 void shade(float3 at, float radius, float many) {
     if (many > 1) return;
     float2 p = veilAt(at - view.eye.xyz, sky.sun_direction.xyz);
@@ -78,7 +68,6 @@ void shade(float3 at, float radius, float many) {
         veil[i + VEIL_SIDE + 1].add(uint(area * f.x * f.y * THICK_UNIT));
         return;
     }
-    // The sun is half a degree wide: what flies high over the ground leaves next to nothing on it.
     float blurred = 0.00465 / VEIL_TEXEL * max(at.y - flight.ground, 0) / max(sky.sun_direction.y, 0.05);
     many *= px * px / ((px + blurred) * (px + blurred));
     px = min(px, 12);
@@ -91,14 +80,11 @@ void shade(float3 at, float radius, float many) {
         }
 }
 
-/// How bright a ball of matter that scatters light evenly off its face looks on the whole, against a white card's 1, with
-/// `c` the cosine between the ways to the sun and to the eye.
 float ball(float c) {
     float a = acos(clamp(c, -1, 1));
     return 2.0 / 3.0 * (sin(a) + (PI - a) * c) / PI;
 }
 
-/// The flash of a grain's faces: three, that turn slowly as it flies and stand still where it lies.
 float flash(Grain g, float3 between) {
     uint seed = g.seed;
     float3 axis = anyWay(seed);
@@ -134,14 +120,12 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     shade(g.at, radius, there * k.many);
     float2 swept = 0.5 * flight.open * (now - was);
     swept *= min(1, 0.1 * view.size.y / max(length(swept), 1e-3));
-    // Many grains that one stands for lie loosely round it.
     float wide = wideOf(k, age);
     float px = max(radius, wide) * view.proj_px / ahead;
     float2 lo = now - abs(swept) - px - 1;
     float2 hi = now + abs(swept) + px + 1;
     if (any(hi < 0) || any(lo >= view.size) || there <= 0) return;
     if (wide > 0 && px > 5) {
-        // Wide puffs lie over one another by the hundred: the wider, the fewer are drawn, each for more.
         float keep = max(5 / px, 0.12);
         uint seed = g.seed;
         float some = saturate(4 * (1 - random(seed) / keep));
@@ -166,7 +150,6 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     float4 cloud = PLUMES ? fromVeil(g.at) : float4(0, 0, 0, 1);
     if (PLUMES) around = around * cloud.a + cloud.rgb;
     float3 pale = k.colour.rgb / PI;
-    // Out of the box most thins out as well: puffs that flew alike would stand there as one smooth ball.
     if (wide > 0) there *= 1 - goneOver(wide, at, 0.75);
     float loose = hash01(uint2(g.seed, 0), 5);
 
@@ -189,7 +172,6 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
                 float2 f = p - 0.5 - corner;
                 uint2 q = uint2(corner);
                 if (steps > 2) {
-                    // A line: its steps are smooth along it already.
                     bool flat = far.x > far.y;
                     q = flat ? uint2(uint(p.x), q.y) : uint2(q.x, uint(p.y));
                     float over = flat ? f.y : f.x;
@@ -221,7 +203,6 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
         }
         int2 from = int2(max(lo, 0));
         int2 to = int2(min(hi, view.size - 1));
-        // shortcut: a cloud of them is no wider than this; leave the near ones to the air's volume.
         if (any(to - from > 48)) return;
         there *= 1 - asAir(ahead);
         float thick = 3 * there * k.many * radius * radius / max(wide * wide, 1e-12);
@@ -232,7 +213,6 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
                 float hidden = there * hides(p, now - swept, now + swept, px, q);
                 if (wide > 0) {
                     float bell = max(1 - dot(q, q), 0);
-                    // Torn, not a ball.
                     bell *= smoothstep(0.15, 0.7, valueNoise(q * 1.6 + 40, 4096, g.seed & 0xffff)) * 1.25;
                     float some = thick * bell * bell * (hidden > 0 ? min(hidden / max(sqrt(bell), 0.2), 1) : 0) * shows(p, ahead, wide);
                     if (some * THICK_UNIT > 0.5) layThick(uint2(x, y), some, light, loose);
@@ -244,7 +224,6 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     LargeGrain it;
     float3x3 axes = float3x3(normalize(view.ray_x.xyz), normalize(view.ray_y.xyz), -normalize(view.ray_z.xyz));
     if (wideOf(view.view_proj) != 0) {
-        // Seen along its own ray, which a wide lens turns far from the axis.
         float3 d = normalize(away), between = (d - axes[2]) / max(1 - dot(axes[2], d), 1e-3);
         axes = float3x3(axes[0] - dot(axes[0], d) * between, axes[1] - dot(axes[1], d) * between, -d);
     }

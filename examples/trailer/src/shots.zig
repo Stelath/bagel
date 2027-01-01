@@ -1,4 +1,3 @@
-//! The film's shots in order: where each starts, in frames of `rate`, and the lens it is seen through.
 const std = @import("std");
 const Stage = @import("stage.zig").Stage;
 const snow = @import("snow.zig");
@@ -16,11 +15,8 @@ pub const frames = 5979;
 pub const Shot = struct {
     name: []const u8,
     from: u32,
-    /// Degrees from the bottom of the picture to its top before the glass bends it, and how far it does (`Lens.distortion`).
-    /// 97 and 0.5 come out as an action camera's wide view, 130 and 0.65 as its widest.
     fov: f32 = 97,
     bend: f32 = 0.5,
-    /// Or drawn through a true wide lens (`Lens.wide`), for which `fov` is what the picture shows from bottom to top.
     wide: f32 = 0,
     build: *const fn (*Stage) anyerror!void,
 };
@@ -103,14 +99,12 @@ pub const all = [_]Shot{
     .{ .name = "orbit_hold", .from = 5679, .fov = 32, .bend = 0, .build = air.orbit },
 };
 
-/// The shot frame `frame` belongs to.
 pub fn at(frame: f32) usize {
     var i: usize = 0;
     while (i + 1 < all.len and frame >= @as(f32, @floatFromInt(all[i + 1].from))) i += 1;
     return i;
 }
 
-/// The frame after shot `i`'s last.
 pub fn end(i: usize) u32 {
     return if (i + 1 < all.len) all[i + 1].from else frames;
 }

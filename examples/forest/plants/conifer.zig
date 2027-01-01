@@ -1,6 +1,3 @@
-//! The forest's fir, 20 m high: tiers of level boughs that droop at their ends, each a flat fan of needled sprays, with gaps
-//! between the tiers at the outline and short boughs that fill them close to the trunk.
-
 const plant = @import("plant");
 
 pub const materials = .{
@@ -16,14 +13,12 @@ pub fn make(p: *plant.Plant) !void {
     try p.wood("bark", trunk);
     for (try p.along(trunk, .{ .count = 32, .from = 0.09, .to = 0.985, .each = 7, .turn = 0.45 })) |b|
         try fan(p, b, 0.3 + 3.9 * (1 - b.t) * p.between(0.88, 1.05));
-    // Shorter ones between them, so that the trunk is seen low down only.
     for (try p.along(trunk, .{ .count = 20, .from = 0.35, .to = 0.96, .each = 6, .turn = 0.7 })) |b|
         try fan(p, b, 0.3 + 2.4 * (1 - b.t) * p.between(0.85, 1.05));
     for (try p.along(trunk, .{ .count = 110, .from = 0.1, .to = 0.95 })) |b|
         try fan(p, b, 0.45 + 1.3 * (1 - b.t) * p.between(0.7, 1.1));
 }
 
-/// A bough at `b`, `long` metres: twigs in its own plane, the longest a third of the way out, and more that hang from it.
 fn fan(p: *plant.Plant, b: plant.Place, long: f32) !void {
     const low = 1 - b.t;
     const size = @min(0.45, 0.27 + 0.1 * long);

@@ -1,5 +1,3 @@
-//! Patterns with an order to them: tiles laid in rows, and pieces strewn about.
-
 const std = @import("std");
 const field = @import("field.zig");
 const random = @import("noise.zig");
@@ -7,39 +5,26 @@ const Maker = @import("maker.zig").Maker;
 const Field = @import("maker.zig").Field;
 
 pub const TileShape = struct {
-    /// Metres from one tile to the next, across and down, gap and all.
     size: [2]f32,
     seed: u32,
-    /// How far each row starts along from the one above, as a share of a tile: 0.5 for a brick wall. In `rows` only; the tile
-    /// gets the number of rows near the one asked for that brings the shift round.
     shift: f32 = 0,
     lay: enum {
         rows,
-        /// Zigzags of tiles across and down in turn. `size` is one that lies across; its length counts as a whole number of
-        /// widths. The tilts then follow the tile.
         herringbone,
-        /// Six-sided, every second row half a tile along; regular where a row is 0.866 of a tile down.
         hexagons,
     } = .rows,
-    /// Moves the tiles' borders, so that they are not straight.
     bend: ?field.Bend = null,
 };
 
-/// Bricks, planks, slabs. The three fields describe the tile each texel lies in.
 pub const Tiles = struct {
-    /// Metres to the tile's nearest side.
     edge: Field,
-    /// A random number for the tile, 0 to 1.
     id: Field,
-    /// A flat slope across the tile in a direction of its own, about -1 to 1 and 0 at its middle.
     tilt: Field,
-    /// 1 where a herringbone's tile lies down the image, 0 where across, for its grain; 0 in other layouts.
     down: Field,
 };
 
 pub fn tiles(m: Maker, t: TileShape) !Tiles {
     const out: Tiles = .{ .edge = try m.field(), .id = try m.field(), .tilt = try m.field(), .down = try m.field() };
-    // Only rows shift.
     std.debug.assert(t.shift == 0 or t.lay == .rows);
     switch (t.lay) {
         .rows => {},
@@ -63,7 +48,6 @@ pub fn tiles(m: Maker, t: TileShape) !Tiles {
         const along = p[0] - shift * row;
         const column = @floor(along);
         const in = [2]f32{ along - column, p[1] - row };
-        // The row from the tile's top, since the shift only comes back after all of them.
         const turns = @floor(row / @as(f32, @floatFromInt(down))) * round;
         const h = random.hash(random.wrap(column + turns, across), random.wrap(row, down), t.seed);
         out.edge[i] = @min(@min(in[0], 1 - in[0]) * size[0], @min(in[1], 1 - in[1]) * size[1]);
@@ -73,7 +57,6 @@ pub fn tiles(m: Maker, t: TileShape) !Tiles {
     return out;
 }
 
-/// The number of rows nearest to `want` over which `shift` a row comes to whole tiles, or as near to it as any.
 fn rows(want: u32, shift: f32) u32 {
     var best = want;
     var least = std.math.inf(f32);
@@ -93,8 +76,6 @@ fn slope(h: u32, x: f32, y: f32) f32 {
     return x * @cos(turn) + y * @sin(turn);
 }
 
-/// On squares a tile's width wide, the tile across in row j begins at each square j + 2nk and is n long; the squares left
-/// over are the tiles down.
 fn herringbone(m: Maker, t: TileShape, out: Tiles) Tiles {
     const n = @max(@round(t.size[0] / t.size[1]), 1);
     const whole: u32 = @intFromFloat(2 * n);
@@ -134,7 +115,6 @@ fn hexagons(m: Maker, t: TileShape, out: Tiles) Tiles {
             p[0] += b.x[i] / size[0];
             p[1] += b.y[i] / size[1];
         }
-        // The nearest middle, then the nearest border with another.
         var near: [2]f32 = undefined;
         var from: [2]f32 = undefined;
         var least = std.math.inf(f32);
@@ -165,10 +145,7 @@ fn hexagons(m: Maker, t: TileShape, out: Tiles) Tiles {
 }
 
 pub const Cloth = struct {
-    /// Metres from one thread to the next, across and down.
     size: [2]f32,
-    /// The threads that run down go over this many of the others and then under so many, 1 and 1 for plain weave, 3 and
-    /// 1 for denim; each starts `step` threads on from the one beside it.
     over: u32 = 1,
     under: u32 = 1,
     step: u32 = 1,
@@ -177,11 +154,8 @@ pub const Cloth = struct {
 };
 
 pub const Weave = struct {
-    /// How far the thread on top stands up, 0 to 1 of a thread's thickness.
     crest: Field,
-    /// A random number for that thread, 0 to 1.
     id: Field,
-    /// 1 where that thread runs down the image, 0 where across.
     down: Field,
 };
 
@@ -201,11 +175,9 @@ pub fn weave(m: Maker, c: Cloth) !Weave {
         const over: f32 = @floatFromInt(c.over);
         const step: f32 = @floatFromInt(c.step);
         const phase = @mod(p[1] - thread[0] * step, turns);
-        // Each thread is round, and arches over those it covers.
         const round = [2]f32{ 1 - std.math.pow(f32, 2 * @abs(p[0] - thread[0] - 0.5), 2), 1 - std.math.pow(f32, 2 * @abs(p[1] - thread[1] - 0.5), 2) };
         const down = phase < over;
         const arch = if (down) @sin(std.math.pi * phase / over) else crossing: {
-            // Over as many of the others as lie under it side by side.
             var first = thread[0];
             var last = first + 1;
             while (last - first < turns and @mod(thread[1] - (first - 1) * step, turns) >= over) first -= 1;
@@ -221,40 +193,25 @@ pub fn weave(m: Maker, c: Cloth) !Weave {
 }
 
 pub const Scatter = struct {
-    /// Pieces on each square metre.
     density: f32,
-    /// Metres each covers, across and down before it is turned.
     size: [2]f32,
-    /// The smallest is this share of that size, and the largest that size.
     smallest: f32 = 1,
-    /// 1 for as many of each size; above it, more small ones and few large.
     fine: f32 = 1,
-    /// The most a piece is turned either way, in radians. All ways by default.
     turn: f32 = std.math.pi,
-    /// The chance, 0 to 1, that one falls where its middle would. Everywhere by default.
     where: ?Field = null,
     seed: u32,
 };
 
-/// One texel of one piece.
 pub const Spot = struct {
-    /// Index into every field.
     texel: usize,
-    /// Where in the piece, -1 to 1 across and down it.
     x: f32,
     y: f32,
-    /// Random numbers of the piece, 0 to 1.
     random: [4]f32,
-    /// The piece's number, from 0; later ones lie on top of earlier ones.
     piece: usize,
-    /// The texel under the piece's middle.
     middle: usize,
-    /// Metres from its middle to its sides, across and down it.
     half: [2]f32,
 };
 
-/// Strews pieces over the tile and calls `context.draw(spot)` for each texel under each, piece after piece. `draw` says
-/// what shape a piece has within its box and what it does there: raise a leaf, cut a scratch.
 pub fn scatter(m: Maker, s: Scatter, context: anytype) void {
     const count: usize = @intFromFloat(@round(s.density * m.size[0] * m.size[1]));
     for (0..count) |piece| {
@@ -277,40 +234,24 @@ pub fn scatter(m: Maker, s: Scatter, context: anytype) void {
 }
 
 pub const PatchShape = struct {
-    /// Patches on each square metre, as many as find a place.
     density: f32,
-    /// Metres the largest covers, across and down before it is turned.
     size: [2]f32,
-    /// The smallest is this share of the largest.
     smallest: f32 = 0.2,
-    /// 1 for as many of each size; above it, more small ones and few large.
     fine: f32 = 1,
-    /// 0 for round ones, towards 1 for the corners of a broken stone.
     corners: f32 = 0,
-    /// The most one is turned either way, in radians. All ways by default.
     turn: f32 = std.math.pi,
-    /// Two that meet share the ground between them at 0; at 1 one twice as large lies whole on the other.
     over: f32 = 0,
-    /// The share of a patch, from its middle out, that no larger one may lie on already. 0 lets it settle anywhere.
     room: f32 = 0,
-    /// The chance, 0 to 1, that one settles where its middle falls. Everywhere by default.
     where: ?Field = null,
-    /// Moves their outlines, so that they are not smooth.
     bend: ?field.Bend = null,
     seed: u32,
 };
 
-/// Patches of many sizes, with gaps: stones in a bed, lichens, puddles, flaked paint. The fields describe the one each
-/// texel lies in.
 pub const Patches = struct {
-    /// Metres in from its outline, or from the one beside it; below 0 where there is none, and the rest 0.
     inside: Field,
-    /// A random number for it, 0 to 1.
     id: Field,
-    /// Where in it, -1 to 1 across and down it.
     x: Field,
     y: Field,
-    /// Metres from its middle to its nearest side.
     half: Field,
 };
 
@@ -318,7 +259,6 @@ pub fn patches(m: Maker, s: PatchShape) !Patches {
     const out: Patches = .{ .inside = try m.field(), .id = try m.field(), .x = try m.field(), .y = try m.field(), .half = try m.field() };
     for ([_]Field{ out.id, out.x, out.y, out.half }) |f| @memset(f, 0);
     @memset(out.inside, -m.size[0]);
-    // How deep each texel lies in the patch that has it, and in the next that would; lower is deeper.
     const mine = try m.field();
     const next = try m.field();
     for ([_]Field{ mine, next }) |f| @memset(f, std.math.inf(f32));
@@ -327,7 +267,6 @@ pub fn patches(m: Maker, s: PatchShape) !Patches {
         loose = @max(loose, @max(@abs(x), @abs(y)));
     };
     const count: usize = @intFromFloat(@round(s.density * m.size[0] * m.size[1]));
-    // The largest first, so that the smaller find where there is room.
     piece: for (0..count) |piece| {
         const r = draws(25, piece, s.seed);
         const share = 1 - (@as(f32, @floatFromInt(piece)) + 0.5) / @as(f32, @floatFromInt(count));
@@ -339,7 +278,6 @@ pub fn patches(m: Maker, s: PatchShape) !Patches {
             if (s.room > 0 and at.taken(m, out.inside, s.room)) continue;
             break at;
         } else continue :piece;
-        // Flat sides, for corners where they meet.
         var sides: [7][2]f32 = undefined;
         for (&sides, 0..) |*side, k| {
             const turn = std.math.tau * (@as(f32, @floatFromInt(k)) + 0.8 * r[11 + 2 * k]) / sides.len;
@@ -380,13 +318,11 @@ pub fn patches(m: Maker, s: PatchShape) !Patches {
         }
     }
     for (out.inside, mine, next) |*in, a, b| {
-        // Not half of it, which would jump where the hidden one ends.
         if (in.* > 0) in.* = @min(in.*, b - a);
     }
     return out;
 }
 
-/// The first `n` random numbers of a piece, 0 to 1.
 fn draws(comptime n: usize, piece: usize, seed: u32) [n]f32 {
     var h = random.hash(@intCast(piece), 0, seed);
     var r: [n]f32 = undefined;
@@ -397,27 +333,21 @@ fn draws(comptime n: usize, piece: usize, seed: u32) [n]f32 {
     return r;
 }
 
-/// Where a piece lies on the tile and which way.
 const Lie = struct {
     middle: [2]f32,
-    /// Metres from its middle to its sides.
     half: [2]f32,
     cos: f32,
     sin: f32,
 
-    /// `place` is 0 to 1 across the tile and down.
     fn init(m: Maker, place: [2]f32, half: [2]f32, turn: f32) Lie {
         return .{ .middle = .{ place[0] * m.size[0], place[1] * m.size[1] }, .half = half, .cos = @cos(turn), .sin = @sin(turn) };
     }
 
-    /// The texel under its middle.
     fn under(l: Lie, m: Maker) usize {
         const texel = m.texel();
         return field.wrap(l.middle[1] / texel[1], m.side) * m.side + field.wrap(l.middle[0] / texel[0], m.side);
     }
 
-    /// The first and the last texel across and down that it can cover, `loose` metres round it with it. They may lie past
-    /// the tile's edge.
     fn box(l: Lie, m: Maker, loose: f32) [2][2]i64 {
         const texel = m.texel();
         const reach = [2]f32{ @abs(l.half[0] * l.cos) + @abs(l.half[1] * l.sin) + loose, @abs(l.half[0] * l.sin) + @abs(l.half[1] * l.cos) + loose };
@@ -427,18 +357,15 @@ const Lie = struct {
         };
     }
 
-    /// Metres from its middle to a texel, across the tile and down.
     fn off(l: Lie, m: Maker, x: i64, y: i64) [2]f32 {
         const texel = m.texel();
         return .{ (@as(f32, @floatFromInt(x)) + 0.5) * texel[0] - l.middle[0], (@as(f32, @floatFromInt(y)) + 0.5) * texel[1] - l.middle[1] };
     }
 
-    /// The same in its own axes, 1 at its sides.
     fn within(l: Lie, d: [2]f32) [2]f32 {
         return .{ (d[0] * l.cos + d[1] * l.sin) / l.half[0], (d[1] * l.cos - d[0] * l.sin) / l.half[1] };
     }
 
-    /// Whether `inside` has a patch at its middle or at eight places round it, `room` of the way out.
     fn taken(l: Lie, m: Maker, inside: Field, room: f32) bool {
         const texel = m.texel();
         for (0..9) |k| {
@@ -453,7 +380,6 @@ const Lie = struct {
     }
 };
 
-/// The texel `x` across and `y` down, round the tile's edges.
 fn texelAt(m: Maker, x: i64, y: i64) usize {
     const side: i64 = @intCast(m.side);
     return @intCast(@mod(y, side) * side + @mod(x, side));

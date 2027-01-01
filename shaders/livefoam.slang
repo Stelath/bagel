@@ -1,41 +1,29 @@
-// The foam on the live water (src/render/live.zig): flecks a few centimetres wide, born where a crest breaks, that ride
-// the water one by one (after Ihmsen et al. 2012, "Unified Spray, Foam and Air Bubbles for Particle-Based Fluids"). What
-// boils up under them after a breaker drives them to the edges of its cells, so the white sheet opens into a net, and they
-// push each other apart where they crowd, so the net keeps its threads. cs_flecks moves them, bears and buries them and lays
-// each into `laid`, of which shaders/livelay.slang makes a map for whatever draws water.
+// After Ihmsen et al. 2012, "Unified Spray, Foam and Air Bubbles for Particle-Based Fluids".
 import shared;
 import live;
 
 ConstantBuffer<Live> live;
-StructuredBuffer<LiveCell> cells; // shaders/livestep.slang's, with its count past the last
-Texture2D<float4> before; // that map as it was last
-SamplerState before_sampler; // linear, clamped to the edges
+StructuredBuffer<LiveCell> cells;
+Texture2D<float4> before;
+SamplerState before_sampler;
 RWStructuredBuffer<Fleck> flecks;
-RWStructuredBuffer<Atomic<uint>> laid; // two counters per texel, 256 per layer
+RWStructuredBuffer<Atomic<uint>> laid;
 StructuredBuffer<Clump> clumps;
 
-/// Whether the sea throws white water. It has a variant of its own, so that without it nothing changes, not by a last bit.
 #ifdef THROWS
 static const bool THROWN = true;
 #else
 static const bool THROWN = false;
 #endif
 
-/// Steps of the water a step of the foam. Mirrored in src/render/live.zig.
 static const float STEPS = 2;
-/// How often a second one that lies idle comes up where a crest breaks with all its might: the more there are, the more foam.
 static const float BORN = 37.5;
-/// Sizes in metres of the cells that boil up, and how fast each drives the foam to its edge at first, metres a second.
 static const float3 BOIL = float3(0.95, 0.38, 0.15);
 static const float3 DRIVE = float3(0.24, 0.2, 0.11);
 
-/// The same where white water rolls at 1 m/s, and the more the faster: a roller's cross-section grows as the square of its
-/// wave's height (Svendsen 1984), so what it leaves on each metre it runs over grows as the height, as the water's speed does.
 static const float LEFT = 4;
-/// How many more bubbles deep than one the froth is that white water leaves.
 static const float DEEP = 4;
-/// Sizes in metres of the eddies that breaking leaves in the water, and their speed as a share of a long wave's: 0.1 m/s each
-/// way where waves are half a metre high, as drifters in the surf show (Spydell and Feddersen 2009).
+/// 0.1 m/s each way where waves are half a metre high, as drifters in the surf show (Spydell and Feddersen 2009).
 static const float2 EDDY = float2(3.2, 1.3);
 static const float STIRS = 0.09;
 
@@ -45,7 +33,6 @@ float random(inout uint seed) {
     return float(((h >> 22) ^ h) >> 8) / 16777216.0;
 }
 
-/// The way from the middle of `p`'s cell towards its edge, in cells: 1 long at the middle, nothing at the edge.
 float2 outward(float2 p, uint salt) {
     int2 at = int2(floor(p));
     float near = 9;
@@ -65,7 +52,6 @@ float2 outward(float2 p, uint salt) {
     return way / max(near, 1e-3) * saturate(1.6 * (sqrt(next) - near));
 }
 
-/// How those eddies turn at `p`, `t` seconds on: they part nothing and gather nothing, so old foam is drawn out into streaks.
 float2 eddies(float2 p, float t) {
     static const float E = 0.05;
     float2 sum = 0;
@@ -78,13 +64,11 @@ float2 eddies(float2 p, float t) {
 }
 
 void lay(Fleck f, uint id, bool submerged) {
-    // Laid over the nine texels about it.
     float2 p = (f.at - live.corner) / LIVE_WINDOW * float(live.foam_side) - 0.5;
     int2 middle = int2(floor(p + 0.5));
     if (any(middle < 1) || any(middle > int(live.foam_side) - 2)) return;
     float size = lerp(0.65, 1.1, frac(float(id) * 0.618034));
     float much = 300 * lerp(0.3, 1, frac(float(id) * 0.754878)) * saturate(f.life / 1.2) * (submerged ? 1 : saturate(0.4 + 4 * f.age));
-    // What white water leaves is froth many bubbles deep, which drains within seconds to one.
     if (THROWN && !submerged) much *= 1 + DEEP * exp(-f.age / 2);
     [unroll] for (int j = 0; j < 9; j++) {
         int2 at = middle + int2(j % 3, j / 3) - 1;
@@ -104,9 +88,7 @@ void cs_flecks(uint3 id : SV_DispatchThreadID) {
     Fleck f = flecks[id.x];
     if (live.fresh != 0 && cells[live.cells].h <= STEPS) f.life = 0;
     if (f.life <= 0) {
-        // Each of these looks at a cell, all cells equally often: whether foam comes up there now.
         uint i = (id.x * 40503u + asuint(t) * 2654435u) % live.cells;
-        // One landing can seed several bubbles without taking a live fleck away.
         Clump impact = clumps[id.x % live.clumps];
         bool landed = impact.age < 0 && random(seed) < 0.35;
         float air = cells[i].air;
@@ -122,9 +104,7 @@ void cs_flecks(uint3 id : SV_DispatchThreadID) {
         if (landed) f.at = impact.at.xz + impact.size * (2 * float2(random(seed), random(seed)) - 1);
         float lasts = random(seed);
         f.life = 1.5 + 9 * lasts * lasts * lasts;
-        // Under white water it lies until the next wave.
         if (THROWN) f.life *= 1.4;
-        // Entrained bubbles follow the bulk flow until they rise to the surface.
         float depth = random(seed) * min(0.12, 0.35 * cells[i].h);
         if (landed) depth = random(seed) * min(0.12, -impact.velocity.y * dt);
         f.age = -depth / lerp(0.12, 0.3, random(seed));
@@ -158,8 +138,6 @@ void cs_flecks(uint3 id : SV_DispatchThreadID) {
         return;
     }
     f.age = max(f.age, 0);
-    // In a roller the foam on top runs with the wave, faster than the water under it. White water that rolls by itself
-    // (shaders/surfparcel.slang) runs over the foam and leaves it behind instead, or each wave would take all of it ashore.
     float fast = length(flow);
     if (!THROWN) flow *= lerp(1, (fast + sqrt(9.81 * max(deep, 0))) / max(fast, 0.3), smoothstep(0.35, 0.8, beaten) * smoothstep(0.1, 0.4, fast));
     way /= max(deep, 1e-4);
@@ -176,7 +154,6 @@ void cs_flecks(uint3 id : SV_DispatchThreadID) {
     drive = drive * stirred - 0.12 * saturate(crowd - 0.6) * press / max(length(press), 0.5);
     if (THROWN) drive += STIRS * sqrt(9.81 * max(deep, 0)) * eddies(f.at, t);
     f.at += (flow + drive * wet) * dt;
-    // A lone bubble bursts sooner than one among others, and on sand all do a little.
     f.life -= dt * lerp(2.2, 0.75, saturate(crowd)) * lerp(1.8, 1, wet);
     if (f.life <= 0) f.life = -1;
     flecks[id.x] = f;

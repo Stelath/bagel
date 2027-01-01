@@ -1,17 +1,12 @@
-//! Plants made from code, in a row. Keys 1 to 9 pick one; the arrows go round it and nearer, W and S look up and down it;
-//! Q and E move the sun, Z and X the wind. `--view 0` and on do the same, three views of each: all of it, from three metres
-//! at eye height, and from afar.
 const std = @import("std");
 const bagel = @import("bagel");
 const V = bagel.math.Vec3;
 
-/// Where one stands, and the sphere about it.
 const Bed = struct { x: f32, middle: V, radius: f32 };
 var beds: [bagel.mesh_names.len - 1]Bed = undefined;
 
 var shown: ?u32 = null;
 var bed: usize = 0;
-/// What one looks at, metres from the bed, how far away from it, and radians round it and up.
 var at: V = undefined;
 var away: f32 = undefined;
 var turn: f32 = 0;
@@ -31,7 +26,6 @@ pub fn init(app: *bagel.App) !void {
         if (i > 0) x += s[3];
         b.* = .{ .x = x, .middle = .{ s[0], s[1], s[2] }, .radius = s[3] };
         x += s[3] + 1;
-        // All of a plant bends together, a small one further for its height, and its leaves flutter as well. A stone has none.
         const bend: bagel.WindResponse = if (s[1] + s[3] < 1.5) .{ .limp = 0.35, .branch = 1 } else .{ .bend = std.math.clamp(8 / (s[1] + s[3]), 1, 6), .branch = 1 };
         const grows = for (baked.materials) |m| {
             if (m.two_sided != 0) break true;

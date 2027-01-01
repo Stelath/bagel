@@ -1,6 +1,3 @@
-// Wind drives the top of loose ground along (src/render/pack.zig): in streaks that run with its gusts, off crests before
-// hollows, and off what lies loose before what has settled.
-// shortcut: what it lifts is not taken off the ground, some 0.1 mm a minute; do so once a storm must bare a ridge.
 import shared;
 import grain;
 import pack;
@@ -16,10 +13,8 @@ RWStructuredBuffer<Atomic<uint>> tally;
 ConstantBuffer<Flow> flow;
 RWStructuredBuffer<Atomic<uint>> handed;
 
-/// Metres a second, some metres up, from which loose matter and settled matter go.
 static const float STIRS = 4.5;
 static const float TEARS = 7;
-/// Metres it reaches round the middle of the square.
 static const float REACH = 9;
 
 float surfaceAt(float2 xz) { return laidAt(heights, pack, xz).x + lieAt(shape, farther, pack, xz).height; }
@@ -48,7 +43,6 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     float radius = f.size.x * pow(min(f.size.y / f.size.x, 3), random(seed));
     float3 at = float3(xz.x, y + 0.01 + 0.04 * random(seed) * random(seed), xz.y);
     if (k.many > 1) {
-        // Dust hangs in the air from the start: puffs of their own would show one by one.
         float3 uv = flowUv(flow, at);
         if (inFlow(uv)) handed[flowAt(uint3(uv * float3(FLOW_SIZE))) * FLOW_WORDS + 5].add(uint(k.many * PI * radius * radius / GIVE_FACE));
         return;

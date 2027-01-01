@@ -1,6 +1,3 @@
-//! Wild mustard in flower: a tall thin herb that branches near its top, yellow crosses crowded at every end and the pods
-//! of the first of them below.
-
 const plant = @import("plant");
 
 pub const materials = .{
@@ -30,7 +27,6 @@ pub fn make(p: *plant.Plant) !void {
     }
 }
 
-/// Pods along `a`, open flowers round its tip and buds on it.
 fn raceme(p: *plant.Plant, a: plant.Axis) !void {
     for (try p.along(a, .{ .count = 9, .from = 0.55, .to = 0.9 })) |f| {
         const pod = try p.grow(.{ .at = f.at, .way = f.lean(0.45), .long = p.between(0.018, 0.028), .thick = .{ 0.0007, 0.0004 }, .pull = f.way * plant.splat(1), .steps = 2 });
@@ -42,7 +38,6 @@ fn raceme(p: *plant.Plant, a: plant.Axis) !void {
         try p.wood("stem", stalk);
         if (open) for (try p.along(stalk, .{ .count = 1, .from = 1, .to = 1, .each = 4, .stray = 0.1 })) |c|
             try p.leaf("petal", stalk.at(1), c.lean(1.25), c.way, p.between(0.0085, 0.0105));
-        // The pistil and what stands round it.
         if (open) try p.wood("stem", try p.grow(.{ .at = stalk.at(1), .way = stalk.way(1), .long = 0.0035, .thick = .{ 0.0006, 0.0009 }, .steps = 2 }));
     }
 }

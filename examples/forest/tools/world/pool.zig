@@ -1,11 +1,7 @@
-//! Runs a row loop on every core. Each row is computed on its own, so the result never depends on
-//! which thread ran it or how many there were.
-
 const std = @import("std");
 
 const max_threads = 32;
 
-/// Threads to use; 0 means one per core. Set once before generating.
 pub var threads: usize = 0;
 
 pub fn forRows(rows: usize, context: anytype, comptime body: fn (@TypeOf(context), usize) void) void {

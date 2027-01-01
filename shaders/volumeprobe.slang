@@ -1,6 +1,3 @@
-// The self-test's checks of textures that compute writes (src/render/volumetest.zig): cs_fill writes a volume, a grid and
-// how many groups cs_read (built with READ) then runs, cs_add adds to the grid in place, and cs_read finds both as they
-// were left: the volume filtered between its texels, the grid texel by texel.
 import shared;
 
 static const uint SIDE = 8;
@@ -9,9 +6,9 @@ uint3 texelOf(uint i) {
 }
 
 #ifdef READ
-RWStructuredBuffer<Atomic<uint>> found; // threads that ran, that found the volume right, and the grid
+RWStructuredBuffer<Atomic<uint>> found;
 Texture3D<float4> volume;
-SamplerState volume_sampler; // linear, clamped to the edges
+SamplerState volume_sampler;
 Texture3D<float> grid;
 
 [shader("compute")]
@@ -19,7 +16,6 @@ Texture3D<float> grid;
 void cs_read(uint3 id : SV_DispatchThreadID) {
     uint3 c = texelOf(id.x);
     found[0].add(1);
-    // On the corner between eight texels; the last ones' is the edge.
     float3 mean = min(float3(c) + 0.5, float(SIDE - 1));
     float4 v = volume.SampleLevel(volume_sampler, float3(c + 1) / float(SIDE), 0);
     if (all(abs(v.xyz * float(SIDE) - mean) < 0.05) && v.w == 1) found[1].add(1);
@@ -28,7 +24,7 @@ void cs_read(uint3 id : SV_DispatchThreadID) {
 #else
 [format("r32f")] RWTexture3D<float> grid;
 [format("rgba16f")] WTexture3D<float4> volume;
-RWStructuredBuffer<uint> groups; // from the fourth on, cs_read's
+RWStructuredBuffer<uint> groups;
 
 [shader("compute")]
 [numthreads(64, 1, 1)]

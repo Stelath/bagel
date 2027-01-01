@@ -1,5 +1,3 @@
-//! A cap of six sewn panels with a flat peak, made to the head that wears it, and a ring stitched on its front.
-
 const std = @import("std");
 const vec = @import("material").space;
 const Surface = @import("surface.zig").Surface;
@@ -11,12 +9,9 @@ const splat = vec.splat;
 
 pub const Cap = struct { cloth: Surface, badge: Surface };
 
-/// Metres over the eyes that its edge lies in front, and how much of a head's hair fits under it.
 pub const edge = 0.030;
 pub const room = 0.004;
 
-/// How a head's upper part is: half as wide and as long as the cap is, its middle from front to back, the height of its edge, and how
-/// high it stands over that.
 const Head = struct {
     wide: f32,
     half: f32,
@@ -24,7 +19,6 @@ const Head = struct {
     low: f32,
     high: f32,
 
-    /// The cloth at `turn` round from his front and `v` of the way up.
     fn crown(h: Head, turn: f32, v: f32) V {
         const ahead = std.math.pow(f32, @max(@cos(turn), 0), 1.5);
         const past = std.math.clamp((v - 0.30) / 0.70, 0, 1);
@@ -54,7 +48,6 @@ pub fn make(gpa: std.mem.Allocator, skin: Surface, eyes: V, tile: f32) !Cap {
     const n = [2]usize{ around, 70 };
     var crown = try grid(gpa, n, .{ std.math.tau * 0.09 / tile, 0.19 / tile }, false);
     for (crown.points, 0..) |*p, i| p.* = h.crown(std.math.tau * @as(f32, @floatFromInt(i % (around + 1) % around)) / around, 1 - @as(f32, @floatFromInt(i / (around + 1))) / 70.0);
-    // The seams between the panels, with a row of stitches along either side.
     try crown.findNormals(gpa);
     for (crown.points, crown.normals, 0..) |*p, nrm, i| {
         const turn = 6 * @as(f32, @floatFromInt(i % (around + 1))) / around + 0.5;
@@ -84,7 +77,6 @@ pub fn make(gpa: std.mem.Allocator, skin: Surface, eyes: V, tile: f32) !Cap {
         p.* = peakmost + V{ r[0] * @sin(turn), r[1], r[0] * @cos(turn) };
     }
 
-    // A ring with a bite's worth of seeds on it, stitched thick.
     const badge = try grid(gpa, .{ 144, 22 }, .{ 0.14 / tile, 0.02 / tile }, false);
     const on: wear.Under = try .init(gpa, crown);
     for (badge.points, 0..) |*p, i| {
@@ -103,7 +95,6 @@ fn bump(x: f32, wide: f32) f32 {
     return @exp(-(x / wide) * (x / wide));
 }
 
-/// The first and last columns of a net that goes round are one.
 fn welded(gpa: std.mem.Allocator, s: Surface) !Surface {
     var at: std.AutoHashMapUnmanaged([3]u32, u32) = .empty;
     const quads = try gpa.dupe([4]u32, s.quads);

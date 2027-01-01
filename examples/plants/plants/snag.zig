@@ -1,6 +1,3 @@
-//! A dead tree that still stands, its top snapped off. The older, the shorter it has rotted: 6 m at `-Dage=0`, 2 m at 1, a
-//! mossy stump at 2.
-
 const std = @import("std");
 const plant = @import("plant");
 const moss = @import("moss.zig");

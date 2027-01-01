@@ -1,9 +1,3 @@
-//! A baked world's streamed instances on the GPU. The World's slots are mirrored into the geometry stream's
-//! instance buffers right after the renderer's own baked instances, so the one selection pass covers both. Each
-//! loaded instance takes its kind's baked mesh; free slots, the unused tail of each slot and kinds the game left
-//! unmapped take an empty mesh, which selection skips. A change is uploaded before the frame it is applied in is
-//! drawn, so a released slot stops drawing in that same frame.
-
 const std = @import("std");
 const gpu = @import("../gpu.zig");
 const shared = @import("shared.zig");
@@ -11,34 +5,24 @@ const World = @import("../world/world.zig").World;
 const Change = @import("../world/world.zig").Change;
 
 pub const Kind = struct {
-    /// Into the renderer's baked meshes; null for a kind that is not drawn.
     mesh: ?u32,
-    /// Multiplies each instance's scale.
     scale: f32 = 1,
 };
 
-/// Where the stream keeps the world's instances.
 pub const Target = struct {
     instances: gpu.Buffer,
     instance_meshes: gpu.Buffer,
-    /// The stream's index of the world's instance 0.
     base: u32,
-    /// The baked mesh with no clusters.
     empty: u32,
 };
 
 pub const Streamed = struct {
-    /// Borrowed from the world, including any dedicated large slots.
     instances: []const shared.Instance,
     offsets: []const u32,
-    /// One per kind of the world's index.
     kinds: []Kind,
-    /// `kinds.len + 1` per slot: kind k of the slot is `instances[starts[k]..starts[k + 1]]`, as the last change
-    /// gave it; all equal for a free slot.
     starts: []u32,
     scratch: []shared.Instance,
     scratch_meshes: []u32,
-    /// Goes up with every change.
     version: u32 = 0,
 
     pub fn init(allocator: std.mem.Allocator, world: *const World, kinds: []const Kind) !Streamed {
@@ -61,7 +45,6 @@ pub const Streamed = struct {
         allocator.free(s.scratch_meshes);
     }
 
-    /// Instances the stream keeps room for.
     pub fn capacity(s: *const Streamed) u32 {
         return @intCast(s.instances.len);
     }
@@ -70,8 +53,6 @@ pub const Streamed = struct {
         return s.starts[slot * (s.kinds.len + 1) ..][0 .. s.kinds.len + 1];
     }
 
-    /// One past the last occupied instance. Stable indices let culling, lighting
-    /// and shadows skip the unused tail without repacking the live slots.
     pub fn activeEnd(s: *const Streamed) u32 {
         var end = s.offsets.len - 1;
         while (end > 0) {
@@ -82,7 +63,6 @@ pub const Streamed = struct {
         return 0;
     }
 
-    /// Instances in the slots now.
     pub fn loaded(s: *const Streamed) u64 {
         var n: u64 = 0;
         for (0..s.offsets.len - 1) |slot| {
@@ -92,8 +72,6 @@ pub const Streamed = struct {
         return n;
     }
 
-    /// Records `changes` from `World.update` and uploads them into `target`, or only records them when the stream
-    /// is about to be built anew (null), which uploads everything.
     pub fn apply(s: *Streamed, d: *gpu.Device, target: ?Target, changes: []const Change) void {
         s.version += @intCast(changes.len);
         for (changes) |c| {
@@ -104,7 +82,6 @@ pub const Streamed = struct {
         }
     }
 
-    /// Uploads every slot; for a stream just built.
     pub fn uploadAll(s: *Streamed, d: *gpu.Device, target: Target) void {
         for (0..s.offsets.len - 1) |slot| s.upload(d, target, @intCast(slot));
     }
@@ -127,8 +104,6 @@ pub const Streamed = struct {
         d.writeBuffer(t.instance_meshes, (t.base + first) * 4, std.mem.sliceAsBytes(meshes));
     }
 
-    /// The instance as uploaded, its kind's scale applied, and its kind's mesh; null for an entry that does not
-    /// draw (free, past its slot's instances, or of an unmapped kind).
     pub fn drawn(s: *const Streamed, i: usize) ?struct { shared.Instance, u32 } {
         if (i >= s.instances.len) return null;
         var slot: usize = 0;

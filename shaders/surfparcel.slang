@@ -1,8 +1,3 @@
-// One step of the white water's parcels (src/render/surf.zig). A breaking crest sends them out ahead of itself, from the edge
-// of the lip, while that is thrown (shaders/livelip.slang). Once it has landed they fill the roll that tumbles before the
-// wave: a body as thick as the wave is high, which goes round as it runs. With LIST that roll is mapped and the cells of the
-// live water that throw or roll are listed first; with MARK the bricks that the parcels lie in are noted, with COUNT the
-// parcels are counted into them.
 import shared;
 import live;
 import livelip;
@@ -13,22 +8,20 @@ ConstantBuffer<Surf> surf;
 ConstantBuffer<Live> live;
 #ifdef LIST
 StructuredBuffer<LiveCell> cells;
-Texture2D<float4> shape; // shaders/liveshape.slang's
-Texture2D<float4> beaten; // its fs_way's
-Texture2D<float4> speed; // its fs_flow's
+Texture2D<float4> shape;
+Texture2D<float4> beaten;
+Texture2D<float4> speed;
 Texture2D<float4> shore_map;
 SamplerState linearClamp;
 RWStructuredBuffer<uint4> crests;
 RWStructuredBuffer<Atomic<uint>> tally;
-[format("rgba16f")] WTexture2D<float4> rolls; // r metres the roll stands over the water, g how high the wave is, ba how its front runs along x and z
-[format("rgba16f")] WTexture2D<float4> moves; // rg how what is seen there goes along x and z: the roll, or the water
+[format("rgba16f")] WTexture2D<float4> rolls;
+[format("rgba16f")] WTexture2D<float4> moves;
 
-/// White water that tumbles before a front `high` metres high fills 0.9 high^2 of each metre of crest (Svendsen 1984), most of
-/// it air, and goes round once in about 4 sqrt(high / g): so much a second for each square metre of a front twice as long as high.
+/// 0.9 high^2 of each metre of crest (Svendsen 1984).
 static const float ROLLS=0.03;
 static const float AHEAD=1.6;
 static const float THICKEST=1.5;
-/// Seconds in which an empty roll fills, and in which its lumps go by.
 static const float FILLS=0.25;
 static const float LUMPS=0.8;
 
@@ -42,7 +35,6 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     uint2 c=uint2(id.x%live.side,id.x/live.side);
     if(id.x>=live.cells) return;
     float2 xz=live.corner+(float2(c)+0.5)*live.cell;
-    // The way waves run here: at the foot of one the water itself runs back.
     float4 shore=shore_map.SampleLevel(linearClamp,(xz-live.map.x)*live.map.y,0);
     float2 way=-shore.ba;
     float here=topAt(xz), top=here, low=here;
@@ -67,7 +59,6 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         moves.Store(c,float4(flow,0,0));
         return;
     }
-    // A front takes in what the water it runs over does not bring.
     LiveCell full=cells[cellAt(crest)], thin=cells[cellAt(foot)];
     float front=clamp(dot(float2(full.qx-thin.qx,full.qz-thin.qz),way)/max(full.h-thin.h,0.03),0,3*sqrt(9.81*max(full.h,0.01)));
     float2 age=0;
@@ -77,7 +68,6 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     [unroll] for(int k=-6;k<=6;k++) half_+=stride*saturate(k+from/stride+0.5)*saturate(((k<0 ? behind[-k] : before[k])-0.5*(top+low))/(0.25*high)+0.5);
     float reach=max(AHEAD*high,2*half_), grown=saturate(age.y*LIVE_THROW/(4*sqrt(high/9.81))), s=from/(reach*max(grown,0.05));
     float over=s>=1 ? 0 : smoothstep(0.05,0.35,age.x)*grown*min(THICKEST*AHEAD*high*high/reach*pow(s,0.6)*sqrt(1-s),top+0.15*high-here)*lerp(1,rolledOver(age.y),lip.much);
-    // In lumps, which run with it and come and go. Their size is one for all of the sea, or neighbours would read other noise.
     float size=0.8*live.shore.z+0.1, lumps=0;
     [unroll] for(int k=0;k<2;k++) {
         float turn=live.shore.x/LUMPS+0.5*k, f=frac(turn);
@@ -88,7 +78,6 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     moves.Store(c,float4(lerp(flow,front*way,smoothstep(0,0.05,over)),0,0));
 
     LiveCell w=cells[id.x];
-    // In patches: a crest does not break alike all along.
     float patch=smoothstep(0.25,0.6,valueNoise(xz/(4*live.shore.z+0.2)+live.shore.x*0.7,4096,141));
     float most=w.h<0.05 ? 0 : ROLLS*patch*sqrt(9.81*high)*smoothstep(0.05,0.35,w.air)*smoothstep(0.04,0.12,high)*live.cell*live.cell;
     float splash=0.25*most*rolledOver(w.curl)*smoothstep(0.35,0.7,(here-low)/high)*smoothstep(0.08,0.25,(here-topAt(xz+0.36*way))/0.36);
@@ -102,7 +91,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
 }
 #else
 RWStructuredBuffer<Flying> parcels;
-RWStructuredBuffer<Atomic<uint>> bricks; // for each place in the window: with MARK 1 where one is wanted; then its number, from 1
+RWStructuredBuffer<Atomic<uint>> bricks;
 #ifdef MARK
 [shader("compute")]
 [numthreads(256,1,1)]
@@ -110,33 +99,29 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     Flying p=parcels[id.x];
     if(p.velocity.w<=0) return;
     float3 q=(p.at.xyz-surf.corner.xyz)/surf.corner.w-0.5;
-    // A cell more all round, as filtered looks go there.
     int3 low=int3(floor((q-1)/BRICK)), high=int3(floor((q+2)/BRICK));
     uint side=uint(surf.eye.w);
     if(any(low<0) || any(high>=int3(side,TALL,side))) return;
     [loop] for(int z=low.z;z<=high.z;z++) [loop] for(int y=low.y;y<=high.y;y++) [loop] for(int x=low.x;x<=high.x;x++) bricks[brickAt(uint3(x,y,z),side)].store(1);
 }
 #else
-RWStructuredBuffer<Atomic<uint>> water; // of each cell of each brick
-RWStructuredBuffer<Atomic<int>> push; // of eight cells together: how much, and that times how it goes
+RWStructuredBuffer<Atomic<uint>> water;
+RWStructuredBuffer<Atomic<int>> push;
 RWStructuredBuffer<Atomic<uint>> tally;
 StructuredBuffer<uint4> crests;
 StructuredBuffer<LiveCell> cells;
-Texture2D<float4> shape; // shaders/liveshape.slang's
+Texture2D<float4> shape;
 Texture2D<float4> speed;
-Texture2D<float4> rolls; // LIST's
+Texture2D<float4> rolls;
 SamplerState linearClamp;
 Texture2D<float4> noise;
 SamplerState wrap;
 
 float4 rough(float2 q) { float2 f=frac(q); return noise.SampleLevel(wrap,(floor(q)+f*f*(3-2*f)+0.5)/256,0)-0.5; }
-/// Turbulence of a metre in the three directions, which `q` is of a place and a time.
 float4 eddy(float3 q) { float f=frac(q.z); float2 uv=q.xy+floor(q.z)*float2(37,17); return lerp(rough(uv),rough(uv+float2(37,17)),f*f*(3-2*f)); }
 
-/// How fast a front runs over water `deep` metres deep that goes at `fast` in it (as shaders/livestep.slang takes its curl along).
 float frontSpeed(float deep,float fast) { return min(sqrt(9.81*deep)+0.5*fast,2.5*fast); }
 
-/// What the eight cells about `q` hold: how it goes there, and the share of the place that is water.
 float4 thereAt(int3 q) {
     int3 b=q>>3;
     uint side=uint(surf.eye.w);
@@ -181,7 +166,6 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     uint2 key=uint2(id.x,asuint(now));
     if(p.velocity.w>0) {
         float3 v=p.velocity.xyz, at=p.at.xyz;
-        // Among the cells about it by chance, or the cells would show.
         int3 q=int3(floor((at-surf.corner.xyz)/cell+2*(float3(hash01(key,11),hash01(key,12),hash01(key,13))-0.5)));
         float4 there=thereAt(q), r=thereAt(q+int3(2,0,0)), l=thereAt(q-int3(2,0,0)), u=thereAt(q+int3(0,2,0)), d=thereAt(q-int3(0,2,0)), n=thereAt(q+int3(0,0,2)), s=thereAt(q-int3(0,0,2));
         float3 slope=float3(r.w-l.w,u.w-d.w,n.w-s.w)/(4*cell);
@@ -192,7 +176,6 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         v-=dragged(v-0.4*float3(live.wind.x,0,live.wind.y),flies,dt);
         v.y-=9.81*dt;
         at+=dt*v;
-        // Water under it lifts it, and takes it along at the front's own speed.
         float2 uv=liveUv(live,at.xz);
         float top=shape.SampleLevel(linearClamp,uv,0).r+live.map.z;
         float age=p.velocity.w+dt, goes=0;
@@ -201,17 +184,13 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             float2 flow=speed.SampleLevel(linearClamp,uv,0).rg;
             int2 c=int2((at.xz-live.corner)/live.cell);
             LiveCell under=cells[liveAt(clamp(c,0,int(live.side)-1),live.side)];
-            // On a front that breaks it goes on as fast as that does, and so stays before it; behind, with the water.
             float breaks=smoothstep(0.08,0.4,under.air), fast=length(flow);
             float runs=min(frontSpeed(under.h,fast)/max(fast,1e-3),2.5);
             float2 rise=shape.SampleLevel(linearClamp,uv,0).gb;
             flow*=lerp(1,runs,breaks);
             float3 stir=eddy(float3(at.xz*3.1,now*2.3)).xyz;
             float3 with=float3(flow.x,0.1,flow.y)+fast*breaks*(float3(1.1,1.6,1.1)*stir);
-            // And down the face.
             with.xz-=1.2*breaks*rise;
-            // In the roll it goes round: on ahead above, back below, up at the crest and down at the toe, as the two surfaces lead
-            // it, and none is lost on the way. It is borne up there.
             float inside=smoothstep(0.01,0.05,roll.r);
             if(inside>0) {
                 float front=length(roll.ba), y=saturate((at.y-top)/roll.r);
@@ -228,11 +207,9 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             }
             v=lerp(with,v,exp(-14*dt));
             at.y=max(at.y,lerp(top,at.y,exp(-20*dt)));
-            // Where nothing breaks any more it is foam, which shaders/livefoam.slang carries on.
             goes=dt*surf.drops.y*lerp(lerp(8,1,breaks),0.2,inside);
         }
         if(age>4 || p.at.w*exp(-goes)<0.1*parcelAt(surf,length(at-surf.eye.xyz)) || any(uv<=0) || any(uv>=1) || at.y<surf.corner.y) age=0;
-        // What flies alone comes apart into drops too fine to see.
         p.at=float4(at,p.at.w*exp(-3*flies*dt-goes));
         p.velocity=float4(v,age);
         parcels[id.x]=p;
@@ -250,7 +227,6 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float4 roll=rolls.SampleLevel(linearClamp,liveUv(live,at),0);
     float high=roll.g;
     float much=parcelAt(surf,length(float3(at.x,here,at.y)-surf.eye.xyz));
-    // Either the roll takes it in, where it still has room, or it is thrown.
     float chance=hash01(key,4)*max(idle,1)*much/(dt*many)-f16tof32(crest.z&0xffff);
     if(chance>=asfloat(crest.y)) return;
     if(chance<0) {
@@ -266,11 +242,8 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float3 edge=float3(f16tof32(crest.w&0xffff),f16tof32(crest.z>>16),f16tof32(crest.w>>16));
     float phase=min(w.curl,1), thrown=any(edge!=0) ? 1 : 0;
     float then=hash01(key,5)*dt;
-    // Bursts as large as half a wave is high, and finer ones in them; of one size for all of the sea, or neighbours would read
-    // other noise.
     float tall=1.6*live.shore.z+0.05;
     float4 large=eddy(float3(at/(0.6*tall+0.1),(now-then)*2.5)), small=eddy(float3(at/(0.18*tall+0.03)+31,(now-then)*7));
-    // In strands and lumps of all sizes with air between them.
     float fine=eddy(float3(at/(0.05*tall+0.015)+67,(now-then)*13)).w;
     if(hash01(key,7)>smoothstep(0.02,0.1,0.35*fine+0.4*small.w+0.35*large.w)+0.01) return;
     float2 across=float2(-flow.y,flow.x);

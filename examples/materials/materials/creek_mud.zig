@@ -1,6 +1,3 @@
-//! Mud at the edge of a creek: silt over sunken pebbles, twigs and rotten leaves, dry and cracked on its swells, dark and
-//! shining below them, with water standing in the lowest of it.
-
 const std = @import("std");
 const material = @import("material");
 const gravel = @import("river_gravel.zig");
@@ -23,7 +20,6 @@ pub fn make(m: material.Maker) !material.Surface {
         c.* = mix(.{ 0.095, 0.070, 0.046 }, .{ 0.150, 0.114, 0.078 }, 0.5 + 0.16 * o + 0.12 * l);
         r.* = 0.78;
     }
-    // What sank in it.
     try gravel.stones(m, out, &.{
         .{ .count = 90, .long = .{ 0.025, 0.060 }, .sunk = 0.9 },
         .{ .count = 900, .long = .{ 0.008, 0.022 }, .sunk = 0.6, .perch = 0.1 },
@@ -33,7 +29,6 @@ pub fn make(m: material.Maker) !material.Surface {
     m.scatter(.{ .density = 34, .size = .{ 0.15, 0.010 }, .smallest = 0.25, .fine = 1.6, .seed = 40 }, Twig{ .s = out, .bed = bed });
     m.scatter(.{ .density = 46, .size = .{ 0.085, 0.060 }, .smallest = 0.45, .seed = 50 }, Leaf{ .s = out, .bed = bed, .rot = rot });
 
-    // Silt has settled over it again: level in the low places, thin on the rest.
     const level = try m.blur(out.height, 0.05);
     const shift = try m.field();
     for (shift, lump, roll) |*v, l, o| v.* = 0.0016 * l + 0.006 * o;
@@ -46,7 +41,6 @@ pub fn make(m: material.Maker) !material.Surface {
         const film = std.math.clamp(@max(over, 0.40 + 0.25 * l2), 0, 1);
         c.* = mix(c.*, silt, 0.9 * film);
         r.* = lerp(r.*, 0.74, film);
-        // The swells dry first, shrink and crack.
         const dry = smooth(0.5, 1.5, s + 0.35 * o);
         const crack = (1 - smooth(0.012, 0.055, in)) * smooth(0.3, 0.8, dry);
         h.* += 0.0012 * smooth(0, 0.35, in) * dry - 0.0045 * crack;
@@ -54,7 +48,6 @@ pub fn make(m: material.Maker) !material.Surface {
         r.* = lerp(r.*, 0.90, dry);
     }
 
-    // Water stands to one level, and soaks up from it.
     const base = try m.blur(out.height, 0.12);
     const rise = try m.field();
     for (rise, base, out.height) |*v, b, h| v.* = 0.75 * b + 0.25 * h;
@@ -63,7 +56,6 @@ pub fn make(m: material.Maker) !material.Surface {
     const water = lowest(out.height, try m.ranked(out.height), 0.11);
     for (out.height, out.color, out.roughness, above, lump, smoothed) |*h, *c, *r, a, l, film| {
         const wet = smooth(0.80, 0.35, a + 0.05 * l);
-        // A film of water fills its grain.
         h.* = lerp(h.*, film, 0.85 * wet);
         const pool = smooth(-0.0003, 0.0006, water - h.*);
         c.* = shade(c.*, (1 - 0.52 * wet) * (1 - 0.30 * smooth(0, 0.012, water - h.*)));
@@ -75,7 +67,6 @@ pub fn make(m: material.Maker) !material.Surface {
     return out;
 }
 
-/// The height that a share of the tile lies below.
 fn lowest(height: material.Field, rank: material.Field, share: f32) f32 {
     var out = -std.math.inf(f32);
     for (height, rank) |h, r| {
@@ -113,7 +104,6 @@ const Leaf = struct {
         if (side >= width or 0.6 * rot + 1.2 * q[3] > 1.55) return;
         const vein = @mod((at.x - 0.6 * side) * 5, 1) - 0.5;
         const ribs = smooth(0.06, 0, side) + 0.5 * smooth(0.15, 0, @abs(vein)) * smooth(0.02, 0.05, side);
-        // It lies half on what is under it and half in it.
         const h = lerp(l.s.height[at.texel], l.bed[at.middle], 0.25) + 0.0010 + 0.004 * (q[1] - 0.35) * (at.x * at.x + at.y * at.y) + 0.0005 * ribs;
         if (h <= l.s.height[at.texel]) return;
         l.s.height[at.texel] = h;

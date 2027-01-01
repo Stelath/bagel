@@ -1,5 +1,3 @@
-//! A hill's short grass in spring, seen from a few metres.
-
 const material = @import("material");
 const rust = @import("heath_rust.zig");
 

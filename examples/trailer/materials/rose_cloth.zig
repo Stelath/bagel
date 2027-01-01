@@ -1,5 +1,3 @@
-//! The same cloth as `thermal_cloth`, uncoated: a dull rose.
-
 const material = @import("material");
 const cloth = @import("thermal_cloth.zig");
 

@@ -1,5 +1,3 @@
-//! A leaf that grew in the shade (oak_leaves.zig).
-
 const material = @import("material");
 const leaves = @import("oak_leaves.zig");
 

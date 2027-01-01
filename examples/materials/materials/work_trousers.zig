@@ -1,5 +1,3 @@
-//! Dark canvas of work trousers: a heavy twill whose threads have faded where they stand up, with dry dust lying between them.
-
 const material = @import("material");
 const smooth = material.smooth;
 const mix = material.mix;
@@ -19,7 +17,6 @@ pub fn make(m: material.Maker) !material.Surface {
         h.* = 0.00022 * up + 0.00003 * s;
         const bleached = 0.16 * id + 0.24 * smooth(0.55, 1, up) * smooth(-2, 2, b);
         c.* = shade(mix(mix(.{ 0.015, 0.015, 0.016 }, .{ 0.020, 0.019, 0.018 }, down), .{ 0.100, 0.096, 0.090 }, bleached), (0.45 + 0.55 * up) * (1 + 0.10 * s));
-        // From a fifth of it to half, first in the hollows of the weave.
         const dust = (0.14 + 0.30 * smooth(-2.2, 2.6, d)) * (1.3 - 0.9 * smooth(0.3, 1, up)) + 0.2 * smooth(1.8, 2.6, g);
         c.* = mix(c.*, .{ 0.215, 0.170, 0.120 }, @min(dust, 0.8));
         r.* = 0.9 + 0.06 * dust;

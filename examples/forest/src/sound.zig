@@ -1,12 +1,8 @@
-//! What the forest sounds like: the engine's open air (src/audio/nature.zig) told of this world's plants, ground and
-//! streams, and the keys for its volume.
 const std = @import("std");
 const bagel = @import("bagel");
 const nature = bagel.nature;
 const lerp = std.math.lerp;
 
-/// The brook in the gravel gully under the flowering bank (`gully` in tools/world/overlook.zig), too small for the
-/// world's stream lines: x and z, downstream.
 const brook = blk: {
     const heading = 290;
     const polar = [_][2]f32{ .{ 306, 15 }, .{ 285, 16 }, .{ 265, 17 }, .{ 248, 19 }, .{ 232, 24 }, .{ 222, 33 }, .{ 217, 47 }, .{ 214, 70 }, .{ 212, 104 } };
@@ -20,7 +16,6 @@ const brook = blk: {
 
 var forest: nature.Nature = undefined;
 
-/// Reads what the sound needs of the world, which then owns it. `reference` for the world with the two clip places.
 pub fn init(app: *bagel.App, w: *bagel.World, reference: bool) !void {
     const m = app.audio orelse return;
     const a = w.arena.allocator();
@@ -54,14 +49,12 @@ pub fn init(app: *bagel.App, w: *bagel.World, reference: bool) !void {
             const t = (@as(f32, @floatFromInt(i)) + 0.5) / @as(f32, @floatFromInt(parts));
             const x = lerp(p[0], q[0], t);
             const z = lerp(p[1], q[1], t);
-            // Steep and stony all the way down.
             try runs.append(a, .{ .at = .{ x, w.ground.height(x, z), z }, .strength = 7 * length / @as(f32, @floatFromInt(parts)), .riffle = 0.8 });
         }
     };
     forest = try .init(a, m, .{ .ground = w.ground, .maps = maps, .runs = runs.items, .pools = pools.items });
 }
 
-/// Once a frame, after the camera has moved.
 pub fn update(app: *bagel.App, walking: bool, dt: f32) void {
     const m = app.audio orelse return;
     if (app.input.pressed(.m)) m.muted.store(!m.muted.raw, .monotonic);

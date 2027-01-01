@@ -1,20 +1,3 @@
-//! Light indoors, part of the indirect light (gi.zig) and off unless a game asks: the clipmap's metre cells are wider
-//! than a wall is thick, so rooms glow with the sky outside. Within some metres of the eye this keeps cells an eighth of
-//! a metre a side instead, and wider ones round those out to 16 m, filled on the GPU from the triangles of
-//! whatever is drawn (shaders/roombuild.slang), so a wall blocks whole. Each side of a cell that faces open air keeps the light arriving at it; rays from it read the
-//! sides they meet, so bounces add up round by round, and go on through the clipmap to the sky
-//! (shaders/roomlight.slang), and sides of one surface share what they found (shaders/roomsmooth.slang). The gather reads
-//! the sides about a pixel (`roomLight` in shaders/rooms.slang) in place of its cones. It is a light map that makes
-//! itself: once every side has its samples no ray is cast until something moves.
-//!
-//! Each box moves with the eye eight cells at a time and keeps the cells it still holds; when an instance moves only the
-//! cells it left and those it reached are filled again. One box is filled a frame.
-//!
-//! shortcut: meshes given with `addMesh` and panes of glass block no light here, add them to the fill when a game builds
-//! rooms of either.
-//! shortcut: while anything moves, all light in its box is kept to `kept` samples; keep a change to the faces near it when
-//! a game has something always on the move indoors and its walls still show it.
-
 const std = @import("std");
 const gpu = @import("../gpu.zig");
 const math = @import("../math/math.zig");
@@ -23,7 +6,6 @@ const render = @import("renderer.zig");
 const sky = @import("sky.zig");
 const panes = @import("panes.zig");
 
-/// Mirrored by shaders/rooms.slang, as is the rest up to `Rooms`.
 pub const dims = [3]i32{ 128, 64, 128 };
 const cell_count = 128 * 64 * 128;
 const sides = [2]f32{ 0.125, 0.25 };
@@ -33,65 +15,42 @@ const face_capacity = 1 << 19;
 const work_words = 2 + (1 << 16) + 2 * (1 << 18);
 const threads = 65536;
 const samples = 512;
-/// Rays a face casts a turn, and in a hurry; `ray_count` of them to a sample.
 const ray_count = 4;
 const hurried = 16;
-/// Frames in a hurry after which the light is settled.
 pub const settled = samples / (hurried / ray_count);
 pub const levels = sides.len;
-/// Cells the eye strays from the box's middle before the box moves.
 const slack = 8;
-/// Of the turns of a face that is not new, the one it takes, so that the new ones come round sooner; mirrored by
-/// `ROOM_TURNS` in shaders/rooms.slang.
 const turns = 4;
-/// Faces of each box whose turn it is each frame.
 const lit = [2]u32{ 8192 * turns, 4096 * turns };
-/// Samples a face's average keeps when something has moved or the light changed, so that it follows within a second or
-/// two. A box that only moves with the eye keeps what its faces have.
 const kept = 96;
-/// Frames of each box between two fillings for things that move: someone walking about would have it filled every frame.
 const between = [2]u32{ 8, 24 };
-/// Frames without a change after which a quarter of those are: by then the light has all but settled.
 const quiet = 300;
-/// Frames after a cold start in which every face is lit every frame.
 const start = 60;
-/// World space, from its least corner to its greatest.
 const Box = [2]math.Vec3;
 
 pub const Rooms = struct {
     uniforms: [sides.len]gpu.Buffer,
     cells: gpu.Buffer,
     faces: gpu.Buffer,
-    /// What each face's own rays found, in the same places.
     measured: gpu.Buffer,
     work: gpu.Buffer,
-    /// Colours of the sides of the cells being filled.
     paint: gpu.Buffer,
     pipelines: struct { clear: gpu.ComputePipeline, list: gpu.ComputePipeline, walk: gpu.ComputePipeline, fill: gpu.ComputePipeline, bricks: gpu.ComputePipeline, faces: gpu.ComputePipeline, light: [2]gpu.ComputePipeline, smooth: [2]gpu.ComputePipeline },
     groups: ?Groups = null,
     boxes: [sides.len]Nest = .{ .{ .faces = 0 }, .{ .faces = 1 } },
-    /// The lot of the face buffer no box uses.
     spare: u32 = sides.len,
-    /// Lights every face every frame and by more rays, for stills: after `settled` frames the light is.
     hurry: bool = false,
     frame: u32 = 0,
 
     const Nest = struct {
-        /// Its first cell; null before it is built.
         origin: ?[3]i32 = null,
-        /// What to fill again: where something moved, or all of it.
         moved: ?Box = null,
-        /// Its lot of the face buffer.
         faces: u32,
-        /// Frames since something changed, and since all of it was built.
         since: u32 = 0,
         age: u32 = 0,
-        /// Faces lit so far.
         spent: u32 = 0,
-        /// Frames until it is filled again for what moves.
         rest: u32 = 0,
 
-        /// Moves the box after the eye in cell `at`, and returns what has to be filled now; what moved, every `often` frames.
         fn next(b: *Nest, at: [3]f32, side: f32, often: u32) ?Build {
             if (b.origin) |*o| {
                 for (o, 0..) |*from, k| {
@@ -102,7 +61,6 @@ pub const Rooms = struct {
                     var lo = o.*;
                     var hi = o.*;
                     for (&hi, dims) |*h, n| h.* += n;
-                    // Of the box's new place the cells it did not hold: one slab, as it moves along one axis a frame.
                     if (by > 0) lo[k] = @max(wanted, wanted - by + dims[k]) else hi[k] = @min(wanted + dims[k], wanted - by);
                     return .{ .lo = lo, .hi = hi, .fresh = true };
                 }
@@ -133,7 +91,6 @@ pub const Rooms = struct {
         instances: gpu.Buffer,
         terrain: gpu.Buffer,
         arrays: gpu.Texture,
-        /// By box.
         of: [sides.len]struct { clear: gpu.BindGroup, list: gpu.BindGroup, walk: gpu.BindGroup, fill: gpu.BindGroup, bricks: gpu.BindGroup, faces: gpu.BindGroup, light: gpu.BindGroup, smooth: [2]gpu.BindGroup },
     };
     const clear_bindings = [_]gpu.Binding{ .uniform, .storage, .storage, .uniform, .texture, .uniform };
@@ -142,7 +99,6 @@ pub const Rooms = struct {
     const face_bindings = [_]gpu.Binding{ .storage, .uniform, .storage, .storage, .storage };
     const light_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .storage, .storage, .storage } ++ sky.own_bindings;
     const smooth_bindings = [_]gpu.Binding{ .uniform, .storage, .storage, .storage };
-    /// What the gather takes, after its own.
     pub const bindings = [_]gpu.Binding{ .uniform, .storage, .storage };
 
     pub fn init(d: *gpu.Device) !Rooms {
@@ -175,24 +131,19 @@ pub const Rooms = struct {
         return self;
     }
 
-    /// Forgets all of it, as after a cut.
     pub fn reset(self: *Rooms) void {
         for (&self.boxes) |*b| b.origin = null;
     }
 
-    /// Fills the cells within `radius` of `centre` again.
     pub fn touch(self: *Rooms, centre: math.Vec3, radius: f32) void {
         const r: math.Vec3 = @splat(radius);
         for (&self.boxes) |*b| b.moved = if (b.moved) |m| .{ @min(m[0], centre - r), @max(m[1], centre + r) } else .{ centre - r, centre + r };
     }
 
-    /// For `bindings`.
     pub fn resources(self: *const Rooms) [bindings.len]gpu.Resource {
         return .{ .{ .buffer = self.uniforms[0] }, .{ .buffer = self.cells }, .{ .buffer = self.faces } };
     }
 
-    /// Fills what has to be of one box, then lights a round of each one's faces. `sun` is its illuminance, and
-    /// `changed` when the light outside did, `traced` where rays read them.
     pub fn draw(self: *Rooms, r: *render.Renderer, frame: *gpu.Frame, eye: math.Vec3, grid: gpu.Buffer, sun: f32, changed: bool, traced: bool) !void {
         const d = r.device;
         try self.bind(r, grid);
@@ -200,7 +151,6 @@ pub const Rooms = struct {
         const groups = &self.groups.?;
         var build: ?Build = null;
         var built: usize = 0;
-        // They take turns, so that a door on the move does not keep the wide one waiting.
         for (0..sides.len) |k| {
             built = (self.frame + k) % sides.len;
             build = self.boxes[built].next(inCells(eye, sides[built]), sides[built], between[built]);
@@ -213,7 +163,6 @@ pub const Rooms = struct {
         };
         var spent: [sides.len]u32 = undefined;
         for (&self.boxes, self.uniforms, &spent, lit, 0..) |*b, uniform, *threads_now, whole, k| {
-            // What rays see for themselves the cells need tell only a bounce later.
             const budget = if (traced) whole / 2 else whole;
             const mine = build != null and built == k;
             b.age +|= 1;
@@ -230,7 +179,6 @@ pub const Rooms = struct {
                 .spent = b.spent,
                 .shut = 1e-4 * sun,
                 .rays = if (self.hurry) hurried else ray_count * r.gi.indoors.rays,
-                // Until every face has had its turn.
                 .most = if (b.since < turns * face_capacity / budget) kept else samples,
             };
             b.spent +%= threads_now.*;
@@ -254,7 +202,6 @@ pub const Rooms = struct {
             dispatch(r, frame, "rooms bricks", self.pipelines.bricks, own.bricks, cell_count / 64);
             dispatch(r, frame, "rooms faces", self.pipelines.faces, own.faces, cell_count);
         }
-        // Both boxes at once: each waits for its slowest ray. What one reads of the other's faces is this frame's or the last's.
         var light = frame.beginComputePass();
         r.label("rooms light");
         light.setPipeline(self.pipelines.light[@intFromBool(r.sky.weather)]);
@@ -269,14 +216,12 @@ pub const Rooms = struct {
         self.frame +%= 1;
     }
 
-    /// Tells what reads the cells that there are none, where rays find the light in the open.
     pub fn leaveOut(self: *Rooms, r: *render.Renderer, grid: gpu.Buffer, sun: f32) !void {
         try self.bind(r, grid);
         for (self.uniforms, 0..) |uniform, k| r.device.writeBuffer(uniform, 0, std.mem.asBytes(&shared.Rooms{ .level = @intCast(k), .first = 0, .instances = 0, .frame = self.frame, .threads = 0, .spent = 0, .shut = 1e-4 * sun, .rays = 0, .most = 0 }));
         self.frame +%= 1;
     }
 
-    /// The cell that holds `p`, of cells `side` wide.
     fn inCells(p: math.Vec3, side: f32) [3]f32 {
         const at: math.Vec3 = @floor((p - shift) / @as(math.Vec3, @splat(side)));
         return at;

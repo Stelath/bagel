@@ -1,5 +1,3 @@
-//! `cliff_rock` where water runs down it most of the year.
-
 const material = @import("material");
 const rock = @import("cliff_rock.zig");
 

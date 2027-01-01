@@ -1,11 +1,8 @@
-//! Shows one material in the engine's own light: on a trunk, a ball and an upright panel. Keys 1 to 6, or `--view 0`
-//! to `5`, pick what the camera looks at, the fifth glass and the last a patch of ground, another's 20 m behind it; the arrows go round it and nearer; Q and E move the sun.
 const std = @import("std");
 const bagel = @import("bagel");
 const options = @import("options");
 const beside = options.beside;
 
-/// Where to stand: what to look at, metres from it, and radians round it and up.
 const View = struct { at: bagel.math.Vec3, away: f32, turn: f32 = 0, up: f32 = 0.12, hour: f32 = 13.9 };
 const views = [_]View{
     .{ .at = .{ 0, 1.3, 0 }, .away = 6 },
@@ -29,14 +26,11 @@ pub fn init(app: *bagel.App) !void {
         .color = @splat(0.18),
     };
     try put(app, try app.addMesh(floor), .{ 0, 0, 0 });
-    // With another material to compare with, its trunk stands right of ours, where the panel was.
     for ([_][]const u8{ "trunk", "ball", "panel" }, [_]f32{ 0, -1.7, if (beside) 4 else 2.2 }) |name, x| {
         try put(app, try raised(app, name), .{ x, 0, 0 });
     }
-    // Above the floor by more than the deepest of it sinks.
     try put(app, try raised(app, "ground"), .{ -7, 0.15, 0 });
     if (beside) try put(app, try raised(app, "beside_ground"), .{ -7, 0.15, 20 });
-    // Before the trunk, out of the way of the other views: a ball, three panes in a row and a frosted one.
     _ = try app.addBakedGlass("smooth_ball", .{ .thickness = 1, .round = true, .colour = @splat(0.97) }, &.{at(.{ -0.75, 0, 2.2 }, 0.55)});
     _ = try app.addGlass(pane, .{ .colour = .{ 0.55, 0.85, 0.7 } }, &.{ at(.{ 0.25, 0.4, 1.9 }, 1), at(.{ 0.4, 0.4, 2.1 }, 1), at(.{ 0.55, 0.4, 2.3 }, 1) });
     _ = try app.addGlass(pane, .{ .roughness = 0.45 }, &.{at(.{ 1.15, 0.4, 2.3 }, 1)});
@@ -47,7 +41,6 @@ pub fn init(app: *bagel.App) !void {
     app.camera.fov_y = 0.75;
 }
 
-/// A mesh whose shape has its material's relief: its textures must lie where that was read, so nothing may shift them.
 fn raised(app: *bagel.App, name: []const u8) !bagel.MeshId {
     const mesh = try app.addBakedMesh(name);
     for (app.renderer.baked.items[app.renderer.meshes.items[mesh].baked].materials, 0..) |m, i| {
@@ -67,7 +60,6 @@ fn at(place: bagel.math.Vec3, scale: f32) bagel.Instance {
 }
 
 const pane: bagel.Mesh = .{ .indices = bagel.shapes.box.indices, .vertices = &pane_vertices };
-/// The unit box, half a metre by four fifths by eight millimetres.
 const pane_vertices = vertices: {
     var v = bagel.shapes.box.vertices[0..24].*;
     for (&v) |*p| p.position = @as(bagel.math.Vec3, p.position) * bagel.math.Vec3{ 0.5, 0.8, 0.008 };

@@ -1,6 +1,3 @@
-//! `material <texels> <output folder>`: makes the material it is built with, the module `recipe`, and writes it
-//! (`material.write`). `bagel.makeMaterial` runs it.
-
 const std = @import("std");
 const material = @import("material");
 const recipe = @import("recipe");

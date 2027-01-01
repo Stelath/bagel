@@ -1,22 +1,15 @@
-//! Gradient noise and cells. Sizes are in metres, rounded so that a whole number of them fits the tile. Only the seed picks the pattern, so the same call always gives the same one.
-
 const std = @import("std");
 const Bend = @import("field.zig").Bend;
 const Maker = @import("maker.zig").Maker;
 const Field = @import("maker.zig").Field;
 
 pub const Noise = struct {
-    /// Metres from one bump to the next, across the tile and down it. Unequal for streaks and fibres.
     size: [2]f32,
     seed: u32,
-    /// How many layers, each twice as fine as the one before.
     octaves: u32 = 1,
-    /// Each layer's strength next to the one before.
     gain: f32 = 0.5,
 };
 
-/// Smooth random bumps of mean 0 and standard deviation 1. Layers too fine for the texels fade out and take their share of
-/// that with them, so a smaller image of a material is the same one, blurred.
 pub fn noise(m: Maker, n: Noise) !Field {
     const out = try m.field();
     @memset(out, 0);
@@ -26,11 +19,9 @@ pub fn noise(m: Maker, n: Noise) !Field {
     var asked: f32 = 0;
     for (0..n.octaves) |o| {
         asked += strength * strength;
-        // Whole with two texels a bump, gone with one.
         const fine = @as(f32, @floatFromInt(m.side)) / @as(f32, @floatFromInt(@max(period[0], period[1])));
         const seen = strength * std.math.clamp(fine - 1, 0, 1);
         const seed = n.seed +% @as(u32, @intCast(o)) *% 7919;
-        // This noise is 0 at its corners: moved by its own amount, no layer or other noise has them in the same place.
         const move = [2]f32{ unit(scramble(seed +% 1)), unit(scramble(seed +% 2)) };
         if (seen > 0) for (0..m.side) |y| for (out[y * m.side ..][0..m.side], 0..) |*t, x| {
             t.* += seen * gradient(.{ at(x, m.side, period[0]) + move[0], at(y, m.side, period[1]) + move[1] }, period, seed);
@@ -54,24 +45,15 @@ pub fn noise(m: Maker, n: Noise) !Field {
 }
 
 pub const CellShape = struct {
-    /// Metres from one cell to the next, across the tile and down it.
     size: [2]f32,
     seed: u32,
-    /// 0 for cells all alike in rows, 1 for pieces of every shape.
     jitter: f32 = 1,
-    /// Moves the cells' borders, so that they are not straight.
     bend: ?Bend = null,
 };
 
-/// The tile broken into irregular pieces, as plates, scales, stones or cracked mud. The three fields describe the
-/// piece each texel lies in.
 pub const Cells = struct {
-    /// 0 on the border with the next piece, growing to about 1 at its middle. A share, not metres: pieces may be longer than
-    /// they are wide.
     inside: Field,
-    /// A random number for the piece, 0 to 1.
     id: Field,
-    /// A flat slope across the piece in a direction of its own, about -1 to 1 and 0 at its middle.
     tilt: Field,
 };
 
@@ -101,8 +83,6 @@ pub fn cells(m: Maker, c: CellShape) !Cells {
                 from = to.*;
             }
         }
-        // To the line halfway to each other middle: the difference of the two distances would leave pits where middles
-        // lie close together.
         var edge: f32 = 1;
         for (middles) |to| {
             const apart = [2]f32{ to[0] - from[0], to[1] - from[1] };
@@ -121,12 +101,10 @@ pub fn repeats(tile: f32, size: f32) u32 {
     return @intFromFloat(@max(1, @round(tile / size)));
 }
 
-/// The middle of texel `i` of `side`, in cells of which `period` make the tile.
 pub fn at(i: usize, side: usize, period: u32) f32 {
     return (@as(f32, @floatFromInt(i)) + 0.5) / @as(f32, @floatFromInt(side)) * @as(f32, @floatFromInt(period));
 }
 
-/// Perlin's gradient noise, repeating every `period` cells.
 fn gradient(p: [2]f32, period: [2]u32, seed: u32) f32 {
     const x = @floor(p[0]);
     const y = @floor(p[1]);
@@ -175,7 +153,6 @@ pub fn scramble(x: u32) u32 {
     return h ^ (h >> 16);
 }
 
-/// 0 to 1.
 pub fn unit(h: u32) f32 {
     return @as(f32, @floatFromInt(h >> 8)) / (1 << 24);
 }

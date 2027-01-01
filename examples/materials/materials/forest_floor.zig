@@ -1,6 +1,3 @@
-//! The floor of an oak wood in autumn: crumbly soil and twigs under several layers of fallen leaves, the oldest rotted
-//! dark, the newest curled and orange.
-
 const std = @import("std");
 const material = @import("material");
 const smooth = material.smooth;
@@ -23,7 +20,6 @@ pub fn make(m: material.Maker) !material.Surface {
     m.scatter(.{ .density = 160, .size = .{ 0.14, 0.006 }, .smallest = 0.2, .seed = 4 }, Twig{ .s = out, .grain = grain });
     for (0..3) |i| {
         const age = 1 - @as(f32, @floatFromInt(i)) / 2;
-        // A leaf lies on what is under it, smoothed: it bridges the gaps.
         const bed = try m.blur(out.height, 0.012);
         m.scatter(.{ .density = 260 - 60 * @as(f32, @floatFromInt(i)), .size = .{ 0.115, 0.07 }, .smallest = 0.55, .seed = @intCast(5 + i) }, Leaf{ .s = out, .bed = bed, .grain = grain, .age = age });
     }
@@ -49,16 +45,13 @@ const Leaf = struct {
     s: material.Surface,
     bed: material.Field,
     grain: material.Field,
-    /// 1 for last year's, 0 for today's.
     age: f32,
 
     pub fn draw(l: Leaf, at: material.Spot) void {
-        // An oak leaf: widest past the middle, four round lobes a side, a stalk.
         const along = (at.x + 0.9) / 1.75;
         const side = @abs(at.y);
         const stalk = at.x < -0.6 and side < 0.03;
         const width = if (along <= 0 or along >= 1) 0 else 0.95 * std.math.pow(f32, @sin(std.math.pi * std.math.pow(f32, along, 1.35)), 0.7);
-        // Lobes lean towards the tip.
         const lobe = @abs(@sin(std.math.pi * (4.2 * along - 1.1 * side + 0.15)));
         const edge = width * (0.5 + 0.5 * std.math.pow(f32, lobe, 0.6)) - side;
         if (edge < 0 and !stalk) return;
@@ -66,7 +59,6 @@ const Leaf = struct {
         const veins = smooth(0.2, 0.05, @abs(@sin(std.math.pi * (4.2 * along - 1.1 * side + 0.65)))) * smooth(0, 0.1, edge);
         const curl = (0.4 + at.random[0]) * (1 - 0.7 * l.age);
         const h = l.bed[at.texel] + 0.0015 + curl * (0.007 * at.y * at.y + 0.005 * at.x * at.x) + 0.0008 * (0.6 * rib + 0.4 * veins) + 0.00015 * l.grain[at.texel];
-        // One lying well above keeps its place.
         if (h < l.s.height[at.texel] - 0.004) return;
         l.s.height[at.texel] = h;
         const fresh = material.ramp(at.random[1], &.{ .{ 0, .{ 0.15, 0.065, 0.024 } }, .{ 0.4, .{ 0.27, 0.12, 0.036 } }, .{ 0.75, .{ 0.37, 0.19, 0.06 } }, .{ 1, .{ 0.42, 0.29, 0.10 } } });

@@ -1,7 +1,3 @@
-// The bricks of cells that white water's parcels are counted into (src/render/surf.zig): RESET begins a frame's tally, NUMBER
-// gives each place where one is wanted its own and says how much there is to clear and to fill, FILL works out of the counts
-// how thick the water is in each cell, with the row of the neighbours' cells about it; before that HEAPS counts together what
-// larger cells hold.
 import shared;
 import surf;
 
@@ -18,7 +14,7 @@ void cs_main() {
 #elif defined(NUMBER)
 RWStructuredBuffer<uint> bricks;
 RWStructuredBuffer<Atomic<uint>> tally;
-RWStructuredBuffer<uint> places; // where each brick lies
+RWStructuredBuffer<uint> places;
 [shader("compute")]
 [numthreads(256,1,1)]
 void cs_main(uint3 id:SV_DispatchThreadID) {
@@ -38,8 +34,8 @@ void cs_main() {
 }
 #elif defined(HEAPS)
 ConstantBuffer<Surf> surf;
-StructuredBuffer<int> push; // of eight cells together: how much, and three more
-RWStructuredBuffer<float> heaps; // of each eighth of a brick, the share of the place that is water
+StructuredBuffer<int> push;
+RWStructuredBuffer<float> heaps;
 [shader("compute")]
 [numthreads(256,1,1)]
 void cs_main(uint3 id:SV_DispatchThreadID) {
@@ -60,7 +56,6 @@ StructuredBuffer<uint> water;
 StructuredBuffer<float> heaps;
 [format("r32f")] WTexture3D<float> pool;
 
-/// The share of the place about `q`, in cells from the corner, that is water, smoothly from heap to heap.
 float about(float3 q,int side) {
     float3 h=q/(BRICK/2)-0.5;
     int3 from=int3(floor(h));
@@ -90,11 +85,8 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         if(n>0) much=float(water[(n-1)*HELD+withinBrick(uint3(c))]);
     }
     float cell=surf.corner.w, share=much/(COUNTED*cell*cell*cell);
-    // Where there is no more than a lone parcel leaves it hangs together in threads and large drops, which cover less.
     float lone=parcelAt(surf,length(surf.corner.xyz+cell*(float3(c)+0.5)-surf.eye.xyz))/(cell*cell*cell);
     float cover=share*share*share/(share*share+lone*lone+1e-12);
-    // Where parcels lie on all sides they stand for more than there are, and it is closed froth, a third of it water. Its
-    // surface is as rough as they lie.
     float mean=about(float3(c)+0.5,int(side));
     cover=max(cover,0.3*smoothstep(0.004,0.012,mean)*smoothstep(0.012,0.028,0.55*mean+0.45*share));
     pool.Store(poolSlot(brick)*RIMMED+uint3(texel),cover);

@@ -1,7 +1,3 @@
-//! Barks by a few numbers, for a recipe's `materials`: ridges that part and meet again, broken across into plates and those
-//! into flakes, dark in the furrows, weathered on the crests, with a film of algae and crusts of lichen. An old oak's
-//! unless told otherwise; with no depth and no plates it is a smooth one, as a beech's.
-
 const material = @import("material");
 const smooth = material.smooth;
 const mix = material.mix;
@@ -9,29 +5,19 @@ const shade = material.shade;
 const Color = material.Color;
 
 pub const Look = struct {
-    /// Metres the image covers, round the trunk and up it.
     size: [2]f32 = .{ 1, 2 },
     texels: u32 = 2048,
-    /// Metres between the corners of the mesh near the ground, which has the relief too: a third of a plate shows it.
     cell: f32 = 0.018,
-    /// Metres from ridge to ridge and along one, and how deep the furrows between them are.
     ridge: [2]f32 = .{ 0.036, 0.14 },
     deep: f32 = 0.0095,
-    /// Metres across and along a plate, and how far they stand off each other.
     plate: [2]f32 = .{ 0.027, 0.052 },
     lift: f32 = 0.0055,
-    /// In the furrows, on the way up and on the crests: the brown of a maple. An oak is greyer. Linear.
     furrow: Color = .{ 0.030, 0.019, 0.011 },
     side: Color = .{ 0.108, 0.073, 0.036 },
     crest: Color = .{ 0.158, 0.122, 0.078 },
-    /// How much lighter and darker it is from one part a hand or two wide to the next, in stops: rain, dust and age, no two
-    /// sides of a trunk alike.
     weather: f32 = 0.2,
-    /// How much of it is green with algae and grey with lichen, 0 to 1.
     algae: f32 = 0.5,
     lichen: f32 = 0.3,
-    /// How many of its cells have a pore, 0 to 1: the short corky dashes across it that a young, smooth bark breathes through,
-    /// as hazel, cherry and birch show them.
     pores: f32 = 0,
 };
 
@@ -50,7 +36,6 @@ pub fn Bark(comptime b: Look) type {
 fn paint(m: material.Maker, b: Look) !material.Surface {
     const wide = b.ridge[0];
     const tall = b.ridge[1];
-    // Nothing on a tree is straight: these push every other pattern about.
     const sway = try m.noise(.{ .size = .{ 4.4 * wide, 1.7 * tall }, .seed = 1, .octaves = 3 });
     const jitter = try m.noise(.{ .size = .{ 0.55 * wide, 0.15 * tall }, .seed = 2, .octaves = 3 });
     const drop = try m.noise(.{ .size = .{ 1.4 * wide, 0.6 * tall }, .seed = 3, .octaves = 3 });
@@ -68,7 +53,6 @@ fn paint(m: material.Maker, b: Look) !material.Surface {
     const fibres = try m.bend(try m.noise(.{ .size = .{ 0.11 * wide, 0.11 * tall }, .seed = 7, .octaves = 5, .gain = 0.8 }), by);
     const grain = try m.noise(.{ .size = .{ 0.009, 0.012 }, .seed = 8, .octaves = 6, .gain = 0.82 });
 
-    // Smooth bark and green stems have no old plates to have weathered.
     const worn = @min((b.deep + b.lift) / 0.006, 1);
 
     const out = try m.surface();
@@ -76,7 +60,6 @@ fn paint(m: material.Maker, b: Look) !material.Surface {
     for (out.height, crest, furrows, breaks, plates.inside, plates.id, plates.tilt, flakes.inside, flakes.id, flakes.tilt, fibres, grain, jitter) |*h, *c, f, k, pe, pi, pt, fe, fi, ft, fib, g, j| {
         c.* = smooth(-1.0, 0.1, f + 0.15 * j + 0.1 * g);
         const crack = 1 - smooth(0.0, 0.2, pe + 0.03 * j + 0.03 * g);
-        // Cracks straight across a ridge, where the trunk grew longer than its bark.
         const split = 1 - smooth(0.0, 0.16, @abs(k) + 0.03 * g);
         const chip = 1 - smooth(0.0, 0.25, fe + 0.05 * g);
         const plate = 0.75 * pi + 0.55 * pt - crack - 0.75 * split * smooth(0.3, 0.8, pi);
@@ -91,10 +74,9 @@ fn paint(m: material.Maker, b: Look) !material.Surface {
     const spots = try m.noise(.{ .size = .{ 0.03, 0.045 }, .seed = 10, .octaves = 5, .gain = 0.6 });
     const rise = 0.55 * (b.deep + b.lift);
     for (out.color, out.roughness, out.height, near, far, crest, plates.id, flakes.id, fibres, grain, patches, spots, weather) |*c, *r, h, n, w, top, pi, fi, fib, g, p, s, age| {
-        const lie = smooth(-1.05 * rise, 0.95 * rise, h - w); // 0 deep in a furrow, 1 on a crest
+        const lie = smooth(-1.05 * rise, 0.95 * rise, h - w);
         var bark = mix(b.furrow, b.side, smooth(0, 0.55, lie));
         bark = mix(bark, b.crest, smooth(0.5, 1, lie));
-        // Each plate has weathered in its own way: some red where the outer layer fell, some grey. A little: twice as much is a mosaic.
         bark = mix(bark, bark * Color{ 1.35, 0.95, 0.7 }, smooth(0.6, 1, fi) * 0.3 * worn);
         bark = mix(bark, mix(b.crest, .{ 0.10, 0.12, 0.12 }, 0.5), smooth(0.6, 1, pi) * 0.3 * top * worn);
         bark = shade(bark, 1 + @max(worn, 0.4) * (0.09 * fib + 0.17 * g) + 0.3 * worn * (fi - 0.5) + 110 * @max(@min(h - n, 0.0012), -0.003));
@@ -111,7 +93,6 @@ fn paint(m: material.Maker, b: Look) !material.Surface {
             const pore = if (id < b.pores) smooth(0.25, 0.5, in + 0.08 * g) else 0;
             c.* = mix(c.*, b.crest * Color{ 1.5, 1.3, 1.05 }, 0.7 * pore);
             h.* += 0.0003 * pore;
-            // The skin between them has a dull shine.
             r.* = 0.6 + 0.3 * pore;
         }
     }

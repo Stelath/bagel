@@ -1,7 +1,3 @@
-//! `world <output folder> [sunk]`: writes the garden's ground as a world of the engine's own (src/world/format.zig): a
-//! nearly level lawn behind a house, whose floor is at height 0 and whose back door is at the origin, looking north (-z).
-//! With `sunk` it lies a little lower, under a lawn and a patio that are models.
-
 const std = @import("std");
 const format = @import("world_format");
 
@@ -12,17 +8,14 @@ const spacing: f32 = @as(f32, size) / samples;
 const low = -2;
 const scale = 4.0 / 65535.0;
 
-/// The patio's slab ends where the lawn begins, metres north of the door.
 const patio = 3.6;
 const lawn_level = -0.19;
 
 fn heightAt(x: f32, z: f32, sunk: bool) f32 {
-    // Under the house and the patio it keeps clear of what is laid on it.
     if (sunk or (z > -patio - 0.5 and @abs(x) < 8)) return -0.45;
     return lawn_level + 0.02 * @sin(0.6 * x + 1) * @sin(0.5 * z) + 0.012 * @sin(1.5 * x + 0.8 * z);
 }
 
-/// How much of the ground is mown grass.
 fn lawnAt(x: f32, z: f32) f32 {
     return if (z > -patio and @abs(x) < 8) 0 else 1;
 }
@@ -59,7 +52,6 @@ pub fn main(init: std.process.Init) !u8 {
     try dir.writeFile(io, .{ .sub_path = "lawn.r8", .data = lawn });
     try dir.writeFile(io, .{ .sub_path = "soil.r8", .data = soil });
     try dir.writeFile(io, .{ .sub_path = "stream.bin", .data = try format.writeStream(gpa, &.{}, &.{}) });
-    // Nothing is placed: the game puts what stands in the garden.
     try dir.createDirPath(io, "regions");
     var name: [64]u8 = undefined;
     const lo = low + scale * @as(f32, @floatFromInt(lowest));

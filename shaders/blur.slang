@@ -1,20 +1,16 @@
-// Depth of field's first and last passes (src/render/lens.zig): the scene at half its size with how far each point
-// blurs, and the scene with the blur laid over it.
 import shared;
 
 ConstantBuffer<Lens> lens;
-// coc reads the first two, over all four.
 Texture2D<float4> scene;
 Texture2D<float> depth;
-Texture2D<float4> half_scene; // coc's: light, and the radius of its disc
-Texture2D<float4> gathered; // shaders/blurgather.slang's
+Texture2D<float4> half_scene;
+Texture2D<float4> gathered;
 
 [shader("vertex")]
 float4 vs_main(uint vid : SV_VertexID) : SV_Position {
     return fullScreen(vid);
 }
 
-/// The radius of the disc a point at reversed `depth` blurs to, in half-size pixels, negative beyond the sharp distance.
 float discOf(float depth) {
     return clamp(lens.blur * (depth - lens.sharp), -lens.blur_most, lens.blur_most);
 }
@@ -25,7 +21,6 @@ int2 clampTo(int2 p) {
     return clamp(p, int2(0), size - 1);
 }
 
-/// Half the scene's size: the light of the nearest of four pixels and those about as near, and its disc's radius.
 [shader("fragment")]
 float4 fs_coc(float4 position : SV_Position) : SV_Target {
     int2 corner = int2(position.xy) * 2;
@@ -44,7 +39,6 @@ float4 fs_coc(float4 position : SV_Position) : SV_Target {
     return float4(sum.rgb / sum.a, nearest);
 }
 
-/// The scene under the blur, from the half-size pixels around whose own is most like this one's.
 [shader("fragment")]
 float4 fs_over(float4 position : SV_Position) : SV_Target {
     int3 at = int3(int2(position.xy), 0);
@@ -65,10 +59,7 @@ float4 fs_over(float4 position : SV_Position) : SV_Target {
     }
     sum /= max(weights, 1e-6);
     float3 c = sharp.rgb * saturate(1 - sum.a) + sum.rgb;
-    // Blurred edges reach past the depth the anti-aliasing follows them by, so it takes mostly this frame's there while the
-    // camera moves (shaders/taa.slang): under a wide blur, or one that something nearer lays over this. A narrow one still
-    // shows its samples. Alphas not over 0 name moving objects.
-    float laid = sum.a - smoothstep(0.25, 1, abs(own)); // shaders/blurgather.slang's `blurred`
+    float laid = sum.a - smoothstep(0.25, 1, abs(own));
     float share = max(smoothstep(1, 2.5, abs(own)), saturate(4 * laid - 0.4)) * lens.blur_follow;
     return float4(c, sharp.a > 0 && share > 0 ? 2 + share : sharp.a);
 }

@@ -1,5 +1,3 @@
-//! Low heath of the mountains where it is wetter: moss and bilberry still green, more grass, a little rust.
-
 const material = @import("material");
 const rust = @import("heath_rust.zig");
 

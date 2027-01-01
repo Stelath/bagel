@@ -1,6 +1,3 @@
-//! A trunk that fell and lies half sunk, snapped at both ends and with the stubs of its limbs, under moss: `-Dage` for a thin
-//! or a thick one, `-Dwilt` for how far moss has taken it.
-
 const plant = @import("plant");
 const moss = @import("moss.zig");
 const broken = @import("broken.zig");
@@ -21,7 +18,6 @@ pub fn make(p: *plant.Plant) !void {
     try broken.end(p, trunk, 0, p.between(2, 4) * r);
     try broken.end(p, trunk, 1, p.between(2, 6) * r);
     for (try p.along(trunk, .{ .count = 6, .from = 0.12, .to = 0.92 })) |b| {
-        // Those underneath broke as it fell.
         if (b.out[1] < -0.2) continue;
         const thick = r * p.between(0.12, 0.22);
         var stub = try p.grow(.{ .at = b.at, .way = b.lean(p.between(0.9, 1.3)), .long = b.thick + p.between(0.02, 0.16), .thick = .{ thick, 0.8 * thick }, .steps = 3, .on = &trunk });

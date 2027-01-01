@@ -1,5 +1,3 @@
-//! The brick wall grown over with moss from the joints out: one material laid over another.
-
 const material = @import("material");
 const wall = @import("brick_wall.zig");
 const smooth = material.smooth;

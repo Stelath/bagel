@@ -1,5 +1,3 @@
-//! The falling water as millions of parcels that leave the lip, fall, meet and part (shaders/cascadeparcel.slang), and what
-//! they come to in cells along the falling sheet (shaders/cascadeweave.slang), which shaders/cascadevolume.slang marches.
 const std = @import("std");
 const gpu = @import("../gpu.zig");
 const Renderer = @import("renderer.zig").Renderer;
@@ -9,13 +7,10 @@ const R = gpu.Resource;
 pub const extent = [3]u32{ 3072, 360, 80 };
 const cells = extent[0] * extent[1] * extent[2];
 pub const wide_cells = cells / 64;
-/// Metres across that the finest cells are, and how many from them they are half as wide again.
 const finest = 0.06;
 const widens = 860.0;
 const stretch_parcels = 1 << 16;
 
-/// Where along the rim the finest cells are for an eye that is `along` it, and how many lie before them, for a look that goes
-/// `ahead`, from 1 along the rim to -1 back.
 pub fn spread(along: f32, ahead: f32) [2]f32 {
     return .{ along, extent[0] * (0.5 - 0.32 * std.math.clamp(ahead, -1, 1)) };
 }
@@ -43,11 +38,9 @@ pub const Weave = struct {
     push: gpu.Buffer,
     cloth: gpu.Texture,
     veer: gpu.Texture,
-    /// Of what the air has torn off, in cells four times as large.
     torn: gpu.Buffer,
     veil: gpu.Texture,
     dims: [2]gpu.Texture,
-    /// Water, push and torn taken away, the parcels' step, then they are counted into cells; and the parcels' start.
     pipelines: [8]gpu.ComputePipeline,
     groups: [8]gpu.BindGroup,
 
@@ -96,13 +89,10 @@ pub const Weave = struct {
         for (self.dims) |x| d.destroyTexture(x);
     }
 
-    /// After a cut `run` steps are made at once, as long as the water takes to fall: placed as it falls alone, it would part along a
-    /// level line from what has met others since.
-    /// shortcut: some seconds of the GPU's time in one frame, spread it over the frames before the cut once this is to be live.
     pub fn step(self: *const Weave, r: *Renderer, frame: *gpu.Frame, run: ?u32) void {
         const steps = run orelse 0;
         for (0..steps + 1) |n| for ([7]u8{ 0, 1, 2, if (run != null and n == 0) 7 else 3, 5, 6, 4 }) |i| {
-            if (n < steps and (i == 4 or i == 6)) continue; // nobody looks at these before the last
+            if (n < steps and (i == 4 or i == 6)) continue;
             self.one(r, frame, i);
         };
     }

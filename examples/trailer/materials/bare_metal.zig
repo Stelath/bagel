@@ -1,5 +1,3 @@
-//! Bare aluminium, brushed one way and handled.
-
 const material = @import("material");
 
 pub const size = .{ 0.4, 0.4 };
