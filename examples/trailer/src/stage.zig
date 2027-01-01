@@ -1,5 +1,6 @@
 const std = @import("std");
 const bagel = @import("bagel");
+const GrainKind = @import("loose").GrainKind;
 const math = bagel.math;
 const Shot = @import("shots.zig").Shot;
 pub const place = @import("place.zig");
@@ -11,7 +12,7 @@ pub const Colour = [3]f32;
 const rad = std.math.rad_per_deg;
 
 pub const grains = @import("snow.zig").grains ++ @import("sea.zig").spray ++ @import("craft.zig").flecks ++ @import("land.zig").flakes;
-pub fn firstOf(comptime own: []const bagel.GrainKind) u32 {
+pub fn firstOf(comptime own: []const GrainKind) u32 {
     const at = comptime for (0..grains.len - own.len + 1) |i| {
         if (std.meta.eql(grains[i..][0..own.len].*, own[0..own.len].*)) break i;
     } else @compileError("not among the film's grains");
@@ -330,7 +331,7 @@ pub const Stage = struct {
     }
 
     pub fn clear(s: *Stage) !void {
-        if (s.app.renderer.plume != null) try s.app.drawPlume(null);
+        if (s.app.extras().plume.cloud != null) try s.app.extras().plume.draw(s.app, null);
         for (plain[0].items) |mesh| try s.app.removeMesh(mesh);
         plain[0].clearRetainingCapacity();
         std.mem.swap(std.ArrayList(bagel.MeshId), &plain[0], &plain[1]);

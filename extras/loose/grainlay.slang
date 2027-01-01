@@ -50,7 +50,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
         float3 local = relativeAt(seen, q, d);
         float3 n = surfaceNormal(depth, seen, q, local);
         float through = sunThrough(local, n);
-        if (PLUMES && c.a < 0) through = lerp(1, through, c.a + 2);
+        if (VEILS && c.a < 0) through = lerp(1, through, c.a + 2);
         if (through < 0.995) {
             float3 sun = sky.sun_illuminance.rgb * saturate(dot(n, sky.sun_direction.xyz)) * sunInAir(view.eye.xyz + local + n * 0.03);
             float3 around = max(giAt(view.eye.xyz + local), 1e-4);

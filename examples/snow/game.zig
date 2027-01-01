@@ -50,7 +50,7 @@ pub fn init(app: *bagel.App) !void {
     const laid = try a.alloc(f32, side * side);
     defer a.free(laid);
     for (vertices, laid) |v, *h| h.* = v.position[1] + deep;
-    try app.layPack(.{ .corner = @splat(-cells / 2 * cell), .spacing = cell, .size = @splat(side), .heights = laid, .deep = deep - 0.02, .colour = .{ 0.86, 0.88, 0.9 }, .uneven = 0.004, .stands = 4, .flies = &.{
+    try app.extras().loose.lay(app, .{ .corner = @splat(-cells / 2 * cell), .spacing = cell, .size = @splat(side), .heights = laid, .deep = deep - 0.02, .colour = .{ 0.86, 0.88, 0.9 }, .uneven = 0.004, .stands = 4, .flies = &.{
         .{ .kind = smoke, .part = 0.008, .size = .{ 0.00004, 0.0002 } },
         .{ .kind = powder, .part = 0.12, .size = .{ 0.0004, 0.003 } },
         .{ .kind = clods, .part = 0.2, .size = .{ 0.007, 0.035 } },
@@ -62,7 +62,7 @@ pub fn init(app: *bagel.App) !void {
     for (&corners) |*v| v.position = .{ v.position[0] * 0.28, v.position[1] * 0.03, v.position[2] * 1.6 };
     plank.vertices = &corners;
     board = try app.addInstance(try app.addMesh(plank), .{ .position = .{ 0, 0, 0 }, .scale = 1, .rotation = .{ 0, 0, 0, 1 } });
-    try app.drawGrains(&.{
+    try app.extras().loose.drawGrains(app, &.{
         .{ .count = 160_000, .colour = .{ 0.95, 0.97, 0.99 }, .density = 700, .forward = 0.5, .many = 16000, .apart = .{ 0.015, 0.06 }, .bounce = 0, .friction = 0.8, .flies = 4, .lies = 0 },
         .{ .count = 700_000, .colour = .{ 0.93, 0.95, 0.97 }, .density = 700, .forward = 0.6, .glint = 1, .bounce = 0.05, .friction = 0.7, .flies = 5, .lies = 0 },
         .{ .count = 60_000, .colour = .{ 0.88, 0.9, 0.93 }, .density = 280, .forward = 0.05, .bounce = 0.12, .friction = 0.62, .flies = 5, .lies = 6 },
@@ -123,7 +123,7 @@ pub fn option(name: []const u8, value: []const u8) !bool {
 pub fn update(app: *bagel.App, dt: f32) !void {
     if (app.bench_view) |v| view = v;
     if (counting) {
-        const g = &app.renderer.grains.?;
+        const g = &app.extras().loose.grains.?;
         g.flight.count = 1;
         if (asked) if (app.renderer.device.readback()) |b| {
             std.debug.print("about {d}\n", .{std.mem.bytesAsSlice(u32, b[0..64])[6]});
@@ -143,7 +143,7 @@ pub fn update(app: *bagel.App, dt: f32) !void {
     const ahead = now.ahead;
     const middle = now.middle;
     try app.updateInstance(board, .{ .position = middle, .scale = 1, .rotation = now.turn });
-    app.setSolids(&.{.{ .at = middle, .half = .{ 0.14, 0.015, 0.8 }, .turn = now.turn, .velocity = v, .spin = spun(before.turn, now.turn) / splat(h) }});
+    app.extras().loose.setSolids(&.{.{ .at = middle, .half = .{ 0.14, 0.015, 0.8 }, .turn = now.turn, .velocity = v, .spin = spun(before.turn, now.turn) / splat(h) }});
     const sun = app.environment.sunDirection();
     const low = bagel.math.normalize(.{ sun[0], 0, sun[2] });
     const beside = at - low * splat(3.2);

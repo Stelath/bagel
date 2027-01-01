@@ -387,7 +387,7 @@ pub const Cascade = struct {
             .fft_groups = .{ try d.createBindGroup(rows, &.{ .{ .buffer = uniform }, .{ .texture = spectrum[0] } }), try d.createBindGroup(columns, &.{ .{ .buffer = uniform }, .{ .texture = spectrum[0] }, .{ .texture = spectrum[1] } }) },
             .uniform = uniform,
             .shots = try d.createBuffer(.{ .size = max_stretches * stretch_shots * @sizeOf(Shot), .usage = .{ .storage = true, .copy_dst = true } }),
-            .projection = try .init(d, uniform, air[1], air[0], cells, "_basin"),
+            .projection = try .init(d, uniform, air[1], air[0], cells, .{ @embedFile("shaders/flowpress_basin_first"), @embedFile("shaders/flowpress_basin"), @embedFile("shaders/flowpress_basin_turn"), @embedFile("shaders/flowpress_basin_last") }),
             .drops = try d.createBuffer(.{ .size = particles * 32, .usage = .{ .storage = true } }),
             .deposits = try d.createBuffer(.{ .size = (cells * 5 + 128 * 64) * 4, .usage = .{ .storage = true } }),
             .air = air,

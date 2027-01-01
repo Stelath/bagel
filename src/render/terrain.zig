@@ -404,6 +404,11 @@ pub const Terrain = struct {
         t.group = try d.createBindGroup(t.pipeline.light, &(t.resources() ++ sky_resources));
     }
 
+    pub fn moveMarks(t: *Terrain, d: *gpu.Device, squares: [2][4]f32) void {
+        t.ground.marks = squares;
+        d.writeBuffer(t.ground_buffer, 0, std.mem.asBytes(&t.ground));
+    }
+
     fn weightTexture(d: *gpu.Device, allocator: std.mem.Allocator, side: u32, layers: []const Layer) !gpu.Texture {
         const levels = std.math.log2_int(u32, side) + 1;
         const weights = (layers.len + 3) / 4;

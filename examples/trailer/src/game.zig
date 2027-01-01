@@ -88,7 +88,7 @@ pub fn init(app: *bagel.App) !void {
     app.setQuality(.native);
     app.setEffects(.{ .shadows = true, .soft_shadows = true, .leaf_folds = true, .voxel_switch_px = 3 });
     app.camera.near = 0.03;
-    try app.drawGrains(&@import("stage.zig").grains);
+    try app.extras().loose.drawGrains(app, &@import("stage.zig").grains);
 }
 
 fn once(in: *const bagel.Input, key: bagel.Key) bool {
@@ -127,7 +127,7 @@ fn show(app: *bagel.App) !void {
     if (cut) {
         if (showing != null) {
             if (stage.strands.len + stage.sheets.len > 0) try app.drawFalls(&.{}, &.{});
-            app.renderer.grains.?.sweep();
+            app.extras().loose.sweep();
             try stage.strike();
         }
         const s = try build(app, i);
@@ -145,8 +145,8 @@ fn show(app: *bagel.App) !void {
         app.error_px = 1 - 0.7 * s.shot.bend;
         app.renderer.gi.enabled = s.bounce;
         if (snowed and !s.snows) {
-            app.setSolids(&.{});
-            try app.layPack(null);
+            app.extras().loose.setSolids(&.{});
+            try app.extras().loose.lay(app, null);
         }
         snowed = s.snows;
         showing = i;

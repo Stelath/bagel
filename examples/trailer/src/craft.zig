@@ -1,5 +1,6 @@
 const std = @import("std");
 const bagel = @import("bagel");
+const GrainKind = @import("loose").GrainKind;
 const stage = @import("stage.zig");
 const air = @import("air.zig");
 const Stage = stage.Stage;
@@ -7,7 +8,7 @@ const V = stage.V;
 const splat = stage.splat;
 const turned = stage.turned;
 
-pub const flecks = [_]bagel.GrainKind{
+pub const flecks = [_]GrainKind{
     .{ .count = 3_000_000, .colour = .{ 0.79, 0.84, 0.88 }, .density = 917, .forward = 0.5, .glint = 1, .flies = 8, .lies = 0, .adrift = true },
 };
 
@@ -100,7 +101,7 @@ pub fn capsuleJoint(s: *Stage) !void {
             for (0..18) |i| {
                 const a = std.math.degreesToRadians(-23 + 163.0 / 17.0 * @as(f32, @floatFromInt(i)));
                 const out = V{ 0, @sin(a), @cos(a) };
-                st.app.throwGrains(.{ .kind = stage.firstOf(&flecks), .count = @intFromFloat(130_000 * (1 - 0.45 * @max(@sin(a), 0)) * @min(st.app.frame_seconds, 0.05)), .at = over(V{ 1.22, 0, 0 } + out * splat(2.57)), .along = over(.{ 0.5, 0.24 * @cos(a), -0.24 * @sin(a) }), .round = 0.04, .velocity = over((V{ 0.12, 0, 0 } - out * splat(0.5)) * splat(burst)), .scatter = 5.2 * burst, .size = .{ 0.0002, 0.0005 }, .uneven = 0.5 });
+                st.app.extras().loose.throw(.{ .kind = stage.firstOf(&flecks), .count = @intFromFloat(130_000 * (1 - 0.45 * @max(@sin(a), 0)) * @min(st.app.frame_seconds, 0.05)), .at = over(V{ 1.22, 0, 0 } + out * splat(2.57)), .along = over(.{ 0.5, 0.24 * @cos(a), -0.24 * @sin(a) }), .round = 0.04, .velocity = over((V{ 0.12, 0, 0 } - out * splat(0.5)) * splat(burst)), .scatter = 5.2 * burst, .size = .{ 0.0002, 0.0005 }, .uneven = 0.5 });
             }
         }
     };
