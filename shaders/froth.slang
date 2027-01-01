@@ -240,9 +240,8 @@ FrothSeen seeFroth(Texture2D<float4> speckle, SamplerState repeating, Froth f, f
     float3 up = normalize(n - float3(slope.x, 0, slope.y));
     float facing = saturate((dot(up, l) + 0.2) / 1.44);
     float dim = 1 - 0.16 * (film - 0.36);
-    float3 before = 0.5 * (sun * max(l.y, 0) + around);
-    float3 level = sun * saturate(0.5 * (dot(n, l) + l.y)) + lerp(before, around, 0.5 + 0.5 * n.y);
-    float3 here = sun * facing * o.sun + lerp(before, around * o.open, 0.5 + 0.5 * up.y);
+    float3 level = sun * saturate(0.5 * (dot(n, l) + l.y)) + around;
+    float3 here = sun * facing * o.sun + around * o.open * (0.5 + 0.5 * up.y);
     o.light = 0.95 * dim / PI * (lerp(here, level, 0.4) + 0.9 * 0.6 * (1 - o.open) * level);
     o.rims = smoothstep(-1.5, -0.3, f.amount + f.wide) * exp(-v.y / max(length(v.xz), 1e-3) / 0.3);
     float through = (1 - o.cover) / (1 - 0.3 * o.cover);

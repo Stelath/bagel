@@ -62,11 +62,11 @@ void cs_spray(uint3 id : SV_DispatchThreadID) {
         float here = bed[i] + w.h;
         float drop = here - bed[before] - cells[before].h;
         float2 at = live.corner + (float2(cell) + float2(random(seed), random(seed))) * live.cell;
-        float phase = THROWN ? w.curl : lipPhase(live, at);
+        float phase = lipPhase(live, at);
         float lands = smoothstep(0.7, 1, phase) * (1 - smoothstep(1.2, 2, phase));
         float burst = smoothstep(0.4, 0.85, valueNoise(at / 0.45 + t * 1.7, 4096, 131));
         float chance = 5 * smoothstep(0.05, 0.25, drop) * w.air * smoothstep(0.4, 1.2, fast) * lerp(0.05, 1, lands) * burst;
-        if (THROWN) chance *= lands * smoothstep(0.3, 0.7, w.air);
+        if (THROWN) chance *= lands * smoothstep(0.3, 0.7, w.air) * (1 - smoothstep(LIP_AGAIN - 1, LIP_AGAIN, w.curl));
         if (random(seed) >= chance) continue;
         float ahead = lands * random(seed);
         float up = sqrt(2 * G * drop) * lerp(0.35, 1.5, burst * random(seed) * random(seed)) * lerp(0.6, 1, lands);

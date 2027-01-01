@@ -25,7 +25,9 @@ float lipPhase(Live live, float2 at) {
     return fmod(live.shore.x / LIVE_THROW + LIP_APART * valueNoise(at / LIP_ALONG, 4096, 113), LIP_AGAIN);
 }
 
-float rolledOver(float curl) { return smoothstep(0.8, 1.3, curl); }
+float rolledOver(float phase, float curl) {
+    return max(smoothstep(0.8, 1.3, phase), smoothstep(LIP_AGAIN - 1, LIP_AGAIN, curl));
+}
 
 float2 lipCurve(float t, float phase, float high, float wide) {
     float2 slope = float2(wide, -high);
@@ -87,11 +89,11 @@ Lip lipAt<let LONG : bool>(Live live, Texture2D<float4> shape, Texture2D<float4>
     float2 at = xz - landward * from;
     curl = way.SampleLevel(linear, liveUv(live, at - landward * 0.12), 0).a;
     float broken = smoothstep(0.02, 0.6, curl);
+    if (LONG) broken *= 1 - smoothstep(LIP_AGAIN - 1, LIP_AGAIN, curl);
     float2 fall = -shape.SampleLevel(linear, liveUv(live, at + landward * (0.5 * wide)), 0).gb;
     broken *= smoothstep(0.7, 0.9, dot(fall, landward) / max(length(fall), 1e-4));
-    if (!LONG) curl = lipPhase(live, at);
+    curl = lipPhase(live, at);
     float ragged = 0.3 * (valueNoise(at / 0.7, 4096, 111) - 0.5) + 0.12 * (valueNoise(at / 0.25, 4096, 112) - 0.5);
-    if (LONG) ragged *= smoothstep(0.25, 0.6, high);
     float phase = saturate(curl + ragged * smoothstep(0.3, 0.9, curl));
     float2 p = lipCurve(t, phase, high, wide);
     float2 d = lipCurve(min(t + 0.02, 1), phase, high, wide) - lipCurve(max(t - 0.02, 0), phase, high, wide);

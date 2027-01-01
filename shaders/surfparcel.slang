@@ -21,7 +21,6 @@ RWStructuredBuffer<Atomic<uint>> tally;
 /// 0.9 high^2 of each metre of crest (Svendsen 1984).
 static const float ROLLS=0.03;
 static const float AHEAD=1.6;
-static const float THICKEST=1.5;
 static const float FILLS=0.25;
 static const float LUMPS=0.8;
 
@@ -35,23 +34,16 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     uint2 c=uint2(id.x%live.side,id.x/live.side);
     if(id.x>=live.cells) return;
     float2 xz=live.corner+(float2(c)+0.5)*live.cell;
-    float4 shore=shore_map.SampleLevel(linearClamp,(xz-live.map.x)*live.map.y,0);
-    float2 way=-shore.ba;
+    float2 way=-shore_map.SampleLevel(linearClamp,(xz-live.map.x)*live.map.y,0).ba;
     float here=topAt(xz), top=here, low=here;
-    float2 foot=xz;
-    float stride=max(0.18,0.5*live.shore.z), behind[7], before[7];
-    behind[0]=before[0]=here;
+    float2 crest=xz, foot=xz;
+    float stride=max(0.18,0.5*live.shore.z);
     [unroll] for(int k=1;k<=6;k++) {
-        float2 f=xz+stride*k*way;
-        before[k]=topAt(f);
-        behind[k]=topAt(xz-stride*k*way);
-        top=max(top,behind[k]);
-        if(before[k]<low) { low=before[k]; foot=f; }
+        float2 b=xz-stride*k*way, f=xz+stride*k*way;
+        float behind=topAt(b), before=topAt(f);
+        if(behind>top) { top=behind; crest=b; }
+        if(before<low) { low=before; foot=f; }
     }
-    float2 sum=0;
-    [unroll] for(int k=0;k<=6;k++) sum+=float2(k,1)*exp((behind[k]-top)/0.012);
-    float from=stride*sum.x/sum.y;
-    float2 crest=xz-from*way;
     float high=top-low;
     float2 flow=speed.SampleLevel(linearClamp,uvAt(xz),0).rg;
     if(high<0.06) {
@@ -61,13 +53,12 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     }
     LiveCell full=cells[cellAt(crest)], thin=cells[cellAt(foot)];
     float front=clamp(dot(float2(full.qx-thin.qx,full.qz-thin.qz),way)/max(full.h-thin.h,0.03),0,3*sqrt(9.81*max(full.h,0.01)));
-    float2 age=0;
-    [unroll] for(int k=0;k<4;k++) age=max(age,beaten.SampleLevel(linearClamp,uvAt(crest+(0.4*high*k-0.12)*way),0).ba);
-    Lip lip=lipAt<true>(live,shape,beaten,linearClamp,xz,way,shore.g,0);
-    float half_=0;
-    [unroll] for(int k=-6;k<=6;k++) half_+=stride*saturate(k+from/stride+0.5)*saturate(((k<0 ? behind[-k] : before[k])-0.5*(top+low))/(0.25*high)+0.5);
-    float reach=max(AHEAD*high,2*half_), grown=saturate(age.y*LIVE_THROW/(4*sqrt(high/9.81))), s=from/(reach*max(grown,0.05));
-    float over=s>=1 ? 0 : smoothstep(0.05,0.35,age.x)*grown*min(THICKEST*AHEAD*high*high/reach*pow(s,0.6)*sqrt(1-s),top+0.15*high-here)*lerp(1,rolledOver(age.y),lip.much);
+    float phase=lipPhase(live,xz), over=0;
+    [unroll] for(int k=1;k<=10;k++) {
+        float s=0.1*k;
+        float2 b=xz-s*AHEAD*high*way, w=beaten.SampleLevel(linearClamp,uvAt(b),0).ba;
+        over=max(over,smoothstep(0.05,0.35,w.x)*rolledOver(phase,w.y)*(topAt(b)-high*(1-pow(1-s*s*s,1.0/3))-here));
+    }
     float size=0.8*live.shore.z+0.1, lumps=0;
     [unroll] for(int k=0;k<2;k++) {
         float turn=live.shore.x/LUMPS+0.5*k, f=frac(turn);
@@ -79,15 +70,11 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
 
     LiveCell w=cells[id.x];
     float patch=smoothstep(0.25,0.6,valueNoise(xz/(4*live.shore.z+0.2)+live.shore.x*0.7,4096,141));
-    float most=w.h<0.05 ? 0 : ROLLS*patch*sqrt(9.81*high)*smoothstep(0.05,0.35,w.air)*smoothstep(0.04,0.12,high)*live.cell*live.cell;
-    float splash=0.25*most*rolledOver(w.curl)*smoothstep(0.35,0.7,(here-low)/high)*smoothstep(0.08,0.25,(here-topAt(xz+0.36*way))/0.36);
-    float edge=most*lip.much*smoothstep(LIP_EDGE-0.2,LIP_EDGE-0.1,lip.along)*(1-smoothstep(LIP_EDGE,LIP_EDGE+0.1,lip.along));
-    float rate=max(splash,edge);
-    float3 from_lip=edge>splash ? float3(lip.moved.x,lip.raised,lip.moved.y) : 0;
+    float rate=w.h<0.05 ? 0 : ROLLS*lerp(1,0.25,rolledOver(phase,w.curl))*patch*sqrt(9.81*high)*smoothstep(0.05,0.35,w.air)*smoothstep(0.04,0.12,high)*smoothstep(0.35,0.7,(here-low)/high)*smoothstep(0.08,0.25,(here-topAt(xz+0.36*way))/0.36)*live.cell*live.cell;
     if(over<0.02 && rate<=0) return;
     uint n;
     n=tally[CRESTS].add(1);
-    if(n<live.cells/4) crests[n]=uint4(id.x,asuint(rate),f32tof16(over<0.02 ? 0 : over*live.cell*live.cell*FILLED/FILLS)|f32tof16(from_lip.y)<<16,f32tof16(from_lip.x)|f32tof16(from_lip.z)<<16);
+    if(n<live.cells/4) crests[n]=uint4(id.x,asuint(rate),asuint(high),asuint(over<0.02 ? 0 : over*live.cell*live.cell*FILLED/FILLS));
 }
 #else
 RWStructuredBuffer<Flying> parcels;
@@ -223,11 +210,10 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     uint2 c=uint2(crest.x%live.side,crest.x/live.side);
     LiveCell w=cells[crest.x];
     float2 at=live.corner+(float2(c)+float2(hash01(key,2),hash01(key,3)))*live.cell;
-    float here=shape.SampleLevel(linearClamp,liveUv(live,at),0).r+live.map.z;
+    float here=shape.SampleLevel(linearClamp,liveUv(live,at),0).r+live.map.z, high=asfloat(crest.z);
     float4 roll=rolls.SampleLevel(linearClamp,liveUv(live,at),0);
-    float high=roll.g;
     float much=parcelAt(surf,length(float3(at.x,here,at.y)-surf.eye.xyz));
-    float chance=hash01(key,4)*max(idle,1)*much/(dt*many)-f16tof32(crest.z&0xffff);
+    float chance=hash01(key,4)*max(idle,1)*much/(dt*many)-asfloat(crest.w);
     if(chance>=asfloat(crest.y)) return;
     if(chance<0) {
         p.at=float4(at.x,here+hash01(key,6)*roll.r,at.y,much);
@@ -239,8 +225,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float2 flow=float2(w.qx,w.qz)/w.h;
     float fast=length(flow), front=length(roll.ba);
     flow/=max(fast,1e-3);
-    float3 edge=float3(f16tof32(crest.w&0xffff),f16tof32(crest.z>>16),f16tof32(crest.w>>16));
-    float phase=min(w.curl,1), thrown=any(edge!=0) ? 1 : 0;
+    float phase=lipPhase(live,at), thrown=1-rolledOver(phase,w.curl);
     float then=hash01(key,5)*dt;
     float tall=1.6*live.shore.z+0.05;
     float4 large=eddy(float3(at/(0.6*tall+0.1),(now-then)*2.5)), small=eddy(float3(at/(0.18*tall+0.03)+31,(now-then)*7));
@@ -249,10 +234,10 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float2 across=float2(-flow.y,flow.x);
     float up=sqrt(2*9.81*high);
     float2 ahead=flow*(front*(1+0.5*large.x+0.25*small.x)+thrown*1.4*high/LIVE_THROW)+across*up*(0.7*large.y+0.4*small.y);
-    float rises=lerp(up*max(0,1.9*large.z+0.7*small.z),-1.6*high*phase/LIVE_THROW,thrown);
+    float rises=up*lerp(max(0,1.9*large.z+0.7*small.z),-1.1*phase,thrown);
     p.velocity=float4(ahead.x,rises,ahead.y,then+1e-4);
-    p.at.xz=at+edge.xz+then*ahead;
-    p.at.y=here+roll.r*(1-thrown)+edge.y+0.12*high*(hash01(key,6)-0.3)*(1-0.8*thrown)+then*rises;
+    p.at.xz=at+flow*(1.4*high*min(phase,1)*thrown)+then*ahead;
+    p.at.y=here+roll.r-0.8*high*phase*phase*thrown+0.12*high*(hash01(key,6)-0.3)+then*rises;
     p.at.w=much;
     parcels[id.x]=p;
 #endif
