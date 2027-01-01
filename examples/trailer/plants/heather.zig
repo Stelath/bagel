@@ -1,5 +1,3 @@
-//! A mat of heather and crowberry two feet across: low, close and dark, which lies in patches through the turf of a mountain.
-
 const plant = @import("plant");
 const turf = @import("turf.zig");
 

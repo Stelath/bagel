@@ -1,7 +1,3 @@
-// Metal 3 mesh shader for far-field voxel splats (Apple Silicon M1+): 1 thread per splat (64 splats per mesh
-// threadgroup), eliminating 3x redundant vertex work and culling sub-pixel rejected / off-screen splats before
-// rasterization.
-
 struct View {
     float4x4 view_proj;
     float4 planes[6];
@@ -28,7 +24,7 @@ struct View {
 };
 
 struct List {
-    uint index; // voxel draw slot (0..2*FAR_SLOTS-1)
+    uint index;
     uint top;
     uint _pad0, _pad1;
 };
@@ -98,7 +94,6 @@ static inline FarLevel loadFarLevel(device const uint4* voxels, uint i) {
     return l;
 }
 
-// How the wind moves far voxels, as shaders/shared.slang, whose comments say why, with what shaders/windstand.slang left.
 constant float FAR_PIECE = 1.2f;
 constant float3 FAR_BOUGH = float3(2.2, 0.23, 0.23);
 constant float3 FAR_TWIG = float3(5, 0.17, 0);
@@ -133,7 +128,6 @@ static inline float3 farStir(Wind w, device const Instance* instances, WindAt a,
 static inline float3 farOffset(Wind w, device const Instance* instances, WindAt a, float4 r, float3 m, float3 piece) {
     float strength = a.s * a.bob * smoothstep(0.0, 0.65, m.y) * saturate(length(m.xz) / 2);
     float gives = r.y * BRANCH;
-    // `windJoint` of no feet.
     WindJoint j = {};
     j.limb = gives * LIMB_SWAY;
     j.limb *= shown(a, j.limb);
@@ -262,7 +256,6 @@ void ms_voxel(
             c0 = view.view_proj * float4(world + rx * o0.x + ry * o0.y, 1.0f);
             c1 = view.view_proj * float4(world + rx * o1.x + ry * o1.y, 1.0f);
             c2 = view.view_proj * float4(world + rx * o2.x + ry * o2.y, 1.0f);
-            // Conservative frustum & pixel-center culling.
             bool in_frust = !((c0.x < -c0.w && c1.x < -c1.w && c2.x < -c2.w) ||
                               (c0.x >  c0.w && c1.x >  c1.w && c2.x >  c2.w) ||
                               (c0.y < -c0.w && c1.y < -c1.w && c2.y < -c2.w) ||

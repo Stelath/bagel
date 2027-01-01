@@ -1,10 +1,8 @@
-// The self-test's check of loose ground (src/render/packtest.zig): what all cells of the fine square come to, how low and how
-// high they reach, in units.
 import shared;
 import pack;
 
 StructuredBuffer<uint2> heaps;
-RWStructuredBuffer<Atomic<int>> found; // the sum, its lowest, its highest
+RWStructuredBuffer<Atomic<int>> found;
 
 [shader("compute")]
 [numthreads(256, 1, 1)]

@@ -1,6 +1,3 @@
-//! A film of seventy-odd short shots, each a small scene of its own, played live (README.md). Space stops and starts it,
-//! the arrows go a shot back or on; `--view N` is shot N, from 1000 on the film's frame N - 1000, `--film FRAME` starts there and steps a frame a picture,
-//! with `--run-up N` after N pictures of the way there, in which snow gets into the air. `--set NAME=VALUE,…` tries values of a shot's light (`sets`).
 const std = @import("std");
 const bagel = @import("bagel");
 const shots = @import("shots.zig");
@@ -8,25 +5,19 @@ const Stage = @import("stage.zig").Stage;
 const camera = @import("camera.zig");
 const snow = @import("snow.zig");
 
-/// The film's frame, and whether time runs.
 var frame: f32 = 0;
 var runs = true;
-/// Set by `--film`: every update is a frame.
 var stepped = false;
-/// Frames of `--run-up` still to go.
 var early: f32 = 0;
-/// Whether the shot shown has loose snow.
 var snowed = false;
 
 var showing: ?usize = null;
 var stage: *Stage = undefined;
 var pressed: std.EnumSet(bagel.Key) = .empty;
-/// What the shot is made of, and what the next will be: one at a time is kept.
 var kept: [2]std.heap.ArenaAllocator = @splat(.init(std.heap.page_allocator));
 var next: usize = 0;
 const turns align(4) = @embedFile("turns").*;
 
-/// Set by `--set grade.power.2=0.9,sun_illuminance=9e4`: values of a shot's environment to try without a build.
 var sets: []const u8 = "";
 
 fn set(target: anytype, path: []const u8, value: f32) !void {
@@ -69,7 +60,6 @@ test set {
     try std.testing.expectEqual(0.5, e.planet.?.weather.cirrus);
 }
 
-/// Called by the entry point for an option that is not the engine's own.
 pub fn option(name: []const u8, value: []const u8) !bool {
     if (std.mem.eql(u8, name, "--run-up")) {
         early += try std.fmt.parseFloat(f32, value);
@@ -81,7 +71,6 @@ pub fn option(name: []const u8, value: []const u8) !bool {
     }
     if (!std.mem.eql(u8, name, "--film")) return false;
     frame = try std.fmt.parseFloat(f32, value);
-    // What is drawn while the scene settles is the frame before, for the first picture to have its motion blur.
     early += 1;
     stepped = true;
     return true;
@@ -92,7 +81,6 @@ pub fn init(app: *bagel.App) !void {
     try app.drawWorld(.{ .kinds = &.{}, .ground = &.{.{ .set = "bed", .map = "bed" }} });
     app.renderer.terrain.?.on = false;
     app.setQuality(.native);
-    // The voxels that stand in for what is small know nothing of a finish, such as snow, and make a car a bush.
     app.setEffects(.{ .shadows = true, .soft_shadows = true, .leaf_folds = true, .voxel_switch_px = 3 });
     app.camera.near = 0.03;
     try app.drawGrains(&@import("stage.zig").grains);
@@ -120,7 +108,6 @@ pub fn update(app: *bagel.App, dt: f32) !void {
             if (early > 0) early -= 1 else frame += 1;
         }
     } else if (runs) frame += dt * shots.rate;
-    // The benchmark of a shot is of that shot alone.
     if (app.bench_view) |v| if (v < shots.all.len and shots.at(frame) != v) {
         frame = @floatFromInt(shots.all[v].from);
     };
@@ -133,7 +120,6 @@ fn show(app: *bagel.App) !void {
     const from = shots.all[i].from;
     const cut = showing != i;
     if (cut) {
-        // The next goes up before the last comes down, so that what both have is not loaded again.
         if (showing != null) {
             if (stage.strands.len + stage.sheets.len > 0) try app.drawFalls(&.{}, &.{});
             app.renderer.grains.?.sweep();
@@ -151,7 +137,7 @@ fn show(app: *bagel.App) !void {
             live.restart();
         }
         if (s.strands.len + s.sheets.len > 0) try app.drawFalls(s.strands, s.sheets);
-        app.error_px = 1 - 0.7 * s.shot.bend; // the lens draws the middle that much larger
+        app.error_px = 1 - 0.7 * s.shot.bend;
         app.renderer.gi.enabled = s.bounce;
         if (snowed and !s.snows) {
             app.setSolids(&.{});
@@ -192,7 +178,6 @@ fn build(app: *bagel.App, i: usize) !*Stage {
         const is = std.mem.indexOfScalar(u8, one, '=') orelse return error.NoSuchValue;
         const value = try std.fmt.parseFloat(f32, one[is + 1 ..]);
         if (std.mem.startsWith(u8, one, "light.")) {
-            // One light by itself, for trailer/lights.py: the shot's own go out; numbers 0 to 7 stand low all round, 8 to 15 half up, 16 overhead.
             const n = try std.fmt.parseInt(u32, one[6..is], 10);
             try s.app.setFinish((try s.model("glow_box_0")).?, 0, .{ .glow = @splat(0) });
             const turn = camera.turned(@floatFromInt(45 * (n % 8)), if (n < 8) 5 else if (n < 16) 48 else 90, 0);

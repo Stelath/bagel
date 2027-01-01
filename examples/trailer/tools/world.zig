@@ -1,5 +1,3 @@
-//! `world <output folder>`: a level bed far below for the film's seas to lie over, as a world of the engine's own
-//! (src/world/format.zig). It is not drawn: each shot brings its own ground.
 const std = @import("std");
 const format = @import("world_format");
 
@@ -7,7 +5,6 @@ const size = 1024;
 const samples = 256;
 const texels = 256;
 const depth = 2500;
-/// How high the shots build: what is above casts no shadow.
 const high = 1500;
 
 pub fn main(init: std.process.Init) !u8 {

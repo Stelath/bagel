@@ -1,22 +1,10 @@
 #!/bin/sh
-# Converts the scanned trees of an -Dassets folder with convert_tree.py, which needs Blender and usdcat:
-#   tools/convert_trees.sh <assets folder>
-# writes converted/broadleaf.glb and converted/shrub.glb there (and the leaf textures beside them), which
-# `zig build -Dassets=<assets folder>` then bakes in place of Poly Haven's. Run it again after adding texture sets.
-#
-# Each tree takes the first texture set found, in this order:
-#   broadleaf, English Oak variant B, 15 m: bark fab/*oak_bark*, else Poly Haven bark_brown_02;
-#     leaves fab/*oak_leaves*, else Poly Haven tree_small_02's leaves, else a generated palette;
-#   shrub, Common Hazel variant A at 3 m: bark fab/*beech_bark* (smooth and grey like hazel's), else bark_brown_02
-#     greyed; leaves fab/*hazel_leaves*, else tree_small_02's, else the palette.
-# Several sets can match (oak leaves come green, dried and as twigs): name the folder to use in OAK_LEAVES,
-# OAK_BARK, HAZEL_LEAVES or HAZEL_BARK to choose by look.
+# Needs Blender and usdcat.
 set -eu
 root=${1:?usage: convert_trees.sh <assets folder>}
 tool=$(cd "$(dirname "$0")" && pwd)/convert_tree.py
 mkdir -p "$root/converted"
 
-# The first folder under fab/ matching the pattern, else the fallback if it exists, else nothing.
 pick() {
     for d in "$root"/fab/$1; do
         if [ -d "$d" ]; then echo "$d"; return; fi

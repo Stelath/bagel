@@ -3,10 +3,9 @@ const bagel = @import("bagel");
 
 pub fn build(_: *std.Build) void {}
 
-/// Apple's MetalFX in place of the engine's temporal anti-aliasing, on Apple's own graphics (README.md).
 pub const upscaler: bagel.Package = .{ .part = .rebuild, .name = "metalfx", .module = "metalfx", .make = make };
 
-/// MetalFX Frame Interpolation: a picture between every two drawn ones, on macOS 27 or newer.
+/// On macOS 27 or newer.
 pub const frames: bagel.Package = .{ .part = .between, .name = "metalfx_frames", .module = "metalfx", .make = make };
 
 fn make(b: *std.Build, kit: bagel.Kit) ?*std.Build.Module {

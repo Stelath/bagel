@@ -1,8 +1,3 @@
-//! `shapes <output folder> [heights metres relief]`: writes what a material is shown on as glTF: a trunk, a ball, an upright
-//! panel and a patch of ground, their surfaces raised and sunk by the material's own height, and the trunk and the ball again
-//! without. The normals stay those of the smooth shape, for the normal map has the relief's. The ground again from another's
-//! heights: a square of 16-bit numbers, the metres it covers and those from its lowest to its highest.
-
 const std = @import("std");
 const material = @import("material");
 const recipe = @import("recipe");
@@ -12,19 +7,14 @@ const side = 2048;
 
 const Shape = struct {
     name: []const u8,
-    /// Metres along the surface, across and up; whole tiles where it closes on itself.
     size: [2]f32,
     relief: bool = true,
-    /// Metres between vertices: the ridges of bark are in the shape, its flakes in the normal map alone.
     spacing: f32 = 0.006,
-    /// Whether it closes on itself, and whether its ends come to a point: relief must leave neither open.
     round: bool = true,
     pointed: bool = false,
-    /// The point and the normal at `u` across and `v` up, both 0 to 1.
     at: *const fn (u: f32, v: f32) [2]V,
 };
 
-/// As near half a metre as lets whole tiles close round it.
 const radius = @max(1, @round(std.math.tau * 0.5 / @as(f32, recipe.size[0]))) * @as(f32, recipe.size[0]) / std.math.tau;
 
 const shapes = [_]Shape{
@@ -33,7 +23,6 @@ const shapes = [_]Shape{
     .{ .name = "ball", .size = .{ std.math.tau * radius, std.math.pi * radius }, .pointed = true, .at = ball },
     .{ .name = "smooth_ball", .size = .{ std.math.tau * radius, std.math.pi * radius }, .relief = false, .at = ball },
     .{ .name = "panel", .size = .{ 2, 2 }, .round = false, .at = panel },
-    // Looked at from near by: every pebble is in the shape.
     .{ .name = "ground", .size = .{ 2.4, 2.4 }, .round = false, .spacing = 0.0016, .at = ground },
 };
 
@@ -78,7 +67,6 @@ pub fn main(init: std.process.Init) !void {
 }
 
 fn write(gpa: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, s: Shape, m: material.Maker, relief: material.Field) !void {
-    // Steps finer than the triangles would stand out as single dark ones, turned from the sun.
     const height = try m.blur(relief, s.spacing);
     var sum: f64 = 0;
     for (height) |h| sum += h;
@@ -91,13 +79,11 @@ fn write(gpa: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, s: Shape, m: mater
         const v = @as(f32, @floatFromInt(y)) / @as(f32, @floatFromInt(up));
         const at = if (s.round) material.Mesh.around(x, across) / std.math.tau else u;
         const point, const normal = s.at(at, v);
-        // Down the image is down the shape.
         const uv = [2]f32{ u * s.size[0] / m.size[0], -v * s.size[1] / m.size[1] };
         const high = if (!s.relief) 0 else (m.sample(height, .{ at * s.size[0] / m.size[0], uv[1] }) - mean) * if (s.pointed) material.smooth(0, 0.03, @min(v, 1 - v)) else 1;
         _ = try mesh.vertex(point + normal * @as(V, @splat(high)), normal, uv);
     };
     for (0..up) |y| for (0..across) |x| try mesh.cell("shown", 0, across, @intCast(x), @intCast(y));
-    // What lies on it as shapes of its own, on each tile of the patch.
     if (@hasDecl(recipe, "strew") and std.mem.eql(u8, s.name, "ground")) {
         const x = m.size[0];
         const z = m.size[1];

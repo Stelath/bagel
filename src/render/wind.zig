@@ -1,26 +1,18 @@
-//! The wind in the trees, bushes and grass: what the wind variants of the shaders read (`shared.Wind`), from the
-//! environment's weather and clock. The displacement itself is shaders/shared.slang's `windAt` and `windOffset`.
 const std = @import("std");
-const math = @import("../math/math.zig");
+const math = @import("math");
 const shared = @import("shared.zig");
 const Environment = @import("environment.zig").Environment;
 
-/// How much a material moves in the wind, 1 for the sample's trees: its bend with the whole, its branches' bob, its
-/// leaves' flutter. All 0, the default, for one that does not move.
 pub const Response = struct {
     bend: f32 = 0,
     branch: f32 = 0,
     flutter: f32 = 0,
-    /// For what is no tree, in place of `bend`, which is a tree's of 10 m: the share of its own height that its top goes over in
-    /// 10 m/s. Grass gives about a half, a stiff herb a tenth.
     limp: f32 = 0,
 
     pub const still: Response = .{};
-    /// Trunks and branches: they bend and bob but do not flutter.
     pub const wood: Response = .{ .bend = 1, .branch = 1 };
     pub const foliage: Response = .{ .bend = 1, .branch = 1, .flutter = 1 };
 
-    /// `r` for a plant `tall` metres high, its `limp` turned into the `bend` that takes its top so far.
     pub fn of(r: Response, tall: f32) Response {
         var own = r;
         own.limp = 0;
@@ -37,17 +29,11 @@ pub const Response = struct {
     }
 };
 
-/// shaders/shared.slang's BEND: metres that a top 10 m up goes over at strength 1 and a response of 1, less by the square below.
 const bend_at_10 = 0.4;
-/// Metres per second the bend's strength is 1 at.
 const unit_speed = 10;
-/// Seconds of the clock's round: every beat in the shader is a whole number of cycles of it.
 const round = 64;
-/// shaders/shared.slang's GUST_CELL times GUST_PERIOD: the gust field's tile, which its scroll wraps by.
 const gust_tile = 40 * 64;
 
-/// The wind of `e` for a view from `eye` whose focal length spans `proj_px` pixels, by which what would move too little to be
-/// seen keeps still; all zero, no wind, when it is still.
 pub fn of(e: Environment, eye: math.Vec3, proj_px: f32) shared.Wind {
     const w = e.weather;
     if (!(w.wind_speed > 0)) return .{};
@@ -59,13 +45,10 @@ pub fn of(e: Environment, eye: math.Vec3, proj_px: f32) shared.Wind {
     };
 }
 
-/// Whether `w` moves anything, and so whether the wind variants draw.
 pub fn on(w: shared.Wind) bool {
     return w.field[1] > 0;
 }
 
-/// `was`, a wind that something was drawn in, with where shaders/windstand.slang left what it does if that was this frame's wind
-/// `now` or `last` frame's: of any other nothing lies there any more.
 pub fn told(was: shared.Wind, now: shared.Wind, last: shared.Wind) shared.Wind {
     var w = was;
     for ([_]shared.Wind{ now, last }) |x| {
@@ -83,22 +66,18 @@ test told {
     var older = now;
     older.drift[2] = 0.3;
     try std.testing.expectEqual(now, told(now, now, last));
-    // As it was kept while it was this frame's.
     var kept = last;
     kept.drift[3] = 0;
     try std.testing.expectEqual(last, told(kept, now, last));
     try std.testing.expectEqual(0, told(older, now, last).field[3]);
-    now.field[3] = 0; // nothing answers the wind
+    now.field[3] = 0;
     try std.testing.expectEqual(0, told(now, now, last).field[3]);
 }
 
-/// Metres, about, that what the wind moves goes from `was` to `now`: a tall top or a bough's end, one a second at strength 1.
 pub fn way(was: shared.Wind, now: shared.Wind) f32 {
     return @max(was.field[1], now.field[1]) * @mod(now.drift[2] - was.drift[2], 1) * round + @abs(now.field[1] - was.field[1]);
 }
 
-/// `shared.BakedMesh.wind` of a mesh whose materials respond as `responses`: the bend's middle and half its range,
-/// the most branch and flutter.
 pub fn meshWind(responses: []const Response) [4]f32 {
     if (responses.len == 0) return @splat(0);
     var lo: f32 = std.math.inf(f32);
@@ -120,13 +99,10 @@ test "still air is no wind, and phases stay exact far into a run" {
     e.seconds = 1e9 + 1;
     const w = of(e, @splat(0), 935);
     try std.testing.expect(on(w));
-    // A billion seconds is a whole number of rounds, so one second on is one second in.
     try std.testing.expectEqual(@as(f32, 1.0 / 64.0), w.drift[2]);
     try std.testing.expectEqual(@as(f32, 1), w.field[1]);
-    // Of a tuft 0.4 m tall whose top goes over by half of that, and of a tree, which keeps its own.
     try std.testing.expectApproxEqAbs(@as(f32, 0.2), (Response{ .limp = 0.5 }).of(0.4).bend * bend_at_10 * 0.04 * 0.04, 1e-6);
     try std.testing.expectEqual(Response.wood, Response.wood.of(12));
-    // Across the round's end too.
     e.seconds += 63.5;
     try std.testing.expectEqual(@as(f32, 63.5), way(w, of(e, @splat(0), 935)));
     try std.testing.expectEqual(@as(f32, 1), way(w, .{ .drift = w.drift }));
@@ -152,9 +128,6 @@ fn bin(p: [3]f32, part: i32) [4]i32 {
     return cell;
 }
 
-/// The vertices of `m`, the parts' last and each part's in its own space, with what they turn about: as the mesh says, or by a
-/// guess, once a prototype. A connected piece then turns about its inboard end, and a leaf goes with the wood it touches. A
-/// reduced cluster can join unrelated leaves, so only the original triangles link them.
 pub fn attachments(a: std.mem.Allocator, m: baked.Mesh, responses: []const Response) ![]shared.FoliageVertex {
     const vertices = try a.alloc(shared.FoliageVertex, m.vertices.len);
     errdefer a.free(vertices);
@@ -175,8 +148,6 @@ pub fn attachments(a: std.mem.Allocator, m: baked.Mesh, responses: []const Respo
             for (indices[t + 1 ..][0..2]) |index| parents[root(parents, index)] = first;
         }
     }
-    // Positions with the least radial reach tend to lie on the petiole. Of each piece, by its root: that place, its cost, and
-    // how far from it the piece reaches.
     const Piece = struct { foot: [3]f32 = @splat(0), cost: f32 = 0, long: f32 = 0 };
     const pieces = try a.alloc(Piece, vertices.len);
     defer a.free(pieces);
@@ -192,7 +163,6 @@ pub fn attachments(a: std.mem.Allocator, m: baked.Mesh, responses: []const Respo
         const piece = &pieces[root(parents, @intCast(i))];
         piece.long = @max(piece.long, math.length(@as(math.Vec3, v.position) - @as(math.Vec3, piece.foot)));
     }
-    // Parts lie over each other in here: what is of two never touches.
     const part = try a.alloc(i32, vertices.len);
     defer a.free(part);
     @memset(part, 0);
@@ -202,7 +172,6 @@ pub fn attachments(a: std.mem.Allocator, m: baked.Mesh, responses: []const Respo
         @memset(part[first..end], @intCast(back));
         end = first;
     }
-    // Each disconnected spray inherits the rotation of the wood it touches.
     var wood: JointGrid = .empty;
     defer wood.deinit(a);
     for (m.clusters) |c| {
@@ -252,7 +221,6 @@ test "a leaf rotates around one petiole, separate leaves do not share pivots" {
     try std.testing.expectEqual(v[0].joints, v[2].joints);
     try std.testing.expectEqual(baked.Joints.leafAt(verts[1].position), v[2].joints.leaf);
     try std.testing.expectEqual(baked.Joints.leafAt(verts[3].position), v[3].joints.leaf);
-    // What the mesh says itself goes before any guess.
     const said: [4]baked.Joints = @splat(.{ .bough = baked.Joints.none });
     m.joints = &said;
     const w = try attachments(std.testing.allocator, m, &.{.foliage});

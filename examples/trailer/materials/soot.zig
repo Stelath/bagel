@@ -1,12 +1,9 @@
-//! Matt black: the inside of holes, hoses and wires.
-
 const material = @import("material");
 
 pub const size = .{ 0.2, 0.2 };
 
 pub fn make(m: material.Maker) !material.Surface {
     const grain = try m.noise(.{ .size = .{ 0.004, 0.004 }, .seed = 1, .octaves = 3 });
-    // As metal, for it to send back nothing but that: these are holes more often than surfaces.
     var out = try m.surface();
     out.metal = try m.field();
     @memset(out.metal.?, 1);

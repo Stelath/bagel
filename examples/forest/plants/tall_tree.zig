@@ -1,6 +1,3 @@
-//! The same tree in a closed wood: straight, its crown high up and only as wide as its neighbours leave room for, so that some of
-//! the sky's light reaches the floor (docs/plants.md), and a few dead twigs where the lower boughs were.
-
 const plant = @import("plant");
 const tree = @import("tree.zig");
 

@@ -1,4 +1,3 @@
-// How the sun and the light from all about reach each cell of the air through what flies and hangs in it (src/render/flow.zig).
 import shared;
 import sky;
 import shadow;
@@ -10,9 +9,8 @@ import flow;
 ConstantBuffer<Flow> flow;
 Texture3D<float4> thick;
 SamplerState air_sampler;
-[format("rgba16f")] WTexture3D<float4> lit; // `Lit`
+[format("rgba16f")] WTexture3D<float4> lit;
 
-/// What lies along unit `way` from `uv`, in optical depths, over `steps` steps that grow.
 float along(float3 uv, float3 way, uint steps, float first) {
     float3 by = way * FLOW_CELL / (FLOW_CELL * float3(FLOW_SIZE));
     float sum = 0;

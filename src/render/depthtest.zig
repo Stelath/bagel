@@ -1,32 +1,16 @@
-//! The self-test's first checks, of what sun shadows need from the GPU interface: depth-only pipelines and passes
-//! into one layer of a 2D array of depth, rasteriser depth bias, and compare samplers.
-//!
-//! One frame clears layer 0 of a 2-layer depth array to `layer0_clear`, then draws two quads depth only into
-//! layer 1 with a depth bias (shaders/depthprobe.slang's `vs_caster`): a level one at depth 0.5 and one sloped
-//! along x. A third pass answers `probes` into a one-row r32_uint target, which is read back: (d1) layer 1 holds
-//! both quads where they were drawn and its clear value between them, and layer 0 only its clear value; (d2) the
-//! constant bias moves the level quad and the slope-scaled bias the sloped one away from the eye by about what
-//! the interface says; (d3) a compare lookup gives 1 with the reference on the lit side of the stored depth and 0
-//! on the other, in both layers; (d4) a filtered compare lookup across the level quad's edge gives a share.
-
 const std = @import("std");
 const gpu = @import("../gpu.zig");
 
 const size = 512;
 const layer0_clear = 0.25;
-/// What `DepthState.bias` and `slope_bias` the quads are drawn with.
 const bias = -64;
 const slope_bias = -2;
-/// The quads' depth, mirrored from `caster_corners` in the shader: the level quad covers texels x 64 to 191 at
-/// depth `level_depth`, the sloped one x 320 to 447 at `slopedDepth`; both cover rows 128 to 383.
 const level_depth = 0.5;
 fn slopedDepth(x: f32) f32 {
     const ndc = (x + 0.5) / (size / 2) - 1;
     return 0.5 + 0.25 * (ndc - 0.5);
 }
-/// The sloped quad's depth change per pixel along x.
 const slope = 0.25 * 2.0 / @as(f32, size);
-/// One step of 32-bit float depth at depths from 0.5 to 1: 2^(e - 23) with e = -1.
 const depth_step = std.math.pow(f32, 2, -24);
 
 fn load(x: f32, y: f32, layer: f32) [4]f32 {
@@ -37,20 +21,15 @@ fn compare(x: f32, y: f32, layer: f32, reference: f32) [4]f32 {
     return .{ x / size, y / size, layer, reference };
 }
 
-/// In the order `check` reads them.
 const probes = [_][4]f32{
-    // Layer 1 in the middle of the level quad, of the sloped quad and between them, then layer 0 under the quads.
     load(128, 256, 1),
     load(384, 256, 1),
     load(256, 256, 1),
     load(128, 256, 0),
     load(384, 256, 0),
-    // Layer 1 at a texel's centre inside the level quad, above and below its depth.
     compare(128.5, 256.5, 1, 0.51),
     compare(128.5, 256.5, 1, 0.49),
-    // A quarter of a texel past the level quad's right edge, so a quarter of the lookup is the quad.
     compare(192.25, 256.5, 1, 0.3),
-    // Layer 0 at the same texel, above and below its clear value.
     compare(128.5, 256.5, 0, 0.3),
     compare(128.5, 256.5, 0, 0.2),
 };
@@ -98,7 +77,6 @@ pub const DepthTest = struct {
         };
     }
 
-    /// Renders one frame. Returns null until the readback is checked, then whether every check passed.
     pub fn frame(self: *DepthTest) !?bool {
         const d = self.device;
         var f = try d.beginFrame() orelse return null;
@@ -136,7 +114,6 @@ pub const DepthTest = struct {
         self.report(got[7] > 0 and got[7] < 1, "compare sampler (d4): filtered across the level quad's edge it gives {d}, between 0 and 1 (0.75 expected)", .{got[7]});
     }
 
-    /// Passes when the depth moved the way `expected` does, by half to twice as much.
     fn reportBias(self: *DepthTest, comptime kind: []const u8, moved: f32, expected: f32) void {
         const ratio = moved / expected;
         self.report(ratio >= 0.5 and ratio <= 2, "depth bias (d2): the " ++ kind ++ " bias moved the depth by {e:.3}, expected {e:.3}", .{ moved, expected });

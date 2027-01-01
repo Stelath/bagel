@@ -1,15 +1,4 @@
-//! Plants from code. A plant is a Zig file of the game's own that imports this as `plant`, names its materials and grows:
-//!
-//!     pub const materials = .{ .bark = plant.Bark(.{}), .leaf = plant.Leaf(.{ .wide = 0.3 }) };
-//!     pub fn make(p: *plant.Plant) !void { ... }
-//!
-//! `bagel.makePlant` in a build.zig runs it on the build machine and bakes the mesh. Everything is an `Axis`, from a trunk
-//! to the rib of a fern: `Plant.grow` makes one, `along` gives the places on it where the next ones or the leaves go,
-//! `over` those on what is drawn already, `wood` and `leaf` draw them, and `crown` makes a whole tree's worth at once.
-//! Nothing here is in the game that ships.
-//!
-//! How a limb's foot is fitted onto what bears it, and the ridges of a trunk's foot, follow ProcThreeTree's junction.js
-//! and grow.js (licenses/ProcThreeTree.txt).
+//! After ProcThreeTree's junction.js and grow.js (licenses/ProcThreeTree.txt).
 
 const std = @import("std");
 const material = @import("material");
@@ -26,10 +15,8 @@ pub const cross = material.space.cross;
 pub const length = material.space.length;
 pub const unit = material.space.unit;
 pub const up: V = .{ 0, 1, 0 };
-/// Radians from one leaf to the next on most plants. `std.math.pi` puts them in two ranks.
 pub const golden = 2.39996;
 
-/// The recipe's materials may also be files of its own, as `bagel.makeMaterial` takes them, that import `material`.
 pub const Bark = @import("bark.zig").Bark;
 pub const Leaf = leaves.Leaf;
 pub const Shape = leaves.Shape;
@@ -38,38 +25,26 @@ pub const dead = leaves.dead;
 pub const Crown = crowns.Crown;
 pub const Tree = crowns.Tree;
 
-/// Anything long that bears something: a trunk, a twig, the rib of a fern, the stem of a flower.
 pub const Axis = struct {
     points: []V,
-    /// Metres, one for each point.
     radii: []f32,
-    /// What it grew out of, on which `Plant.wood` fits its foot; null for the limb drawn before in whose wood it begins.
     on: ?*const Axis = null,
-    /// How much of a collar the bark of what bears it closes round it with, against a living limb of its thickness. One that has
-    /// died keeps the collar it had, and is thinner since.
     collar: f32 = 1,
-    /// How far from round it is, a share of its radius.
     gnarl: f32 = 0,
     foot: ?Foot = null,
     phase: V = @splat(0),
-    /// Its tip is left open, for the break or the cut that is drawn there.
     open: bool = false,
 
-    /// A trunk's foot, spread over the ground on ridges that go down into its roots.
     pub const Foot = struct {
         roots: f32 = 6,
-        /// How much further out than the trunk the ridges reach at the ground, in its radii. No two trees have as much of it.
         reach: f32 = 0.9,
-        /// How far up most of it is gone, in the trunk's widths.
         high: f32 = 0.7,
 
-        /// `y` metres up `a`, 1 where most of it is gone; it goes no further down than a little under the ground.
         fn up(f: Foot, a: Axis, y: f32) f32 {
             return @max(y / (2 * a.radii[0] * f.high), -0.4);
         }
     };
 
-    /// The place `t`, 0 at the foot to 1 at the tip, on a smooth curve through the points.
     pub fn at(a: Axis, t: f32) V {
         const i, const f = a.split(t);
         const n = a.points.len;
@@ -104,7 +79,6 @@ pub const Axis = struct {
         return .{ i, x - @as(f32, @floatFromInt(i)) };
     }
 
-    /// Metres from its middle to its side towards `n`, at `t`: more than `thick` where its foot spreads.
     pub fn reach(a: Axis, t: f32, n: V) f32 {
         const p = a.at(t);
         var r = a.thick(t);
@@ -115,7 +89,6 @@ pub const Axis = struct {
         if (a.foot) |f| {
             const y = f.up(a, p[1]);
             const round = std.math.atan2(n[2], n[0]);
-            // No two ridges alike: their angles are pulled about, and one or two on a side lead.
             const wave = f.roots * (round + 0.35 * @sin(round + a.phase[0]) + 0.16 * @sin(2 * round + a.phase[1])) + 0.5 * y;
             const ridge = std.math.pow(f32, 0.5 + 0.5 * @cos(wave), 1.6) * @max(0.5 + 0.45 * @sin(round + a.phase[2]) + 0.3 * @sin(2 * round + a.phase[0]), 0);
             r += a.radii[0] * f.reach * (1 + 0.3 * @sin(2.3 * a.phase[1])) * (0.22 * @exp(-1.2 * y) + 0.78 * ridge * @exp(-2.4 * y));
@@ -123,12 +96,10 @@ pub const Axis = struct {
         return r;
     }
 
-    /// Where on the tile its bark begins: no two limbs of a plant show the same of it at the foot.
     fn start(a: Axis) [2]f32 {
         return .{ a.phase[0] - @floor(a.phase[0]), a.phase[1] - @floor(a.phase[1]) };
     }
 
-    /// Metres from `q` to its side, less than 0 inside, the way out there, and where on it that is.
     fn outside(a: Axis, q: V) struct { f32, V, f32 } {
         var best: f32 = std.math.inf(f32);
         var t: f32 = 0;
@@ -147,18 +118,13 @@ pub const Axis = struct {
     }
 };
 
-/// A place on an axis where something grows.
 pub const Place = struct {
     at: V,
-    /// Along the axis, and out of it on the side this one is on.
     way: V,
     out: V,
-    /// The axis' radius.
     thick: f32,
-    /// 0 at the axis' foot, 1 at its tip.
     t: f32,
 
-    /// `by` radians off the axis towards this side.
     pub fn lean(p: Place, by: f32) V {
         return p.way * splat(@cos(by)) + p.out * splat(@sin(by));
     }
@@ -168,19 +134,14 @@ pub const Along = struct {
     count: u32,
     from: f32 = 0,
     to: f32 = 1,
-    /// Radians from one to the next round the axis, and how far each may stray.
     turn: f32 = golden,
     stray: f32 = 0.2,
-    /// How many at one height: 2 for pairs, more for a whorl.
     each: u32 = 1,
-    /// Where the first is: 0 is level, on the axis' right. Anywhere if null.
     start: ?f32 = null,
 };
 
 pub const Over = struct {
-    /// Metres from each to the next, at least.
     apart: f32,
-    /// How far up it must face there: 1 only on what is level, -1 underneath as well.
     up: f32 = -1,
 };
 
@@ -188,11 +149,8 @@ pub const Shoot = struct {
     at: V = @splat(0),
     way: V = up,
     long: f32,
-    /// Radii at its foot and its tip.
     thick: [2]f32,
-    /// How crooked it is: about the radians it strays by its tip.
     wander: f32 = 0.2,
-    /// What it turns to as it grows: up to the light, down by its weight. At 1 it has turned half way by its tip.
     pull: V = .{ 0, 0.3, 0 },
     steps: u32 = 5,
     on: ?*const Axis = null,
@@ -200,39 +158,26 @@ pub const Shoot = struct {
     foot: ?Axis.Foot = null,
 };
 
-/// What a recipe's `make` is given.
 pub const Plant = struct {
-    /// An arena: nothing made is freed before it is.
     gpa: std.mem.Allocator,
     random: std.Random,
     mesh: material.Mesh,
     pieces: std.ArrayList(material.Mesh.Piece) = .empty,
-    /// The limb that each of those begins with, if it does.
     stems: std.ArrayList(?Axis) = .empty,
-    /// The wood drawn in `mesh`, in order.
     clad: std.ArrayList(Clad) = .empty,
-    /// The limbs and leaves drawn in `mesh`, in order.
     grown: std.ArrayList(joints.Grown) = .empty,
-    /// Metres up that the piece being drawn will stand, for `once`.
     high: f32 = 0,
     skins: std.StringArrayHashMapUnmanaged(Skin) = .empty,
-    /// 1 for grown, less for young, more for old: the recipe makes of it what it likes.
     age: f32 = 1,
-    /// How far gone the leaves drawn from here on are, 0 for green to 1 for dead: about so many, no two alike, take on the
-    /// `fading` of their shape, curl up and hang. A recipe may set it for each frond or branch.
     wilt: f32 = 0,
 
-    /// What a mesh has to know of a material of the recipe's.
     const Skin = struct {
         size: [2]f32,
-        /// A leaf's, its sheet and the shape on it.
         sheet: ?leaves.Sheet = null,
-        /// A bark's relief, for the mesh to have too, and the metres between corners near the ground that show it.
         relief: ?struct { maker: material.Maker, height: material.Field } = null,
         cell: f32 = 0.018,
     };
 
-    /// `materials` is the recipe's.
     pub fn init(gpa: std.mem.Allocator, random: std.Random, comptime materials: anytype) !Plant {
         var p: Plant = .{ .gpa = gpa, .random = random, .mesh = .{ .gpa = gpa } };
         inline for (@typeInfo(@TypeOf(materials)).@"struct".field_names) |name| {
@@ -257,7 +202,6 @@ pub const Plant = struct {
         return lerp(lo, hi, p.random.float(f32));
     }
 
-    /// A small step anywhere, about `by` long each way.
     pub fn stray(p: *Plant, by: f32) V {
         return splat(by) * V{ p.random.floatNorm(f32), p.random.floatNorm(f32), p.random.floatNorm(f32) };
     }
@@ -277,7 +221,6 @@ pub const Plant = struct {
         return a;
     }
 
-    /// The places on `a` where things grow, from its foot up.
     pub fn along(p: *Plant, a: Axis, s: Along) ![]Place {
         const places = try p.gpa.alloc(Place, s.count * s.each);
         var turn = s.start orelse p.between(0, std.math.tau);
@@ -295,16 +238,12 @@ pub const Plant = struct {
         return places;
     }
 
-    /// The places all over what is drawn so far in the material `name` where things grow, moss on a stone or grass on a bank:
-    /// `way` is straight out of it, `out` any way along it.
     pub fn over(p: *Plant, name: []const u8, o: Over) ![]Place {
         const triangles = for (p.mesh.parts.items) |part| {
             if (std.mem.eql(u8, part.material, name)) break part.triangles.items;
         } else return error.NothingToGrowOn;
         var places: std.ArrayList(Place) = .empty;
-        // Those near each other, by cells as wide as they are apart: at most a few in one.
         var near: std.AutoHashMapUnmanaged([3]i32, std.ArrayList(u32)) = .empty;
-        // Thrown five times as thick as they may lie, which leaves few gaps.
         var owed: f32 = 0;
         for (triangles) |t| {
             const a: V = p.mesh.positions.items[t[0]];
@@ -340,8 +279,6 @@ pub const Plant = struct {
         return places.items;
     }
 
-    /// What `draw` draws with `with`, once, for `put` to show in several places: it grows from the origin along x, y is up. For
-    /// places about `high` metres up: out of reach leaves are plainer, so what stands both low and high is two.
     pub fn once(p: *Plant, high: f32, with: anytype, draw: fn (*Plant, @TypeOf(with)) anyerror!void) !u32 {
         const rest = p.mesh;
         const grown = p.grown;
@@ -363,13 +300,11 @@ pub const Plant = struct {
         return @intCast(p.pieces.items.len - 1);
     }
 
-    /// Shows a piece at `at`, growing along `way` and facing about `face`, `size` times as large as it was drawn.
     pub fn put(p: *Plant, which: u32, at: V, way: V, face: V, size: f32) !void {
         const x = unit(way);
         const z = unit(cross(x, face));
         const y = cross(z, x);
         try p.pieces.items[which].places.append(p.gpa, .{ size * x[0], size * x[1], size * x[2], 0, size * y[0], size * y[1], size * y[2], 0, size * z[0], size * z[1], size * z[2], 0, at[0], at[1], at[2], 1 });
-        // The piece has none of what bears it, whose bark closes round it here.
         var stem = p.stems.items[which] orelse return;
         stem.points = try p.gpa.dupe(V, stem.points);
         stem.radii = try p.gpa.dupe(f32, stem.radii);
@@ -378,7 +313,6 @@ pub const Plant = struct {
         if (p.bearer(stem)) |on| try p.collar(stem, on);
     }
 
-    /// The limb drawn before in whose wood `a` begins, if that is the thicker one there.
     fn bearer(p: *const Plant, a: Axis) ?Clad {
         const foot = a.points[0];
         var i = p.clad.items.len;
@@ -391,10 +325,8 @@ pub const Plant = struct {
         }
         return null;
     }
-    /// A limb thicker than this share of what bears it is a fork of it, with no collar.
     const most_of_bearer = 0.8;
 
-    /// Tells the mesh what turns about what in the wind, once all of it is drawn; `placed` for a piece.
     pub fn join(p: *Plant, placed: bool) !void {
         p.mesh.joints = try joints.of(p.gpa, p.mesh, p.grown.items, placed) orelse &.{};
     }
@@ -403,15 +335,12 @@ pub const Plant = struct {
         return crowns.crown(p, c);
     }
 
-    /// A leaf of the material `name`, `long` metres, its stalk at `at` and its rib along `way`, facing about `face`.
     pub fn leaf(p: *Plant, name: []const u8, at: V, way: V, face: V, long: f32) !void {
         const first: u32 = @intCast(p.mesh.positions.items.len);
         try leaves.put(p, name, p.skins.get(name).?.sheet orelse return error.NotALeaf, at, way, face, long);
         try p.grown.append(p.gpa, .{ .first = first, .end = @intCast(p.mesh.positions.items.len), .foot = at });
     }
 
-    /// Draws `a` as a closed limb in the bark `name`. The bark runs a whole number of times round it and shrinks evenly as the
-    /// limb thins, so it neither stretches nor has a seam, and where the limb is thick its relief is in the mesh too.
     pub fn wood(p: *Plant, name: []const u8, a: Axis) !void {
         const first: u32 = @intCast(p.mesh.positions.items.len);
         const on = if (a.radii[0] < 0.0015) null else p.bearer(a);
@@ -430,7 +359,6 @@ pub const Plant = struct {
         const thick = a.radii[0];
         const rough = skin.relief != null and thick > 2.8 * skin.cell;
         const round = std.math.tau * thick / skin.size[0];
-        // Too thin for one tile: half round and back again, so that no seam shows.
         const twice = round < 0.6;
         const repeats = if (twice) 0.5 * round / 0.35 else @round(@max(round, 1));
 
@@ -451,9 +379,7 @@ pub const Plant = struct {
             const i: usize = @min(@as(usize, @intFromFloat(t * @as(f32, @floatFromInt(n_ends)))), n_ends - 1);
             const piece = @max(length(a.points[i + 1] - a.points[i]), 1e-5);
             const speed = piece * @as(f32, @floatFromInt(n_ends));
-            // Thin wood bends no more than its points say.
             var step = if (rough and r > 2 * skin.cell) 1.15 * cellAt(a, t, skin) else @min(@max(9 * r, piece), 0.2);
-            // Nor does it cut a bend so short that what grows there would hang beside it.
             const now = a.way(t);
             while (step * length(a.way(@min(t + step / speed, 1)) - now) / 8 > 0.6 * r) step *= 0.5;
             const next = if (t + 1.4 * step / speed >= 1) 1 else t + step / speed;
@@ -471,14 +397,12 @@ pub const Plant = struct {
         }
         try p.clad.append(p.gpa, .{ .name = name, .axis = a, .repeats = repeats, .twice = twice, .rough = rough, .rings = rings.items });
         if (a.open) return;
-        // Its tip.
         const tip = try p.mesh.vertex(a.at(1) + a.way(1) * splat(1.5 * a.thick(1)), a.way(1), .{ a.start()[0] + 0.5 * repeats, v });
         for (0..sides) |k| try p.mesh.triangle(name, .{ rim.first + @as(u32, @intCast(k)), rim.first + @as(u32, @intCast(k + 1)), tip });
     }
 
     const Ring = struct { first: u32, sides: u32 };
 
-    /// A limb and how its bark lies on it, for the collars of what grows out of it.
     const Clad = struct {
         name: []const u8,
         axis: Axis,
@@ -490,7 +414,6 @@ pub const Plant = struct {
         const Lay = struct { t: f32, right: V, v: f32 };
         const Spot = struct { at: V, out: V, round: f32, uv: [2]f32 };
 
-        /// Its bark nearest to `q`, relief and all. `round` is in turns, within half of one of `beside`.
         fn spot(c: Clad, skin: Skin, q: V, beside: f32) Spot {
             const gap, const out, const t = c.axis.outside(q);
             var i: usize = 0;
@@ -510,8 +433,7 @@ pub const Plant = struct {
         }
     };
 
-    /// The bark of `on` closed round the foot of `a`, further below than above, up to an uneven edge that `a`'s own comes out from
-    /// under: the shape and its numbers after ProcThreeTree's junctions (licenses/).
+    /// After ProcThreeTree's junctions (licenses/ProcThreeTree.txt).
     fn collar(p: *Plant, a: Axis, on: Clad) !void {
         const skin = p.skins.get(on.name).?;
         const r = a.radii[0];
@@ -524,7 +446,6 @@ pub const Plant = struct {
         if (much <= 0) return;
         const sides: u32 = if (r > 0.02) 16 else if (r > 0.004) 10 else 6;
         const rows: u32 = if (r > 0.02) 7 else if (r > 0.004) 5 else 3;
-        // Where its middle comes out.
         const farthest = 4 * on.axis.reach(t, unit(way - up_it * splat(dot(way, up_it)))) + r;
         const middle = emerges(on.axis, foot, way, farthest);
         const heart = on.spot(skin, foot + way * splat(middle), 0);
@@ -541,12 +462,10 @@ pub const Plant = struct {
             const spread = unit(n - out * splat(dot(n, out)) + way * splat(1e-4));
             const base = on.spot(skin, corner + spread * splat(wide), heart.round);
             const high = r * (0.7 + 0.5 * much) * (1 + 0.22 * @sin(2 * angle + a.phase[0]) + 0.13 * @sin(5 * angle + a.phase[1]));
-            // Along the limb from the corner; no farther than it goes.
             const from = dot(corner - foot, way);
             const s = @min((from + high) / a.long(), 0.7);
             const n_to = side(k, sides, turned(right, a.way(s)), a.way(s));
             const top = a.at(s) + n_to * splat(a.reach(s, n_to));
-            // The bark is a sheet from the foot up to the edge, and lies as far in on what bears it.
             const run = length(corner - base.at) + length(top - corner);
             for (0..rows + 1) |j| {
                 const f = @as(f32, @floatFromInt(j)) / @as(f32, @floatFromInt(rows));
@@ -575,7 +494,6 @@ pub const Plant = struct {
         };
     }
 
-    /// Metres along `way` from `from` in the wood of `on` to where that ends, `most` at the most.
     fn emerges(on: Axis, from: V, way: V, most: f32) f32 {
         var inside: f32 = 0;
         var beyond = most;
@@ -595,13 +513,11 @@ pub const Plant = struct {
         return beyond;
     }
 
-    /// What `skin`'s tile is shrunk by on wood `r` thick.
     fn tileScale(r: f32, repeats: f32, twice: bool, skin: Skin) f32 {
         const round = std.math.tau * r / skin.size[0];
         return @max((if (twice) 0.5 * round else round) / repeats, 0.02);
     }
 
-    /// Triangles about this long where one can tell the bark's plates, and longer the further up they are.
     fn cellAt(a: Axis, t: f32, skin: Skin) f32 {
         return skin.cell * @max(1, a.at(t)[1] / 1.5);
     }
@@ -610,7 +526,6 @@ pub const Plant = struct {
         const r = a.thick(t) * if (a.foot) |f| 1 + 0.5 * f.reach * @exp(-1.5 * f.up(a, a.at(t)[1])) else 1;
         const smoothly = std.math.pi / std.math.acos(1 - @min((0.0007 + 0.02 * r) / r, 0.5));
         const wanted: u32 = @intFromFloat(@ceil(if (rough and r > 2 * skin.cell) @max(std.math.tau * r / cellAt(a, t, skin), smoothly) else smoothly));
-        // Even as far as it is likely to be halved.
         return if (wanted > 48) (wanted + 15) / 16 * 16 else if (wanted > 12) (wanted + 7) / 8 * 8 else if (wanted > 6) 8 else if (r > 0.003) 4 else 3;
     }
 
@@ -653,7 +568,6 @@ pub const Plant = struct {
         return .{ .first = first, .sides = sides };
     }
 
-    /// Joins two rings of which the second has as many sides or half as many.
     fn stitch(p: *Plant, name: []const u8, a: Ring, b: Ring) !void {
         for (0..b.sides) |k| {
             const i: u32 = @intCast(k);
@@ -668,8 +582,6 @@ pub const Plant = struct {
         }
     }
 
-    /// The foot of a limb, spread over the side of what bears it, whose way out it takes on there. Returns the last ring,
-    /// where on the limb that is and how far the bark has run.
     fn fitted(p: *Plant, name: []const u8, a: Axis, on: Axis, sides: u32, repeats: f32, twice: bool, skin: Skin, right: V) !struct { Ring, f32, f32 } {
         const r = a.radii[0];
         const rows: u32 = if (r > 0.02) 5 else 3;
@@ -680,7 +592,6 @@ pub const Plant = struct {
         var last: f32 = 0;
         for (leaves_at, 0..) |*s, k| {
             const n = side(k, sides, right, way);
-            // Out of the wood for good.
             var inside: f32 = 0;
             var x: f32 = 0;
             while (x < 6 * on.radii[0] and x < 0.6 * run) : (x += 0.2 * r) if (on.outside(a.at(0) + way * splat(x) + n * splat(r))[0] < 0) {
@@ -710,7 +621,6 @@ pub const Plant = struct {
                 const facing = on.outside(corner)[1];
                 var foot = corner + unit(n - facing * splat(dot(n, facing)) + way * splat(1e-4)) * splat(wide);
                 const gap, const foot_facing, _ = on.outside(foot);
-                // A little under the bark of what bears it.
                 foot -= foot_facing * splat(gap + 0.004 + 0.04 * r);
                 const n_to = side(k, sides, to_right, to_way);
                 const top = to + n_to * splat(a.reach(end, n_to));
@@ -726,12 +636,10 @@ pub const Plant = struct {
     }
 };
 
-/// Level, and square to `way`.
 fn level(way: V) V {
     return unit(cross(way, if (@abs(way[1]) > 0.995) V{ 0, 0, 1 } else up));
 }
 
-/// `right` brought along to an axis that now goes `way`.
 fn turned(right: V, way: V) V {
     return unit(right - way * splat(dot(right, way)));
 }
@@ -758,7 +666,6 @@ const Sapling = struct {
     }
 };
 
-/// The connected pieces of a part: for each vertex, one that stands for all of its piece. Corners at one place are one.
 fn pieces(gpa: std.mem.Allocator, m: material.Mesh, part: usize) ![]u32 {
     const of = try gpa.alloc(u32, m.positions.items.len);
     var places: std.AutoHashMapUnmanaged([3]u32, u32) = .empty;
@@ -802,8 +709,6 @@ test "wood is closed but for its foot, no leaf hangs beside its twig, and neithe
     }
     try std.testing.expectApproxEqAbs(3, high, 0.6);
 
-    // Corners less edges and with triangles come to 1 for a sheet with no hole in it: a limb that is open at its foot alone. A
-    // collar, open at both ends, comes to 0.
     const Edge = [2][3]u32;
     var edges: std.AutoHashMapUnmanaged(Edge, i32) = .empty;
     var corners: std.AutoHashMapUnmanaged([3]u32, void) = .empty;
@@ -826,7 +731,6 @@ test "wood is closed but for its foot, no leaf hangs beside its twig, and neithe
             e.value_ptr.* += if (ahead) 1 else -1;
         }
     }
-    // Two triangles walk the edge between them once each way.
     var it = edges.valueIterator();
     while (it.next()) |n| try std.testing.expect(@abs(n.*) <= 1);
     var limbs: usize = 0;
@@ -840,7 +744,6 @@ test "wood is closed but for its foot, no leaf hangs beside its twig, and neithe
     try std.testing.expectEqual(p.clad.items.len, limbs);
     try std.testing.expect(limbs > 25 and collars > 12);
 
-    // Every leaf in reach is one piece, whose first corners stand in the wood that bears it.
     const leaf_of = try pieces(gpa, m, 1);
     var found: std.AutoHashMapUnmanaged(u32, void) = .empty;
     for (sheets) |t| try found.put(gpa, leaf_of[t[0]], {});
@@ -857,7 +760,6 @@ test "wood is closed but for its foot, no leaf hangs beside its twig, and neithe
         count += 1;
     }
     try std.testing.expectEqual(count, found.count());
-    // Its stalk is 15 of them.
     try std.testing.expect(sheets.len <= (16 + 15) * count);
     try std.testing.expect(wood.len < 20000);
 }
@@ -868,7 +770,6 @@ test "what grows over a stone stands on it, apart, and where it faces up" {
     var random: std.Random.DefaultPrng = .init(1);
     var p: Plant = .{ .gpa = arena.allocator(), .random = random.random(), .mesh = .{ .gpa = arena.allocator() } };
     try std.testing.expectError(error.NothingToGrowOn, p.over("rock", .{ .apart = 0.1 }));
-    // A ball a metre across.
     var profile: [33][2]f32 = undefined;
     for (&profile, 0..) |*q, i| {
         const a = std.math.pi * (@as(f32, @floatFromInt(i)) / 32 - 0.5);
@@ -876,7 +777,6 @@ test "what grows over a stone stands on it, apart, and where it faces up" {
     }
     try p.mesh.lathe("rock", &profile, 64, .{ 1, 1 });
     const places = try p.over("rock", .{ .apart = 0.05, .up = 0.5 });
-    // A quarter of it faces up as far as that, and discs that size thrown at random fill a little over half of it.
     try std.testing.expect(places.len > 200 and places.len < 400);
     for (places, 0..) |a, i| {
         try std.testing.expectApproxEqAbs(0.5, length(a.at), 0.002);
@@ -896,7 +796,6 @@ test "a trunk's foot is half as wide again as the trunk, thick or thin, and one 
         var radii: [2]f32 = @splat(r);
         const a: Axis = .{ .points = &points, .radii = &radii, .foot = .{}, .phase = p.stray(3) };
         for (&mean, [2]f32{ 0, 2 * r }, 0..) |*m, y, high| {
-            // Its two sides as one sees them from somewhere.
             var side: [2]f32 = @splat(0);
             for (0..256) |i| {
                 const n = Plant.side(i, 256, .{ 1, 0, 0 }, up);
@@ -910,7 +809,6 @@ test "a trunk's foot is half as wide again as the trunk, thick or thin, and one 
             if (high == 0) uneven += @abs(side[0] - side[1]) / 40;
         }
     }
-    // Photographs of eight trunks: 1.2 to 1.7, 1.5 in the middle, and 1.01 to 1.05 one width up.
     try std.testing.expectApproxEqAbs(1.5, mean[0], 0.1);
     try std.testing.expect(mean[1] < 1.06 and uneven > 0.15);
 }

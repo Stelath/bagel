@@ -1,5 +1,3 @@
-//! `cliff_rock` under lichen and moss, as on a slope that keeps damp.
-
 const material = @import("material");
 const rock = @import("cliff_rock.zig");
 

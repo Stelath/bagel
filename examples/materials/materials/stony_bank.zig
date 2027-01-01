@@ -1,5 +1,3 @@
-//! The cut bank and the edge of `stony_trail.zig`: the same earth in clods, dark where no tyre ground it to dust, full of its broken sandstone in slabs and shards.
-
 const material = @import("material");
 const trail = @import("stony_trail.zig");
 

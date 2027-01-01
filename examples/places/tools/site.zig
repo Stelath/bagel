@@ -1,13 +1,9 @@
-//! What the three places share: the frame of a photo's camera, laid on the world, and shapes in that frame.
-//! Positions in a frame are metres right of the camera and ahead of it; heights are the world's.
-
 const std = @import("std");
 const noise = @import("noise");
 
 pub const Frame = struct {
     x: f32,
     z: f32,
-    /// As the camera's: 0 looks east (+x), turning towards south (+z).
     yaw: f32,
 
     pub fn local(f: Frame, x: f32, z: f32) [2]f32 {
@@ -25,14 +21,11 @@ pub const Frame = struct {
     }
 };
 
-/// A photo's camera, as src/game.zig's stops have it, for placing what is seen in it.
 pub const Photo = struct {
     eye: f32,
     pitch: f32,
     fov: f32,
 
-    /// Metres right and ahead where the ray through (x, y), from the photo's left and top edges, 0 to 1, meets the ground
-    /// or, with `level`, the still sea; null if it meets neither within 200 m.
     pub fn onto(p: Photo, ground: anytype, x: f32, y: f32, level: bool) ?[2]f32 {
         const degrees = std.math.rad_per_deg;
         const t = 2 * @tan(p.fov * degrees / 2);
@@ -48,7 +41,6 @@ pub const Photo = struct {
     }
 };
 
-/// Metres from `p` to the nearest part of `line`.
 pub fn distance(line: []const [2]f32, p: [2]f32) f32 {
     var best = std.math.inf(f32);
     for (line[0 .. line.len - 1], line[1..]) |a, b| {
@@ -70,7 +62,6 @@ pub fn inside(polygon: []const [2]f32, p: [2]f32) bool {
     return in;
 }
 
-/// 1 inside the box `lo`..`hi`, falling to 0 over `band` metres around it.
 pub fn box(p: [2]f32, lo: [2]f32, hi: [2]f32, band: f32) f32 {
     const dx = @max(lo[0] - p[0], p[0] - hi[0], 0);
     const dz = @max(lo[1] - p[1], p[1] - hi[1], 0);
@@ -83,7 +74,6 @@ test "a frame there and back, and which side is right" {
     const l = f.local(w[0], w[1]);
     try std.testing.expectApproxEqAbs(@as(f32, 5), l[0], 1e-4);
     try std.testing.expectApproxEqAbs(@as(f32, 11), l[1], 1e-4);
-    // Looking east, south is on the right.
     const east: Frame = .{ .x = 0, .z = 0, .yaw = 0 };
     try std.testing.expect(east.world(1, 0)[1] > 0.99);
 }

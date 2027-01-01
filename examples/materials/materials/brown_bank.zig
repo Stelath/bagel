@@ -1,5 +1,3 @@
-//! The earth of `brown_heap.zig` where it is full of broken stone.
-
 const material = @import("material");
 const trail = @import("stony_trail.zig");
 

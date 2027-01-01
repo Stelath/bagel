@@ -1,6 +1,3 @@
-// The self-test's checks of how other shaders bear grains and take up what lands (src/render/graintest.zig): cs_ask lays a
-// square of clods a metre up in `births`; cs_take (built with TAKE) counts those that came to rest, and those of them that
-// did so under where they were born.
 import shared;
 import grain;
 
@@ -38,7 +35,7 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     g.form = formOf(RADIUS, 0, false);
     g.flight = flightOf(0, 0);
     g.seed = id.x;
-    g.mass = float(id.x + 1); // which one it is, for cs_take
+    g.mass = float(id.x + 1);
     births[id.x] = g;
     if (id.x == 0) tally[TALLY_BIRTHS] = SIDE * SIDE;
 }

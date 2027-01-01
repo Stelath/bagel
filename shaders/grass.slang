@@ -1,12 +1,5 @@
-// Grass blades from grassgen.slang's lists, drawn twice as the terrain is: in the visibility pass with fs_id, which
-// writes GRASS_ID, and in the forward pass after the resolve, where fs_main shades the pixels whose depth it equals.
-// A blade is a quadratic Bezier strip (Jahrmann and Wimmer 2017, "Responsive Real-Time Grass Rendering for General
-// 3D Scenes"), tapered to its tip, of 7, 3 or 1 segments by its level: `Grass.batch` blades an instance, the level
-// in the index's high bits. Its normals are turned across the blade, so it reads round, and towards the ground's up
-// (Ghost of Tsushima's grass, GDC 2021). Towards where grass ends blades take the ground layer's mean colour, the
-// ground's normal and its light, then shrink (`grassBlend`, GRASS_SHRINK), so no line shows at the end. The near
-// level is lit per pixel; the others, a few pixels wide, take grasslight.slang's light at their root and tip, as
-// shading each pixel of so thin a triangle cost four times its pixels.
+// Jahrmann and Wimmer 2017, "Responsive Real-Time Grass Rendering for General 3D Scenes"; Ghost of Tsushima's grass, GDC
+// 2021.
 import shared;
 import lighting;
 import sky;
@@ -16,22 +9,21 @@ import shading;
 ConstantBuffer<View> view;
 ConstantBuffer<Grass> grass;
 StructuredBuffer<uint4> blades;
-StructuredBuffer<uint4> light; // grasslight.slang's, from `Grass.first[1]` on
-// Last but the sky's: only fs_main reads it, so the id pipeline binds the ones above alone.
-Texture2D<float4> contact; // r the sun's visibility in screen space, contact.slang's
+StructuredBuffer<uint4> light;
+Texture2D<float4> contact;
 
 static const uint SEGMENTS[3] = { 7, 3, 1 };
 
 struct VsOut {
     float4 position : SV_Position;
     float3 world : WORLD;
-    float3 lit : LIT; // the light of the levels lit per blade
+    float3 lit : LIT;
 #ifdef WIND
     float motion : MOTION;
 #endif
-    float t : ALONG; // 0 at the root, 1 at the tip
-    float side : SIDE; // -1 at one edge, 1 at the other
-    nointerpolation uint blade : BLADE; // its index, past `Grass.first[1]` for the levels lit per blade
+    float t : ALONG;
+    float side : SIDE;
+    nointerpolation uint blade : BLADE;
 };
 
 [shader("vertex")]
@@ -48,8 +40,6 @@ VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     float side = tip ? 0.0 : ((v & 1) != 0 ? 1.0 : -1.0);
     VsOut o;
     float3 face;
-    // Reserve four pairs for the head up close. Bend the stem once at the tip so the head stays round even during a
-    // gust. In the middle distance the stem is far under a pixel wide: the whole blade is the head.
     bool flower = k.variant == BLADE_FLOWER && level < 2;
     uint stem = level == 0 ? 3 : 0;
     float along = flower && v / 2 >= stem ? 1 : flower ? float(v / 2) / 3 : t;
@@ -61,8 +51,6 @@ VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     if (k.variant == BLADE_ROSETTE) width = k.width * (level == 2 ? 0.68 : 0.06 + 3.8 * t * (1 - t) * (0.95 + 0.05 * sin(t * 38)));
     float3 across = k.across;
     if (flower) {
-        // Tilt the bloom with the stem. Adjacent pairs form an oval
-        // instead of stretching the last blade triangle across the head.
         bool mixed = grass.layers[k.layer].flowers.w > 0;
         bool plume = !mixed && seedPlume(k.root.xz);
         float large = mixed ? 0.4 : (0.6 + 1.1 * k.hue) * flowerValley(k.root.xz);
@@ -93,8 +81,8 @@ VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
 
 [shader("fragment")]
 uint fs_id(VsOut input) : SV_Target {
-    // Reads every output, so this pipeline's vertex shader keeps them all and compiles to the same position as
-    // fs_main's: with them dead, Metal's compiler placed 14% of a blade's pixels a little deeper, and fs_main lost them.
+    // Reads every output: with them dead, Metal's compiler placed 14% of a blade's pixels a little deeper, and fs_main lost
+    // them.
     float k = dot(input.world + input.lit, 1) + input.t + input.side + float(input.blade);
     uint id = GRASS_ID;
 #ifdef WIND

@@ -1,6 +1,3 @@
-//! A bike trail down dry hills: ochre dust that tyres have rolled smooth, drawn out along the tile, with broken bits of its
-//! sandstone trodden in and a few that lie loose. `stony_bank.zig` is the earth beside it, where nobody rides.
-
 const std = @import("std");
 const material = @import("material");
 const gravel = @import("river_gravel.zig");
@@ -12,7 +9,6 @@ const lerp = material.lerp;
 pub const size = .{ 2, 2 };
 pub const finish: material.Finish = .{ .vary = 1.5, .specular = 0.3 };
 
-/// The dust that lies on it, the earth inside, and what the iron that dyes it makes of the stones, which are of the same rock.
 pub const Soil = struct {
     dust: material.Color = .{ 0.268, 0.152, 0.080 },
     earth: material.Color = .{ 0.196, 0.110, 0.057 },
@@ -28,7 +24,6 @@ pub fn make(m: material.Maker) !material.Surface {
     });
 }
 
-/// The earth, from 0, ridden smooth, to 1, broken into clods; and its stones.
 pub fn laid(m: material.Maker, soil: Soil, loose: f32, stones: []const gravel.Range) !material.Surface {
     const broad = try m.noise(.{ .size = .{ 0.4, 0.7 }, .seed = 1, .octaves = 4, .gain = 0.55 });
     const drawn = try m.noise(.{ .size = .{ 0.05, 1.0 }, .seed = 2, .octaves = 5, .gain = 0.6 });
@@ -39,7 +34,6 @@ pub fn laid(m: material.Maker, soil: Soil, loose: f32, stones: []const gravel.Ra
     const out = try m.surface();
     for (out.height, out.color, out.roughness, 0..) |*h, *c, *r, i| {
         h.* = lerp(0.004, 0.010, loose) * broad[i] + lerp(0.0009, 0, loose) * drawn[i] + lerp(0.0010, 0.0050, loose) * uneven[i] + 0.0004 * grain[i];
-        // What was ridden lies under its own dust; broken earth shows its darker inside.
         const dusty = smooth(-2.4, 1.0, 0.6 * broad[i] + 0.12 * drawn[i] + 0.25 * uneven[i] - 1.5 * loose);
         c.* = shade(mix(soil.earth, soil.dust, dusty), 1 + 0.05 * uneven[i] + 0.08 * grain[i] + 0.03 * drawn[i]);
         const on = loose * smooth(0, 0.004, clods.inside[i]);
@@ -52,7 +46,6 @@ pub fn laid(m: material.Maker, soil: Soil, loose: f32, stones: []const gravel.Ra
     }
     const bare = try m.gpa.dupe(f32, out.height);
     try gravel.stones(m, out, stones, 6);
-    // Dust lies on the stones too, most on what hardly stands out.
     for (out.height, bare, out.color, grain, uneven) |h, b, *c, g, u| {
         const up = h - b;
         if (up > 0) c.* = mix(c.* * soil.rust, shade(soil.dust, 0.95 + 0.08 * g), std.math.clamp(smooth(0.014, 0.001, up) * 0.65 + 0.22 + 0.08 * u, 0, 0.9));

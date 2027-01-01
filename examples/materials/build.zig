@@ -14,7 +14,6 @@ pub fn build(b: *std.Build) void {
     uses.append(b.allocator, .{ .material = "shown", .textures = made }) catch @panic("OOM");
     if (strewn) |other| uses.append(b.allocator, .{ .material = "stones", .textures = bagel.makeMaterial(b, b.path(b.fmt("materials/{s}.zig", .{other})), texels) }) catch @panic("OOM");
 
-    // Both run the recipe too: the shapes for its relief, and `zig build look` for a quick picture of it alone.
     const shapes = b.addRunArtifact(tool(b, "shapes", recipe));
     const files = shapes.addOutputDirectoryArg("shapes");
     if (beside) |folder| {
@@ -38,7 +37,7 @@ pub fn build(b: *std.Build) void {
     }) catch @panic("OOM");
     const options = b.addOptions();
     options.addOption(bool, "beside", beside != null);
-    bagel.addGame(b, .{ .name = "materials", .root = b.path("game.zig"), .use = &.{ bagel.layered, bagel.varied }, .meshes = meshes.items, .data = &.{.{ .name = "options", .file = options.getOutput() }} });
+    bagel.addGame(b, .{ .name = "materials", .root = b.path("game.zig"), .use = &.{ bagel.layered, bagel.varied, bagel.glass }, .meshes = meshes.items, .data = &.{.{ .name = "options", .file = options.getOutput() }} });
 }
 
 fn tool(b: *std.Build, name: []const u8, recipe: std.Build.LazyPath) *std.Build.Step.Compile {

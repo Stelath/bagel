@@ -1,7 +1,3 @@
-//! `world <output folder> <water file> [kind[=baked mesh]]...`: writes the sample's world, one island of 1024 m with three places on it, each laid
-//! out in the frame of the camera that looks at it (sites/). `kind`s are the meshes the build found; the rest of what the
-//! places ask for is left out. The falls' water is traced against the kinds given with a mesh (pour.zig). The files are the engine's (src/world/format.zig).
-
 const std = @import("std");
 const format = @import("world_format");
 const noise = @import("noise");
@@ -15,12 +11,10 @@ const region_side = 16;
 const low = -14;
 const high = 60;
 
-/// How much of each ground layer a texel holds; the names are the maps' and the ground sets'.
 pub const Cover = struct {
     sand: f32 = 0,
     crust: f32 = 0,
     meadow: f32 = 0,
-    /// The headland's long grass, where it is green and where it is dry.
     turf: f32 = 0,
     straw: f32 = 0,
     litter: f32 = 0,
@@ -29,7 +23,6 @@ pub const Cover = struct {
 };
 const layers = @typeInfo(Cover).@"struct".field_names;
 
-/// What a site places its objects through.
 pub const Scene = struct {
     gpa: std.mem.Allocator,
     kinds: []const []const u8,
@@ -41,14 +34,10 @@ pub const Scene = struct {
     pub const Placed = struct { kind: u32, instance: format.Instance };
     pub const Options = struct {
         scale: f32 = 1,
-        /// Radians about the vertical.
         turn: f32 = 0,
-        /// Metres over the ground, or with `level` over the still sea.
         lift: f32 = 0,
         level: bool = false,
-        /// Lean with the ground, 0 upright to 1 square to it.
         lean: f32 = 0,
-        /// A rotation in place of `turn` and `lean`, in the frame's axes: right, up, back.
         rotation: ?[4]f32 = null,
     };
 
@@ -66,17 +55,14 @@ pub const Scene = struct {
         return s.ground.height(w[0], w[1]);
     }
 
-    /// Puts one `kind` at a place in the site's frame; nothing if the build has no such mesh.
     pub fn add(s: *Scene, kind: []const u8, right: f32, ahead: f32, o: Options) !void {
         const k = s.index(kind) orelse return;
         const w = s.frame.world(right, ahead);
         if (@max(@abs(w[0]), @abs(w[1])) >= size / 2) return error.PlacedOutsideTheWorld;
-        // The frame's right, up and back are x, y and z turned by this about the vertical.
         const facing = aboutUp(-s.frame.yaw - std.math.pi / 2.0);
         var q = if (o.rotation) |r| multiply(facing, r) else multiply(facing, aboutUp(o.turn));
         if (o.lean > 0) {
             const n = s.ground.normal(w[0], w[1]);
-            // Halfway between up and the leaned normal gives the rotation from one to the other.
             const l = [3]f32{ n[0] * o.lean, 1 + (n[1] - 1) * o.lean, n[2] * o.lean };
             const len = @sqrt(l[0] * l[0] + l[1] * l[1] + l[2] * l[2]);
             const h = [3]f32{ l[0] / len, l[1] / len + 1, l[2] / len };
@@ -95,7 +81,6 @@ pub const Scene = struct {
     }
 };
 
-/// Quaternions, xyz then w.
 fn aboutUp(a: f32) [4]f32 {
     return .{ 0, @sin(a / 2), 0, @cos(a / 2) };
 }
@@ -109,7 +94,6 @@ fn multiply(a: [4]f32, b: [4]f32) [4]f32 {
     };
 }
 
-/// The island away from the three places: low land in grass and a shelving shore.
 fn island(x: f32, z: f32) f32 {
     const wander = 22 * noise.fbm(x / 160, z / 160, 1, 3, 0.5);
     const d = 385 - std.math.hypot(@max(@abs(x) - 250, 0), @max(@abs(z) - 250, 0)) * 2.6 + wander - 130;

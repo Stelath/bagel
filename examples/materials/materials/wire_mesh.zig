@@ -1,12 +1,9 @@
-//! Woven steel wire with holes between: bare metal, dull where dirt has gathered at the crossings.
-
 const std = @import("std");
 const material = @import("material");
 const smooth = material.smooth;
 
 pub const size = .{ 0.4, 0.4 };
 
-/// Metres from wire to wire, and half a wire's thickness.
 const pitch = 0.025;
 const radius = 0.0028;
 
@@ -19,7 +16,6 @@ pub fn make(m: material.Maker) !material.Surface {
         const right, const up = m.place(i);
         const x = right * size[0] / pitch;
         const y = up * size[1] / pitch;
-        // Each wire goes over one and under the next.
         const down = wire(x, y);
         const across = wire(y, x + 1);
         const h = @max(down, across);
@@ -33,7 +29,6 @@ pub fn make(m: material.Maker) !material.Surface {
     return out;
 }
 
-/// The height of the wire that runs along `t`, both in wires from the corner; -1 where there is none.
 fn wire(s: f32, t: f32) f32 {
     const n = @floor(s);
     const off = (s - n - 0.5) * pitch / radius;

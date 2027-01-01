@@ -1,4 +1,3 @@
-//! Shots lit by fire, lamps and signs, and the titles.
 const std = @import("std");
 const bagel = @import("bagel");
 const kit = @import("kit.zig");
@@ -13,7 +12,6 @@ const turned = stage.turned;
 const splat = stage.splat;
 const place = stage.place;
 
-/// Night: no sun, no sky, and an exposure to see lamps by.
 fn night(s: *Stage, exposure: f32) void {
     air.airless(s);
     s.environment.time_of_day = 0;
@@ -26,7 +24,6 @@ fn lit(s: *Stage, lamps: []const bagel.Lamp) !void {
     s.lamps = try s.a.dupe(bagel.Lamp, lamps);
 }
 
-/// The film's name, white on black.
 pub fn title(s: *Stage) !void {
     air.airless(s);
     s.turns = &.{};
@@ -34,7 +31,6 @@ pub fn title(s: *Stage) !void {
     s.environment.lens = .{};
     s.environment.exposure = 13.7;
     s.keys = &.{.{ .at = .{ 0, 0, 14 } }};
-    // Straight strokes from one place to another, and rounds by their middle, their radii and the degrees they go from and to; a letter is 1 high.
     const lines = [_][4]f32{
         .{ 0, 0, 0, 1 },            .{ 0, 1, 0.36, 1 },    .{ 0, 0.52, 0.38, 0.52 },    .{ 0, 0, 0.38, 0 },
         .{ 0.96, 0, 1.38, 1 },      .{ 1.80, 0, 1.38, 1 }, .{ 1.12, 0.34, 1.64, 0.34 }, .{ 2.80, 0.21, 2.84, 0.46 },
@@ -65,7 +61,6 @@ pub fn title(s: *Stage) !void {
     _ = try s.add(.{ 0.95, 0.95, 0.95 }, it);
 }
 
-/// Everything in fire's red.
 fn reddened(s: *Stage) void {
     s.environment.grade.white = .{ 2.4, 0.55, 0.16 };
     s.environment.grade.saturation = 1.35;
@@ -83,7 +78,6 @@ pub fn houseFire(s: *Stage) !void {
     var house = s.shape();
     try house.box(.{ 1, -0.1, -4 }, .{ 16, 0.2, 8 }, stage.no_turn);
     try house.box(.{ 1, 3.4, -4 }, .{ 16, 0.2, 8 }, stage.no_turn);
-    // Its wall, but for a door and two windows.
     for ([_][4]f32{ .{ -3.2, 5.2, 0, 3.4 }, .{ 0.0, 1.2, 0, 0.9 }, .{ 0.0, 1.2, 2.1, 1.3 }, .{ 2.0, 1.8, 0, 3.4 }, .{ 3.6, 1.4, 0, 0.9 }, .{ 3.6, 1.4, 2.1, 1.3 }, .{ 6.6, 4.6, 0, 3.4 } }) |b| try house.box(.{ b[0], b[2] + b[3] / 2, -7 }, .{ b[1], b[3], 0.2 }, stage.no_turn);
     try house.box(.{ -2.4, 0.45, -3.0 }, .{ 1.6, 0.9, 1.0 }, turned(12, 0, 0));
     _ = try s.add(.{ 0.3, 0.27, 0.24 }, house);
@@ -144,7 +138,6 @@ pub fn sparkTunnel(s: *Stage) !void {
     _ = try s.add(.{ 0.24, 0.2, 0.16 }, hall);
     const man = try kit.person(s, .{ .top = kit.black, .legs = kit.black }, .spread);
     try man.put(s, .{ .position = .{ 0, 0, -12 }, .scale = 1, .rotation = turned(180, 0, 0) });
-    // What a wheel of burning wire throws off: each spark flies from the ring, and falls.
     s.sparks = try s.glowing(.rod, 0, .{ 60000, 26000, 5000 }, 900);
     s.move = struct {
         fn move(st: *Stage, t: f32) !void {
@@ -165,25 +158,20 @@ pub fn sparkTunnel(s: *Stage) !void {
     }.move;
 }
 
-/// `along` metres down the ice run of assets/ice.py, `right` of its middle and `up`.
 fn onIce(along: f32, right: f32, up: f32) V {
     const bend = 75.0;
     const a = along / bend;
     return .{ -bend * (1 - @cos(a)) + right * @cos(a), up, -bend * @sin(a) - right * @sin(a) };
 }
 
-/// Feet first down an ice run at night, a yellow lamp over it and small white ones in it.
 pub fn nightRun(s: *Stage) !void {
     night(s, 6.4);
-    // A street lamp near by is some thirty times as wide as the sun.
     s.app.renderer.shadows.wide = 30;
     s.turns = &.{};
-    // From the left wall over to the right one, as the bend throws him: frame, right, up, and how he looks.
     const rides = [_][6]f32{ .{ 0, -0.70, 0.44, -10.3, 23.2, 17 }, .{ 7, -0.10, 0.42, -21.9, 16.0, -4 }, .{ 15, 0.85, 0.70, -31.3, 10.2, -36 }, .{ 23, 1.05, 0.84, -38.8, 9.5, -46 }, .{ 30, 1.12, 0.88, -42.1, 4.8, -51 }, .{ 37, 1.12, 0.88, -46.0, 3.1, -50 }, .{ 42, 1.08, 0.86, -51.4, 2.8, -48 } };
     const keys = try s.a.alloc(stage.Key, rides.len);
     for (keys, rides) |*k, o| k.* = .{ .frame = o[0], .at = onIce(o[0], o[1], o[2]), .yaw = o[3], .pitch = o[4], .roll = o[5] };
     s.keys = keys;
-    // Every lamp but the small ones burns yellow; the print has that, so that their light can be plain.
     const print: V = .{ 1, 0.40, 0.10 };
     s.environment.grade.white = print;
     const white: V = V{ 120, 165, 270 } / print;
@@ -191,7 +179,6 @@ pub fn nightRun(s: *Stage) !void {
         .{ .position = onIce(15.5, -0.5, 2.4), .light = white, .radius = 0.12, .reach = 16 },
         .{ .position = onIce(32, -0.5, 2.4), .light = white, .radius = 0.12, .reach = 16 },
         .{ .position = onIce(48.5, -0.5, 2.4), .light = white, .radius = 0.12, .reach = 16 },
-        // The far lamp's body, so that no ray takes it for a light of its own; the scene's sun is its light.
         .{ .position = .{ 0, 0, 0 }, .light = splat(0.01), .radius = 0.6, .reach = 90, .highlight = 0 },
     });
     try s.glow(.box, 1, V{ 2000, 2900, 4600 } / print, &.{ .{ .at = onIce(15.5, -0.5, 2.5), .size = 0.07 }, .{ .at = onIce(32, -0.5, 2.5), .size = 0.07 }, .{ .at = onIce(48.5, -0.5, 2.5), .size = 0.07 } });
@@ -199,16 +186,13 @@ pub fn nightRun(s: *Stage) !void {
     s.move = struct {
         fn move(st: *Stage, t: f32) !void {
             const from = st.eye(t).at;
-            // He passes under a lamp that stands behind the boards. It is the scene's sun, which alone throws shadows: they sweep over the ice as he goes.
             const way = onIce(24, 6.5, 9) - from;
             const far = bagel.math.length(way);
             const at = camera.sunAt(std.math.atan2(way[0], -way[2]) * std.math.deg_per_rad, std.math.asin(way[1] / far) * std.math.deg_per_rad);
             const e = &st.app.environment;
             e.latitude = at.latitude;
             e.time_of_day = at.hour;
-            // A house by the run hides it at first, and a wood later on.
             e.sun_illuminance = 58000 / (far * far) * (0.04 + 0.96 * smooth(7, 13, t)) * (1 - 0.5 * smooth(28, 42, t));
-            // Another far down the hill stays ahead of him: frame, degrees from straight ahead, and up.
             const seen = [_][3]f32{ .{ 0, -17, 49 }, .{ 7, -25, 47 }, .{ 15, -48, 45 }, .{ 30, -65, 50 }, .{ 42, -79, 52 } };
             var i: usize = 0;
             while (i + 2 < seen.len and t > seen[i + 1][0]) i += 1;
@@ -216,7 +200,6 @@ pub fn nightRun(s: *Stage) !void {
             const turn = turned(std.math.lerp(seen[i][1], seen[i + 1][1], along), std.math.lerp(seen[i][2], seen[i + 1][2], along), 0);
             const there = from + bagel.math.rotate(turn, .{ 0, 0, -60 });
             st.lamps[3].position = there;
-            // It lights the ice at the right, until the boards hide it there.
             st.lamps[3].light = splat(4.5e5 * (1 - 0.8 * smooth(18, 36, t)));
             try st.put(st.movers[0], .{ .position = there, .scale = 0.6, .rotation = stage.no_turn });
         }

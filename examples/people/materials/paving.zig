@@ -1,4 +1,3 @@
-//! Concrete slabs, a little worn.
 const material = @import("material");
 
 pub const size = .{ 2, 2 };

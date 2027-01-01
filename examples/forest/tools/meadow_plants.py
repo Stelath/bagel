@@ -1,11 +1,3 @@
-# Models the meadow's plants that a strip of grass cannot be, from numbers alone (no scan is read), and writes each as
-# <output folder>/meadow_<name>.glb:
-#   foxtail    a stand of tan spikes on long stalks
-#   bloom      a cream globe of ruffled petals on a leafy stem
-#   lily       orange cups of pointed petals
-#   buttercup  a spray of small yellow flowers
-#   panicle    grass in seed: loose heads over a few long leaves
-# blender --background --factory-startup --python-exit-code 1 --python meadow_plants.py -- "<assets>/converted"
 import math
 import os
 import sys
@@ -16,7 +8,6 @@ import numpy as np
 rng = np.random.default_rng(11)
 UP = np.array([0.0, 0.0, 1.0])
 
-# Each swatch runs along its part, sRGB from the base to the tip.
 SWATCHES = {
     "stem": ("#3c5a1c", "#86a03c"),
     "leaf": ("#2c4f16", "#7ea436"),
@@ -29,14 +20,13 @@ SWATCHES = {
     "straw": ("#66782e", "#a8a262"),
     "dark": ("#24380f", "#3f5c1e"),
 }
-SIDE = 128  # the engine takes square textures with a power of two a side
+SIDE = 128
 CELL = 8
 NAMES = list(SWATCHES)
 HEADS = ("tan", "rust", "cream", "ivory", "orange", "yellow")
 
 
 def palette():
-    """An image with a column a swatch, its base at v = 0."""
     px = np.ones((SIDE, SIDE, 4), np.float32)
     for k, name in enumerate(NAMES):
         a, b = ([int(c[i : i + 2], 16) / 255 for i in (1, 3, 5)] for c in SWATCHES[name])
@@ -53,7 +43,6 @@ def unit(v):
 
 
 def frame(axis):
-    """Two directions square to `axis`."""
     a = unit(np.cross(axis, UP if abs(axis[2]) < 0.9 else np.array([1.0, 0, 0])))
     return a, np.cross(axis, a)
 
@@ -63,7 +52,6 @@ class Plant:
         self.p, self.n, self.uv, self.f, self.head = [], [], [], [], []
 
     def add(self, p, n, swatch, v, faces, wound=False):
-        """Each face's front is the side its normals are on, unless they are `wound` already."""
         p, n = np.asarray(p, float), np.asarray(n, float)
         if not wound:
             faces = [f if np.dot(np.cross(p[f[1]] - p[f[0]], p[f[-1]] - p[f[0]]), n[list(f)].sum(0)) >= 0 else f[::-1] for f in faces]
@@ -89,7 +77,6 @@ class Plant:
         self.add(rings, normals, swatch, np.repeat(np.linspace(*v, m), sides), faces)
 
     def ribbon(self, path, across, width, swatch, normal=None, v=(0, 1)):
-        """A strip along `path`, `width` across at each point, pointed where that is 0."""
         p, n = [], []
         for k, q in enumerate(path):
             axis = unit(path[min(k + 1, len(path) - 1)] - path[max(k - 1, 0)])
@@ -101,7 +88,6 @@ class Plant:
         v = np.repeat(np.linspace(*v, len(path)), 2)
         self.add(p, n, swatch, v, faces, swatch in HEADS)
         if swatch in HEADS:
-            # A petal's inner side, open to the sky.
             self.add(p, [unit(UP - 0.7 * q) for q in n], swatch, v, [f[::-1] for f in faces], True)
 
     def blade(self, root, turn, height, reach, width, swatch="leaf", segments=5):
@@ -135,7 +121,6 @@ class Plant:
 
 
 def stalk(root, turn, height, lean, points=5):
-    """A stem's path, leaning towards `turn` and bending over a little more at the top."""
     out = np.array([math.cos(turn), math.sin(turn), 0])
     return [root + UP * height * t + out * lean * height * t * t for t in np.linspace(0, 1, points)]
 
@@ -159,7 +144,6 @@ def foxtail():
         shape = [0.45, 0.9, 1, 1, 0.97, 0.9, 0.72, 0.2]
         colour = "rust" if rng.random() < 0.3 else "tan"
         plant.tube(spine, [fat * s * rng.uniform(0.86, 1.12) for s in shape], colour, 7, (0.05, 0.75))
-        # Bristles break the outline and catch the light.
         a, b = frame(axis)
         for _ in range(230):
             t, w = rng.uniform(0.02, 0.98), rng.uniform(0, math.tau)
@@ -176,7 +160,6 @@ def foxtail():
 
 
 def petal(plant, centre, axis, turn, size, start, end, swatch, broad=0.62, ruffle=0.12, segments=4):
-    """A petal `size` long from `centre`, `start` radians away from `axis` at its base and `end` at its tip."""
     a, b = frame(axis)
     out = a * math.cos(turn) + b * math.sin(turn)
     across = -a * math.sin(turn) + b * math.cos(turn)
@@ -187,7 +170,6 @@ def petal(plant, centre, axis, turn, size, start, end, swatch, broad=0.62, ruffl
         path.append(q + out * rng.uniform(-ruffle, ruffle) * size * 0.4)
     t = np.linspace(0, 1, segments + 1)
     width = size * broad * np.sin(np.pi * np.clip(0.12 + 0.80 * t, 0, 1)) * rng.uniform(0.9, 1.1)
-    # Turned outwards, so that a head shades as one round thing.
     plant.ribbon(path, across, width, swatch, lambda p: unit(unit(p - centre + axis * size * 0.05) + 0.35 * out + 0.25 * UP), (0.1, 1))
 
 
@@ -270,8 +252,6 @@ def main():
         texture.image = image
         links.new(texture.outputs["Color"], shader.inputs["Base Color"])
         if name == "meadow_leaf":
-            # The exporter reads this as an alpha test, which with two sides is what the engine lights and tints as
-            # leaves. Heads have none, and keep their own colour.
             cut = nodes.new("ShaderNodeMath")
             cut.operation = "GREATER_THAN"
             cut.inputs[1].default_value = 0.5

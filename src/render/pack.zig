@@ -1,69 +1,39 @@
-//! Loose ground that lies on firm ground and gives way: snow, sand, mud. What moves through it ploughs it aside, it packs
-//! down under weight, piles up in lumps and slides where it is too steep, and what became of it stays. It is a layer of its
-//! own over any scene: a surface the game gives as heights, `deep` metres over what the game draws beneath.
-//!
-//! It is cells of 1 cm in a square of 20 m that goes with the eye (`Loose`: as fine as the quality has it), in tiles of 16,
-//! of which only those run that something touches or that still slide (shaders/packtiles.slang, packpress.slang,
-//! packflow.slang), and four times as wide ones in one of 82 m that remember what went on further off (packshape.slang).
-//! It is drawn as squares of a grid, finer the nearer (packdraw.slang), in the visibility pass and again to shade it, with
-//! the terrain's id.
-//!
-//! shortcut: past the 82 m tracks are forgotten; keep them in the game's own heights once a scene comes back to one.
-
 const std = @import("std");
 const gpu = @import("../gpu.zig");
 const Shading = @import("shading.zig").Shading;
-const math = @import("../math/math.zig");
+const math = @import("math");
 const lod = @import("lod.zig");
 const render = @import("renderer.zig");
 const grains = @import("grains.zig");
 const shared = @import("shared.zig");
 
-/// What loose ground and grains may cost: `App.setQuality` picks these.
 pub const Loose = struct {
-    /// Metres along a cell of loose ground. A change of it starts the ground anew, without its tracks.
     cell: f32 = 0.01,
-    /// Fine grains thrown for each that a game asks for, wider where fewer; clods stay as many.
     grains: f32 = 1,
 };
 
 pub const Desc = struct {
-    /// World x and z of the first height, metres between them, and how many along x and along z.
     corner: [2]f32,
     spacing: f32,
     size: [2]u32,
-    /// Of the undisturbed surface, a row along x at a time. Drawn rounded off between them.
     heights: []const f32,
-    /// Metres down to the firm ground.
     deep: f32 = 0.3,
-    /// The share of light it sends on, linear: 0.8 to 0.9 for fresh snow.
     colour: [3]f32,
     roughness: f32 = 0.9,
-    /// Metres the undisturbed surface goes up and down over a few centimetres, as wind and sun leave it.
     uneven: f32 = 0.002,
-    /// Rise over run that loose matter stays on, and settled matter; what was pressed stands steeper.
     lies: f32 = 0.78,
     stands: f32 = 1.7,
-    /// The share of what is pressed that packs down and is not ploughed aside: fresh powder half, wet sand next to none.
     packs: f32 = 0.45,
-    /// Kilograms a cubic metre of it, loose: 60 to 150 for fresh snow, 1500 for dry sand.
     weighs: f32 = 120,
-    /// What flies off it, up to four, finest first. Whatever grains come down on it lie on it from then on, and wind over
-    /// about 5 m/s drives the first two along its surface.
     flies: []const Flyer = &.{},
 };
 
-/// Grains that fly off where it is ploughed fast.
 pub const Flyer = extern struct {
-    /// Into the kinds `App.drawGrains` was given.
     kind: u32 = 0,
-    /// The share of what is ploughed aside.
     part: f32 = 0,
-    /// Radii in metres, smallest and largest.
     size: [2]f32 = @splat(0),
 };
 
-/// Mirrors `Pack` in shaders/pack.slang.
 pub const Row = extern struct {
     ground: [4]f32,
     look: [4]f32,
@@ -87,26 +57,19 @@ const side = 2048;
 const tile = 16;
 const tiles = side / tile;
 const moving = 4096;
-/// Times a frame that it slides.
 const slides = 6;
-/// Frames it goes on after the last solid was given.
 const settles = 180;
-/// Metres a second of wind below which none of it moves, and places a frame that a stronger one is tried at.
 const calm = 4;
 const lifts = 24576;
 
-/// Quads along each square drawn, and the most pixels one may be wide for each that `threshold_px` allows to be off.
 const quads = 32;
 const quad_px = 2.4;
 const levels = 11;
-/// Of a cell, the narrowest quad: the surface runs smoothly from cell to cell, and steep walls show the quads.
 const finest = 0.25;
 const max_nodes = 16384;
 
-/// A square drawn: its first corner, metres between vertices, how far off the next coarser takes over.
 const Node = [4]f32;
 
-/// What laying a `Desc` takes, its heights copied.
 const Laid = struct {
     desc: Desc,
     row: Row,
@@ -143,7 +106,6 @@ const Laid = struct {
 pub const Pack = struct {
     desc: Desc,
     row: Row,
-    /// As the game gave them.
     flies: [4]Flyer,
     steepest: f32,
     uniform: gpu.Buffer,
@@ -151,19 +113,16 @@ pub const Pack = struct {
     shape: gpu.Texture,
     farther: gpu.Texture,
     solid_rows: gpu.Buffer,
-    /// The cells, `Heap` in shaders/pack.slang, what falls on each, and their tiles.
     heaps: gpu.Buffer,
     fallen: gpu.Buffer,
     lively: gpu.Buffer,
     places: gpu.Buffer,
     listed: gpu.Buffer,
     tile_args: gpu.Buffer,
-    /// What only its passes know.
     inner: [3]gpu.Buffer,
     wake: Pass,
     list: Pass,
     press: Pass,
-    /// With grains about: the same that throws some, what takes in those that landed or came down unseen, and the wind.
     traded: ?Traded = null,
     send: Pass,
     take: Pass,
@@ -175,19 +134,16 @@ pub const Pack = struct {
     args: gpu.Buffer,
     id: gpu.RenderPipeline,
     id_group: gpu.BindGroup,
-    /// Without and with weather.
     shade: [2]Shading,
     shade_group: gpu.BindGroup,
     solids: [grains.max_solids]grains.SolidRow = undefined,
-    /// Frames left to run.
     awake: u32 = settles,
 
     const Traded = struct { with: gpu.Buffer, press: Pass, landed: Pass, meet: Pass, lift: Pass };
     const Pass = struct { pipeline: gpu.ComputePipeline, group: gpu.BindGroup };
 
-    /// `view` is the renderer's own.
     pub fn init(d: *gpu.Device, allocator: std.mem.Allocator, desc: Desc, view: gpu.Buffer, sky_bindings: []const gpu.Binding, sky: []const gpu.Resource) !Pack {
-        if (@import("build_options").gpu == .webgpu) return error.PackOnTheWeb; // its heights are 32-bit floats
+        if (@import("build_options").gpu == .webgpu) return error.PackOnTheWeb;
         const laid: Laid = try .of(allocator, desc);
         errdefer allocator.free(laid.desc.heights);
         const n = desc.size;
@@ -238,7 +194,6 @@ pub const Pack = struct {
             .vertex_entry = "vs_main",
             .fragment_entry = "fs_main",
             .color_format = .rgba16_float,
-            // Over the depth the id pipeline left, from the same vertex shader.
             .depth = .{ .compare = .greater_equal, .write = false },
             .cull_mode = .back,
             .bindings = bindings[0 .. drawn.len + sky_bindings.len],
@@ -282,7 +237,6 @@ pub const Pack = struct {
         };
     }
 
-    /// Lays `desc`, of as many heights, in its place and in its memory.
     pub fn again(self: *Pack, d: *gpu.Device, allocator: std.mem.Allocator, desc: Desc) !void {
         const laid: Laid = try .of(allocator, desc);
         allocator.free(self.desc.heights);
@@ -304,14 +258,12 @@ pub const Pack = struct {
         self.nodes.deinit(allocator);
     }
 
-    /// In place of any before, as `Grains.setSolids`.
     pub fn setSolids(self: *Pack, solids: []const grains.Solid) void {
         self.row.solids = @intCast(@min(solids.len, grains.max_solids));
         for (solids[0..self.row.solids], self.solids[0..self.row.solids]) |s, *row| row.* = .of(s);
         if (solids.len > 0) self.awake = settles;
     }
 
-    /// Whether it may throw grains this frame, for which those must move.
     pub fn throws(self: *const Pack, wind: f32) bool {
         return self.row.flyers > 0 and (self.awake > 0 or wind > calm);
     }
@@ -337,8 +289,6 @@ pub const Pack = struct {
         return self.traded.?;
     }
 
-    /// What `view` sees of it, and what has happened to it in the `seconds` since the last frame; `grainy` when grains have
-    /// just moved.
     pub fn move(self: *Pack, d: *gpu.Device, allocator: std.mem.Allocator, frame: *gpu.Frame, r: *render.Renderer, view: lod.View, seconds: f32, grainy: bool) !void {
         const p = &self.row;
         try self.select(allocator, view, r.loose.cell);
@@ -381,7 +331,6 @@ pub const Pack = struct {
         p.fresh = 0;
     }
 
-    /// With its id, or shaded: `weather` then.
     pub fn draw(self: *const Pack, pass: *gpu.RenderPass, weather: ?bool, guides: bool) void {
         pass.setPipeline(if (weather) |w| self.shade[@intFromBool(w)].of(guides) else self.id);
         pass.setBindGroup(if (weather != null) self.shade_group else self.id_group);
@@ -419,7 +368,6 @@ pub const Pack = struct {
         if (self.nodes.items.len < max_nodes) try self.nodes.append(allocator, .{ x, z, between, reach });
     }
 
-    /// Of the undisturbed surface, near enough.
     pub fn height(self: *const Pack, x: f32, z: f32) f32 {
         var at: [2]usize = undefined;
         for (&at, [_]f32{ x, z }, self.desc.corner, self.desc.size) |*i, p, first, n| i.* = @intFromFloat(std.math.clamp(@round((p - first) / self.desc.spacing), 0, @as(f32, @floatFromInt(n - 1))));

@@ -1,23 +1,8 @@
-//! The sky and the haze, for the seam in shaders/sky.slang: the tables of Hillaire 2020 (shaders/air.slang), each
-//! drawn by a full-screen fragment pass into an `rgba16_float` texture and rebuilt only when what it depends on
-//! changes. Sizes and parameterisations are the paper's reference implementation's.
-//!
-//! | Table | Texels | Across, down | Rebuilt when |
-//! |---|---|---|---|
-//! | Transmittance | 256 x 64 | Bruneton's distance to the top, height | the air or the ground's albedo changes |
-//! | Multiple scattering | 32 x 32 | sun's cosine, height | as transmittance |
-//! | Sky view | 192 x 108 | azimuth from the sun (square root), angle from the horizon (squared, sky above, ground below) | also the sun moves, or the camera's height by more than 10 m or a tenth |
-//! | Irradiance | 32 x 32, below the sky view | normal's azimuth from the sun 0 to pi, angle from straight up | with the sky view |
-//! | Haze | 32 layers of 32 x 32, 8 across, below the irradiance | the view's pixels, distance 32 km ((k + 1) / 32)^2 | also the camera moves |
-//!
-//! The last three share one 256 x 536 texture, so that a shading pass samples one texture for the sky, with the cloud
-//! map (src/render/clouds.zig) below them, written once.
-//!
-//! Values are per unit of the sun's illuminance outside the atmosphere, so the sun's strength alone changes nothing.
+//! The tables of Hillaire 2020, with its reference implementation's sizes and parameterisations.
 
 const std = @import("std");
 const gpu = @import("../gpu.zig");
-const math = @import("../math/math.zig");
+const math = @import("math");
 const shared = @import("shared.zig");
 const environment = @import("environment.zig");
 const render = @import("renderer.zig");
@@ -26,72 +11,48 @@ const gi = @import("gi.zig");
 const clouds = @import("clouds.zig");
 const planets = @import("planet.zig");
 
-/// The seam's bindings, which come last in every pipeline that imports shaders/sky.slang: the `shared.Sky`
-/// uniform, the sky texture and its sampler, then the sun's shadows, then the indirect light. A pipeline that does
-/// not shade, so reads neither, binds only `own_bindings`. A game with `bagel.planet` has that package's after them.
 pub const own_bindings = [_]gpu.Binding{ .uniform, .texture, .sampler };
 pub const bindings = own_bindings ++ shadow.bindings ++ gi.Light.bindings ++ (if (round) planets.bindings else [0]gpu.Binding{});
 const round = @import("build_options").planet;
 
-/// As in shaders/air.slang.
 const transmittance_size = .{ 256, 64 };
 const multiscattering_size = 32;
 const sky_view_size = .{ 192, 108 };
 const irradiance_size = 32;
 const dome_size = 32;
-/// The haze's layers side by side, not a texture array: one pass draws them all, where a pass per layer took
-/// 1.2 ms on Metal in pass overheads alone and ran the layers one after another.
 const haze_atlas = .{ 256, 128 };
-/// air.slang's CLOUD_ROW: the cloud map below the tables, and below that what a thick cloud lets through (plume.zig). Four times
-/// the tables' height, so that their coordinates go by a power of two exactly.
 const cloud_row = sky_view_size[1] + irradiance_size + haze_atlas[1];
 const tables_size = .{ haze_atlas[0], (if (@import("build_options").plumes) 4 else 2) * cloud_row };
 
-/// Seconds the clouds' cover and depth, which the irradiance table depends on, are held between changes.
 pub const cloud_step = 0.5;
 
-/// The sky-view table is rebuilt when the camera's height moves further than this from the height it was built
-/// for, in km, or than `height_share` of that height.
 const height_step = 0.01;
 const height_share = 0.1;
 
 pub const Sky = struct {
     device: *gpu.Device,
-    /// `shared.Sky`, rewritten each frame; `shared.Air`, rewritten for the passes that draw.
     uniform: gpu.Buffer,
     air: gpu.Buffer,
     transmittance: gpu.Texture,
     multiscattering: gpu.Texture,
     sky_view: gpu.Texture,
-    /// The seam's: the sky view above the irradiance table, then the haze.
     tables: gpu.Texture,
-    /// Linear, clamped to the edges.
     sampler: gpu.Sampler,
-    /// Drawn by the renderer's `shadow.Cascades`.
     shadows: shadow.Maps,
-    /// Drawn by the renderer's `gi.Clipmap`.
     gi: gi.Light,
-    /// With `bagel.planet`, and the table of the whole sky's light on level ground, which only it reads.
     planet: ?planets.Planet = null,
     dome: ?struct { texture: gpu.Texture, pipeline: gpu.RenderPipeline, group: gpu.BindGroup } = null,
     pipelines: [4]gpu.RenderPipeline,
-    /// The sky pass's variant under cloud (shaders/skylight.slang built with WEATHER).
     skylight_weather: gpu.RenderPipeline,
     haze_pipeline: gpu.RenderPipeline,
-    /// The clouds' cover and depth everything is drawn for: the weather's, once `cloud_step` seconds have passed since
-    /// they last changed. And when they did, null before.
     clouds: [2]f32 = .{ 0, 0 },
     clouds_at: ?f64 = null,
-    /// Whether the last `update` had weather, so the shaders' weather variants are to be drawn.
     weather: bool = false,
-    /// The transmittance, multiple-scattering, sky-view, sky and haze passes'.
     groups: [5]gpu.BindGroup,
-    /// What the tables were last built for; null before the first frame.
     built: ?struct {
         atmosphere: environment.Atmosphere,
         albedo: math.Vec3,
         sun: math.Vec3,
-        /// km, of the sky view.
         camera_radius: f32,
         view_proj: math.Mat4,
         clouds: [2]f32,
@@ -116,7 +77,6 @@ pub const Sky = struct {
             .haze_pipeline = undefined,
             .groups = undefined,
         };
-        // Each pass's bindings are a prefix of shaders/atmosphere.slang's; the sky pass is shaders/skylight.slang.
         const all = [_]gpu.Binding{ .uniform, .texture, .sampler, .texture };
         for (&self.pipelines, [_][:0]const u8{ "fs_transmittance", "fs_multiscattering", "fs_sky_view", "fs_main" }, [_]usize{ 1, 3, 4, 3 }, 0..) |*p, entry, count, i| {
             p.* = try d.createRenderPipeline(.{
@@ -140,8 +100,6 @@ pub const Sky = struct {
             self.dome = .{ .texture = try d.createTexture(.{ .width = dome_size, .height = dome_size, .format = .rgba16_float, .usage = target }), .pipeline = pipeline, .group = try d.createBindGroup(pipeline, &tables) };
             self.planet = try .init(d, .{ self.transmittance, self.multiscattering, self.dome.?.texture });
         }
-        // The cloud map below the tables, which the passes then draw over, each keeping what it does not draw.
-        // shortcut: the page allocator, since a renderer is made without one; pass the engine's when it is.
         const allocator = std.heap.page_allocator;
         const map = try clouds.map(allocator);
         defer allocator.free(map);
@@ -153,17 +111,13 @@ pub const Sky = struct {
         return self;
     }
 
-    /// The seam's resources, in `bindings` order.
     pub fn resources(self: *const Sky) [bindings.len]gpu.Resource {
         return [_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .texture = self.tables }, .{ .sampler = self.sampler } } ++ self.shadows.resources() ++ self.gi.resources() ++ (if (round) self.planet.?.resources() else [0]gpu.Resource{});
     }
 
-    /// Writes the seam's uniform for `e` and `view`, and draws into `frame`, before anything that shades, the
-    /// tables they have made stale.
     pub fn update(self: *Sky, frame: *gpu.Frame, e: environment.Environment, view: render.View, salt: u32) void {
         const a = e.atmosphere;
         const sun = e.sunDirection();
-        // Over flat land it stays inside the air.
         const height: f32 = if (e.planet) |p| @floatCast(@max(0, (p.altitude + view.lod.eye[1]) / 1000)) else std.math.clamp(view.lod.eye[1] / 1000, 0, (a.top_radius - a.ground_radius) / 1000 - 1);
         const radius = a.ground_radius / 1000 + height;
         const last = self.built;
@@ -179,7 +133,6 @@ pub const Sky = struct {
         var w = e.weather;
         w.cloud_cover, w.cloud_depth = self.clouds;
         self.weather = w.on();
-        // The irradiance table is drawn under the clouds.
         const clouds_changed = sky_changed or !std.meta.eql(last.?.clouds, self.clouds);
         const haze_changed = clouds_changed or !std.meta.eql(last.?.view_proj, view.view_proj);
         const sky_radius = if (sky_changed) radius else last.?.camera_radius;
@@ -266,7 +219,6 @@ pub const Sky = struct {
         draw(frame, self.tables, self.haze_pipeline, self.groups[4]);
     }
 
-    /// Into `tables`, each pass keeps what it does not draw.
     fn draw(frame: *gpu.Frame, texture: gpu.Texture, pipeline: gpu.RenderPipeline, group: gpu.BindGroup) void {
         var pass = frame.beginRenderPass(.{ .color = .{ .texture = texture, .load = .load } });
         pass.setPipeline(pipeline);

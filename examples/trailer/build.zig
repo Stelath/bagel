@@ -4,7 +4,6 @@ const bagel = @import("bagel");
 pub fn build(b: *std.Build) void {
     const assets = b.option([]const u8, "assets", "A folder of models (see README.md); a shot without its own is blocked out in plain shapes");
     const written = b.addWriteFiles();
-    // What shines by itself: a colour each, as boxes and as rods.
     const cube = written.add("cube.obj", box(0.5));
     const rod = written.add("rod.obj", box(0.03));
     var meshes: std.ArrayList(bagel.MeshSource) = .empty;
@@ -13,7 +12,6 @@ pub fn build(b: *std.Build) void {
         meshes.append(b.allocator, .{ .name = b.fmt("glow_rod_{d}", .{i}), .source = rod }) catch @panic("OOM");
     }
 
-    // The wood of the dog's trail: its ground, and what grows on it by the recipes of examples/plants.
     const soils = b.allocator.dupe(bagel.MeshSource.MaterialUse, &.{
         .{ .material = "floor", .textures = bagel.makeMaterial(b, b.path("../materials/materials/needle_floor.zig"), 2048) },
         .{ .material = "path", .textures = bagel.makeMaterial(b, b.path("../materials/materials/trodden_path.zig"), 2048) },
@@ -23,7 +21,6 @@ pub fn build(b: *std.Build) void {
         floor.materials = if (i == 0) soils[0..1] else soils;
         meshes.append(b.allocator, floor) catch @panic("OOM");
     }
-    // assets/laden.py lays the snow on these.
     const laden = b.step("laden", "Write the glTF of the trees that bear snow into PREFIX/laden");
     for (wood) |w| {
         meshes.append(b.allocator, bagel.makePlantWith(b, w[0], b.path(b.fmt("../plants/plants/{s}.zig", .{w[1]})), w[2], &.{
@@ -33,7 +30,6 @@ pub fn build(b: *std.Build) void {
         if (std.mem.eql(u8, w[0], "spruce_laden")) ladenWith(b, laden, meshes.items[meshes.items.len - 1], "laden");
     }
 
-    // Every model the scripts in assets/ have made, by its file's name.
     if (assets) |root| {
         const folder = b.pathJoin(&.{ root, "made" });
         b.dependOnDirectoryContents(.{ .cwd_relative = folder });
@@ -49,13 +45,12 @@ pub fn build(b: *std.Build) void {
                 if (std.mem.eql(u8, mesh.name, "spruce_snow")) mesh.materials = ours(b, "../materials/materials", &.{"settled_snow"}, 4096);
                 if (std.mem.eql(u8, mesh.name, "ramps")) {
                     mesh.materials = ours(b, "materials", &.{ "ramp_mat", "ramp_mat_raised" }, 4096);
-                    // Strands of the mat that are simplified show as dark specks long before the outline does.
                     mesh.wood_error = 0.25;
                 }
                 for ([_][]const u8{ "lot", "heap", "horizon", "takeoff" }) |name| if (std.mem.eql(u8, mesh.name, name)) {
                     mesh.materials = soil;
                 };
-                if (std.mem.eql(u8, mesh.name, "night_moto_steer")) continue; // tools/bike.zig makes it
+                if (std.mem.eql(u8, mesh.name, "night_moto_steer")) continue;
                 if (std.mem.eql(u8, mesh.name, "cockpit_deck")) mesh.materials = ours(b, "../materials/materials", &.{"cloud_deck"}, 4096);
                 meshes.append(b.allocator, mesh) catch @panic("OOM");
             };
@@ -66,7 +61,6 @@ pub fn build(b: *std.Build) void {
             meshes.append(b.allocator, bagel.makePlant(b, g[0], b.path(b.fmt("{s}{s}.zig", .{ grown, g[1] })), g[2])) catch @panic("OOM");
             if (std.mem.startsWith(u8, g[0], "spruce_young")) ladenWith(b, laden, meshes.items[meshes.items.len - 1], b.fmt("laden/{s}", .{g[0]}));
         }
-        // The front of the motocross bike, from code: tools/bike.zig says what each piece is made of. Trees for the lot.
         const bike = b.addRunArtifact(b.addExecutable(.{ .name = "bike", .root_module = b.createModule(.{
             .root_source_file = b.path("tools/bike.zig"),
             .target = b.graph.host,
@@ -83,14 +77,12 @@ pub fn build(b: *std.Build) void {
         }.less);
     }
 
-    // The spacecraft, from code: tools/craft.zig says what each piece is made of.
     const craft = b.addRunArtifact(b.addExecutable(.{ .name = "craft", .root_module = b.createModule(.{
         .root_source_file = b.path("tools/craft.zig"),
         .target = b.graph.host,
         .optimize = .ReleaseSafe,
         .imports = &.{.{ .name = "material", .module = bagel.materialModule(b) }},
     }) })).addOutputDirectoryArg("craft");
-    // The module wears the first sixteen, the capsule all from the eleventh on.
     const looks = ours(b, "materials", &.{
         "grey_panel",   "warm_panel", "tank_skin",  "primer",     "scorched_band", "thermal_cloth", "foil",        "black_foil",  "dull_panel",  "rose_cloth",
         "white_panel",  "bare_metal", "dark_metal", "old_brass",  "soot",          "yellow_tape",   "satin_metal", "slate_panel", "mirror_tape", "dark_tape",
@@ -98,7 +90,6 @@ pub fn build(b: *std.Build) void {
     }, 2048);
     for ([_][]const u8{ "module", "capsule", "arm", "socket", "globe" }, [_][]const bagel.MeshSource.MaterialUse{ looks[0..16], looks[10..], ours(b, "materials", &.{ "dull_panel", "white_panel", "red_paint", "thermal_cloth", "soot", "bare_metal" }, 2048), ours(b, "materials", &.{ "grey_panel", "bare_metal", "soot", "dark_metal", "dull_panel" }, 2048), ours(b, "materials", &.{"globe"}, 2048) }) |name, worn|
         meshes.append(b.allocator, .{ .name = name, .source = craft.path(b, b.fmt("{s}.gltf", .{name})), .materials = worn }) catch @panic("OOM");
-    // Whoever tools/person makes; without its model he is one of `made/`.
     const model = b.option([]const u8, "model", "The folder with the head model's files, an absolute path (docs/people.md): the rider at the ramp, the man in the tube and the surfer are then ours");
     if (model) |from| {
         for ([_]bagel.MeshSource{
@@ -135,13 +126,11 @@ pub fn build(b: *std.Build) void {
         .data = &.{ .{ .name = "turns", .file = turns }, .{ .name = "ground", .file = ground }, .{ .name = "earth", .file = earth }, .{ .name = "fjord", .file = fjord }, .{ .name = "heath", .file = heath }, .{ .name = "garden", .file = garden } },
     });
 
-    // The camera needs no more of the engine than its vectors.
     const vectors = b.createModule(.{ .root_source_file = written.add("vectors.zig", "pub const math = @import(\"math\");"), .imports = &.{.{ .name = "math", .module = b.createModule(.{ .root_source_file = b.path("../../src/math/math.zig") }) }} });
     const camera = b.createModule(.{ .root_source_file = b.path("src/camera.zig"), .target = b.graph.host, .imports = &.{.{ .name = "bagel", .module = vectors }} });
     b.step("test", "Test the film's camera and sun").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = camera })).step);
 }
 
-/// The models whose materials are recipes of examples/materials, all of them that each names.
 const of_ours = [_]struct { []const u8, []const []const u8 }{
     .{ "ski_wood", &.{"walnut"} },
     .{ "crack", &.{ "lichen_rock", "lichen_rock_dark", "packed_snow", "settled_snow" } },
@@ -169,7 +158,6 @@ const of_ours = [_]struct { []const u8, []const []const u8 }{
     .{ "summit", &.{ "lichen_rock", "cliff_rock_mossy", "heath_rust" } },
 };
 
-/// Materials made from the code in `folder`, by the names their meshes give them.
 fn ours(b: *std.Build, folder: []const u8, names: []const []const u8, texels: u32) []const bagel.MeshSource.MaterialUse {
     const all = b.allocator.alloc(bagel.MeshSource.MaterialUse, names.len) catch @panic("OOM");
     for (all, names) |*m, name| m.* = .{ .material = name, .textures = bagel.makeMaterial(b, b.path(b.fmt("{s}/{s}.zig", .{ folder, name })), texels) };
@@ -180,7 +168,6 @@ fn ladenWith(b: *std.Build, step: *std.Build.Step, tree: bagel.MeshSource, folde
     step.dependOn(&b.addInstallDirectory(.{ .source_dir = tree.source.dirname(), .install_dir = .prefix, .install_subdir = folder }).step);
 }
 
-/// What grows in the wood, and beside the rock gully: its name, its recipe and how it does.
 const wood = [_]struct { []const u8, []const u8, bagel.Life }{
     .{ "pole_old", "pole", .{ .age = 1.5 } },
     .{ "pole", "pole", .{} },
@@ -210,12 +197,10 @@ const wood = [_]struct { []const u8, []const u8, bagel.Life }{
     .{ "grass_dead", "grass", .{ .seed = 2, .wilt = 0.95 } },
 };
 
-/// What somebody wears: the name of its material there, a recipe, and how many texels a side.
 const Worn = struct { []const u8, []const u8, u32 };
 const recipes = "../materials/materials/";
 const grown = "../plants/plants/";
 
-/// Somebody of ../people/looks/ in his clothes.
 fn someone(b: *std.Build, name: []const u8, model: std.Build.LazyPath, wears: []const Worn) bagel.MeshSource {
     var made = bagel.makePerson(b, name, b.path(b.fmt("../people/looks/{s}.zig", .{name})), model, 4096);
     var all: std.ArrayList(bagel.MeshSource.MaterialUse) = .empty;
@@ -243,7 +228,6 @@ const in_the_tube = [_]Worn{
     .{ "soles", recipes ++ "sole_rubber.zig", 1024 },
 };
 
-/// Plants and stones of examples/plants that stand in several shots, two or three of a kind.
 const Grown = struct { []const u8, []const u8, bagel.Life };
 const growth = [_]Grown{
     .{ "spruce_young_a", "spruce_young", .{} },
@@ -285,7 +269,6 @@ const growth = [_]Grown{
     .{ "mustard_other", "mustard", .{ .seed = 2 } },
 };
 
-/// A box a metre long and twice `half` the other ways, as an OBJ file.
 fn box(comptime half: f32) []const u8 {
     comptime var text: []const u8 = "";
     comptime {

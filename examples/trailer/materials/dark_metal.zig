@@ -1,5 +1,3 @@
-//! The same, anodised nearly black.
-
 const material = @import("material");
 const bare = @import("bare_metal.zig");
 

@@ -1,5 +1,3 @@
-// The self-test's forward reference for the resolve: draws the same pair lists as shaders/visibility.slang, but
-// shades every fragment as it is rasterised, with the hardware's derivatives. And the sky behind them.
 import shared;
 import lighting;
 import shading;
@@ -13,7 +11,6 @@ StructuredBuffer<Pair> draws;
 StructuredBuffer<uint> indices;
 StructuredBuffer<Vertex> vertices;
 StructuredBuffer<Material> materials;
-// Each kind's arrays by size class: base colours (sRGB), normal maps, metallic-roughness.
 Texture2DArray<float4> b0, b1, b2, b3;
 Texture2DArray<float4> n0, n1, n2, n3;
 Texture2DArray<float4> r0, r1, r2, r3;

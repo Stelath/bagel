@@ -1,5 +1,3 @@
-//! Aluminised film, crumpled and pulled flat again: facets of a few centimetres that each mirror another way, sharp creases between.
-
 const material = @import("material");
 
 pub const size = .{ 0.6, 0.6 };

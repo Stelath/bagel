@@ -1,11 +1,8 @@
-//! Painted sheets riveted in strips that run along the tank: rows of small rivets at uneven distances, hardly a seam between.
-
 const std = @import("std");
 const material = @import("material");
 const white = @import("white_panel.zig");
 const smooth = material.smooth;
 
-/// Round the tank and along it: ten go round 2.048 m.
 pub const size = .{ 1.2868, 1.2 };
 
 pub fn make(m: material.Maker) !material.Surface {
@@ -22,7 +19,6 @@ pub fn make(m: material.Maker) !material.Surface {
         }
         for ([_]f32{ 0.612, 0.858, 0.939, 1.269 }) |row| rivet(h, c, r, round - row, along, 0.02, 0.7);
         for ([_]f32{ 1.104, 1.197 }) |row| rivet(h, c, r, round - row, along, 0.024, 1.3);
-        // Two hoops across them.
         for ([_]f32{ 0.872, 0.467 }) |row| rivet(h, c, r, along - row, round, 0.0214467, 0.7);
     }
     return out;

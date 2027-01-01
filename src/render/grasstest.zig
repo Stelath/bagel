@@ -1,22 +1,6 @@
-//! The self-test's checks of grass (src/render/grass.zig), on the game's world's ground with two made-up layers:
-//! bare ground, and a meadow that grows blades. The meadow has all the weight south of the world's centre (z < 0)
-//! and every other stripe of `stripe` map texels north of it, where the bare layer has the rest. No instance is loaded.
-//!
-//! (g1) Roots on the ground: from a camera over the stripes, every blade generated, read back, stands on the
-//! terrain's drawn triangles (`Selection.drawnHeight`) within `root_tolerance`. (g2) None where the meadow grows
-//! nothing: no blade's root has a meadow weight, bilinear between map texels as grassgen.slang's, under its
-//! WEIGHT_FROM. (g3) Every level's blades fit its list: none dropped. (g4) A still camera in the meadow under the
-//! anti-aliasing, after `settle` frames: from one frame to the next pixels change by at most `max_still_mean` on
-//! average, and at most `max_still_share` of them by more than `still_step`, of 255 in a channel. (g5) Where grass
-//! ends, from `high` metres over the meadow: the luminance of the frame less the same frame without grass, averaged over bands of `band_rows` rows,
-//! changes by at most `max_band_step` of 255 from each band to the next, so no line shows where the blades end, and
-//! is at most `max_end` on average over the rows of the radius's last tenth, where blades must look like the ground.
-//! The meadow is a mixed one: (g7) each of its species is among the blades read back.
-//! (g6) The grass's and the terrain's pipelines bind no more than core WebGPU allows a stage.
-
 const std = @import("std");
 const gpu = @import("../gpu.zig");
-const math = @import("../math/math.zig");
+const math = @import("math");
 const shared = @import("shared.zig");
 const render = @import("renderer.zig");
 const terrain = @import("terrain.zig");
@@ -28,9 +12,7 @@ const ground_test = @import("groundtest.zig");
 
 const stripe = 8;
 const root_tolerance = 0.001;
-/// grassgen.slang's WEIGHT_FROM, less what a GPU's rounding may take off it.
 const weight_floor = 0.1 - 1e-4;
-/// Blades of (g1) checked at most, spread over the lists: each looks through the terrain's patches.
 const max_roots = 4096;
 const settle = 32;
 const max_still_mean = 1.5;
@@ -55,10 +37,8 @@ pub const GrassTest = struct {
     pending: bool = false,
     failed: bool = false,
     counts: [3]u32 = undefined,
-    /// (g4)'s first frame, then (g5)'s with grass.
     still: []u8 = &.{},
 
-    /// Null when the game has no world.
     pub fn init(allocator: std.mem.Allocator, io: std.Io, device: *gpu.Device) !?GrassTest {
         if (!@import("world_files").present) return null;
         const w = try allocator.create(World);
@@ -73,7 +53,6 @@ pub const GrassTest = struct {
         @memset(kinds, .{ .mesh = null, .scale = 1 });
         const bare = try ground_test.Set.init(allocator, .{ .colour = .{ 0.12, 0.1, 0.06 }, .pattern = 0 });
         defer bare.deinit(allocator);
-        // Lighter than the blades, so they end in a line unless they turn to its look.
         const meadow = try ground_test.Set.init(allocator, .{ .colour = .{ 0.14, 0.17, 0.055 }, .pattern = 0 });
         defer meadow.deinit(allocator);
         const texels: usize = w.index.texels;
@@ -99,7 +78,6 @@ pub const GrassTest = struct {
         self.allocator.destroy(self.world);
     }
 
-    /// One frame. Null while checks remain, then whether all passed.
     pub fn frame(self: *GrassTest) !?bool {
         const d = self.device;
         var f = try d.beginFrame() orelse return null;
@@ -113,7 +91,6 @@ pub const GrassTest = struct {
         const r = &self.renderer;
         const g = &r.grass.?;
         if (self.index == 0) switch (self.step) {
-            // Off, so above 4M pixels no render scale shrinks the projection the lists are sized for.
             .counts => r.taa.on = false,
             .still, .high, .bare => {
                 r.taa.on = true;
@@ -142,8 +119,6 @@ pub const GrassTest = struct {
 
     fn view(self: *const GrassTest) render.View {
         const g = self.world.ground;
-        // Over the stripes, looking north along them, or in the meadow looking south: at eye height, or for (g5) from
-        // `high` metres, so the last quarter of the grass's radius spans bands enough to show a line.
         const north = self.step == .counts or self.step == .blades;
         const z: f32 = if (north) 40 else -40;
         const up: f32 = if (self.step == .high or self.step == .bare) high else 1.7;
@@ -216,7 +191,6 @@ pub const GrassTest = struct {
         var undrawn: usize = 0;
         var lightest: f32 = 1;
         var seen: usize = 0;
-        // By variant, as shaders/shared.slang's `bladeVariant` reads it.
         var kinds: [8]usize = @splat(0);
         for (0..3) |l| for (blades[g.params.first[l]..][0..@min(self.counts[l], g.lists()[l])]) |b| {
             const root: math.Vec3 = .{ @bitCast(b[0]), @bitCast(b[1]), @bitCast(b[2]) };
@@ -233,7 +207,6 @@ pub const GrassTest = struct {
         self.report(@min(kinds[4], kinds[5], kinds[6], kinds[7]) > 0, "grass (g7): the mixed meadow grows {d} long blades, {d} stalks, {d} of soft turf and {d} fine ones", .{ kinds[4], kinds[5], kinds[6], kinds[7] });
     }
 
-    /// The meadow's weight at (x, z), as grassgen.slang's `growth` reads it.
     fn meadowWeight(self: *const GrassTest, x: f32, z: f32) f32 {
         const u = self.renderer.terrain.?.selection.uniform;
         const last: f32 = @floatFromInt(u.map_texels - 1);
@@ -251,15 +224,12 @@ pub const GrassTest = struct {
         return top + (bottom - top) * c[1];
     }
 
-    /// (g5): the frame without grass, `bytes`, against the one with it.
     fn checkBands(self: *GrassTest, bytes: []const u8) !void {
         const size = self.device.size();
         const blue_first = self.device.colorFormat() == .bgra8_unorm;
         const weights: [3]f32 = if (blue_first) .{ 0.0722, 0.7152, 0.2126 } else .{ 0.2126, 0.7152, 0.0722 };
-        // Per row, the mean luminance with grass less without.
         const rows = try self.allocator.alloc(f32, size[1]);
         defer self.allocator.free(rows);
-        // The most a row's pixels change by on average, either way: over a sward as bright as its ground the means cancel.
         var most: f32 = 0;
         for (rows, 0..) |*r, y| {
             var sum: f32 = 0;
@@ -285,8 +255,6 @@ pub const GrassTest = struct {
                 worst_row = y;
             }
         }
-        // The rows whose ground, under the middle column, lies in the radius's last tenth, where blades have nearly
-        // shrunk away and must look like the ground already.
         const v = self.view();
         const g = self.world.ground;
         const radius = self.renderer.grass.?.params.radius;
@@ -305,7 +273,6 @@ pub const GrassTest = struct {
             end_rows += 1;
         }
         const end = if (end_rows > 0) end_sum / @as(f32, @floatFromInt(end_rows)) else std.math.inf(f32);
-        // Grass must change the frame at all, or the bands say nothing.
         self.report(most > max_band_step and worst <= max_band_step and end <= max_end, "grass (g5): where grass ends, from {d} m up, the frame with grass less the one without steps by at most {d:.2} of 255 from one band of {d} rows to the next (at row {d}; at most {d}; {d:.1} at most a pixel in a row), and is {d:.2} on average over the {d} rows of the radius's last tenth (at most {d})", .{
             high, worst, band_rows, worst_row, max_band_step, most, end, end_rows, max_end,
         });

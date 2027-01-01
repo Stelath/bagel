@@ -1,5 +1,3 @@
-//! A leaf that dried in the sun (oak_leaves.zig).
-
 const material = @import("material");
 const leaves = @import("oak_leaves.zig");
 

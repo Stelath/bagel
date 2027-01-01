@@ -1,19 +1,7 @@
-//! The self-test's checks of light indoors (src/render/rooms.zig), after the indirect light's: rooms with walls 0.2 m thick,
-//! under a uniform sky of radiance 1 with no sun, seen from inside once their light has settled.
-//!
-//! (r1) A closed room is black: the most irradiance at any gathered texel within `most_leak` of open ground's. (r2) A room
-//! with one window: at texels of the wall across from it and what is about that, no nearer than `margin` to a corner, the
-//! irradiance against a CPU path tracer's: the mean ratio within `mean_off` of 1, none off by more than `most_off`.
-//! (r4) The same with two sheets of glass and an insect screen in the window. (r6) Where rays find the light, lit as the open
-//! air is, whose cells are a metre wide: down a dark gap between two boxes, the mean ratio within `gap_off` of 1. (r3) A walk
-//! through that with the pane, on which the cells move with the eye, leaves the light that has settled as it is. (r5) Where
-//! rays find the light, a turn does not bring grain into view: at the picture's edge, in places that lay outside the last one,
-//! it strays from its mean by `most_grain` at most.
-
 const std = @import("std");
 const baked = @import("baked");
 const gpu = @import("../gpu.zig");
-const math = @import("../math/math.zig");
+const math = @import("math");
 const render = @import("renderer.zig");
 const gi = @import("gi.zig");
 const rooms = @import("rooms.zig");
@@ -30,21 +18,18 @@ const bounces = 12;
 const walk_far = 2.5;
 const walk_frames = 30;
 const most_grain = 0.1;
-/// How far the eye turns to and fro, about in radians, and how often.
 const turn = 0.06;
 const turns = 32;
-/// Of the inside, about the room's middle, and of the window in its wall towards -z.
 const half: math.Vec3 = .{ 2.03, 1.31, 2.57 };
 const window = [2]f32{ 0.6, 0.5 };
 const thick = 0.2;
 const eye: math.Vec3 = .{ 0.3, 0.2, -2.1 };
 const ahead: math.Vec3 = .{ -0.1, -0.15, 1 };
 const fov = std.math.pi / 3.0;
-/// Where the rooms' middles stand: the closed one's, that with a window, that with boxes, and that with a pane in it.
 const places = [4]math.Vec3{ .{ 0, 0, 0 }, .{ 40, 0, 0 }, .{ 120, 0, 0 }, .{ 80, 0, 0 } };
 const boxed = 2;
 const glazed = 3;
-const pane: @import("panes.zig").Pane = .{
+const pane: @import("glazing.zig").Glazing = .{
     .corner = places[glazed] + math.Vec3{ -window[0], -window[1], pane_z },
     .across = .{ 2 * window[0], 0, 0 },
     .up = .{ 0, 2 * window[1], 0 },
@@ -55,7 +40,6 @@ const pane_z = -half[2] - thick / 2.0;
 
 const Block = [2]math.Vec3;
 
-/// The room's walls. The last four are about the window; a closed room has one in their place.
 const walls = blk: {
     const o = half + @as(math.Vec3, @splat(thick));
     const z = [2]f32{ -o[2], -half[2] };
@@ -72,7 +56,6 @@ const walls = blk: {
         .{ .{ -w[0], w[1], z[0] }, .{ w[0], o[1], z[1] } },
     };
 };
-/// Two boxes with a gap between them along the way the eye looks, and their tops below it.
 const gap = [2]f32{ 0.19, 0.41 };
 const box_top = -0.35;
 const with_boxes = walls ++ [_]Block{
@@ -87,20 +70,15 @@ pub const RoomTest = struct {
     renderer: render.Renderer,
     room: usize = 0,
     index: usize = 0,
-    /// Of the small cells before the walk.
     origin: ?[3]i32 = null,
     pending: bool = false,
-    /// Of the light at each place looked at, over the frames so far.
     sums: [grid[1]][grid[0]]f32 = @splat(@splat(0)),
     taken: u32 = 0,
-    /// Of the light down the picture's edge while the eye turns: its sum and that of its squares.
     edge: [16][2]f32 = @splat(@splat(0)),
     failed: bool = false,
 
-    /// Places looked at across and down, and frames whose mean is judged where light is by rays, which are right on average.
     const grid = [2]u32{ 12, 8 };
     const traced_frames = 48;
-    /// Frames it takes, with some for the readbacks.
     pub const frame_allowance = places.len * (rooms.settled + 2 * rooms.levels + 4 * traced_frames + 8) + 2 * (turns + 1) + walk_frames + 8;
 
     pub fn init(allocator: std.mem.Allocator, device: *gpu.Device) !RoomTest {
@@ -114,7 +92,7 @@ pub const RoomTest = struct {
             const id = try addRoom(&r, allocator, blocks);
             try r.addInstances(allocator, id, &.{.{ .position = place, .scale = 1, .rotation = .{ 0, 0, 0, 1 } }});
         }
-        try r.drawPanes(allocator, &.{pane}, &.{ 255, 255, 255, 0 });
+        _ = try r.glazing.add(pane);
         return .{ .allocator = allocator, .device = device, .renderer = r };
     }
 
@@ -122,7 +100,6 @@ pub const RoomTest = struct {
         self.renderer.deinit(self.allocator);
     }
 
-    /// One frame. Null while checks remain, then whether both passed.
     pub fn frame(self: *RoomTest) !?bool {
         const d = self.device;
         var f = try d.beginFrame() orelse return null;
@@ -168,7 +145,6 @@ pub const RoomTest = struct {
         }
         if (walking and self.index == 0) self.origin = near.?.boxes[0].origin;
         const at = places[@min(self.room, places.len - 1)] + eye + @as(math.Vec3, .{ 0, 0, if (walking) walk_far * @as(f32, @floatFromInt(self.index)) / walk_frames else 0 });
-        // Only with anti-aliasing is there a last picture, which no place in the first of the turn was in.
         r.taa.on = turning;
         const way = if (turning and self.index & 1 == 0) ahead + math.Vec3{ turn, 0, 0 } else ahead;
         r.gi.rooms = self.room != boxed;
@@ -247,7 +223,6 @@ pub const RoomTest = struct {
         }
     }
 
-    /// The texel of the light at place `i`, `j` of those looked at: all over the picture, or where the gap shows.
     fn texel(self: *RoomTest, i: usize, j: usize) [2]u32 {
         const s = self.device.size();
         const factor = self.renderer.clipmap.laid(self.renderer.gi, s);
@@ -263,7 +238,6 @@ pub const RoomTest = struct {
     }
 };
 
-/// A mesh of one cluster.
 fn addRoom(r: *render.Renderer, allocator: std.mem.Allocator, blocks: []const Block) !render.MeshId {
     var vertices: [with_boxes.len * 24]baked.Vertex = undefined;
     var indices: [with_boxes.len * 36]u32 = undefined;
@@ -298,7 +272,6 @@ fn addRoom(r: *render.Renderer, allocator: std.mem.Allocator, blocks: []const Bl
 
 const Hit = struct { at: math.Vec3, normal: math.Vec3 };
 
-/// The first of `blocks` from `o` along unit `d`.
 fn hit(blocks: []const Block, o: math.Vec3, d: math.Vec3) ?Hit {
     var nearest = std.math.inf(f32);
     var normal: math.Vec3 = undefined;
@@ -339,7 +312,6 @@ fn irradiance(blocks: []const Block, at: math.Vec3, normal: math.Vec3, glass: bo
     return sum * std.math.pi / paths;
 }
 
-/// Of light at cosine `slant` to `pane`, what passes its four faces, each mirroring some back to the others, and its screen.
 fn passes(slant: f32) f32 {
     const f = 0.042 + 0.958 * std.math.pow(f32, 1 - slant, 5);
     return (1 - f) / (1 + 3 * f) * std.math.pow(f32, 1 - pane.screen, 1 / @max(slant, 0.12));

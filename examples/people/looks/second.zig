@@ -1,6 +1,5 @@
 const person = @import("person");
 
-/// Long hair, fair skin: `-Dlook=second`.
 pub const look: person.Look = .{
     .seed = 63,
     .sex = 0,

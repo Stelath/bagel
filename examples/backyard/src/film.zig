@@ -1,21 +1,15 @@
-//! The film's own camera, frame by frame, as tools/import.py wrote it from the scene's files; none without the assets.
 const std = @import("std");
 
 pub const rate = 30;
 
 pub const Moment = extern struct {
     eye: [3]f32,
-    /// Units: ahead, and up in the picture.
     ahead: [3]f32,
     up: [3]f32,
-    /// Radians, of the picture's height.
     fov: f32,
-    /// Metres to what is sharp, and across the pupil.
     focus: f32,
     pupil: f32,
-    /// Stops the film opened by.
     stops: f32,
-    /// Radians the door has swung in, and its lever is pressed down.
     door: f32,
     lever: f32,
 };
@@ -27,7 +21,6 @@ pub fn seconds() f32 {
     return @as(f32, @floatFromInt(moments.len)) / rate;
 }
 
-/// Between the frames on either side of `time`.
 pub fn at(time: f32) Moment {
     if (moments.len == 0) return std.mem.zeroes(Moment);
     const t = std.math.clamp(time * rate, 0, @as(f32, @floatFromInt(moments.len - 1)));

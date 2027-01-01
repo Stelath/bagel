@@ -14,14 +14,12 @@ import numpy as np
 from scipy import ndimage
 from scipy.spatial import cKDTree
 
-# Curves that the mesh itself shows: where the eye begins, and where something nearer ends.
 eye_curves = ("lid_up", "lid_low")
 edge_curves = ("jaw", "profile", "nostril", "neck", "ear_rim", "ear_lobe", "ear_top")
-fine = 2  # samples to a pixel
+fine = 2
 
 
 def read(path, skip=("hair", "brows")):
-    """The parts of a person.gltf as {name: (points, triangles)}, and the middles of the eyes."""
     g = json.load(open(path))
     raw = np.memmap(path[:-4] + "bin", np.uint8)
 
@@ -37,7 +35,6 @@ def read(path, skip=("hair", "brows")):
         if name not in skip:
             used, at = np.unique(get(p["indices"]), return_inverse=True)
             parts[name] = get(p["attributes"]["POSITION"])[used].astype(float), at.reshape(-1, 3)
-    # rigged.zig: five words, 64 joints of 52 bytes, then each eye's middle and size.
     eyes = np.frombuffer(open(path[:-4] + "rig", "rb").read(20 + 64 * 52 + 32)[-32:], "<f4").reshape(2, 4)[:, :3].astype(float)
     return parts, eyes
 
@@ -52,13 +49,11 @@ class View:
         s.u = np.cross(s.r, s.w)
 
     def put(s, points):
-        """Where points lie on the picture, and how far off they are."""
         q = points - s.at
         z = q @ s.w
         return np.c_[s.size[0] / 2 + s.f * (q @ s.r) / z - 0.5, s.size[1] / 2 - s.f * (q @ s.u) / z - 0.5, z]
 
     def draw(s, parts):
-        """Which part is seen at each sample, -1 for none, and how far off."""
         w, h = s.size[0] * fine, s.size[1] * fine
         far, seen = np.full(h * w, np.inf), np.full(h * w, -1)
         for n, (points, tris) in enumerate(parts):
@@ -89,17 +84,13 @@ class View:
 
 
 def edges(seen, far, eye):
-    """The edges of the eyes, and where something nearer than 1.5 mm ends, as points of the picture."""
-
     def between(change):
-        # Halfway from one sample to the next.
         return np.concatenate([(np.argwhere(change(a))[:, ::-1] + 0.5 + d) / fine - 0.5 for a, d in ((0, (0, 0.5)), (1, (0.5, 0)))])
 
     e, z = seen == eye, np.minimum(far, 9)
     rims = between(lambda a: np.diff(e, axis=a) != 0)
 
     def ends(a):
-        # A slope falls away faster and faster towards its end: that is where it falls most.
         d = np.abs(np.diff(z, axis=a))
         return (d > 0.0015) & (d == ndimage.maximum_filter1d(d, 5, axis=a)) & (np.diff(e, axis=a) == 0)
 
@@ -108,7 +99,6 @@ def edges(seen, far, eye):
 
 
 def evenly(curve, step=2):
-    """A curve in points `step` pixels apart."""
     c = np.array(curve, float)
     s = np.r_[0, np.cumsum(np.hypot(*np.diff(c, axis=0).T))]
     t = np.linspace(0, s[-1], max(2, round(s[-1] / step)))
@@ -116,7 +106,6 @@ def evenly(curve, step=2):
 
 
 def lightness(rgb):
-    """CIE L* and the luminance under it, of pictures in 0 to 255."""
     v = np.asarray(rgb, float) / 255
     y = np.where(v <= 0.04045, v / 12.92, ((v + 0.055) / 1.055) ** 2.4) @ [0.2126, 0.7152, 0.0722]
     return np.where(y > 216 / 24389, 116 * np.cbrt(y) - 16, y * 24389 / 27), y
@@ -131,7 +120,6 @@ def filled(size, outline):
 
 
 def contrast(L, area, off=()):
-    """(skin - part) / (skin + part) in lightness, against the skin 4 to 12 pixels round it."""
     near = ndimage.binary_dilation(area, iterations=4)
     skin = ndimage.binary_dilation(area, iterations=12) & ~near
     for o in off:
@@ -141,14 +129,12 @@ def contrast(L, area, off=()):
 
 
 def circle(points):
-    """The middle and radius of the circle nearest to them."""
     p = np.array(points)
     x, y, c = np.linalg.lstsq(np.c_[2 * p, np.ones(len(p))], (p**2).sum(1), rcond=None)[0]
     return np.array([x, y]), np.sqrt(c + x * x + y * y)
 
 
 def glint(y, at, r):
-    """From the middle of the iris to that of the window in it, as shares of its radius."""
     x0, y0 = np.round(at - r).astype(int)
     a = ndimage.gaussian_filter(y[y0 : y0 + int(2 * r) + 1, x0 : x0 + int(2 * r) + 1], 0.7)
     gy, gx = np.mgrid[: a.shape[0], : a.shape[1]]
@@ -207,7 +193,6 @@ def table(parts, eyes, views, marks, pictures):
 
 
 def check():
-    """A ball before a wall, marks drawn 3 pixels to the right of where it is seen: the table has to say so."""
     a, b = np.meshgrid(np.linspace(0, np.pi, 90), np.linspace(0, 2 * np.pi, 180), indexing="ij")
     ball = 0.05 * np.stack([np.sin(a) * np.cos(b), np.cos(a), np.sin(a) * np.sin(b)], 2).reshape(-1, 3)
     i = (np.arange(89)[:, None] * 180 + np.arange(179)).ravel()

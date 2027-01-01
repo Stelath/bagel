@@ -1,6 +1,3 @@
-//! The baker against a reference that shares none of its code: every triangle asked of every ray, light on faces and not at
-//! points, and nothing stored.
-
 const std = @import("std");
 const baked = @import("baked");
 const light = @import("light");
@@ -13,7 +10,6 @@ const V = light.V;
 
 const Quad = struct { V, V, V, V };
 
-/// A room 4 x 3 x 5 m with a red wall, a window in its roof, and a block on its floor.
 const Room = struct {
     vertices: std.ArrayList(baked.Vertex) = .empty,
     indices: std.ArrayList(u32) = .empty,
@@ -28,7 +24,6 @@ const Room = struct {
         try r.clusters.append(a, .{ .self_sphere = .{ 0, 0, 0, 9 }, .parent_sphere = .{ 0, 0, 0, 9 }, .self_error = 0, .parent_error = std.math.floatMax(f32), .index_offset = from, .triangle_count_material = baked.Cluster.pack(2, skin) });
     }
 
-    /// Faces of a box, seen from within if `in`.
     fn box(r: *Room, a: std.mem.Allocator, lo: V, hi: V, in: bool, worn: [6]?u32) !void {
         for (0..6) |f| {
             const skin = worn[f] orelse continue;
@@ -63,7 +58,6 @@ test "a baked room is as bright as a path tracer has it" {
     defer arena.deinit();
     const a = arena.allocator();
     var room: Room = .{};
-    // Its roof is four strips about the window.
     try room.box(a, .{ -2, 0, -2.5 }, .{ 2, 3, 2.5 }, true, .{ 1, 0, 0, null, 0, 0 });
     for ([_][4]f32{ .{ -2, -0.6, -2.5, 2.5 }, .{ 0.6, 2, -2.5, 2.5 }, .{ -0.6, 0.6, -2.5, -0.6 }, .{ -0.6, 0.6, 0.6, 2.5 } }) |s|
         try room.quad(a, .{ .{ s[0], 3, s[2] }, .{ s[1], 3, s[2] }, .{ s[1], 3, s[3] }, .{ s[0], 3, s[3] } }, 0);
@@ -73,7 +67,6 @@ test "a baked room is as bright as a path tracer has it" {
     const scene: light.Scene = .{ .lit = .{ .sun = sun, .clouds = .{ 0, 0 }, .sky_light = 1 }, .sun = sun_light, .leaf = @splat(1), .sky = &skies, .lamps = &.{}, .meshes = &.{0}, .instances = &.{.{ .position = @splat(0), .scale = 1, .rotation = .{ 0, 0, 0, 1 } }}, .names = "room\x00" };
     const made = try bake.bake(a, std.testing.io, scene, &.{mesh}, .{ .centre = .{ 0, 1.5, 0 }, .half = .{ 2.2, 1.7, 2.7 }, .detail = 0.15, .rays = 1024, .least = 256, .noise = 0.005, .quiet = true });
 
-    // On the floor out of the sun, the red wall, the other, the roof, the block's side and beside its foot.
     const places = [_][2]V{
         .{ .{ -1.2, 0, 1.4 }, .{ 0, 1, 0 } },   .{ .{ -2, 1.2, 0.3 }, .{ 1, 0, 0 } },    .{ .{ 2, 1.6, 0.4 }, .{ -1, 0, 0 } },
         .{ .{ -1.1, 3, -0.9 }, .{ 0, -1, 0 } }, .{ .{ 0.7, 0.5, -1.2 }, .{ -1, 0, 0 } }, .{ .{ 0.2, 0, -1.9 }, .{ 0, 1, 0 } },
@@ -94,7 +87,6 @@ test "a baked room is as bright as a path tracer has it" {
     }
 }
 
-/// Irradiance on the face, out of the sun, by 60 000 paths.
 fn reference(m: baked.Mesh, p: V, n: V) V {
     var random: std.Random.DefaultPrng = .init(7);
     const r = random.random();

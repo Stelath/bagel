@@ -1,5 +1,3 @@
-//! Laurel sumac, the big bush of dry coast hills: smooth red twigs and long leaves folded up along the rib like a boat.
-
 const plant = @import("plant");
 
 pub const materials = .{
@@ -25,7 +23,6 @@ pub const materials = .{
             .{ .young = .{ 0.048, 0.082, 0.027 }, .old = .{ 0.074, 0.110, 0.038 }, .vein = .{ 0.17, 0.15, 0.065 }, .edge = .{ 0.17, 0.055, 0.03 } },
             .{ .young = .{ 0.060, 0.098, 0.030 }, .old = .{ 0.090, 0.130, 0.042 }, .vein = .{ 0.20, 0.17, 0.07 }, .edge = .{ 0.20, 0.06, 0.03 } },
             .{ .young = .{ 0.048, 0.082, 0.027 }, .old = .{ 0.074, 0.110, 0.038 }, .vein = .{ 0.17, 0.15, 0.065 }, .edge = .{ 0.17, 0.055, 0.03 } },
-            // The newest at the tips are copper.
             .{ .young = .{ 0.13, 0.075, 0.030 }, .old = .{ 0.17, 0.11, 0.035 }, .vein = .{ 0.24, 0.10, 0.05 }, .edge = .{ 0.24, 0.05, 0.03 }, .dry = 0.03 },
         },
     }),

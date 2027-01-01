@@ -1,51 +1,34 @@
-// The lip a breaking wave throws over its front (src/render/live.zig). The live water has one height at a place, so its
-// fronts can stand up but not hang over. Where shaders/livestep.slang says a crest is throwing (`LiveCell.curl`), the face
-// from the crest to its foot is drawn as a curve instead: out over the front as a jet falls, and back under it round the
-// hollow to the foot (after Thuerey et al. 2007, "Real-time Breaking Waves for Shallow Water Simulations", who hang a sheet
-// of particles there). shaders/seagrid.slang bends its grid by this, and shaders/sea.slang lights it. No globals.
+// After Thuerey et al. 2007, "Real-time Breaking Waves for Shallow Water Simulations".
 import shared;
 import live;
 
 struct Lip {
-    float2 moved; // metres along x and z that the water of a place is moved
-    float raised; // and up
-    float3 normal; // of the curve there
-    float much; // 1 where all of the shape is the curve's, 0 for no lip
-    float along; // from the crest, 0, past the lip's edge, LIP_EDGE, and round the hollow to the foot, 1
-    float high; // metres from foot to crest
-    float hollow; // how deep under the lip it lies, 0 to 1
+    float2 moved;
+    float raised;
+    float3 normal;
+    float much;
+    float along;
+    float high;
+    float hollow;
 };
 
-/// Where along the face the lip's edge is.
 static const float LIP_EDGE = 0.45;
-/// The face is felt out in this many places, this many metres apart; where the sea throws white water a higher swell, which
-/// breaks with a longer face, is felt out this much of its height apart.
 static const int LIP_REACH = 8;
 static const float LIP_STRIDE = 0.15;
 static const float LIP_LONG = 0.65;
-/// A dip this many metres deep on the way begins to be another wave's trough.
 static const float LIP_DIP = 0.025;
-/// A crest throws again after this many throws' time; between them it tumbles.
 static const float LIP_AGAIN = 3;
-/// The throw runs along the crest: this many throws' time apart at most, over this many metres. Steeper, and one stretch
-/// hangs over beside another that has landed, with a kink between them.
 static const float LIP_APART = 4;
 static const float LIP_ALONG = 26;
 
-/// How far the crest at `at` is in throwing its lip, in throws: it lands at 1.
 float lipPhase(Live live, float2 at) {
     return fmod(live.shore.x / LIVE_THROW + LIP_APART * valueNoise(at / LIP_ALONG, 4096, 113), LIP_AGAIN);
 }
 
-/// How far a crest whose throws stand at `phase` has gone over into a roll that tumbles before it, 0 to 1: once its lip has
-/// landed, and for good after its first throws, `curl` of them since it began to break.
 float rolledOver(float phase, float curl) {
     return max(smoothstep(0.8, 1.3, phase), smoothstep(LIP_AGAIN - 1, LIP_AGAIN, curl));
 }
 
-/// The face `t` of the way from the crest, metres ahead of it and up, of a wave `high` that thrown for `phase` of its
-/// throw, with its foot `wide` metres ahead. It begins as the slope it was and only goes forward, or a
-/// stretch that starts to throw would draw back from the one beside it.
 float2 lipCurve(float t, float phase, float high, float wide) {
     float2 slope = float2(wide, -high);
     float thrown = smoothstep(0, 0.4, phase);
@@ -61,18 +44,13 @@ float2 lipCurve(float t, float phase, float high, float wide) {
     return c * c * c * edge + 3 * c * c * b * under + 3 * c * b * b * hollow + b * b * b * slope;
 }
 
-/// The lip over the water of `xz`; `landward` is the way the waves run there, `ground` the bed's
-/// height over the still sea, `spacing` the grid's there: past 0.2 m it is too coarse to bend. `shape` and `way` are shaders/liveshape.slang's.
-/// `LONG` where the sea throws white water: the lip is longer, and a crest throws no more once it is a roll.
 Lip lipAt<let LONG : bool>(Live live, Texture2D<float4> shape, Texture2D<float4> way, SamplerState linear, float2 xz, float2 landward, float ground, float spacing) {
     float stride = LONG ? max(LIP_STRIDE, LIP_LONG * live.shore.z) : LIP_STRIDE;
     Lip o = { float2(0), 0, float3(0, 1, 0), 0, 0, 0, 0 };
     if (live.lively == 0 || spacing >= 0.2) return o;
-    // The crest is here or behind, as far as is felt out below; look less far, and a lip is cut off where this misses it.
     float curl = 0;
     [unroll] for (int j = 0; j < 5; j++) curl = max(curl, way.SampleLevel(linear, liveUv(live, xz - landward * ((LONG ? 2.2 * stride : 0.33) * float(j))), 0).a);
     if (curl <= 0.02) return o;
-    // The crest of its own face is the first one behind: where one wave runs over another, the higher one beyond is not.
     float height[2 * LIP_REACH + 1];
     float own[LIP_REACH + 1];
     float top = -1e3;
@@ -84,15 +62,12 @@ Lip lipAt<let LONG : bool>(Live live, Texture2D<float4> shape, Texture2D<float4>
         own[i] = same;
         top = max(top, lerp(top, height[i], same));
     }
-    // Weighed, not picked: the crest does not jump from place to place along the wave.
     float2 crest = 0;
     [unroll] for (int i = 0; i <= LIP_REACH; i++) {
         float w = own[i] * exp((height[i] - top) / 0.012);
         crest += float2(w * float(LIP_REACH - i), w);
     }
     crest.x /= crest.y;
-    // Its foot is where the steep part before it ends, though the ground of the next wave falls on from there. A slope from
-    // crest to foot holds half of its width times its height.
     float low = top;
     float steep = 0;
     float2 sum = 0;
@@ -115,16 +90,13 @@ Lip lipAt<let LONG : bool>(Live live, Texture2D<float4> shape, Texture2D<float4>
     curl = way.SampleLevel(linear, liveUv(live, at - landward * 0.12), 0).a;
     float broken = smoothstep(0.02, 0.6, curl);
     if (LONG) broken *= 1 - smoothstep(LIP_AGAIN - 1, LIP_AGAIN, curl);
-    // It falls the way its face looks. Where two crests run together that is along the wave, and nothing is thrown.
     float2 fall = -shape.SampleLevel(linear, liveUv(live, at + landward * (0.5 * wide)), 0).gb;
     broken *= smoothstep(0.7, 0.9, dot(fall, landward) / max(length(fall), 1e-4));
     curl = lipPhase(live, at);
-    // The edge grows ragged as it goes; the throw itself starts evenly.
     float ragged = 0.3 * (valueNoise(at / 0.7, 4096, 111) - 0.5) + 0.12 * (valueNoise(at / 0.25, 4096, 112) - 0.5);
     float phase = saturate(curl + ragged * smoothstep(0.3, 0.9, curl));
     float2 p = lipCurve(t, phase, high, wide);
     float2 d = lipCurve(min(t + 0.02, 1), phase, high, wide) - lipCurve(max(t - 0.02, 0), phase, high, wide);
-    // Neither a low wave nor a gentle slope throws, nor a sheet that runs up the sand.
     o.much = (1 - smoothstep(0.15, 0.2, spacing)) * broken * smoothstep(0, 0.4, curl) * (1 - smoothstep(1, 2, curl)) * smoothstep(0.08, 0.18, high) * smoothstep(0.22, 0.4, high / wide) * smoothstep(0.06, 0.18, low - ground)
         * (1 - smoothstep(0.85, 1, t));
     o.moved = o.much * (p.x - from) * landward;

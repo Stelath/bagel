@@ -1,4 +1,3 @@
-//! Shots on dirt, roads and trails, and in towns.
 const std = @import("std");
 const bagel = @import("bagel");
 const kit = @import("kit.zig");
@@ -30,7 +29,6 @@ fn lay(s: *Stage, colour: Colour, x: f32, z: f32, size: f32, n: u32, comptime he
     _ = try s.add(colour, it);
 }
 
-/// Keys that follow `height` along -z, `eye` over it, at `pace` metres a frame, bending as `aside` says.
 fn ride(s: *Stage, comptime height: Height, comptime aside: fn (f32) f32, count: usize, pace: f32, eye: f32, pitch: f32) !void {
     const keys = try s.a.alloc(Key, count);
     for (keys, 0..) |*k, i| {
@@ -128,7 +126,6 @@ pub fn eagle(s: *Stage) !void {
         var wing = s.shape();
         for (0..14) |i| {
             const a = @as(f32, @floatFromInt(i)) / 13;
-            // Pinions, longest at the tip.
             const root = V{ side * (0.05 + 0.72 * a), 0.02, 0.05 };
             const out = V{ side * (0.15 + 0.5 * a), 0, -0.42 + 0.12 * a };
             try wing.box(root + out * splat(0.5), .{ 0.075, 0.008, bagel.math.length(out) }, turned(side * std.math.atan2(@abs(out[0]), -out[2]) / std.math.rad_per_deg, 0, 0));
@@ -141,7 +138,6 @@ pub fn eagle(s: *Stage) !void {
     s.movers[3] = try s.add(.{ 0.5, 0.33, 0.03 }, feet);
     s.move = struct {
         fn move(st: *Stage, t: f32) !void {
-            // He comes down on the rock in the first third, then folds his wings.
             const in = 1 - smooth(0, 20, t);
             const at = V{ 0.18 + 0.15 * smooth(18, 60, t), -0.68, -1.25 } + V{ -0.1, 0.18, -0.1 } * splat(in);
             const body_turn = turned(155, -25 * in - 5, 0);
@@ -210,10 +206,9 @@ pub fn flowerTrail(s: *Stage) !void {
 
 pub fn dogTrail(s: *Stage) !void {
     s.sun(40, 35, .{ .cloud_cover = 1, .cloud_depth = 16, .fog_density = 0.004, .fog_falloff = 80, .fog_tint = .{ 0.95, 1, 1.05 }, .fog_shadow_range = 60, .wetness = 0.5, .snow = 0.008, .wind_speed = 1 });
-    // The wood's own light, not that over it: the sky between the crowns goes white.
     s.environment.exposure -= 3.0;
-    s.environment.lens.shutter = 1.0 / 100.0; // darker under the trees than the exposure says, for the grade lifts it
-    s.environment.lens.glare = 0.06; // wet glass under a white sky
+    s.environment.lens.shutter = 1.0 / 100.0;
+    s.environment.lens.glare = 0.06;
     s.environment.lens.softness = 0.9;
     s.environment.lens.corner_softness = 2.2;
     s.environment.grade.saturation = 0.86;
@@ -223,7 +218,6 @@ pub fn dogTrail(s: *Stage) !void {
     try ride(s, trail.height, trail.aside, 8, 0.146, 1.5, -38.4);
     inline for (0..trail.stretches + 1) |i| _ = try s.addAt((try s.detail(std.fmt.comptimePrint("trail_floor_{d}", .{i}), 0)).?, stage.place.still);
 
-    // First what one walks round, over all that is seen of the wood, then what grows about its feet beside the trail.
     var kinds = [_]bagel.Settler{
         .{ .tries = 0.012, .grows = Wood.stands, .apart = 6, .foot = 0.4, .crown = 2, .shade = 0.3 },
         .{ .by_hand = &.{Wood.marked}, .tries = 0.1, .grows = Wood.stands, .apart = 1.9, .foot = 0.25, .crown = 1.6, .shade = 0.3, .scale = .{ 0.85, 1.1 } },
@@ -257,7 +251,6 @@ pub fn dogTrail(s: *Stage) !void {
         .{ .tries = 14, .grows = Wood.litter, .lies = true, .clump = 1.2, .scale = .{ 0.55, 0.9 } },
         .{ .tries = 36, .grows = Wood.edge, .lies = true, .sink = -0.01, .clump = 0.7, .scale = .{ 0.3, 0.55 } },
         .{ .tries = 1.2, .grows = Wood.crumbs, .lies = true, .clump = 0.8 },
-        // And up on the green, whose leaves hold it.
         .{ .tries = 2.4, .grows = Wood.green, .lies = true, .sink = -0.02 },
         .{ .tries = 3, .grows = Wood.blades, .clump = 1.7, .scale = .{ 0.25, 0.5 } },
         .{ .tries = 1, .grows = Wood.green, .clump = 2.6, .scale = .{ 0.5, 0.9 } },
@@ -274,10 +267,8 @@ pub fn dogTrail(s: *Stage) !void {
     s.move = snowing;
 }
 
-/// Soft hail and small flakes, falling.
 pub const flakes = [_]bagel.GrainKind{.{ .count = 30_000, .colour = .{ 0.8, 0.82, 0.86 }, .density = 25, .forward = 0.2, .bounce = 0, .flies = 1.4, .lies = 0 }};
 
-/// Keeps as many in the air to either side ahead, for those right before the lens would be bars; at a cut, all at once.
 fn snowing(s: *Stage, t: f32) !void {
     const State = struct {
         var last: f32 = -1000;
@@ -289,12 +280,10 @@ fn snowing(s: *Stage, t: f32) !void {
     for ([_]f32{ -4.5, 4.5 }) |side| s.app.throwGrains(.{ .kind = stage.firstOf(&flakes), .count = @intFromFloat(@round(3500 * share)), .at = e.at + V{ side, 1, -7.5 }, .round = 4.2, .velocity = .{ 0, -1.4, 0 }, .scatter = 0.9, .size = .{ 0.002, 0.0055 }, .uneven = 0 });
 }
 
-/// Something of the trail's wood put there by hand, `turn` degrees round.
 fn on(x: f32, z: f32, turn: f32, scale: f32) bagel.Instance {
     return .{ .position = .{ x, trail.height(x, z), z }, .scale = scale, .rotation = turned(turn, 0, 0) };
 }
 
-/// The same, rolled over by `roll` degrees and as far up as that lifts it.
 fn leant(x: f32, z: f32, turn: f32, roll: f32, scale: f32) bagel.Instance {
     var it = on(x, z, turn, scale);
     it.rotation = turned(turn, roll, 0);
@@ -302,11 +291,8 @@ fn leant(x: f32, z: f32, turn: f32, roll: f32, scale: f32) bagel.Instance {
     return it;
 }
 
-/// What grows where beside the dog's trail.
 const Wood = struct {
-    /// The one with a hikers' mark on it.
     const marked = on(1.0, -11.8, 0, 1.4);
-    /// Its name, the pixels under which it is left out if it is small, and how far it bends in the wind.
     const Mesh = struct { []const u8, ?f32, f32 };
 
     fn put(s: *Stage, meshes: []const Mesh, found: []const []const bagel.Instance) !void {
@@ -324,50 +310,38 @@ const Wood = struct {
     fn stands(s: bagel.Site) f32 {
         return @max(smooth(2.9, 3.6, trail.off(s.x, s.z)), across(s)) * smooth(0.6, 1.4, s.clear) * belt(s);
     }
-    /// Far off the wood closes over the trail.
     fn across(s: bagel.Site) f32 {
         return smooth(-40, -46, s.z);
     }
-    /// The wood is a belt along the dam, thinning out, with the sky behind its crowns.
     fn belt(s: bagel.Site) f32 {
         return if (s.x < 0) (0.6 + 0.4 * smooth(13, 7, -s.x)) * smooth(28, 22, -s.x) else smooth(14, 9, s.x);
     }
-    /// Young ones, their boughs hanging with the wet: in the light where it ends on the left, too low to hide more of the sky than
-    /// what is between the stems, and on the right between the first of them.
     fn young(s: bagel.Site) f32 {
         return (if (s.x < 0) smooth(17, 24, -s.x) else smooth(4.2, 5.5, s.x) * smooth(14, 10, s.x)) * smooth(0.4, 1, s.clear);
     }
-    /// Where light comes in from the side they keep their boughs down to the ground, and far off they shut out the sky.
     fn outer(s: bagel.Site) f32 {
         return @max(across(s), if (s.x < 0) 0.25 * smooth(9, 12, -s.x) * smooth(20, 16, -s.x) else smooth(4.5, 6.5, s.x) * smooth(18, 15, s.x)) * smooth(0.5, 1.2, s.clear);
     }
-    /// The thin ones are those that got too little light.
     fn squeezed(s: bagel.Site) f32 {
         return smooth(2.1, 2.6, trail.off(s.x, s.z)) * smooth(0.2, 0.6, s.clear) * (0.25 + 0.75 * smooth(0.95, 0.6, s.light)) * belt(s);
     }
     fn fell(s: bagel.Site) f32 {
         return smooth(2.4, 3.2, trail.off(s.x, s.z)) * smooth(0.5, 1.2, s.clear);
     }
-    /// A tangle to the right; on the left here and there, and thick where the trees end.
     fn brush(s: bagel.Site) f32 {
         return (if (s.x > 0) 0.4 * smooth(2.8, 3.8, s.x) else 0.12 * smooth(4.5, 6, -s.x) + 0.6 * smooth(9, 12, -s.x)) * smooth(-1, -0.1, s.patch);
     }
-    /// Dead boughs, in a tangle under those to the right.
     fn fallen(s: bagel.Site) f32 {
         return (if (s.x > 0) smooth(2.8, 3.8, s.x) * smooth(9, 7, s.x) else 0.25 * smooth(3.4, 5, -s.x)) * smooth(-1, 0.2, s.patch);
     }
-    /// Knee-high, bare stems, where the green ends.
     fn scrub(s: bagel.Site) f32 {
         return if (s.x > 0) smooth(2.5, 3.1, s.x) else smooth(2.7, 3.8, -s.x);
     }
-    /// The carpet on either side, thin at the trail, frayed where the brown begins.
     fn green(s: bagel.Site) f32 {
         const d = trail.off(s.x, s.z);
-        // Where the ride begins the left is brown yet, and about the marked tree and beyond there is little of it.
         const from: f32 = (if (s.x < 0) 1.2 * smooth(-4.5, -1.5, s.z) - 1.2 else -1.5) + 0.9 * smooth(-9.5, -12.5, s.z);
         return smooth(0.6, 0.95, d) * smooth(4.2, 2.8, d - 0.7 * s.patch) * smooth(from, from + 0.8, s.patch);
     }
-    /// Little of it on the left.
     fn blades(s: bagel.Site) f32 {
         return green(s) * (if (s.x < 0) @as(f32, 0.3) else 1);
     }
@@ -377,29 +351,24 @@ const Wood = struct {
     fn sticks(s: bagel.Site) f32 {
         return smooth(1.2, 2, trail.off(s.x, s.z)) * (0.3 + 0.7 * smooth(1.2, 0.3, s.clear)) * (if (s.x < 0) @as(f32, 1) else 0.6);
     }
-    /// Thinning out where the ground's own picture will do.
     fn litter(s: bagel.Site) f32 {
         const d = trail.off(s.x, s.z);
         return (0.75 + 0.25 * s.patch - 0.65 * green(s)) * (if (s.x < 0) @as(f32, 1) else 0.65) * smooth(9, 5, d) * (0.04 + 0.96 * smooth(0.65, 1.1, d));
     }
-    /// Small and torn beside the trodden earth, where feet and the wind sweep it.
     fn edge(s: bagel.Site) f32 {
         const d = trail.off(s.x, s.z);
         return smooth(0.6, 1, d) * smooth(3, 1.8, d) * (0.65 + 0.35 * s.patch) * (1 - 0.95 * green(s));
     }
-    /// Where people walk, and down to the left where the wind has it.
     fn crumbs(s: bagel.Site) f32 {
         const d = trail.off(s.x, s.z);
         return smooth(if (s.x < 0) 6 else 2.4, 0.9, d) * (0.8 + 0.4 * s.patch);
     }
-    /// Last year's grass, where the green ends and under the brush.
     fn straw(s: bagel.Site) f32 {
         const d = trail.off(s.x, s.z);
         return (if (s.x > 0) smooth(2.2, 3.6, d) else 0.4 * smooth(2.4, 4, d)) * smooth(-0.5, 0.5, s.patch) + 0.3 * green(s);
     }
 };
 
-/// A dog or a horse `tall` at the shoulder that faces +z, its body in mover `at` and its legs in the next.
 fn fourLegged(s: *Stage, at: usize, coat: Colour, tall: f32) !void {
     var body = s.shape();
     try body.tube(&.{ .{ 0, 0.9 * tall, -0.55 * tall }, .{ 0, 0.9 * tall, 0.3 * tall }, .{ 0, 1.25 * tall, 0.72 * tall } }, &.{ 0.2 * tall, 0.22 * tall, 0.1 * tall });
@@ -424,7 +393,6 @@ pub fn tower(s: *Stage) !void {
         }
     }.at);
     _ = try s.add(.{ 0.5, 0.015, 0.02 }, deck);
-    // The bulb, the shaft and the mast, by their radii from the top down.
     const outline = [_][2]f32{ .{ 60, 0.1 }, .{ 34, 0.5 }, .{ 33, 2.4 }, .{ 14, 2.6 }, .{ 13, 6 }, .{ 9, 6.4 }, .{ 7, 9 }, .{ 5, 9.2 }, .{ 0.4, 9 }, .{ 0, 12.9 }, .{ -3, 13.1 }, .{ -3.4, 11.4 }, .{ -6, 12 }, .{ -6.4, 10.4 }, .{ -9, 11 }, .{ -9.4, 9 }, .{ -14, 8 }, .{ -20, 5 }, .{ -24, 4.2 }, .{ -300, 5.5 } };
     var white = s.shape();
     var dark = s.shape();
@@ -467,7 +435,6 @@ pub fn tower(s: *Stage) !void {
     }
     s.move = struct {
         fn move(st: *Stage, t: f32) !void {
-            // Two run to the edge and leap after the eye.
             for (0..2) |k| {
                 const late = 6 * @as(f32, @floatFromInt(k));
                 const run = smooth(0, 26, t - late);
@@ -480,9 +447,7 @@ pub fn tower(s: *Stage) !void {
     }.move;
 }
 
-/// A garden railway from a car that runs a hand's breadth ahead of the engine: assets/train.py has made it all, and what grows there stands as its `ground` says.
 pub fn gardenTrain(s: *Stage) !void {
-    // A bright, hazy day under old oaks: exposed for their shade, the sky between them is white.
     s.sun(-28, 50, .{ .cloud_cover = 1, .cloud_depth = 1.5 });
     s.environment.exposure -= 2.3;
     s.environment.grade.slope = .{ 1.10, 1.16, 1.24 };
@@ -491,7 +456,6 @@ pub fn gardenTrain(s: *Stage) !void {
     inline for (.{ "train_ground", "train_garden" }) |name| _ = try s.use(name, .ground, place.still);
     try s.plant(&.{ .{ "saxifrage", "saxifrage_other" }, .{ "sword_fern", "sword_fern_other" }, .{ "meadow", "meadow_other" }, .{ "box_tree", "box_tree_other" }, .{ "oak_live", "oak_live_other" }, .{ "granite", "granite_other" }, .{ "oak", "oak_other" } }, &beds);
     const engine = try s.model("train_engine") orelse return;
-    // The lower headlight's bowl is that model's fifth material.
     try s.app.setFinish(engine, 4, .{ .glow = .{ 9000, 5200, 1500 } });
     s.movers[0] = try s.addAt(engine, place.still);
     for (s.movers[1..5]) |*m| m.* = try s.addAt(try s.model("train_coach") orelse return, place.still);
@@ -505,10 +469,9 @@ pub fn gardenTrain(s: *Stage) !void {
 }
 const beds align(4) = @embedFile("garden").*;
 
-/// That railway's line, as assets/train.py's `track` lays it: from the left, a quarter turn, then along z, straight from 0 on.
 const line = struct {
     const bend = 0.95;
-    const speed = 0.014; // metres a frame
+    const speed = 0.014;
 
     fn at(m: f32) V {
         const a = std.math.clamp(-m / bend, 0, std.math.pi / 2.0);
@@ -516,7 +479,6 @@ const line = struct {
         return V{ -bend + bend * @cos(a) + on_ * @sin(a), 0, -bend * @sin(a) + on_ * @cos(a) };
     }
 
-    /// Something with its nose `m` metres along, on two trucks so far behind that.
     fn on(m: f32, front: f32, back: f32) bagel.Instance {
         const a = at(m - front);
         const way = math.normalize(a - at(m - back));
@@ -626,7 +588,6 @@ pub fn wideRoad(s: *Stage) !void {
 
 pub fn greenSlope(s: *Stage) !void {
     s.sun(165, 40, .clear);
-    // Down the in-run, off its lip, over the slope of green matting and onto it.
     const H = struct {
         fn mat(z: f32) f32 {
             const d = -z - 26;
@@ -662,7 +623,6 @@ pub fn greenSlope(s: *Stage) !void {
         fn at(_: void, u: f32, v: f32) V {
             const z = -26.3 - 130 * v;
             const x = 15 * (u - 0.5);
-            // Its rows overlap like shingles.
             const row = 40 * v - @floor(40 * v);
             return .{ x, H.mat(z) + 0.12 * row, z };
         }

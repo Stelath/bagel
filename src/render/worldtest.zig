@@ -1,35 +1,7 @@
-//! The self-test's checks of a baked world, run on the game's world after selftest.zig's own when the game has a
-//! world and a baked mesh. Every kind but the last is drawn with the game's first baked mesh, kind 0 at half its
-//! scale; the last kind is left unmapped, so it must never draw. Cameras are placed from the world itself: on the
-//! ground at its centre, on its highest hill, and 600 m above it.
-//!
-//! (w1) Ground height: the GPU's height query (shaders/heightfield.slang) equals `Ground.height` to the bit on
-//! height samples and within `height_tolerance` between them. (w2) Instances stand on the ground: every loaded
-//! instance's stored height equals `Ground.height` to the bit, and the GPU's ground under a sample of them is
-//! within `height_tolerance`. (w3) Holes: with only terrain drawn, no pixel whose ray dips clearly below the CPU's
-//! ground is left at the clear depth, and the triangles drawn stay under `max_triangles`. (w4) From the cameras
-//! on the ground, the drawn height recovered from depth, nearer than level 0's morph, matches `Ground.height`
-//! within `depth_tolerance` plus the bilinear quad's twist. (w5) No pops: along a walk in `walk_step` steps, the
-//! CPU mirror of the vertex morph never moves the drawn surface at a fixed point by more than `max_pop_px` pixels
-//! from one step to the next. (w6) Streaming: on a flight across the world, with no frustum culling so that every
-//! loaded instance and every released one would draw, the GPU's pair count equals the CPU reference over the
-//! loaded instances at every step, within `pair_tolerance`, and after every release no pair names an instance
-//! outside a loaded slot's drawn kinds. So do the instances drawn as voxels at each level, and no loaded instance
-//! is drawn both as clusters and as voxels outside the band where it turns from one to the other, or neither way. (w7) Occlusion: occlusiontest.zig's checks, cutting between the three
-//! cameras, turning a quarter each frame on the ground, stepping through a trunk, and flying across the world,
-//! streaming in and out of reused slots between frames. (w8) Shadows: from the ground at the centre, at noon and at
-//! 07:00, no shadow cascade's pair list overflows. (w9) Canopy: with a made-up canopy of full cover 20 m tall but for
-//! a meadow with one tree in it, and the hand-over at the loaded radius less the band, from 150 m over the centre:
-//! no pixel shows the ground where its ray meets the canopy's layer past the hand-over's band (and a margin) outside
-//! the meadow;
-//! the lone tree covers at least half the pixels of its crown; every loaded instance lies within the radius and the
-//! release margin, and none is drawn past the band, as clusters or voxels; and the canopy's pipelines bind no more
-//! than core WebGPU allows a stage.
-
 const std = @import("std");
 const baked = @import("baked");
 const gpu = @import("../gpu.zig");
-const math = @import("../math/math.zig");
+const math = @import("math");
 const lod = @import("lod.zig");
 const shared = @import("shared.zig");
 const render = @import("renderer.zig");
@@ -47,33 +19,24 @@ const format = @import("world_format");
 
 const environment: Environment = .{};
 const radius = 512;
-/// Metres; the CPU computes the same arithmetic, but a GPU may fuse a multiply and an add.
+/// A GPU may fuse a multiply and an add.
 const height_tolerance = 0.001;
 const depth_tolerance = 0.01;
-/// Most triangles the terrain may draw, at 1080 pixels tall; the ranges grow with the projection, so the bound with them.
 const max_triangles = 3_000_000;
 const walk_step = 2;
 const walk_steps = 250;
 const max_pop_px = 0.25;
-/// Points of the probe, a whole number of workgroups of 64: samples, between samples, then under instances.
 const probe_count = 4096;
 const probe_samples = 1024;
 const probe_between = 1024;
-/// Steps of the flight, end to end across the middle 80% of the world.
 const flight_steps = 30;
-/// Of the pairs, at most this share may differ from the CPU's: GPU and CPU round the distance and error of a
-/// cluster at a threshold differently now and then, and the world puts instances kilometres from the origin.
 const pair_tolerance = 1e-4;
 
 const Step = enum { probe, holes, shadows, flight, flight_pairs, flight_far, occlusion, canopy_ids, canopy_args, canopy_far, done };
-/// (w9): the canopy's crown tops and the meadow's centre, radius and margin from its edge for the bare-ground line;
-/// the lone tree at its centre, a square `tree_side` texels a side, and the crown the line counts pixels of in it.
 const canopy_top = 20;
 const meadow_centre = [2]f32{ 0, -700 };
 const meadow_radius = 150;
 const meadow_margin = 20;
-/// Metres past the band before the bare-ground line counts a pixel: there the drawn layer's quads and the line's
-/// flat layer may meet a ray a little apart, and the band's dither rightly shows the ground where no instance stands.
 const band_margin = 10;
 const tree_side = 6;
 const tree_top = 15;
@@ -83,9 +46,7 @@ const crown_low = 3;
 const crown_high = 12;
 /// Core WebGPU's least limits per shader stage.
 const core_limits = .{ .textures = 16, .samplers = 16, .storage = 8, .uniforms = 12 };
-/// The suns of (w8).
 const shadow_suns = [_]f32{ 12, 7 };
-/// Of the occlusion checks' shots, the flight's, after the others.
 const occlusion_flight_steps = 8;
 
 pub const WorldTest = struct {
@@ -101,24 +62,18 @@ pub const WorldTest = struct {
     index: usize = 0,
     pending: bool = false,
     failed: bool = false,
-    /// The flight step's: whether it released a slot.
     released: bool = false,
     flight_counts: shared.Counts = undefined,
-    /// Of (w8): the cascades' stats under one sun.
     shadow_stats: [shadow.cascade_count]shadow.Stats = undefined,
-    /// The flight step's: the CPU's far instances per level, and the instances with pairs.
     flight_far: [shared.far_slots / 2]u32 = undefined,
     with_pairs: std.DynamicBitSetUnmanaged = .{},
     occlusion: ?occlusion_test.OcclusionTest = null,
     occlusion_shots: std.ArrayList(occlusion_test.Shot) = .empty,
-    /// The first of `occlusion_shots` that flies.
     first_flight_shot: usize = 0,
-    /// (w9)'s draws.
     canopy_counts: shared.Counts = undefined,
 
     const Camera = struct { eye: math.Vec3, target: math.Vec3 };
 
-    /// Null when the game has no world.
     pub fn init(allocator: std.mem.Allocator, io: std.Io, device: *gpu.Device, mesh: baked.Mesh) !?WorldTest {
         if (!@import("world_files").present) return null;
         const w = try allocator.create(World);
@@ -127,19 +82,15 @@ pub const WorldTest = struct {
         errdefer w.deinit();
         var r = try render.Renderer.init(device);
         errdefer r.deinit(allocator);
-        // Its lines read depth and ids drawn at pixel centres; the occlusion checks turn the anti-aliasing on for theirs.
         r.taa.on = false;
         r.gi.enabled = false;
         r.texture_size = 16;
-        // The flight's pair counts are against the CPU reference, which has no occlusion.
         r.culling = .{ .instances = false, .clusters = false };
-        // The occlusion checks compare frames one with another, each drawing every shadow cascade for its own camera.
         r.shadows.cache = false;
         const id = try r.addBakedMesh(allocator, mesh);
         const kinds = try allocator.alloc(@import("streamed.zig").Kind, w.index.kinds.count);
         defer allocator.free(kinds);
         for (kinds, 0..) |*k, i| k.* = .{ .mesh = if (i + 1 < kinds.len) r.meshes.items[id].baked else null, .scale = if (i == 0) 0.5 else 1 };
-        // One flat layer: these checks are of the ground's shape; groundtest.zig's are of its layers.
         const set = try ground_test.Set.init(allocator, .{ .colour = .{ 0.1, 0.1, 0.1 }, .pattern = 0 });
         defer set.deinit(allocator);
         const weights = try allocator.alloc(u8, @as(usize, w.index.texels) * w.index.texels);
@@ -186,7 +137,6 @@ pub const WorldTest = struct {
             .renderer = r,
             .cameras = .{
                 .{ .eye = centre + math.Vec3{ 0, 1.7, 0 }, .target = centre + math.Vec3{ 0, 1.6, -1 } },
-                // High enough to see past the brow of a rounded top, which would leave nothing in view to check.
                 .{ .eye = top + math.Vec3{ 0, 14, 0 }, .target = top + math.Vec3{ 0, 13.8, 0 } + toward_centre },
                 .{ .eye = air, .target = air + math.Vec3{ 0, -0.35, -1 } },
             },
@@ -212,7 +162,6 @@ pub const WorldTest = struct {
         self.allocator.destroy(self.world);
     }
 
-    /// One frame. Null while checks remain, then whether all passed.
     pub fn frame(self: *WorldTest) !?bool {
         const d = self.device;
         if (self.step == .occlusion) {
@@ -283,7 +232,6 @@ pub const WorldTest = struct {
             .flight, .flight_pairs, .flight_far => {
                 const r = &self.renderer;
                 if (self.step == .flight) {
-                    // Two updates with a wait between, so each step both shows regions and asks for more.
                     self.released = false;
                     for (0..2) |_| {
                         const changes = try self.world.update(self.view().lod.eye);
@@ -296,7 +244,6 @@ pub const WorldTest = struct {
                 switch (self.step) {
                     .flight => {
                         f.readBuffer(r.stream.?.args, 0, @sizeOf(shared.Counts));
-                        // The next frames keep these lists, for the pairs and the far list.
                         r.freeze = true;
                     },
                     .flight_pairs => f.readBuffer(r.stream.?.draws, 0, render.list_count * render.pair_capacity * @sizeOf(shared.Pair)),
@@ -336,8 +283,6 @@ pub const WorldTest = struct {
             else => self.cameras[@min(self.index, 2)],
         };
         var v: render.View = .init(self.device.size(), c.eye, c.target, std.math.pi / 3.0, 0.1);
-        // The flight keeps everything, behind the camera too, where the regions it releases are, at the detail
-        // a 720-pixel-tall frame would draw at any size, so the pair lists do not overflow.
         if (self.step == .flight or self.step == .flight_pairs or self.step == .flight_far) {
             v.lod.planes = @splat(.{ 0, 0, 0, 1 });
             v.lod.threshold_px = v.lod.proj_px / (720.0 / (2.0 * @tan(std.math.pi / 6.0)));
@@ -345,7 +290,6 @@ pub const WorldTest = struct {
         return v;
     }
 
-    /// Samples, points between them, then the instances loaded around the world's centre.
     fn placeProbes(self: *WorldTest) !void {
         const g = self.world.ground;
         var prng: std.Random.DefaultPrng = .init(11);
@@ -367,7 +311,6 @@ pub const WorldTest = struct {
             r.applyWorld(changes);
             quiet = if (changes.len == 0) quiet + 1 else 0;
         }
-        // Every loaded instance on the CPU; a spread of them on the GPU.
         const s = &r.streamed.?;
         var loaded: usize = 0;
         var exact: usize = 0;
@@ -458,7 +401,6 @@ pub const WorldTest = struct {
                     scratch[0] = e[0];
                     const far = r.farOf(e[1]);
                     want += lod.countPairs(v.lod, r.baked.items[e[1]], far, r.bounds.items[e[1]], &scratch);
-                    // The test draws one mesh, so its levels are the first far levels.
                     lod.countFar(v.lod, r.baked.items[e[1]], far, &scratch, &self.flight_far);
                     drawn += 1;
                 };
@@ -474,7 +416,6 @@ pub const WorldTest = struct {
                 var checked: usize = 0;
                 try self.with_pairs.resize(self.allocator, self.renderer.stream.?.instance_count, false);
                 self.with_pairs.unsetAll();
-                // Without occlusion everything is in pass one's lists.
                 for (self.flight_counts.lists[0..render.list_count], 0..) |a, l| for (pairs[l * render.pair_capacity ..][0..a.draw.instance_count]) |p| {
                     checked += 1;
                     outside += @intFromBool(p.instance < base or s.drawn(p.instance - base) == null);
@@ -508,8 +449,6 @@ pub const WorldTest = struct {
         }
     }
 
-    /// The far instances of the flight step against the CPU's, and against its pairs: outside the band an instance
-    /// is drawn one way, and in it both.
     fn checkFlightFar(self: *WorldTest, far_list: []align(1) const u32) !void {
         const r = &self.renderer;
         const s = &r.streamed.?;
@@ -552,7 +491,6 @@ pub const WorldTest = struct {
         self.step = .occlusion;
     }
 
-    /// Loads the world around its centre, then lays out the occlusion checks' shots.
     fn startOcclusion(self: *WorldTest) !void {
         const w = self.world;
         const r = &self.renderer;
@@ -569,7 +507,6 @@ pub const WorldTest = struct {
         for (self.cameras, [_][]const u8{ "cut to the ground", "cut to a hilltop", "cut to the air" }) |c, name|
             try shots.append(a, .{ .eye = c.eye, .target = c.target, .name = name, .again = true, .reference = true });
         try selftest.turnShots(a, shots, centre);
-        // The drawn instance nearest the camera on the ground.
         const s = &r.streamed.?;
         var nearest: ?shared.Instance = null;
         for (0..s.instances.len) |i| if (s.drawn(i)) |e| {
@@ -589,8 +526,6 @@ pub const WorldTest = struct {
         r.culling = .{};
     }
 
-    /// (w9): loads the world around the canopy's camera, checks the canopy's bindings, draws the made-up canopy with
-    /// the hand-over at the radius less the band, then checks what is loaded.
     fn startCanopy(self: *WorldTest) !void {
         const w = self.world;
         const r = &self.renderer;
@@ -628,7 +563,6 @@ pub const WorldTest = struct {
         try r.drawCanopy(a, std.mem.sliceAsBytes(shape), std.mem.sliceAsBytes(look), w.radius - r.far.handover_band);
         const s = &r.streamed.?;
         var loaded: usize = 0;
-        // Of the loaded instances' regions, the farthest one's nearest point on the ground plane.
         var farthest: f32 = 0;
         const rs = w.index.region_size;
         for (0..s.instances.len) |i| if (s.drawn(i)) |e| {
@@ -656,7 +590,6 @@ pub const WorldTest = struct {
         return self.renderer.far.handover + self.renderer.far.handover_band;
     }
 
-    /// Whether stream instance `index` has its bounds' centre, as lod.farClass places it, past the hand-over's band.
     fn pastBand(self: *const WorldTest, index: u32) bool {
         const r = &self.renderer;
         const base = r.baked_instances.items.len;
@@ -664,11 +597,9 @@ pub const WorldTest = struct {
         const e = r.streamed.?.drawn(index - base) orelse return false;
         const mesh = r.baked.items[e[1]];
         const centre = @as(math.Vec3, e[0].position) + math.rotate(e[0].rotation, mesh.bounds[0..3].*) * @as(math.Vec3, @splat(e[0].scale));
-        // Half a metre for the GPU's rounding of a distance kilometres out.
         return math.length(centre - self.canopyCamera().eye) > self.bandEnd() + 0.5;
     }
 
-    /// (w9)'s ground and lone tree, on a frame of ids.
     fn checkCanopyPixels(self: *WorldTest, ids: []align(1) const u32) void {
         const r = &self.renderer;
         const size = r.targets.?.size;
@@ -690,7 +621,6 @@ pub const WorldTest = struct {
                 covered += @intFromBool(id == render.canopy_id);
             }
             if (id != render.terrain_id) continue;
-            // Where the ray enters the canopy's layer, if it does.
             const half = self.world.index.size / 2;
             var t: f32 = 1;
             while (t < 30_000) : (t += @max(1, t * 0.005)) {
@@ -711,7 +641,6 @@ pub const WorldTest = struct {
         self.report(crown > 0 and 2 * covered >= crown, "canopy (w9): the lone tree in the meadow {d:.0} m out covers {d} of the {d} pixels of its crown (at least half asked)", .{ math.length(math.Vec3{ meadow_centre[0], tree_ground, meadow_centre[1] } - eye), covered, crown });
     }
 
-    /// Checks (w3) and (w4) on one camera's terrain-only frame of depth bits.
     fn checkHoles(self: *WorldTest, depth: []align(1) const u32) void {
         const v = self.view();
         const size = self.device.size();
@@ -737,9 +666,7 @@ pub const WorldTest = struct {
                     continue;
                 }
                 required += 1;
-                // The ray's forward component is 1, and reversed infinite depth is near / distance along it.
                 const p = eye + ray * @as(math.Vec3, @splat(v.lod.near / @as(f32, @bitCast(bits))));
-                // Nearer than this, the terrain is drawn at level 0, unmorphed: on the height samples.
                 if (math.length(p - eye) > t.uniform.morph[0][0]) continue;
                 compared += 1;
                 worst = @max(worst, @abs(p[1] - g.height(p[0], p[2])) - twist(g, p[0], p[2]) / 4);
@@ -749,13 +676,9 @@ pub const WorldTest = struct {
         self.report(holes == 0 and required > 0, "terrain camera {d}: {d} of {d} checked pixels whose ray dips clearly below the ground are left at the clear depth (first at {any})", .{ i, holes, required, first_hole });
         const bound = @as(f32, max_triangles) * std.math.pow(f32, v.lod.proj_px / terrain.reference_proj_px, 2);
         self.report(@as(f32, @floatFromInt(t.triangles())) <= bound and t.dropped == 0, "terrain camera {d}: {d} patches, {d} triangles (at most {d:.0} allowed at this size), {d} dropped", .{ i, t.patches.items.len, t.triangles(), bound, t.dropped });
-        // The camera in the air sees no ground near enough.
         if (i < 2) self.report(compared > 0 and worst <= depth_tolerance, "terrain camera {d}: height from depth at {d} pixels within {d:.0} m: at most {d:.4} m from Ground.height beyond the bilinear quad's twist / 4 (at most {d} m allowed)", .{ i, compared, t.uniform.morph[0][0], worst, depth_tolerance });
     }
 
-    /// Whether the ray from `eye` along unit `dir` goes clearly below the ground somewhere in the world: by 1 m
-    /// plus 1% of the distance, more than the terrain's level of detail moves the surface, so the drawn terrain
-    /// must cover the pixel.
     fn dipsBelowGround(self: *const WorldTest, eye: math.Vec3, dir: math.Vec3) bool {
         const g = self.world.ground;
         const end = g.origin + self.world.index.size;
@@ -769,14 +692,12 @@ pub const WorldTest = struct {
         return false;
     }
 
-    /// Check (w5): the CPU mirror of the vertex shader, walking.
     fn checkPops(self: *WorldTest) void {
         const g = self.world.ground;
         const t = &self.renderer.terrain.?.selection;
         const size = self.device.size();
         const proj_px = @as(f32, @floatFromInt(size[1])) / (2 * @tan(std.math.pi / 6.0));
         const everything: [6]math.Vec4 = @splat(.{ 0, 0, 0, 1 });
-        // Points ahead of the walk, from 50 m to 4 km out, on a polar grid around its start.
         const start: math.Vec3 = .{ 0, 0, 0 };
         var points: [40 * 25][2]f32 = undefined;
         for (0..40) |di| for (0..25) |ai| {
@@ -812,7 +733,6 @@ pub const WorldTest = struct {
     }
 };
 
-/// Whether the ray from `eye` along `dir` meets the box from `lo` to `hi`.
 fn hitsBox(eye: math.Vec3, dir: math.Vec3, lo: math.Vec3, hi: math.Vec3) bool {
     var near: f32 = 0;
     var far: f32 = std.math.inf(f32);
@@ -825,8 +745,6 @@ fn hitsBox(eye: math.Vec3, dir: math.Vec3, lo: math.Vec3, hi: math.Vec3) bool {
     return near <= far;
 }
 
-/// |a - b - c + d| of the height samples around (x, z): how far the bilinear quad there is from a plane, 4 times
-/// the most its two triangles can differ from it.
 fn twist(g: anytype, x: f32, z: f32) f32 {
     const last: f32 = @floatFromInt(g.n - 1);
     const fx = std.math.clamp((x - g.origin) / g.spacing, 0, last);

@@ -31,7 +31,6 @@ def turn(w):
 
 
 def people(file, conditions, count=2000):
-    """The mean and the spread of the numbers of people drawn by the model's own sampler, with what model.zig's `vary` adds."""
     z = np.load(file, allow_pickle=False)
     x = np.concatenate([np.random.default_rng(1).standard_normal((count, 64)), np.tile(conditions, (count, 1))], 1)
     for l in range(5):
@@ -43,9 +42,6 @@ def people(file, conditions, count=2000):
 
 
 class Places:
-    """Points of the net, or between them, that belong together: `weights` makes them of the net's points; `eye` is 0 or 1 where
-    they turn with the left or the right one, else -1."""
-
     def __init__(s, head, weights, eye=None):
         s.weights, s.rest = weights, weights @ head.rest
         s.basis = (weights @ head.basis.transpose(1, 2, 0).reshape(len(head.rest), -1)).reshape(-1, 3, len(head.basis))
@@ -53,8 +49,6 @@ class Places:
 
 
 class Problem:
-    """Unknown: the head's 636 numbers, then for each picture three of turning, three of place, and two for each eye."""
-
     def __init__(s, head, mean, spread, held, lens, size, views):
         s.head, s.lens, s.middle, s.views = head, lens, np.array(size) / 2, views
         s.n = len(head.basis)
@@ -69,7 +63,6 @@ class Problem:
         s.eye_basis[:, :, :253] = head.joint_basis[:, j].transpose(1, 2, 0)
 
     def look(s, v, places, slopes=False):
-        """Where places are seen on picture `v`, and their depth, or how that changes with what is unknown."""
         X, D = places.rest + places.basis @ s.x + places.weights @ s.off, places.basis
         about = []
         for e in (0, 1):
@@ -103,7 +96,6 @@ class Problem:
         return s.lens * u + s.middle, s.lens * (J[:, :2] - u[:, :, None] * J[:, 2:3]) / P[:, 2:, None]
 
     def place(s, v, places, seen, sigma):
-        """A first camera: turned about the head's height by whatever fits best."""
         keep, best = places.eye < 0, None
         few = Places.__new__(Places)
         few.weights, few.rest, few.basis, few.eye = places.weights[keep], places.rest[keep], places.basis[keep], places.eye[keep]
@@ -124,8 +116,6 @@ class Problem:
         s.R[v], s.t[v] = best[1:]
 
     def round(s, terms, free):
-        """One step of Gauss and Newton. `terms` gives for each view (places, where they should be, directions, sigma); with a
-        direction for each only what they are off along it counts, with None both ways across the picture."""
         size = s.n + 10 * len(s.views)
         A, b = np.zeros((size, size)), np.zeros(size)
         A[: s.n, : s.n] = s.stiff
@@ -139,7 +129,6 @@ class Problem:
                 r = goal - u
                 if along is not None:
                     r, J = (r * along).sum(1)[:, None], np.einsum("ka,kan->kn", along, J)[:, None]
-                # Whatever is off by over three sigma pulls no harder than that.
                 w = 1 / sigma / np.sqrt(np.maximum(1, np.linalg.norm(r, axis=1) / sigma / 3))
                 J, r = (J * w[:, None, None]).reshape(-1, size), (r * w[:, None]).ravel()
                 A += J.T @ J
@@ -155,8 +144,6 @@ class Problem:
         return np.abs(d).max()
 
 
-# Which edges of the drawn head each curve is (a part and what it borders on; None: something nearer ends there), whether the first
-# lies below the second on the picture, and how surely it is drawn, in pixels. Lips are shut where both lie on the line between them.
 parts = ("skin", "eye", "upper lip", "lower lip")
 curves = {
     "lid_up": [("eye", "skin", 1, 0.7)], "lid_low": [("eye", "skin", -1, 1.3)],
@@ -164,15 +151,12 @@ curves = {
     "lip_line": [("upper lip", "any", -1, 0.7), ("lower lip", "any", 1, 0.7)],
     "nostril": [(None, None, 0, 1.0)], "nose_base": [(None, None, 0, 1.0)], "jaw": [(None, None, 0, 1.0)], "profile": [(None, None, 0, 0.7)], "neck": [(None, None, 0, 3.0)],
     "ear_rim": [(None, None, 0, 2.0)], "ear_lobe": [(None, None, 0, 2.0)],
-    # Under hair, drawn as far within its outline as hair is thick: a guess.
     "skull": [(None, None, 0, 6.0)],
 }
-corners = (4900, 580)  # of the left eye, inner and outer, points of the net
+corners = (4900, 580)
 
 
 def bow(line):
-    """The two peaks of an upper lip's edge and the dip between them: points of a line from one corner of the mouth to the other;
-    None where there is no dip, as from the side."""
     d = line[-1] - line[0]
     up = np.abs((line - line[0]) @ [-d[1], d[0]]) / np.hypot(*d)
     middle = np.abs((line - line[0]) @ d / (d @ d) - 0.5) < 0.12
@@ -183,13 +167,11 @@ def bow(line):
     return (a, dip, b) if up[dip] + 0.02 * up.max() < min(up[a], up[b]) else None
 
 
-folds = ("crease", "wing", "lip_up", "lip_low", "corner", "groove", "ridge", "brow_low", "brow_up")  # as in tools/person/face.zig
-apart = 2  # pixels between two points of a curve; three of them are worth one, for they were drawn in one stroke
+folds = ("crease", "wing", "lip_up", "lip_low", "corner", "groove", "ridge", "brow_low", "brow_up")
+apart = 2
 
 
 class Drawn:
-    """The head as it is drawn, after two rounds of rounding, and the edges seen on it."""
-
     def __init__(s, head):
         s.head, skin = head, head.part("skin")
         lip = [np.sort(head.part(g), 1) for g in ("upper_lip", "lower_lip")]
@@ -218,13 +200,10 @@ class Drawn:
         top[q[whose == 0]] = True
         rim = np.flatnonzero(rim & top)
         rim = rim[np.argsort(P[rim, 0])]
-        # Its lower end is where the lips meet.
         rim = rim[P[rim, 1] > P[rim, 1].max() - 0.004]
         s.bow = rim[list(bow(P[rim][:, :2]))]
 
     def draw(s, p, v):
-        """Which part is seen at each sample of picture `v` and how far off, the points on it, the nearest about each sample, and which
-        of the points are seen."""
         view = compare.View([int(2 * k) for k in p.middle], 2 * np.arctan(p.middle[1] / p.lens), dict(at=-p.R[v].T @ p.t[v], way=p.R[v].T @ [0, 0, 1.0], up=p.R[v].T @ [0, -1.0, 0]), np.zeros(3))
         P = s.weights @ (p.head.points(p.x) + p.off)
         seen, far = view.draw([(P, t) for t in s.tris])
@@ -236,7 +215,6 @@ class Drawn:
         return seen, far, q, front, inside
 
     def edges(s, p, v):
-        """For each kind of edge on picture `v`: where it is seen, its direction across, and the point of the mesh it hangs on."""
         seen, far, q, front, inside = s.draw(p, v)
         near = np.minimum(far, 9)
         deep = np.c_[q[:, :2], q[:, 2] * 1000]
@@ -261,8 +239,6 @@ class Drawn:
         return out
 
     def ways(s, p, views):
-        """Where in the model's image each of `folds` goes, left and right, by the first picture that has it: eight places each, from
-        the face's middle out or from above down."""
         out = np.full((len(folds), 2, 8, 2), np.nan)
         for v, marks in enumerate(views):
             _, _, q, _, inside = s.draw(p, v)
@@ -272,7 +248,6 @@ class Drawn:
                 d, j = tree.query(compare.evenly(line, 0.5), 4)
                 w = 1 / (d + 0.05)
                 uv = (s.image[near[j]] * w[:, :, None]).sum(1) / w.sum(1)[:, None]
-                # Marks may be named left as the picture has it; a way counts from the face's middle and the image's top.
                 way = np.c_[uv[:, 0] - 0.5, 1 - uv[:, 1]]
                 for side, sign in enumerate((1, -1)):
                     half = way * [sign, 1]
@@ -292,7 +267,6 @@ class Drawn:
         return out
 
     def terms(s, p, v, marks, reach=12):
-        """What the curves of one picture ask for, and what the points left out are off by."""
         found, rows, watched = s.edges(p, v), [], {}
         for name, line in marks.items():
             kind = next((k for k in curves if name == k or name[:-2] == k and name[-2:] in ("_L", "_R")), None)
@@ -320,7 +294,6 @@ class Drawn:
         h, off, e, sigma = [np.array(k) for k in zip(*rows)]
         places = Places(p.head, s.weights[h])
         lines = places, p.look(v, places)[0] + off[:, None] * e, e, sigma
-        # Where both lids of an eye meet is a corner, and so are the upper lip's peaks and the dip between them.
         four = at(len(p.head.rest), s.corners)
         now, hung, ends = p.look(v, Places(p.head, four))[0] - 0.5, [], []
         for e in ("_L", "_R"):
@@ -342,14 +315,12 @@ class Drawn:
 
 
 def told(marks):
-    """The folds that a picture's curves tell of, as lines on it."""
     for name in marks:
         if name[:-2] in ("crease", "wing", "brow_low", "brow_up") or name in ("lip_up", "lip_low"):
             yield name.removesuffix("_L").removesuffix("_R"), marks[name]
     if "lip_line" in marks and "lip_up" in marks:
         line = compare.evenly(marks["lip_line"], 0.5)
         ends = np.array(marks["lip_up"])[[0, -1]]
-        # The mouth goes on past the ends of the lips.
         for part, end in ((line[: len(line) // 2], ends), (line[len(line) // 2 :], ends)):
             off = np.abs(part[:, 0] - end[:, 0].mean()) - np.ptp(end[:, 0]) / 2
             if (off > -4).sum() > 8:
@@ -365,8 +336,6 @@ def told(marks):
 
 
 class Skin:
-    """What holds the points of the net together when they move by themselves, in metres."""
-
     def __init__(s, head, mirror, p):
         n, g = len(head.rest), head.groups
         loose = np.max([g[k] > 0.5 for k in ("eye_exteriors", "eye_interiors", "teeth", "gums", "tongue")], 0)
@@ -378,20 +347,16 @@ class Skin:
         G = at(n, e[:, 0]) - at(n, e[:, 1])
         near = sparse.csr_matrix((np.ones(2 * len(e)), (np.r_[e[:, 0], e[:, 1]], np.r_[e[:, 1], e[:, 0]])), (n, n))
         L = sparse.diags(1 / np.maximum(np.asarray(near.sum(1)).ravel(), 1)) @ near - sparse.identity(n)
-        # Points may move by 3 mm, the top of the skull by half of one.
         some = np.where(P[:, 1] > P[:, 1].max() - 0.06, 0.0005, 0.003)
-        # Lids, lips and wings bend more easily than cheeks do.
         soft = np.max([g[k] > 0.5 for k in ("upper_lip", "lower_lip", "left_orbital_region", "right_orbital_region", "nose_region")], 0)
         soft = np.asarray(near @ (near @ soft.astype(float))).ravel() > 0
         bend = np.where(soft, 0.0005, 0.00008)
         same = G.T @ sparse.diags(1 / (np.where(soft[e].any(1), 0.3, 0.10) * long + 1e-5) ** 2) @ G + L.T @ sparse.diags(1 / bend**2) @ L + sparse.diags(1 / some**2)
         s.hold = sparse.kron(same, sparse.identity(3), format="csr")
-        # Left and right move alike, x the other way round.
         for k, sign in enumerate((-1, 1, 1)):
             one = sparse.csr_matrix(([1.0], ([k], [k])), (3, 3))
             F = sparse.identity(n) - sign * at(n, mirror)
             s.hold = s.hold + sparse.kron(F.T @ F / 0.0007**2, one, format="csr")
-        # Lids slide on the eye, and lips with one line drawn between them touch.
         eyes, rows, slides = head.eyes(p.x), [], ~loose
         slides[net.ducts(head)] = False
         for c in eyes:
@@ -437,7 +402,6 @@ class Skin:
 
 
 def at(count, index):
-    """The matrix that picks points of the net."""
     return sparse.csr_matrix((np.ones(len(index)), (np.arange(len(index)), index)), (len(index), count))
 
 
@@ -454,7 +418,6 @@ def report(p, head, places, seen, index):
 
 
 def check():
-    """Slopes against differences, and a made head found again through three cameras."""
     rng = np.random.default_rng(3)
     h = net.Head.__new__(net.Head)
     h.rest = rng.normal(0, 0.05, (60, 3))
@@ -559,6 +522,5 @@ if __name__ == "__main__":
             report(p, head, places, seen["points"], index)
         ways = drawn.ways(p, [marks[n] for n in names])
     if a.face:
-        # tools/person/face.zig
         open(a.face, "wb").write(b"BFAC\x01\0\0\0" + p.x.astype("<f4").tobytes() + np.round(p.off * 256e3).astype("<i2").tobytes() + ways.astype("<f4").tobytes())
     np.savez(a.out, ways=ways, off=p.off, x=p.x, lens=a.lens, R=np.array(p.R), t=np.array(p.t), gaze=p.gaze, views=views)

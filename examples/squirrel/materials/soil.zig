@@ -1,5 +1,3 @@
-//! Crumbs of the wood's soil: each column is another crumb, from the damp dark ones to the few that are pale and dry.
-
 const material = @import("material");
 
 pub const size = .{ 0.05, 0.05 };

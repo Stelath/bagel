@@ -1,34 +1,25 @@
-// Shadows of what stands within a hand's breadth, which the shadow maps' texels are too coarse for: the lip of a board,
-// a blade of grass on the next, a leaf on a flagstone (src/render/shadow.zig, `Settings.contact`). From each pixel that
-// faces the sun a ray of LENGTH metres goes towards it through the depth buffer (`marched` in shaders/fromdepth.slang). A pass
-// after the visibility passes, into the shadow maps' last layer, which shading reads by the pixel (`nearShadow` in
-// shaders/shadow.slang). Built again with FOLDS, which lays beside it what shaders/folds.slang found, averaged.
 import shared;
 import sky;
 import fromdepth;
 
 ConstantBuffer<View> view;
-Texture2D<float> depth; // reversed
+Texture2D<float> depth;
 #ifdef FOLDS
 Texture2D<float4> folds;
 #endif
 
 static const float LENGTH = 0.12;
 static const float THICKNESS = 0.08;
-/// Metres from the eye at which they have faded out. Indoors the sun would shine through the joint of a wall and a ceiling
-/// past that, by as much as the shadow maps' bias there.
 #ifdef FOLDS
 static const float REACH = 50;
 #else
 static const float REACH = 14;
 #endif
 
-/// Pixels of the scene, along each side, to a texel of the layer.
 int perTexel() {
     return int(ceil(max(view.size.x, view.size.y) / 2048));
 }
 
-/// Covers as much of the layer as the scene takes.
 [shader("vertex")]
 float4 vs_main(uint vid : SV_VertexID) : SV_Position {
     static const float2 corners[6] = { float2(0, 0), float2(1, 0), float2(1, 1), float2(0, 0), float2(1, 1), float2(0, 1) };
@@ -36,7 +27,6 @@ float4 vs_main(uint vid : SV_VertexID) : SV_Position {
     return float4(at.x - 1, 1 - at.y, 0, 1);
 }
 
-/// The share of the sun pixel `px` sees.
 float seen(int2 px) {
     float d = depth.Load(int3(px, 0));
     if (d <= 0) return 1;
@@ -46,20 +36,17 @@ float seen(int2 px) {
     float3 l = sky.sun_direction.xyz;
 #ifdef FOLDS
     float3 n = planeNormal(depth, view, px, local);
-    float grown = clamp(dist / 5, 1, 4); // with the texels of the maps
+    float grown = clamp(dist / 5, 1, 4);
 #else
     float3 n = surfaceNormal(depth, view, px, local);
     const float grown = 1;
 #endif
-    // Light that comes through a leaf from behind was never in sight.
     if (dot(n, l) <= 0) return 1;
     int2 at;
     return marched(depth, view, local, n, l * (LENGTH * grown), THICKNESS * grown, hash01(uint2(px), 16 + view.frame), at) ? smoothstep(0.6 * REACH, REACH, dist) : 1;
 }
 
 #ifdef FOLDS
-/// The average of the four by four about `px`, one of each line, that lie on the surface it shows: on one plane the
-/// depth buffer's values are linear across the picture.
 float open(int2 px) {
     float z = depth.Load(int3(px, 0));
     if (z <= 0) return 1;
@@ -87,7 +74,6 @@ float open(int2 px) {
 float fs_main(float4 position : SV_Position) : SV_Depth {
     int2 px = min(int2(position.xy) * perTexel(), int2(view.size) - 1);
 #ifdef FOLDS
-    // Both, eight bits each.
     return (256 * round(255 * seen(px)) + round(255 * open(px))) / 65535;
 #else
     return seen(px);

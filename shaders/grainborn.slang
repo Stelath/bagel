@@ -1,6 +1,3 @@
-// Grains come into the pool (src/render/grains.zig): those the game's sources throw this frame, and those other shaders
-// asked for by laying them in `births` since the last. Each kind has a range of the pool that it goes round, the oldest
-// making room.
 import shared;
 import grain;
 
@@ -10,7 +7,6 @@ StructuredBuffer<Grain> births;
 RWStructuredBuffer<Atomic<uint>> tally;
 RWStructuredBuffer<Grain> grains;
 
-/// How the many small to the few large go: grains over a radius fall as its power.
 static const float SMALLER = 2.2;
 
 void bear(Grain g) {
@@ -33,9 +29,8 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     GrainSource s = sources[n];
     uint seed = (id.x - s.first) * 2069u ^ s.seed * 7417u;
     random(seed);
-    float when = random(seed); // of the frame it is born in
+    float when = random(seed);
     float side = 2 * random(seed) - 1;
-    // Matter tears off in clots and fingers, not evenly.
     float2 place = float2(side * length(s.along.xyz) / 0.06, (flight.time + when * flight.seconds) / 0.035) + 100 * float(s.kind);
     float much = 0.6 * valueNoise(place, 4096, 71) + 0.4 * valueNoise(place * 2.7, 4096, 72);
     float uneven = s.along.w;

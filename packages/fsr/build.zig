@@ -3,10 +3,8 @@ const bagel = @import("bagel");
 
 pub fn build(_: *std.Build) void {}
 
-/// AMD's FSR in place of the engine's temporal anti-aliasing: AMD's libraries on Windows, its sources elsewhere (README.md).
 pub const upscaler: bagel.Package = .{ .part = .rebuild, .name = "fsr", .module = "fsr", .make = make };
 
-/// FSR's frame generation, a picture between every two drawn ones; not on Windows yet.
 pub const frames: bagel.Package = .{ .part = .between, .name = "fsr_frames", .module = "fsr", .make = make };
 
 fn make(b: *std.Build, kit: bagel.Kit) ?*std.Build.Module {
@@ -50,19 +48,15 @@ fn make(b: *std.Build, kit: bagel.Kit) ?*std.Build.Module {
     return module;
 }
 
-/// AMD's shaders by effect, each in the order of the effect's passes in AMD's headers: all of them, as AMD makes every pipeline.
+/// Each in the order of the effect's passes in AMD's headers.
 const effects = [_]struct { name: []const u8, id: []const u8, passes: []const []const u8 }{
     .{ .name = "fsr3upscaler", .id = "FFX_EFFECT_FSR3UPSCALER", .passes = &.{ "prepare_inputs_pass", "luma_pyramid_pass", "shading_change_pyramid_pass", "shading_change_pass", "prepare_reactivity_pass", "luma_instability_pass", "accumulate_pass", sharpened, "rcas_pass", "debug_view_pass", "autogen_reactive_pass" } },
     .{ .name = "opticalflow", .id = "FFX_EFFECT_OPTICALFLOW", .passes = &.{ "prepare_luma_pass", "compute_luminance_pyramid_pass", "generate_scd_histogram_pass", "compute_scd_divergence_pass", "compute_optical_flow_advanced_pass_v5", "filter_optical_flow_pass_v5", "scale_optical_flow_advanced_pass_v5" } },
     .{ .name = "frameinterpolation", .id = "FFX_EFFECT_FRAMEINTERPOLATION", .passes = &.{ "reconstruct_and_dilate_pass", "setup_pass", "reconstruct_previous_depth_pass", "game_motion_vector_field_pass", "optical_flow_vector_field_pass", "disocclusion_mask_pass", "pass", "compute_inpainting_pyramid_pass", "inpainting_pass", "compute_game_vector_field_inpainting_pyramid_pass", "debug_view_pass" } },
 };
-/// The accumulate pass once more, for a picture that is sharpened after it.
 const sharpened = "accumulate_sharpen_pass";
 
-/// What AMD's build gives its shaders, for the one kind of picture the engine has: HDR or finished, motion of the scene's size
-/// without jitter, reversed depth.
-///
-/// shortcut: 32-bit floats and any width of waves; AMD's own cards may be faster with its 16-bit and wide ones, so time those on one.
+/// What AMD's build gives its shaders.
 const defines = [_][]const u8{
     "-DFFX_GLSL=1",
     "-DFFX_GPU=1",
@@ -87,7 +81,6 @@ const defines = [_][]const u8{
     "-DFFX_FRAMEINTERPOLATION_OPTION_INVERTED_DEPTH=1",
 };
 
-/// A folder with fsr_shaders.h: AMD's shaders as SPIR-V words, and a list of them for fsr_source.cpp.
 fn shaders(b: *std.Build, sdk: std.Build.LazyPath) std.Build.LazyPath {
     const files = b.addWriteFiles();
     var includes: std.ArrayList(u8) = .empty;

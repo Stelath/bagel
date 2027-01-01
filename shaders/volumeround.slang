@@ -1,12 +1,8 @@
-// One round of the light that has been thrown many times in a thick cloud (src/render/volume.zig), handed from each of its cells to
-// the six about it: diffusion, and never faster than light where the cloud is thin (Koerner and others 2014). Every other cell takes
-// its turn, as a chessboard's, so that each goes by what its neighbours have become, and goes further than they ask (`BEYOND`), which
-// settles in a tenth of the rounds.
 import shared;
 import volume;
 
 ConstantBuffer<VolumeRound> round;
-Texture3D<float4> cells; // rgb the light it sends out a metre, a what it takes a metre of light that goes every way; a 0 where there is no cloud, and rgb four times the light that falls on a face from there
+Texture3D<float4> cells;
 Texture3D<float4> many;
 SamplerState clamped;
 [format("rgba16f")] WTexture3D<float4> next;
@@ -44,7 +40,7 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
         int3 side = 0;
         side[i / 2] = i % 2 == 0 ? 1 : -1;
         int3 n = c + side;
-        if (any(n < 0) || any(n >= size)) continue; // as if it went on as it is
+        if (any(n < 0) || any(n >= size)) continue;
         float4 there = cells.Load(int4(n, 0));
         float share;
         float3 light = there.rgb;
@@ -53,7 +49,7 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
             light = manyAt(n);
             float takes = 0.5 * (here.a + there.a);
             float steep = abs(dot(light - own, 1)) / max(0.5 * h * takes * dot(light + own, 1), 1e-9);
-            share = 1 / (takes * sqrt(9 + steep * steep)); // Larsen's bound, which leaves the thick as it is
+            share = 1 / (takes * sqrt(9 + steep * steep));
         }
         sum += share * light;
         shares += share;

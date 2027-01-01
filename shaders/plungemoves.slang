@@ -1,5 +1,3 @@
-// How far the water of a plunging wave (src/render/plunge.zig) that each pixel shows has come since last frame, for the
-// anti-aliasing and the motion blur: the same water is as deep in it as it was, and once lay in the same place.
 import shared;
 import seawaves;
 import plunge;
@@ -9,11 +7,9 @@ ConstantBuffer<Sea> sea;
 Texture3D<float2> gap;
 Texture3D<float> label;
 SamplerState linearClamp;
-Texture2D<float> depth; // with the wave in it, reversed
-[format("rgba16f")] WTexture2D<float4> moves; // of every second pixel each way: yzw metres in the world, 0 where there is no wave
+Texture2D<float> depth;
+[format("rgba16f")] WTexture2D<float4> moves;
 
-/// Metres that `p` lies out of the water of the wave where it stood `ago` frames ago, and where it once lay, or by the lip's edge how far
-/// that is.
 float2 waterAt(float3 p, float ago, bool by_edge) {
     Plunge w = sea.plunge;
     w.at.xz -= ago * w.goes.xy;
@@ -41,7 +37,6 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
         if (takesOver(w, p) && abs(here.x) < 0.1) {
             by_edge = here.y < 3.7 && inWave(w, p).z > 58;
             if (!by_edge) here = waterAt(p, 0, false);
-            // Back by a quarter of a frame at a time, as a thin sheet falls by more than it is thick from one frame to the next.
             float3 roll = float3(w.way.x, 0, w.way.y);
             float3 was = p;
             [loop] for (uint k = 1; k <= 5; k++) {
@@ -50,7 +45,6 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
                 float2 off = here - waterAt(was, ago, by_edge);
                 float2 a = (waterAt(was + E * roll, ago, by_edge) - waterAt(was - E * roll, ago, by_edge)) / (2 * E);
                 float2 b = (waterAt(was + float3(0, E, 0), ago, by_edge) - waterAt(was - float3(0, E, 0), ago, by_edge)) / (2 * E);
-                // Least squares, held back where the two say nearly the same.
                 float aa = dot(a, a) + 0.02;
                 float bb = dot(b, b) + 0.02;
                 float ab = dot(a, b);

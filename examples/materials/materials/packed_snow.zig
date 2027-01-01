@@ -1,6 +1,3 @@
-//! Snow the wind has packed: dented all over where bits fell on it and settled, with the soft edge of a slab here and there
-//! where it was scoured, and crumbs in the hollows.
-
 const std = @import("std");
 const material = @import("material");
 const smooth = material.smooth;
@@ -22,7 +19,6 @@ pub fn make(m: material.Maker) !material.Surface {
     const out = try m.surface();
     const dents = try m.noise(.{ .size = .{ 0.034, 0.030 }, .seed = 7, .octaves = 2, .gain = 0.45 });
     for (out.height, swell, dents, ragged) |*h, s, d, g| h.* = 0.012 * s + 0.0030 * smooth(-1.1, 0.9, d) * (1 + 0.35 * s) + 0.0005 * g;
-    // The slabs: each lies on the ones before, thin, level and cut off sharp.
     const scoured = try m.field();
     for (scoured, broken) |*s, b| s.* = smooth(-0.7, 0.8, b);
     for ([_]f32{ 0.42, 0.26 }, 0..) |wide, i| {
@@ -32,7 +28,6 @@ pub fn make(m: material.Maker) !material.Surface {
         for (out.height, slabs.inside, slabs.id, slabs.y, bed) |*h, in, id, y, under| {
             const on = smooth(0, 0.020, in);
             if (on == 0) continue;
-            // Steep to the wind, and running out into the snow behind.
             const top = under + (0.0025 + 0.0055 * id) * smooth(-1.0, 0.5, y);
             h.* = material.lerp(h.*, @max(h.*, top), on);
         }
@@ -44,7 +39,6 @@ pub fn make(m: material.Maker) !material.Surface {
     const bed = try m.blur(out.height, 0.004);
     for (out.height, crumbs.inside, crumbs.id, crumbs.x, crumbs.y, crumbs.half, bed, lumps, grain) |*h, in, id, x, y, half, under, l, g| {
         if (in > 0) {
-            // A broken bit, flat on top and leaning one way or another.
             const way = std.math.tau * @mod(id * 61, 1);
             const flat = 0.55 + 0.45 * @mod(id * 337, 1) + 0.5 * (x * @cos(way) + y * @sin(way));
             h.* = @max(h.*, under + half * std.math.clamp(@min(in / (0.55 * half), flat), 0, 1.1) + 0.0002 * l);
@@ -54,7 +48,6 @@ pub fn make(m: material.Maker) !material.Surface {
     const near = try m.openness(out.height, 0.008);
     const far = try m.openness(out.height, 0.05);
     for (out.color, out.roughness, near, far, grain) |*c, *r, n, f, g| {
-        // Light goes on through it, so a hollow is hardly darker, and bluer.
         const dark = 0.15 * (1 - smooth(0.2, 0.9, n)) + 0.5 * (1 - smooth(0.4, 1, f));
         c.* = shade(mix(.{ 0.86, 0.885, 0.91 }, .{ 0.62, 0.68, 0.74 }, dark), 1 + 0.012 * g);
         r.* = 0.62;

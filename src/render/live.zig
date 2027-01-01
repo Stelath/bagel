@@ -1,92 +1,56 @@
-//! Live water: a square window of water that follows the eye and moves by the shallow water equations
-//! (shaders/livestep.slang), whatever water lies in it: the sea's, which its own waves run into and which breaks on the
-//! shore, whitens and runs up the sand; a stream's, which flows over its bed and round what stands in it; and rings
-//! where something falls in. Each cell remembers its foam, the film the water left on the ground and the damp under it.
-//! Near the window's sides it is drawn to the sea and the streams as they are without it, so it has no edge.
-//! What draws water reads it from two textures (shaders/live.slang).
-
 const std = @import("std");
 const gpu = @import("../gpu.zig");
-const math = @import("../math/math.zig");
+const math = @import("math");
 const format = @import("world_format");
-const water = @import("water.zig");
 const Renderer = @import("renderer.zig").Renderer;
 
-/// Metres a side of the window. Mirrored in shaders/live.slang.
 const wide = 64;
-/// How finely the water is worked out; `App.setQuality` picks one of these.
 pub const Detail = struct {
-    /// Cells a side, a multiple of 64: the time they take grows with its cube, as finer cells need shorter steps.
     side: u32 = 512,
-    /// Texels a side of the foam's map.
     foam_side: u32 = 2048,
-    /// Flecks of foam and clumps of drops in the air at most, multiples of 64.
     flecks: u32 = 1 << 18,
     clumps: u32 = 1 << 14,
-    /// Whether the sea throws white water (`Sea.Settings.parcels`), which leaves froth behind.
     throws: bool = false,
 
-    /// Metres a cell: a breaker a hand high is a few of the coarsest long.
     pub fn cell(self: Detail) f32 {
         return wide / @as(f32, @floatFromInt(self.side));
     }
 
-    /// Seconds a step: a wave over 2 m of water crosses 0.35 of a cell.
     pub fn step(self: Detail) f64 {
         return 1.0 / (steps_per_metre * @as(f64, @floatFromInt(self.side)) / wide);
     }
 };
-/// Steps a second for each cell a metre holds.
 const steps_per_metre = 15.0;
-/// The most depth it moves by. Mirrored in shaders/live.slang.
 const deepest = 2.5;
 comptime {
-    // With a wave half a metre high on it, none crosses half a cell a step.
     std.debug.assert(@sqrt(9.81 * (deepest + 0.5)) / steps_per_metre < 0.48);
 }
-/// Seconds it runs before it is first seen, so waves have broken and foam lies about, and when the eye has jumped.
 const warm = .{ 10, 2 };
-/// It starts anew once it is this many seconds behind.
 const longest_gap = 2;
-/// The window lies this share of its side ahead of the eye, and moves once it is `slack` cells out, by at most `stride` a frame.
 const ahead = 0.38;
 const slack = 8;
 const stride = 24;
 const max_pours = 32;
 const max_posts = 32;
-/// Metres of swell from which the sea may break: a calmer one makes no foam, and its waves are long enough to go as they are.
 const breaks = 0.08;
-/// The cells along each side that are drawn to the water around. Mirrored in shaders/livesides.slang.
 const rim = 16;
-/// Levels of the pyramid shaders/livedeep.slang reads the surface's long shape from, each half as fine as the one before.
 const levels_smoothed = 5;
-/// Mirrors `LiveCell` in shaders/live.slang.
 pub const Cell = extern struct { h: f32, qx: f32, qz: f32, foam: f32, film: f32, damp: f32, air: f32, curl: f32, way: [2]f32, net_a: [2]f32, net_b: [2]f32 };
-/// Mirrors `Fleck` in shaders/live.slang.
 pub const Fleck = extern struct { at: [2]f32, life: f32, age: f32 };
-/// Mirrors `Clump` in shaders/live.slang.
 pub const Clump = extern struct { at: [3]f32, age: f32, velocity: [3]f32, size: f32 };
-/// Steps of the water a step of the foam, and of shaders/livedeep.slang: pressed by the surface of a step ago, waves only
-/// die a little sooner. Mirrored in shaders/livefoam.slang and shaders/livespray.slang.
 const foam_steps = 2;
 
-/// Water that falls into other water: rings run out from where it lands, and it is white there.
 pub const Pour = struct {
-    /// World x and z, and how far out it lands.
     at: [2]f32,
     radius: f32,
-    /// How deep a still layer of water would weigh on the surface as much: 0.01 for a trickle, 0.1 for a fall.
     weight: f32,
 };
 
-/// Something round and upright that stands in the water, such as a pile: waves part and swirl round it.
 pub const Post = struct {
-    /// World x and z.
     at: [2]f32,
     radius: f32,
 };
 
-/// Mirrors `Live` in shaders/live.slang.
 pub const Uniform = extern struct {
     corner: [2]f32,
     cell: f32,
@@ -111,29 +75,20 @@ pub const Uniform = extern struct {
     post: [max_posts][4]f32,
 };
 
-/// The sea as the window meets it: `map`, `shore` and `tile[2]` of its uniform, the wind over it along x and z, and whether its
-/// breakers throw white water.
 pub const SeaState = struct { map: [4]f32, shore: [4]f32, tide: f32, wind: [2]f32, throws: bool };
 
 pub const Live = struct {
-    /// Cleared, water is drawn as it is without it.
     on: bool = true,
     detail: Detail,
     ground: format.Ground,
-    /// The window's corner in cells from the world's origin, and the time it has come to; null before the first step.
     corner: [2]i32 = .{ 0, 0 },
     time: ?f64 = null,
-    /// Of the cells: which of the two buffers holds them.
     current: u1 = 0,
-    /// What the next `draw` does.
     steps: u32 = 0,
     moved: bool = false,
-    /// Steps the water is ahead of its foam.
     foam_behind: u32 = 0,
     drawn: bool = false,
-    /// Whether any of the sea may lie in the window.
     salt: bool = false,
-    /// Whether that sea may break, or be broken by what falls in; and whether the foam's map may hold any.
     lively: bool = false,
     foamed: bool = true,
     pours: [max_pours]Pour = undefined,
@@ -145,27 +100,21 @@ pub const Live = struct {
     states: [2]gpu.Buffer,
     bed: gpu.Buffer,
     still: gpu.Texture,
-    /// The surface smoothed, and what shaders/livedeep.slang's cs_hold makes of it.
     smoothed: [levels_smoothed]gpu.Texture,
     held: gpu.Buffer,
-    /// What shaders/liveshape.slang's fs_shape, fs_flow, fs_way and fs_nets draw.
     shape: gpu.Texture,
     flow: gpu.Texture,
     way: gpu.Texture,
     nets: gpu.Texture,
-    /// Its foam's map (shaders/livelay.slang).
     foam: gpu.Texture,
-    /// What flies over it (shaders/livespray.slang).
     spray: gpu.Buffer,
     flecks: gpu.Buffer,
     laid: gpu.Buffer,
-    /// Stands in for the shore's map where there is no sea.
     none: gpu.Texture,
     spray_pipeline: gpu.ComputePipeline,
     foam_pipeline: gpu.ComputePipeline,
     clear_pipeline: gpu.ComputePipeline,
     lay_pipeline: gpu.RenderPipeline,
-    /// Of each buffer.
     foam_groups: [2]gpu.BindGroup,
     spray_groups: [2]gpu.BindGroup,
     clear_group: gpu.BindGroup,
@@ -180,24 +129,17 @@ pub const Live = struct {
     smooth_pipeline: gpu.RenderPipeline,
     hold_pipeline: gpu.ComputePipeline,
     bed_group: gpu.BindGroup,
-    /// Of each buffer.
     first_groups: [2]gpu.BindGroup,
     hold_groups: [2]gpu.BindGroup,
-    /// Each level but the first, from the one before.
     smooth_groups: [levels_smoothed - 1]gpu.BindGroup,
     still_group: gpu.BindGroup,
-    /// From the first buffer to the second and back.
     move_groups: [2]gpu.BindGroup,
     step_groups: [2]gpu.BindGroup,
-    /// In each buffer.
     sides_groups: [2]gpu.BindGroup,
-    /// Of each buffer, for each of `look_pipelines`.
     look_groups: [2][4]gpu.BindGroup,
 
     const look_bindings = [_]gpu.Binding{ .storage, .uniform, .storage, .texture };
 
-    /// Over the terrain whose height field `ground` is a copy of. `ribbon` holds the streams' vertices, `shore_map` is the
-    /// sea's, if there is one.
     pub fn init(d: *gpu.Device, ground: format.Ground, terrain: struct { uniform: gpu.Buffer, heights: gpu.Texture }, ribbon: gpu.Buffer, shore_map: ?gpu.Texture, detail: Detail) !Live {
         const side = detail.side;
         const cells = side * side;
@@ -302,38 +244,32 @@ pub const Live = struct {
         return self;
     }
 
-    /// Not while a frame that uses it is being recorded.
     pub fn deinit(self: *Live, d: *gpu.Device) void {
         for ([_]gpu.Texture{ self.still, self.shape, self.flow, self.way, self.nets, self.foam, self.none } ++ self.smoothed) |t| d.destroyTexture(t);
         for ([_]gpu.Buffer{ self.uniform, self.bed, self.held, self.spray, self.flecks, self.laid } ++ self.states) |b| d.destroyBuffer(b);
     }
 
-    /// What falls into the water from now on, in place of any before; past `max_pours` the rest are left out.
     pub fn setPours(self: *Live, pours: []const Pour) void {
         self.pour_count = @min(pours.len, max_pours);
         @memcpy(self.pours[0..self.pour_count], pours[0..self.pour_count]);
         self.moved = true;
     }
 
-    /// What stands in the water from now on, in place of any before; past `max_posts` the rest are left out.
     pub fn setPosts(self: *Live, posts: []const Post) void {
         self.post_count = @min(posts.len, max_posts);
         @memcpy(self.posts[0..self.post_count], posts[0..self.post_count]);
         self.moved = true;
     }
 
-    /// `shared.Taa.water`, `seconds` after the last frame.
     pub fn window(self: *const Live, seconds: f32) [4]f32 {
         const cell = self.detail.cell();
         return .{ cell * @as(f32, @floatFromInt(self.corner[0])), cell * @as(f32, @floatFromInt(self.corner[1])), 1.0 / @as(f32, wide), seconds };
     }
 
-    /// Forgets the water it holds, so the next frame starts it anew.
     pub fn restart(self: *Live) void {
         self.time = null;
     }
 
-    /// Where the window's corner belongs for an eye at `eye` that looks along `forward`, in cells.
     fn wanted(detail: Detail, eye: math.Vec3, forward: math.Vec3) [2]i32 {
         const flat = @sqrt(forward[0] * forward[0] + forward[2] * forward[2]);
         var out: [2]i32 = undefined;
@@ -344,8 +280,7 @@ pub const Live = struct {
         return out;
     }
 
-    /// Whether any water may lie in the window, the sea's at `level` or a stream's by `levels`; sets `salt`.
-    fn wet(self: *Live, level: f32, levels: *const water.Levels) bool {
+    fn wet(self: *Live, level: f32, levels: *const format.StreamLevels) bool {
         const probes = 24;
         var fresh = false;
         self.salt = false;
@@ -353,14 +288,12 @@ pub const Live = struct {
             const x = self.detail.cell() * @as(f32, @floatFromInt(self.corner[0])) + wide * (@as(f32, @floatFromInt(i)) + 0.5) / probes;
             const z = self.detail.cell() * @as(f32, @floatFromInt(self.corner[1])) + wide * (@as(f32, @floatFromInt(k)) + 0.5) / probes;
             self.salt = self.salt or self.ground.height(x, z) < level;
-            fresh = fresh or levels.contains(.{ @intFromFloat(@floor(x / water.level_side)), @intFromFloat(@floor(z / water.level_side)) });
+            fresh = fresh or levels.contains(.{ @intFromFloat(@floor(x / format.stream_level_side)), @intFromFloat(@floor(z / format.stream_level_side)) });
         };
         return self.salt or fresh;
     }
 
-    /// Brings the window to `eye` and works out how many steps lead to `seconds`. `sea` is the sea's state then, `period`
-    /// its waves'. False when no water is near; then `draw` does nothing and water is drawn without it.
-    pub fn prepare(self: *Live, d: *gpu.Device, eye: math.Vec3, forward: math.Vec3, seconds: f64, sea: ?SeaState, levels: *const water.Levels) bool {
+    pub fn prepare(self: *Live, d: *gpu.Device, eye: math.Vec3, forward: math.Vec3, seconds: f64, sea: ?SeaState, levels: *const format.StreamLevels) bool {
         self.steps = 0;
         const cell = self.detail.cell();
         const step = self.detail.step();
@@ -385,7 +318,6 @@ pub const Live = struct {
         const level: f32 = if (sea) |s| s.map[2] else -1e6;
         self.drawn = self.on and self.wet(level, levels);
         if (!self.drawn) {
-            // Whatever it held is stale once water is near again.
             self.time = null;
             self.corner = was;
             steps = 0;
@@ -415,7 +347,6 @@ pub const Live = struct {
             .pour = @splat(@splat(0)),
             .post = @splat(@splat(0)),
         };
-        // The clock at the first step.
         u.shore[0] -= @floatCast(seconds - time);
         for (self.pours[0..self.pour_count]) |f| {
             const in = [2]f32{ f.at[0] - u.corner[0], f.at[1] - u.corner[1] };
@@ -433,7 +364,6 @@ pub const Live = struct {
         return self.drawn;
     }
 
-    /// The steps `prepare` found, and the textures they leave. `indices` draw the streams' ribbon, `index_count` of them.
     pub fn draw(self: *Live, r: *Renderer, frame: *gpu.Frame, indices: gpu.Buffer, args: gpu.Buffer, chunks: usize) void {
         if (self.steps == 0) return;
         const cells = self.detail.side * self.detail.side;
@@ -451,7 +381,6 @@ pub const Live = struct {
             self.dispatch(r, frame, self.move_pipeline, self.move_groups[self.current], cells / 64);
             self.current = 1 - self.current;
             self.moved = false;
-            // `held` was for the cells where they lay before.
             self.foam_behind = 0;
         }
         for (0..self.steps) |_| {
@@ -475,12 +404,10 @@ pub const Live = struct {
             self.fill(r, frame, self.foam, self.lay_pipeline, self.lay_group);
         }
         self.steps = 0;
-        // The last two are for foam and curling crests alone.
         const looks: usize = if (self.lively) 4 else 2;
         for (self.look_pipelines[0..looks], self.look_groups[self.current][0..looks], ([_]gpu.Texture{ self.shape, self.flow, self.way, self.nets })[0..looks]) |pipeline, group, texture| self.fill(r, frame, texture, pipeline, group);
     }
 
-    /// Draws all of `texture`.
     fn fill(_: *const Live, r: *Renderer, frame: *gpu.Frame, texture: gpu.Texture, pipeline: gpu.RenderPipeline, group: gpu.BindGroup) void {
         r.label("live water");
         var pass = frame.beginRenderPass(.{ .color = .{ .texture = texture } });
@@ -490,7 +417,6 @@ pub const Live = struct {
         pass.end();
     }
 
-    /// Each in a pass of its own, as steps in one would not wait for each other.
     fn dispatch(_: *const Live, r: *Renderer, frame: *gpu.Frame, pipeline: gpu.ComputePipeline, group: gpu.BindGroup, groups: u32) void {
         r.label("live water");
         var pass = frame.beginComputePass();

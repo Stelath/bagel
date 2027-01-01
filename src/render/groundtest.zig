@@ -1,19 +1,7 @@
-//! The self-test's checks of the ground's layers (`groundSurface` in shaders/terrain.slang), before the world's,
-//! on a world of its own, 512 m of gentle hills, with ground sets made here, so they hold for any game. Each draws
-//! the terrain's base colour and roughness unlit (`fs_ground`).
-//!
-//! (g1) Far ground: from 800 m up, where one layer has all the weight, the ground is that layer's mean colour
-//! (the linear mean of its finest level) within `mean_tolerance`. (g2) Weights sum to one: layers of one colour
-//! but different heights and repeats, with weights that do not add up to 255, draw that colour within `sum_tolerance`.
-//! (g3) Order: the same layers and maps given in another order draw the same image within `order_tolerance`.
-//! (g4) Seams: with one layer whose mip levels are tinted apart, along rows of a frame from eye height, no two
-//! neighbouring pixels across a patch edge, nor across a repeat of the layer, differ by more than
-//! `seam_factor` times the 99th percentile of neighbours elsewhere.
-
 const std = @import("std");
 const baked = @import("baked");
 const gpu = @import("../gpu.zig");
-const math = @import("../math/math.zig");
+const math = @import("math");
 const format = @import("world_format");
 const render = @import("renderer.zig");
 const terrain = @import("terrain.zig");
@@ -25,13 +13,11 @@ const mean_tolerance = 0.03;
 const sum_tolerance = 0.01;
 const order_tolerance = 0.002;
 const seam_factor = 3;
-/// Rows of the seam check, and how near the camera its pixels are, in metres.
 const seam_rows = 12;
 const seam_reach = 40;
 
 const Step = enum { mean, sum, order_a, order_b, seam, done };
 
-/// A ground set as tools/bake/ground.zig bakes one, made in memory: rgba8 textures with every level.
 pub const Set = struct {
     vertices: [4]baked.Vertex,
     material: [1]baked.Material = .{.{ .base_color_texture = 0, .normal_texture = 1, .metallic_roughness_texture = 2, .metallic_factor = 0 }},
@@ -40,14 +26,10 @@ pub const Set = struct {
 
     pub const Look = struct {
         metres: f32 = 2,
-        /// Linear; the pattern runs from (1 - pattern) to (1 + pattern) times it.
         colour: [3]f32,
         pattern: f32 = 0.5,
-        /// The height in alpha runs between these as the pattern does.
         height: [2]u8 = .{ 0, 255 },
-        /// Each mip level's colour times its own tint, so the level drawn shows.
         tint_levels: bool = false,
-        /// Turns the pattern, so layers differ.
         phase: f32 = 0,
     };
 
@@ -66,7 +48,6 @@ pub const Set = struct {
             bytes += t.levelOffset(levels);
         }
         s.data = try allocator.alloc(u8, @intCast(bytes));
-        // Level 0 from the pattern, in linear for the colour; each level after it the 2x2 average of the one before.
         var linear: [texture_side * texture_side][4]f32 = undefined;
         for (0..3) |kind| {
             for (0..texture_side) |y| for (0..texture_side) |x| {
@@ -110,7 +91,6 @@ pub const Set = struct {
         return .{ .bounds = .{ 0, 0, 0, 0 }, .vertices = &s.vertices, .indices = &.{}, .clusters = &.{}, .materials = &s.material, .textures = &s.textures, .texture_data = s.data };
     }
 
-    /// The linear mean of level 0's base colour, as the GPU decodes it.
     fn mean(s: *const Set) [3]f32 {
         var sum: [3]f64 = @splat(0);
         const level = s.data[@intCast(s.textures[0].offset)..][0 .. texture_side * texture_side * 4];
@@ -132,7 +112,6 @@ fn srgb(x: f32) u8 {
     return unorm(if (l <= 0.0031308) l * 12.92 else 1.055 * std.math.pow(f32, l, 1.0 / 2.4) - 0.055);
 }
 
-/// The test world's ground, metres: gentle hills, so neighbouring triangles and patches slope apart.
 fn hill(x: f32, z: f32) f32 {
     return 6 * @sin(x / 37) * @cos(z / 53) + 3 * @sin((x + z) / 23);
 }
@@ -140,14 +119,12 @@ fn hill(x: f32, z: f32) f32 {
 pub const GroundTest = struct {
     allocator: std.mem.Allocator,
     device: *gpu.Device,
-    /// For its sky, which the terrain's forward pipeline binds; never drawn.
     renderer: render.Renderer,
     index: format.Index,
     heights: []f32,
     ground: format.Ground,
     sets: std.ArrayList(Set) = .empty,
     maps: std.ArrayList([]u8) = .empty,
-    /// One per step: (g1), (g2), (g3) twice, (g4).
     terrains: [5]terrain.Terrain = undefined,
     pipelines: [5]gpu.RenderPipeline = undefined,
     groups: [5]gpu.BindGroup = undefined,
@@ -158,11 +135,8 @@ pub const GroundTest = struct {
     step: Step = .mean,
     pending: bool = false,
     failed: bool = false,
-    /// The order check's first image.
     first: []f32 = &.{},
-    /// Of (g1): each quadrant's layer's mean.
     means: [4][3]f32 = undefined,
-    /// Of (g2): the layers' one colour, as stored.
     sum_colour: [3]f32 = undefined,
 
     pub fn init(allocator: std.mem.Allocator, device: *gpu.Device) !GroundTest {
@@ -175,7 +149,6 @@ pub const GroundTest = struct {
             .ground = undefined,
         };
         errdefer self.deinit();
-        // Its lines compare single frames drawn at pixel centres.
         self.renderer.taa.on = false;
         self.renderer.gi.enabled = false;
         const scale = 1.0 / 1024.0;
@@ -208,7 +181,6 @@ pub const GroundTest = struct {
             .kind_totals = &.{},
         };
 
-        // (g1): a layer to a quadrant, x then z, each with its own look.
         const looks = [_]Set.Look{
             .{ .colour = .{ 0.07, 0.055, 0.032 }, .metres = 2.5, .phase = 0.3 },
             .{ .colour = .{ 0.105, 0.13, 0.042 }, .metres = 2, .phase = 1.1 },
@@ -226,7 +198,6 @@ pub const GroundTest = struct {
             }.f, q) };
         }
         try self.addTerrain(layers[0..4]);
-        // (g2): one colour, three heights, weights that add up to 60 to 600.
         for (0..3) |l| {
             const set = try self.addSet(.{ .colour = .{ 0.12, 0.09, 0.05 }, .pattern = 0, .metres = 1 + 1.25 * @as(f32, @floatFromInt(l)), .height = .{ @intCast(40 * l), @intCast(120 + 60 * l) }, .phase = @floatFromInt(l) });
             layers[l] = .{
@@ -240,7 +211,6 @@ pub const GroundTest = struct {
             self.sum_colour = set.mean();
         }
         try self.addTerrain(layers[0..3]);
-        // (g3): five layers over each other, then the same in another order.
         for (0..5) |l| {
             const fl: f32 = @floatFromInt(l);
             const set = try self.addSet(.{ .colour = .{ 0.05 + 0.03 * fl, 0.2 - 0.03 * fl, 0.1 }, .metres = 1 + 0.5 * fl, .phase = fl * 0.7, .height = .{ @intCast(30 * l), @intCast(130 + 30 * l) } });
@@ -248,7 +218,6 @@ pub const GroundTest = struct {
                 .set = set.mesh(),
                 .weights = try self.addMap(struct {
                     fn f(i: usize, k: usize, layer: usize) u8 {
-                        // Smooth fields that cross, and tie often once they are bytes.
                         const x: f32 = @floatFromInt(i);
                         const z: f32 = @floatFromInt(k);
                         const t: f32 = @floatFromInt(layer);
@@ -261,7 +230,6 @@ pub const GroundTest = struct {
         var permuted: [5]terrain.Layer = undefined;
         for (&permuted, [_]usize{ 3, 0, 4, 1, 2 }) |*p, from| p.* = layers[from];
         try self.addTerrain(&permuted);
-        // (g4): one layer, its levels tinted apart, everywhere.
         const tinted = try self.addSet(.{ .colour = .{ 0.3, 0.3, 0.3 }, .tint_levels = true, .pattern = 0.3 });
         try self.addTerrain(&.{.{ .set = tinted.mesh(), .weights = try self.addMap(struct {
             fn f(_: usize, _: usize, _: usize) u8 {
@@ -275,7 +243,7 @@ pub const GroundTest = struct {
         const set = try Set.init(self.allocator, look);
         errdefer set.deinit(self.allocator);
         try self.sets.ensureTotalCapacity(self.allocator, 16);
-        std.debug.assert(self.sets.items.len < 16); // the meshes point into the list
+        std.debug.assert(self.sets.items.len < 16);
         self.sets.appendAssumeCapacity(set);
         return &self.sets.items[self.sets.items.len - 1];
     }
@@ -326,12 +294,10 @@ pub const GroundTest = struct {
         const size = self.device.size();
         return switch (self.step) {
             .mean => .init(size, .{ 0, 800, 400 }, .{ 0, 0, 0 }, std.math.pi / 3.0, 0.5),
-            // Near the ground, looking along a patch edge (x = 0) and down the hills.
             else => .init(size, .{ 0.3, hill(0.3, -20) + 1.7, -20 }, .{ 6, hill(6, 0), 0 }, std.math.pi / 3.0, 0.1),
         };
     }
 
-    /// One frame. Null while checks remain, then whether all passed.
     pub fn frame(self: *GroundTest) !?bool {
         const d = self.device;
         var f = try d.beginFrame() orelse return null;
@@ -424,7 +390,6 @@ pub const GroundTest = struct {
         }
     }
 
-    /// Check (g4) on rows of the frame: each pixel's ground found on the CPU, neighbours sorted by what lies between.
     fn checkSeams(self: *GroundTest, bytes: []const u8, v: render.View) void {
         const size = self.size;
         var inside: std.ArrayList(f32) = .empty;
@@ -468,7 +433,6 @@ pub const GroundTest = struct {
         self.report(repeat_pairs > 0 and repeat <= bound, "ground (g4): {d} neighbouring pixels across a repeat of the layer differ by at most {d:.5}; others' 99th percentile {d:.5} (at most {d} times it allowed)", .{ repeat_pairs, repeat, p99, seam_factor });
     }
 
-    /// Where the ray from `eye` along unit `dir` meets the CPU's ground within `seam_reach`, as (x, z).
     fn groundAt(self: *const GroundTest, eye: math.Vec3, dir: math.Vec3) ?[2]f32 {
         const g = self.ground;
         var t: f32 = 0.2;
@@ -497,12 +461,10 @@ pub const GroundTest = struct {
     }
 };
 
-/// Whether a line x or z = a multiple of `period` lies between `a` and `b`.
 fn crosses(a: [2]f32, b: [2]f32, period: f32) bool {
     return @floor(a[0] / period) != @floor(b[0] / period) or @floor(a[1] / period) != @floor(b[1] / period);
 }
 
-/// The pixel `p` is drawn at, if it is on screen at least 5 pixels in.
 pub fn project(v: render.View, size: [2]u32, p: math.Vec3) ?[2]usize {
     const c = math.mulVec(v.view_proj, .{ p[0], p[1], p[2], 1 });
     if (c[3] <= 0) return null;

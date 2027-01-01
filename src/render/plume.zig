@@ -1,14 +1,6 @@
-//! A thick cloud of what is thrown up fast: powder snow behind a machine or a skier, dust behind a car, ash. A box of air goes
-//! with the camera, far longer and finer than the one all grains fly in (flow.zig), and carries its matter in cells half as wide:
-//! jets drive it and fill it, what it holds weighs it down, it rolls up, stops at the ground and thins out
-//! (shaders/plumestep.slang, plumecarry.slang; the pressure is flow.zig's). The sun goes through it to each cell
-//! (plumelight.slang), is thrown on inside it (volume.zig), and the view goes through it at the picture's own size, its edges torn finer than its cells by noise that
-//! goes with the matter, as film's clouds have it (plumeview.slang). It lies over the finished picture, before the lens and under
-//! the grains. A game that asks for none pays nothing, nor does one while there is none about.
-
 const std = @import("std");
 const gpu = @import("../gpu.zig");
-const math = @import("../math/math.zig");
+const math = @import("math");
 const shared = @import("shared.zig");
 const render = @import("renderer.zig");
 const flow = @import("flow.zig");
@@ -17,53 +9,35 @@ const viewOf = @import("grains.zig").viewOf;
 const Groups = @import("lens.zig").Lens.Groups;
 const Environment = @import("environment.zig").Environment;
 
-/// The box about the camera and what is in it. The first four are its own; the rest may change as it goes (`Plume.box`).
 pub const Box = struct {
-    /// Cells of its air along x, y and z, x a multiple of 2; and metres of one. What it carries has cells half as wide.
     cells: [3]u32 = .{ 96, 48, 320 },
     cell: f32 = 0.14,
-    /// Metres from the camera to its lowest corner; along y from the ground.
     from: math.Vec3 = .{ -6.7, -0.14, -22.4 },
-    /// Turns its pressure is gone over a frame.
     turns: u32 = 24,
-    /// How high the ground lies.
     ground: f32 = 0,
-    /// The share of light its grains send on.
     colour: [3]f32 = .{ 0.9999, 0.99995, 0.99999 },
-    /// Metres a second that it sinks through still air, and the share of it that thins out a second.
     sinks: f32 = 0.35,
     thins: f32 = 0.12,
-    /// How far noise tears its edges, 0 to 1.
     torn: f32 = 0.7,
 };
 
-/// Where it is thrown up this frame; a jet that keeps on is given every frame.
 pub const Jet = struct {
     at: math.Vec3,
-    /// From `at` to either end of the edge it comes off.
     along: math.Vec3 = @splat(0),
-    /// Metres round about it: at least two of the box's cells.
     round: f32 = 0.4,
-    /// The way it has gone since the last frame, all along which it throws.
     moved: math.Vec3 = @splat(0),
-    /// Metres a second, and of its own turmoil.
     velocity: math.Vec3,
     turmoil: f32 = 1,
-    /// How thick it leaves: optical depths a metre. Powder snow at half a kilogram a cubic metre has 8.
     thick: f32 = 8,
-    /// 0 for an even jet, 1 for one torn into clots.
     uneven: f32 = 0.6,
 };
 
 pub const max_jets = 16;
 const noise_side = 128;
-/// Pairs of rounds a frame that its light is handed on: a wall two metres thick settles in some ten frames.
 const light_rounds = 3;
-/// Metres past its box that it lights the ground.
 const lights = 8;
 
 const JetRow = extern struct { at: [4]f32, along: [4]f32, moved: [4]f32, velocity: [4]f32 };
-/// Mirrors `Plume` in shaders/plume.slang.
 pub const Row = extern struct {
     corner: [4]f32 = @splat(0),
     was: [4]f32 = @splat(0),
@@ -85,20 +59,16 @@ pub const Plume = struct {
     row: Row = .{},
     jet_count: u32 = 0,
     fresh: bool = true,
-    /// The box's lowest corner, in cells from the world's middle.
     at: [3]i32 = @splat(0),
     time: f32 = 0,
-    /// Seconds till what was thrown last is gone.
     left: f32 = 0,
     uniform: gpu.Buffer,
     view: gpu.Buffer,
     air: gpu.Texture,
     next: gpu.Texture,
-    /// In turns: `now` is this frame's.
     matter: [2]gpu.Texture,
     now: u1 = 0,
     lit: gpu.Texture,
-    /// Its light thrown many times, in cells two of its air's wide.
     light: volume.Grid,
     cells: gpu.ComputePipeline,
     cells_groups: ?[2]gpu.BindGroup = null,
@@ -115,12 +85,10 @@ pub const Plume = struct {
     carry_groups: [2]gpu.BindGroup,
     veil_pipeline: gpu.RenderPipeline,
     veil_groups: [2]gpu.BindGroup,
-    /// Without and with weather, each by the matter it reads.
     light_pipelines: [2]gpu.ComputePipeline,
     light_groups: ?[2][2]gpu.BindGroup = null,
     draw_pipelines: [2]gpu.RenderPipeline,
     canvas: ?struct { size: [2]u32, picture: gpu.Texture, depth: gpu.Texture } = null,
-    /// Likewise, for one depth.
     draw_groups: [2][2]Groups = @splat(@splat(.{})),
     depth: ?gpu.Texture = null,
 
@@ -195,17 +163,14 @@ pub const Plume = struct {
         if (self.canvas) |c| for ([_]gpu.Texture{ c.picture, c.depth }) |t| d.destroyTexture(t);
     }
 
-    /// Past `max_jets` a frame the rest are left out.
     pub fn throw(self: *Plume, j: Jet) void {
         if (self.jet_count == max_jets) return;
         self.row.jets[self.jet_count] = .{ .at = vec4(j.at, j.round), .along = vec4(j.along, j.uneven), .moved = vec4(j.moved, j.turmoil), .velocity = vec4(j.velocity, j.thick) };
         self.jet_count += 1;
         if (self.left <= 0) self.fresh = true;
-        // Till under a hundredth is left of the thickest.
         self.left = 6 / @max(self.box.thins, 0.05);
     }
 
-    /// Away with all there is of it.
     pub fn sweep(self: *Plume) void {
         self.fresh = true;
         self.left = 0;
@@ -216,14 +181,12 @@ pub const Plume = struct {
         return self.left > 0;
     }
 
-    /// The cell its lowest corner lies in about `eye`.
     fn cornerAt(box: Box, eye: math.Vec3) [3]i32 {
         var at: [3]i32 = undefined;
         inline for (&at, 0..) |*c, a| c.* = @intFromFloat(@floor((if (a == 1) box.ground + box.from[1] else eye[a] + box.from[a]) / box.cell));
         return at;
     }
 
-    /// Rows from the world to a map of `box` as the sun sees it, its long side along the map's: across, along, and towards `sun`.
     fn veilOf(b: Box, corner: math.Vec3, sun: math.Vec3) [3][4]f32 {
         var side: math.Vec3 = undefined;
         inline for (0..3) |a| side[a] = @as(f32, @floatFromInt(b.cells[a])) * b.cell;
@@ -242,7 +205,6 @@ pub const Plume = struct {
         return rows;
     }
 
-    /// A frame on, before the scene is drawn.
     pub fn step(self: *Plume, d: *gpu.Device, frame: *gpu.Frame, r: *render.Renderer, eye: math.Vec3, e: Environment) !void {
         const b = self.box;
         const seconds = @min(r.frame_seconds, 0.05);
@@ -257,7 +219,6 @@ pub const Plume = struct {
             const by = self.at[a] - last[a];
             row.corner[a] = @as(f32, @floatFromInt(self.at[a])) * b.cell;
             row.shift[a] = by;
-            // Pressures of cells that stay in the box stay where they are kept.
             row.turn[a] = @intCast(@mod(self.at[a], @as(i32, @intCast(b.cells[a]))));
         }
         row.corner[3] = b.cell;
@@ -292,8 +253,6 @@ pub const Plume = struct {
         self.jet_count = 0;
     }
 
-    /// Lays it over `from`, the frame's picture at the surface's size, before what `depth` shows of the scene, once the frame's
-    /// shadows are drawn. What it returns is good until the next frame.
     pub fn draw(self: *Plume, d: *gpu.Device, frame: *gpu.Frame, r: *render.Renderer, view: render.View, from: gpu.Texture, depth: gpu.Texture, weather: bool) !gpu.Texture {
         const out = d.size();
         d.writeBuffer(self.view, 0, std.mem.asBytes(&viewOf(view, out)));
@@ -333,8 +292,6 @@ pub const Plume = struct {
         return self.canvas.?.picture;
     }
 
-    /// Once drawn, the depth of what shows of the scene, `size` pixels of it, and of the cloud where that hides it.
-    /// shortcut: null at any scale but the picture's own, and grains then show before the cloud; draw it at the scene's size once a game needs both.
     pub fn seen(self: *const Plume, size: [2]u32) ?gpu.Texture {
         return if (std.meta.eql(self.canvas.?.size, size)) self.canvas.?.depth else null;
     }

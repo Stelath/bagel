@@ -1,5 +1,3 @@
-//! The same paint a shade darker, for covers let into white panels.
-
 const material = @import("material");
 const white = @import("white_panel.zig");
 

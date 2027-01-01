@@ -1,5 +1,3 @@
-// Loose ground slides where it lies too steep, and settled walls crumble (src/render/pack.zig): first what each cell sends to its four
-// neighbours, and with MOVE the sums. What leaves one is what reaches the other, to the unit.
 import shared;
 import pack;
 
@@ -13,13 +11,12 @@ StructuredBuffer<uint4> flows;
 RWStructuredBuffer<uint2> heaps;
 #else
 StructuredBuffer<uint2> heaps;
-RWStructuredBuffer<uint4> flows; // xy to its neighbours at `WAYS`, 16 bits each, z what crumbles
+RWStructuredBuffer<uint4> flows;
 RWStructuredBuffer<Atomic<uint>> lively;
 #endif
 
 static const int2 WAYS[4] = { int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1) };
 
-/// The place in the list of the tile that holds `cell`, or `PACK_MOVING` where it is not there.
 uint placeOf(int2 cell) {
     return inSquare(pack, cell) ? min(runs[slotAt(cell)] - 1, PACK_MOVING) : PACK_MOVING;
 }
@@ -69,7 +66,6 @@ void cs_main(uint3 group : SV_GroupID, uint own : SV_GroupIndex) {
     }
     float scale = min(1, float(h.loose) / max(total, 1));
     uint4 whole = uint4(uint(out_[0] * scale), uint(out_[1] * scale), uint(out_[2] * scale), uint(out_[3] * scale));
-    // What was pressed stands steeper.
     uint falls = uint(max(steepest - pack.ways.y * (pack.cell / PACK_UNIT) * (1 + 3 * h.pressed), 0) * 0.2);
     flows[f] = uint4(whole.x | whole.y << 16, whole.z | whole.w << 16, min(falls, 65535 - h.loose), 0);
     if (falls > 2 || any(whole > 2)) lively[slot].max(pack.frame + 12);

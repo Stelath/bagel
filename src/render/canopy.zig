@@ -1,57 +1,40 @@
-//! A baked world's canopy: the forest past the hand-over, where instances give way to it (`lod.Far.handover`), drawn
-//! as a layer on the terrain from two of the world's maps (src/world/format.zig): no instance, and nothing per
-//! instance, past the hand-over's band. Patches of the terrain's quadtree, chosen as the terrain chooses its own but
-//! reaching twice as far past `skyline_from`, and only where they reach past the hand-over and over crowns, are
-//! lifted to the crown tops (shaders/canopy.slang), in the visibility pass and again in the forward pass, as the
-//! terrain is.
-
 const std = @import("std");
 const gpu = @import("../gpu.zig");
 const Shading = @import("shading.zig").Shading;
-const math = @import("../math/math.zig");
+const math = @import("math");
 const format = @import("world_format");
 const shared = @import("shared.zig");
 const terrain = @import("terrain.zig");
 const lod = @import("lod.zig");
+const mipTexture = @import("mips.zig").mipTexture;
 const baked = @import("baked");
 
 const grid = terrain.grid;
-/// The levels whose terrain range is beyond this, at the terrain's reference projection, reach twice as far, so the
-/// far forest that makes the skyline gets quads half as wide; nearer, seen from above, the terrain's own do.
 const skyline_from = 2 * terrain.first_range;
 
 pub const Canopy = struct {
-    /// The world's maps with mip chains: the shape (`rgba8_unorm`, half the map spacing) and look (`rgba8_unorm_srgb`).
     shape: gpu.Texture,
     look: gpu.Texture,
     horizons: gpu.Texture,
     sampler: gpu.Sampler,
-    /// This frame's patches, rewritten each frame, and how many did not fit in `terrain.max_patches`.
     patches: std.ArrayList(terrain.Patch),
     dropped: u32 = 0,
     patch_buffer: gpu.Buffer,
-    /// The terrain's uniform with the canopy's ranges and morphs.
     uniform: terrain.Uniform,
     uniform_buffer: gpu.Buffer,
     ranges: [terrain.max_levels]f32 = @splat(0),
-    /// Over each cell of the terrain's quadtree, laid out as `Selection.bounds`, the highest crown top above the
-    /// ground there and in the level-0 cells around it, metres; 0 where there are no crowns.
     tops: []f32,
     args: gpu.Buffer,
     indices: gpu.Buffer,
     pipeline: Shading,
-    /// `pipeline` under weather (shaders/canopy.slang built with WEATHER), with the same group.
     weather_pipeline: Shading,
     group: gpu.BindGroup,
     id_pipeline: gpu.RenderPipeline,
     id_group: gpu.BindGroup,
 
-    /// Bindings of shaders/canopy.slang before the sky's; the id pipeline takes the first `id_bindings`.
     pub const bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .texture, .texture, .sampler, .texture };
     pub const id_bindings = 6;
 
-    /// `shape` and `look` are the world's canopy maps as `format.readMap` checks them; `view_buffer` is the frame's
-    /// `shared.View`, the hand-over's and the dither's with it.
     pub fn init(d: *gpu.Device, allocator: std.mem.Allocator, t: *const terrain.Terrain, view_buffer: gpu.Buffer, shape: []const u8, look: []const u8, comptime sky: anytype, sky_resources: [sky.len]gpu.Resource) !Canopy {
         const texels = t.selection.uniform.map_texels;
         if (shape.len != @as(usize, 16) * texels * texels or look.len != @as(usize, 4) * texels * texels) return error.CanopyMapSize;
@@ -82,7 +65,6 @@ pub const Canopy = struct {
         errdefer c.patches.deinit(allocator);
         const indices = try allocator.alloc(u32, grid * grid * 6);
         defer allocator.free(indices);
-        // As the terrain's: one diagonal everywhere, so a fully morphed patch is the next level's grid.
         for (0..grid) |k| for (0..grid) |i| {
             const a: u32 = @intCast(k * (grid + 1) + i);
             const south = a + grid + 1;
@@ -123,8 +105,6 @@ pub const Canopy = struct {
         allocator.free(c.tops);
     }
 
-    /// Chooses this frame's patches for `v` from the terrain's quadtree `sel`, as `Selection.select` does, leaving
-    /// out cells with no crowns and cells wholly nearer than `handover`, and writes what the draw reads.
     pub fn prepare(c: *Canopy, d: *gpu.Device, sel: *const terrain.Selection, v: lod.View, handover: f32) void {
         const scale = v.proj_px / terrain.reference_proj_px;
         var previous: f32 = 0;
@@ -149,8 +129,6 @@ pub const Canopy = struct {
         d.writeBuffer(c.args, 0, std.mem.asBytes(&shared.DrawArgs{ .index_count = grid * grid * 6, .instance_count = @intCast(c.patches.items.len) }));
     }
 
-    /// `Selection.node` over the canopy's boxes; also true, drawing nothing, for a cell without crowns or one wholly
-    /// within `handover` of the eye.
     fn node(c: *Canopy, sel: *const terrain.Selection, v: lod.View, handover: f32, cx: u32, cz: u32, level: u32) bool {
         const b = c.box(sel, level + 1, cx, cz) orelse return true;
         if (b[0][0] >= sel.end or b[0][2] >= sel.end) return true;
@@ -172,7 +150,6 @@ pub const Canopy = struct {
         return true;
     }
 
-    /// Cell (cx, cz) of cell level `level` from its ground up to its crowns' tops; null without crowns.
     fn box(c: *const Canopy, sel: *const terrain.Selection, level: usize, cx: u32, cz: u32) ?[2]math.Vec3 {
         const at = sel.starts[level] + cz * sel.cells[level] + cx;
         if (c.tops[at] == 0) return null;
@@ -195,13 +172,10 @@ pub const Canopy = struct {
     }
 };
 
-/// The mean leaf of a world's kinds, by how much each shows from above, for the crowns the canopy draws as one.
 pub const Leaves = struct {
-    /// The normals' second moment's vertical part and its trace, and the roughness, each times `weight`.
     sum: [3]f64 = @splat(0),
     weight: f64 = 0,
 
-    /// Adds `count` instances of `mesh`'s finest voxels, but for those mostly of wood or stone, which are not thin.
     pub fn add(l: *Leaves, mesh: baked.Mesh, count: u32) void {
         if (mesh.voxel_levels.len == 0) return;
         const finest = mesh.voxel_levels[0];
@@ -216,7 +190,6 @@ pub const Leaves = struct {
         }
     }
 
-    /// Unorm bytes from the lowest: vertical part, trace, roughness. Without leaves, thin ones turned every way.
     pub fn mean(l: Leaves) u32 {
         if (l.weight == 0) return 85 | 255 << 8 | 255 << 16;
         var out: u32 = 0;
@@ -242,19 +215,14 @@ test "the mean leaf weighs kinds by number and size, and leaves out wood" {
     level[0].voxel_size = 2;
     mesh.voxels = &.{flat};
     l.add(mesh, 3);
-    // 4 of the first and 3 * 4 of the second.
     try std.testing.expectEqual(175 | 240 << 8 | 125 << 16, l.mean());
 }
 
-/// Whether all of box `b` is nearer than `radius` to `p`.
 fn within(b: [2]math.Vec3, p: math.Vec3, radius: f32) bool {
     const far = @max(@abs(b[0] - p), @abs(b[1] - p));
     return math.dot(far, far) < radius * radius;
 }
 
-/// `Canopy.tops` from the shape map: each level-0 cell's highest crown top over the shape texels whose centres lie in
-/// it or in the cells around it, for a vertex lifts by the filtered map over a cell's edge; then each cell above it
-/// the highest of its four.
 fn cellTops(allocator: std.mem.Allocator, sel: *const terrain.Selection, shape: []const u8) ![]f32 {
     var total: usize = 0;
     for (0..sel.levels + 1) |j| total += @as(usize, sel.cells[j]) * sel.cells[j];
@@ -295,37 +263,6 @@ fn cellTops(allocator: std.mem.Allocator, sel: *const terrain.Selection, shape: 
     return tops;
 }
 
-/// A square `rgba8` texture of `side` texels from `texels`, with a mip chain of 2x2 averages; with `shape`, red, the
-/// crown tops, takes the 2x2's highest instead.
-pub fn mipTexture(d: *gpu.Device, allocator: std.mem.Allocator, texels: []const u8, side: u32, texture_format: gpu.TextureFormat, shape: bool) !gpu.Texture {
-    const levels = std.math.log2_int(u32, side) + 1;
-    const texture = try d.createTexture(.{ .width = side, .height = side, .mip_levels = levels, .format = texture_format, .usage = .{ .sampled = true, .copy_dst = true } });
-    const work = try allocator.dupe(u8, texels);
-    defer allocator.free(work);
-    const t = std.mem.bytesAsSlice([4]u8, work);
-    var s: usize = side;
-    for (0..levels) |level| {
-        d.writeTexture(texture, @intCast(level), 0, work[0 .. s * s * 4]);
-        // Halved in place: each texel of the next level only reads texels at or after its own index.
-        const half = @max(1, s / 2);
-        for (0..half) |y| for (0..half) |x| {
-            var sum: [4]u32 = @splat(0);
-            var top: u8 = 0;
-            for ([_]usize{ 0, 1 }) |dy| for ([_]usize{ 0, 1 }) |dx| {
-                const src = t[@min(2 * y + dy, s - 1) * s + @min(2 * x + dx, s - 1)];
-                inline for (0..4) |ch| sum[ch] += src[ch];
-                top = @max(top, src[0]);
-            };
-            const out = &t[y * half + x];
-            inline for (0..4) |ch| out[ch] = @intCast((sum[ch] + 2) / 4);
-            // Far forest's outline against the sky is its tallest crowns', not the mean.
-            if (shape) out[0] = top;
-        };
-        s = half;
-    }
-    return texture;
-}
-
 test "the cells' crown tops reach one cell past the crowns and up the quadtree" {
     const testing = std.testing;
     var sel: terrain.Selection = .{
@@ -341,7 +278,6 @@ test "the cells' crown tops reach one cell past the crowns and up the quadtree" 
     };
     sel.cells[0..3].* = .{ 4, 2, 1 };
     sel.starts[0..3].* = .{ 0, 16, 20 };
-    // Shape texels a metre wide: one crown 10 m tall over texel (5, 40), in cell (0, 1).
     sel.uniform.map_spacing = 2;
     sel.uniform.map_texels = 64;
     var shape: [128 * 128 * 4]u8 = @splat(0);
@@ -354,8 +290,6 @@ test "the cells' crown tops reach one cell past the crowns and up the quadtree" 
     try testing.expectEqualSlices(f32, &.{ 10, 0, 10, 0, 10 }, tops[16..21]);
 }
 
-// Bake the projected horizon in +X, -X, +Z, -Z. Terrain blocks the
-// entire sector below its horizon, a porous crown blocks only its cover.
 fn horizonsAtGround(a: std.mem.Allocator, ground: format.Ground, shape: []const u8, n: usize, spacing: f32) ![]u8 {
     const points = try a.alloc(struct { y: f32, crown: f32, cover: f32 }, n * n);
     defer a.free(points);

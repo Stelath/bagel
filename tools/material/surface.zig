@@ -1,34 +1,21 @@
-//! What a material hands back, and the images made of it, as `GroundSource` and `MeshSource.materials` in build.zig take
-//! them: base colour, normal, roughness and height, and metal and finish where it has some.
-
 const std = @import("std");
 const Maker = @import("maker.zig").Maker;
 const Field = @import("maker.zig").Field;
 const lerp = std.math.lerp;
 const space = @import("space.zig");
 
-/// Linear red, green and blue: the share of light given back, 0 to 1. Bark is about 0.1, snow 0.9.
 pub const Color = @Vector(3, f32);
 
 pub const Surface = struct {
-    /// Metres. Only differences count.
     height: Field,
     color: []Color,
-    /// 0 a mirror, 1 chalk.
     roughness: Field,
-    /// 1 where the surface is bare metal, whose colour is then its reflection's; 0 for all else. Null for none.
     metal: ?Field = null,
-    /// 1 where there is a surface, 0 where one sees through, for leaves and wire: cut out at a half. Null for no holes.
     opacity: ?Field = null,
-    /// How much of its finish (`pub const finish` of its file) a texel has, 0 to 1: where paint is still glossy, where a
-    /// crack glows. Null for all of it everywhere.
     finish: ?Field = null,
-    /// Metres. For a material whose height also shapes a mesh: what is wider than this the mesh shows, and the normal map
-    /// has only the rest. 0 where the mesh has none of it.
     shaped: f32 = 0,
 };
 
-/// One material over another: `top` where `mask` is 1, `under` where it is 0. Either may come from another file's `make`.
 pub fn layer(m: Maker, under: Surface, top: Surface, mask: Field) !Surface {
     var out = try m.surface();
     for (mask, out.height, out.color, out.roughness, 0..) |t0, *h, *c, *r, i| {
@@ -37,7 +24,6 @@ pub fn layer(m: Maker, under: Surface, top: Surface, mask: Field) !Surface {
         c.* = lerp(under.color[i], top.color[i], @as(Color, @splat(t)));
         r.* = lerp(under.roughness[i], top.roughness[i], t);
     }
-    // What a surface has where it does not say: no metal, no holes, all of its finish.
     inline for (.{ "metal", "opacity", "finish" }, .{ 0, 1, 1 }) |name, unsaid| {
         const a: ?Field = @field(under, name);
         const b: ?Field = @field(top, name);
@@ -51,21 +37,16 @@ pub fn layer(m: Maker, under: Surface, top: Surface, mask: Field) !Surface {
 }
 
 pub const Images = struct {
-    /// sRGB, opacity in its alpha.
     color: []u8,
-    /// Tangent space, green up the image, as glTF's.
+    /// Green up the image, as glTF's.
     normal: []u8,
-    /// These are grey.
     roughness: []u8,
-    /// Black at the lowest point, white at the highest, `relief` metres above it. One number of 16 bits a texel, for `png16`: 8
-    /// would put steps on whatever it moves.
     height: []u8,
     metal: ?[]u8 = null,
     finish: ?[]u8 = null,
     relief: f32,
 };
 
-/// Fails where the material holds a number that is none, which would otherwise be a black speck to hunt for.
 pub fn images(m: Maker, s: Surface) !Images {
     const n = m.side * m.side;
     if (s.height.len != n or s.color.len != n or s.roughness.len != n) return error.WrongFieldSize;
@@ -114,13 +95,10 @@ pub fn images(m: Maker, s: Surface) !Images {
     return out;
 }
 
-/// The slope between two steps of a `texel` each. Where one of them falls off an edge, it is the other's: the rim of a stone is
-/// not turned towards its side.
 fn slopeOf(before: f32, after: f32, texel: f32) f32 {
     const a = before / texel;
     const b = after / texel;
     const less = if (@abs(a) < @abs(b)) a else b;
-    // Down in a crack both are steep, and it faces up.
     const edge = space.smooth(1.5, 4, @abs(a - b)) * space.smooth(0.5, 0.25, @abs(less) / @max(@abs(a - b + less), 1e-6));
     return lerp(0.5 * (a + b), less, edge);
 }
@@ -133,17 +111,15 @@ fn srgb(linear: f32) f32 {
     return if (linear <= 0.0031308) linear * 12.92 else 1.055 * std.math.pow(f32, linear, 1.0 / 2.4) - 0.055;
 }
 
-/// A square RGBA image as a PNG file.
 pub fn png(gpa: std.mem.Allocator, rgba: []const u8) ![]const u8 {
     return write(gpa, rgba, 4, .{ 8, 6 });
 }
 
-/// A square grey image of 16 bits a texel, the high byte first, as a PNG file.
 pub fn png16(gpa: std.mem.Allocator, grey: []const u8) ![]const u8 {
     return write(gpa, grey, 2, .{ 16, 0 });
 }
 
-/// `kind` is PNG's own: bits to a sample, and which samples there are.
+/// PNG's own: bits to a sample, and which samples there are.
 fn write(gpa: std.mem.Allocator, image: []const u8, bytes: usize, kind: [2]u8) ![]const u8 {
     const side = std.math.sqrt(image.len / bytes);
     var file: std.Io.Writer.Allocating = .init(gpa);
@@ -154,7 +130,6 @@ fn write(gpa: std.mem.Allocator, image: []const u8, bytes: usize, kind: [2]u8) !
     std.mem.writeInt(u32, header[4..8], @intCast(side), .big);
     header[8..].* = .{ kind[0], kind[1], 0, 0, 0 };
     try chunk(w, "IHDR", &header);
-    // Each row less the one above it, which packs smaller.
     var data: std.Io.Writer.Allocating = try .initCapacity(gpa, image.len / 2 + 1024);
     const window = try gpa.alloc(u8, std.compress.flate.max_window_len);
     var pack: std.compress.flate.Compress = try .init(&data.writer, window, .zlib, .fastest);

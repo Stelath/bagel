@@ -1,5 +1,3 @@
-//! Rock broken along its joints: straight cracks, of which the younger end at the older.
-
 const std = @import("std");
 const field = @import("field.zig");
 const random = @import("noise.zig");
@@ -9,28 +7,18 @@ const unit = random.unit;
 const scramble = random.scramble;
 
 pub const JointShape = struct {
-    /// Metres between the oldest joints, which run down the tile, and between those across it, which end at them.
     size: [2]f32,
     seed: u32,
-    /// How often a block breaks again, each time across its longer side, and the chance each time that it stays whole.
     breaks: u32 = 4,
     whole: f32 = 0.25,
-    /// How far the younger joints lean from square, metres in each metre: 0.1 for dressed blocks, 0.6 for wedges.
     lean: f32 = 0.25,
-    /// Moves the joints, so that they are not straight.
     bend: ?field.Bend = null,
 };
 
-/// The block each texel lies in.
 pub const Joints = struct {
-    /// Metres to the nearest joint.
     edge: Field,
-    /// How far open that joint is, 0 to 1: many hardly, a few wide.
     open: Field,
-    /// A random number for the block, 0 to 1.
     id: Field,
-    /// Metres it stands out, as far as it is wide at most: each break left two halves, each at a height and a slope of its
-    /// own, less the smaller they are. Take a share of it.
     out: Field,
 };
 
@@ -47,7 +35,6 @@ pub fn joints(m: Maker, j: JointShape) !Joints {
             p[1] += b.y[i] / size[1];
         }
         var near: Near = .{};
-        // The column between two of the oldest joints, and its block between two that cross it.
         var column = @floor(p[0]);
         const down = random.at(y, m.side, 1);
         if (p[0] < upright(column, columns, j, down)[0]) column -= 1 else if (p[0] >= upright(column + 1, columns, j, down)[0]) column += 1;
@@ -55,11 +42,9 @@ pub fn joints(m: Maker, j: JointShape) !Joints {
         const right, const right_key, const right_middle = upright(column + 1, columns, j, down);
         var a = (p[0] - left) / (right - left);
         var wide = (right - left) * size[0];
-        // What a block does next goes by its sides at their middles, the same all over it.
         var middle = [2]f32{ (right_middle - left_middle) * size[0], 0 };
         near.joint(a * wide, left_key);
         near.joint((1 - a) * wide, right_key);
-        // Too steep for its height it would cross the next.
         const steep = @min(j.lean * middle[0] / size[1], 0.28);
         var row = @floor(p[1]);
         if (p[1] < level(left_key, row, rows, steep, a)[0]) row -= 1 else if (p[1] >= level(left_key, row + 1, rows, steep, a)[0]) row += 1;
@@ -104,8 +89,6 @@ const Near = struct {
     }
 };
 
-/// Where the oldest joint `i` runs at `down` of the tile, in columns, its key, and where it runs by and large. It sways, or its line
-/// would show from tile to tile.
 fn upright(i: f32, columns: u32, j: JointShape, down: f32) struct { f32, u32, f32 } {
     const key = random.hash(random.wrap(i, columns), 0, j.seed);
     const sway = @sin(std.math.tau * (down + unit(scramble(key +% 2)))) + 0.4 * @sin(std.math.tau * (3 * down + unit(scramble(key +% 3))));
@@ -113,13 +96,11 @@ fn upright(i: f32, columns: u32, j: JointShape, down: f32) struct { f32, u32, f3
     return .{ middle + 0.4 * @min(j.lean, 0.5) * sway / 1.4, scramble(key +% 1), middle };
 }
 
-/// Where the joint `j` across a column runs at `a` of its width, in rows, and its key.
 fn level(column: u32, j: f32, rows: u32, steep: f32, a: f32) struct { f32, u32 } {
     const key = random.hash(random.wrap(j, rows), 1, column);
     return .{ j + 0.4 * (unit(key) - 0.5) + steep * (2 * unit(scramble(key +% 2)) - 1) * (a - 0.5), scramble(key +% 1) };
 }
 
-/// How a block lies next to the one it broke from, at `a` and `b` of its sides.
 fn stands(key: u32, a: f32, b: f32, sides: [2]f32) f32 {
     const r = [3]f32{ unit(scramble(key +% 4)) - 0.5, unit(scramble(key +% 5)) - 0.5, unit(scramble(key +% 6)) - 0.5 };
     return 0.5 * @min(sides[0], sides[1]) * (r[0] + r[1] * (a - 0.5) + r[2] * (b - 0.5));

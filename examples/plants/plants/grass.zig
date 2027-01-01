@@ -1,6 +1,3 @@
-//! A tuft of meadow grass, some of it dry, with a few heads of seed. `-Dwilt=1` is last year's, bleached and laid over,
-//! and `-Dage=2` how it grows in shade: loose, thin and limp.
-
 const plant = @import("plant");
 
 pub const materials = .{
@@ -26,7 +23,6 @@ pub fn make(p: *plant.Plant) !void {
         const way = plant.up + out * plant.splat(0.75 * f + 0.9 * p.wilt) + p.stray(0.14 * p.age * p.age + 0.25 * p.wilt);
         try p.leaf("blade", at - plant.V{ 0, 0.01, 0 }, way, plant.up * plant.splat(0.5) - out + p.stray(0.3), p.between(0.2, 0.46));
     }
-    // Its heads do not outlast the winter.
     for (0..@intFromFloat(7 * (1 - p.wilt))) |_| {
         const culm = try p.grow(.{ .at = p.stray(0.025) * plant.V{ 1, 0, 1 }, .way = plant.up + p.stray(0.16), .long = p.between(0.45, 0.7), .thick = .{ 0.0011, 0.0005 }, .wander = 0.12, .pull = .{ 0, -0.15, 0 }, .steps = 6 });
         try p.wood("stem", culm);

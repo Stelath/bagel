@@ -1,7 +1,4 @@
-// The first passes of building one level of the indirect light's clipmap (src/render/gi.zig): cs_list keeps the
-// instances that reach the level's new cells, cs_splat adds their baked voxel records into a fixed-point sum per
-// cell, which shaders/giinject.slang then turns into light. Each entry point uses a prefix of the bindings below, as
-// WebGPU's automatic layouts need: cs_list the first six, cs_splat all.
+// Each entry point uses a prefix of the bindings, as WebGPU's automatic layouts need.
 import shared;
 import cones;
 
@@ -10,21 +7,18 @@ ConstantBuffer<Gi> params;
 StructuredBuffer<Instance> instances;
 StructuredBuffer<uint> instance_meshes;
 StructuredBuffer<BakedMesh> meshes;
-RWStructuredBuffer<Atomic<uint>> list; // a count per level, zeroed each frame, then the level built last's instance indices
+RWStructuredBuffer<Atomic<uint>> list;
 StructuredBuffer<uint4> voxels;
-RWStructuredBuffer<Atomic<uint>> accum; // GI_ACCUM words per cell of the level, by storage index (see giinject.slang)
+RWStructuredBuffer<Atomic<uint>> accum;
 
-/// Entries `list` has room for after its count: src/render/gi.zig's `list_capacity`.
 static const uint LIST_CAPACITY = 1 << 19;
 static const uint SPLAT_THREADS = 65536;
-/// Threads splatting one instance.
 static const uint LANES = 32;
 
 float3 cornerOf(int3 origin, float side) {
     return float3(origin) * side;
 }
 
-/// Whether the sphere (centre, radius) reaches any cell the level builds now.
 bool reachesNew(float3 centre, float radius) {
     float side = cellSide(params, params.level);
     float3 lo = cornerOf(params.origin[params.level].xyz, side);
@@ -53,11 +47,6 @@ float unorm8(uint x, uint shift) {
     return float((x >> shift) & 0xff) / 255.0;
 }
 
-/// Each listed instance's records at the coarsest voxel level no wider than the level's cell, into the cells they
-/// fall in: extinction per metre from the record's coverage, and that times the record's share of light scattered, its albedo once for solid surfaces and twice for thin ones, which pass on as much as they
-/// reflect (as `shade` lights foliage from behind). A record narrower than the cell blocks the share of the cell's
-/// face it covers, so the cell keeps the light that lines past it keep: spreading its extinction over the cell
-/// instead darkened clumped foliage several times over (the self-test's reference, gitest.zig's (i3)).
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void cs_splat(uint3 id : SV_DispatchThreadID) {

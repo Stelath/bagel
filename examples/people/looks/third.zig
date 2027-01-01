@@ -1,6 +1,5 @@
 const person = @import("person");
 
-/// Drawn from his seed with as much of his own as real faces have: `-Dlook=third`.
 pub const look: person.Look = .{
     .seed = 307,
     .sex = 1,

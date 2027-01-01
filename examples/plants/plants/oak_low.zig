@@ -1,5 +1,3 @@
-//! The oak of dry mountain sides where sun reaches its foot: a thicket from one root, not much above a man's head and leafy to the ground.
-
 const plant = @import("plant");
 const oak = @import("oak.zig");
 

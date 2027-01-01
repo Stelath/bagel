@@ -1,24 +1,18 @@
-// The falling water as matter: each parcel leaves the lip with the river's speed, more or less as the lip's shelves and the
-// river's turbulence have it, and falls by itself. Faster ones run into slower ones; where they meet they go on together, so
-// that strands and lumps of all sizes form, merge and part. Alone, the air slows them, and they trail behind as a veil.
 import shared;
 import cascade;
 import parcels;
 ConstantBuffer<Basin> b;
-RWStructuredBuffer<Parcel> parcels; // at: in the jet's metres, and how much water, cubic metres; velocity, and seconds since the lip
-Texture3D<float4> veer; // the last frame's velocity, and how much of a cell is water, in cells twice as large
+RWStructuredBuffer<Parcel> parcels;
+Texture3D<float4> veer;
 SamplerState linearClamp;
 Texture2D<float4> noise;
 SamplerState wrap;
 RWStructuredBuffer<Atomic<uint>> water;
 RWStructuredBuffer<Atomic<uint>> push;
-RWStructuredBuffer<Atomic<uint>> torn; // of what flies alone, in cells four times as large
+RWStructuredBuffer<Atomic<uint>> torn;
 
-/// How often each is sent over the lip anew, in the times that water takes to fall: longer than nearly all of them take, so
-/// that as many leave in one moment as in the next.
 static const float TURN=1.3;
 
-/// Turbulence `wide` metres across that comes down the river to the lip at `along` it, `then` seconds.
 float4 whirl(float along,float then,float wide,float row) { return rough(noise,wrap,float2(along/wide,then*b.pool.y/wide+row)); }
 
 void born(inout Parcel p,uint i,float age,float now) {
@@ -26,22 +20,16 @@ void born(inout Parcel p,uint i,float age,float now) {
     float cell=hash01(key,2)*WEAVE.x-b.weft.y;
     float along=b.weft.x+FINEST*WIDENS*sinh(cell/WIDENS);
     float then=now-age, deep=hash01(key,3);
-    // Shelves of rock stay; what the river brings goes by, the smaller the sooner, and the sheet breaks across into waves
-    // that come many times a second: drawn out by the fall, they are what is as high as wide further down.
     float4 shelves, steps, rills;
     ledges(noise,wrap,along,shelves,steps,rills);
     float stirred=1-0.75*calm(shelves,steps,rills);
     float4 large=whirl(along,then,5.1,7), small=whirl(along-0.4*deep,then,0.7,31);
-    // Aslant, or the table's rows show as level creases.
     float2 at=float2(along/1.7+0.4*deep,then*b.pool.y/0.6), by=float2(along/0.8-0.3*deep,then*b.pool.y/0.3);
     float4 broad=rough(noise,wrap,float2(0.83*at.x+0.56*at.y,0.83*at.y-0.56*at.x+113)), waves=rough(noise,wrap,float2(0.83*by.x-0.56*by.y,0.83*by.y+0.56*by.x+151));
     float much=max(0.2,1+0.9*shelves.y+2*steps.y+2*rills.y+1.2*large.w+stirred*(broad.w+1.5*waves.w));
-    // Shares of the river's own speed: a slow river is as rough for its speed as a fast one, and parts into calmer streams.
     float3 v=b.pool.y*float3(0.28*shelves.z+0.38*steps.z+0.33*rills.z+0.19*large.x+stirred*(0.36*broad.x+0.43*waves.x+0.33*small.x),
-        // Never gaining on what left before by more than gravity draws them apart, or it would pile up in level lines.
         max(0.024,0.14+0.28*large.y+stirred*(0.1*broad.y+0.036*waves.y+0.048*small.y)),
         0.86+0.28*deep+0.06*shelves.x+0.07*steps.w+0.14*large.z+stirred*(0.33*broad.z+0.5*waves.z+0.33*small.z)
-        // And each a little its own way, or they would meet in creases.
         )+0.083*b.pool.y*(float3(hash01(key,4),hash01(key,5),hash01(key,6))-0.5);
     float3 q=float3(along,(0.5-deep)*0.35-0.1,0.3*steps.x);
     p.at=float4(q+age*v+float3(0,4.905*age*age,0),b.foam.w*much*FINEST*cosh(cell/WIDENS)*TURN*b.grid.y*WEAVE.x/b.weft.z);
@@ -56,16 +44,14 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     float loose=0;
     float3 q=p.at.xyz, v=p.velocity.xyz;
 #ifdef START
-    // After a cut: as they would fall without meeting, one fall ago. The steps up to now follow at once (src/render/weave.zig).
     float before=dt*ceil(1.2*b.grid.y/dt);
     born(p,id.x,turn*frac(phase-before/turn),b.pool.z-before);
     bool falls=false;
 #else
-    // Its own age is its clock, so that many steps can be made in one frame.
     float since=p.velocity.w+dt;
     bool falls=since<turn;
     if(!falls) { since-=turn; born(p,id.x,since,b.pool.z-turn*(frac(phase-since/turn+1e-3)-1e-3)); }
-    else if(q.y>b.rim.w-b.pool.x) { parcels[id.x].velocity.w=since; return; } // waits for its turn
+    else if(q.y>b.rim.w-b.pool.x) { parcels[id.x].velocity.w=since; return; }
 #endif
     if(falls) {
         float3 uv=weaveAt(b,b.weft_was,q)/WEAVE, e=2.0/WEAVE, size=2*weaveSize(b,b.weft_was,q);
@@ -74,14 +60,9 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         float4 below=veer.SampleLevel(linearClamp,uv+float3(0,e.y,0),0), above=veer.SampleLevel(linearClamp,uv-float3(0,e.y,0),0);
         float4 inner=veer.SampleLevel(linearClamp,uv+float3(0,0,e.z),0), outer=veer.SampleLevel(linearClamp,uv-float3(0,0,e.z),0);
         float3 slope=float3(right.w-left.w,below.w-above.w,inner.w-outer.w)/(2*size);
-        // Sticks to the others where they run into each other, and a little wherever there are many.
-        // Across the fall only: along it they would pile up in level lines.
         float meet=-(right.x-left.x)/(2*size.x)-(inner.z-outer.z)/(2*size.z);
-        // Not at once, or what left the lip in one frame would part from what left in the next.
         float sets=smoothstep(0.03,0.25,p.velocity.w);
-        // Along the fall it is drawn out faster than it could draw together.
         v=among(v,there,float3(1,0,0.6)*slope,meet,sets,dt);
-        // The air goes along with the sheet at some way of its speed; what is alone in it is held back.
         float flies=alone(there,sets);
         loose=flies*flies;
         v-=dragged(v-0.5*float3(0,9.81*p.velocity.w,b.pool.y),flies,dt);

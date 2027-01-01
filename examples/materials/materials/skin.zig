@@ -1,6 +1,3 @@
-//! Skin from close by: furrows between small plates, pores, freckles, blood nearer the surface in places. The light that
-//! spreads beneath and the oil on top are its `Finish`.
-
 const material = @import("material");
 const smooth = material.smooth;
 

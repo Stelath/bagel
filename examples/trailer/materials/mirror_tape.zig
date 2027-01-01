@@ -1,5 +1,3 @@
-//! Strips of aluminised tape on a large even surface: a soft mirror, blotched where the glue drew it, scratched all over.
-
 const std = @import("std");
 const material = @import("material");
 const smooth = material.smooth;
@@ -8,17 +6,14 @@ pub const size = .{ 2, 2 };
 
 pub fn make(m: material.Maker) !material.Surface {
     const out = try taped(m, .{ 0.47, 0.505, 0.56 }, 0.13, 0);
-    // Glue shows through the scratches: a fifth of it is a plain grey, so that it is not black where it mirrors the dark.
     @memset(out.metal.?, 0.8);
     return out;
 }
 
-/// `dashed`: how dark the row of dashes is where two strips meet.
 pub fn taped(m: material.Maker, colour: material.Color, rough: f32, dashed: f32) !material.Surface {
     const wave = try m.noise(.{ .size = .{ 0.11, 0.6 }, .seed = 1, .octaves = 2 });
     const blot = try m.noise(.{ .size = .{ 0.13, 0.16 }, .seed = 2, .octaves = 6, .gain = 0.6 });
     const pucker = try m.noise(.{ .size = .{ 0.02, 0.028 }, .seed = 3, .octaves = 3 });
-    // The foil of the dish is rubbed one way: streaks that break up what it mirrors and glitter where light runs across them.
     const rubbed = try m.noise(.{ .size = .{ 0.006, 0.2 }, .seed = 5, .octaves = 3, .gain = 0.6 });
     const scratch = try m.field();
     @memset(scratch, 0);

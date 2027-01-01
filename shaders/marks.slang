@@ -1,13 +1,12 @@
-// The marks in the ground about the eye (src/render/marks.zig), from above: each a stamp laid flat, added to what is there.
 import shared;
 
 struct Mark {
-    float4 place; // x and z, then the cosine and sine of its turn
-    float4 shape; // half its length and width, metres; metres its heights stand for; its stamp
+    float4 place;
+    float4 shape;
 };
 
 struct Square {
-    float2 corner; // world x and z
+    float2 corner;
     float side;
     float pad;
 };
@@ -20,7 +19,7 @@ SamplerState linear_sampler;
 struct VsOut {
     float4 position : SV_Position;
     float2 uv : UV;
-    nointerpolation float2 mark : MARK; // its stamp and its depth
+    nointerpolation float2 mark : MARK;
 };
 
 [shader("vertex")]

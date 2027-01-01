@@ -1,24 +1,6 @@
-//! The sun's shadows: four square cascades around the camera in the sun's plane, as wide as `Settings.reach` says, each a
-//! layer of one depth array, and the terrain's shadow heights in a fifth. A sixth holds what the camera sees of shadows
-//! finer than those (`Settings.contact`). Shading reads them in shaders/shadow.slang.
-//!
-//! Casters are the geometry stream's, picked by the camera's own selection (shaders/select.slang) from an eye
-//! `sun_distance` up the sun, so its error is in shadow texels, `error_texels` of them, and drawn depth only, the
-//! alpha-tested lists keeping their alpha test. Voxel splats are drawn 2 to 4 texels wide. A cascade keeps only
-//! casters whose sphere, swept `sweep_metres` down the sun, reaches the camera's view, a little widened, and
-//! skips those wholly inside the finer cascade's square, whose receivers never read it.
-//!
-//! A cascade is redrawn only when its centre, snapped to a fifteenth of its radius, the sun, the world, or the
-//! camera's view past the widened region moves, at most one a frame; the first frame draws all four. What has been
-//! moved (`shared.moves`) is left out of that: it is drawn over a copy of the rest whenever it goes on. The
-//! terrain is not drawn into the cascades: its heights are swept into the fifth layer when the sun moves
-//! (shaders/terrainshadow.slang). Under wind the finest is drawn every frame and the others in turn, each once its casters
-//! may have gone half a texel; `Params.winds` tells what each was drawn in. A caster's depth has its lowest bit set if it
-//! gives way to the wind, which rays leave to these.
-
 const std = @import("std");
 const gpu = @import("../gpu.zig");
-const math = @import("../math/math.zig");
+const math = @import("math");
 const baked = @import("baked");
 const shared = @import("shared.zig");
 const render = @import("renderer.zig");
@@ -26,127 +8,75 @@ const Terrain = @import("terrain.zig").Terrain;
 const Environment = @import("environment.zig").Environment;
 const wind = @import("wind.zig");
 
-/// Mirrored by shaders/shadow.slang's CASCADES.
 pub const cascade_count = 4;
-/// Texels a side of every layer.
 pub const resolution = 2048;
-/// Metres either side of the eye that the finest cascade and the widest reach before they grow by a snap step.
 pub const Reach = struct {
     near: f32 = 12,
     far: f32 = 1000,
 
-    /// Cascade `k`'s: from `near` to `far` in equal ratios.
     pub fn radius(r: Reach, k: usize) f32 {
         return r.near * std.math.pow(f32, r.far / r.near, @as(f32, @floatFromInt(k)) / (cascade_count - 1));
     }
 };
-/// A cascade's centre moves in steps of this share of its radius.
-/// 64 texels of a square that is a step wider than its radius: whole ones, so an edge keeps its steps as the square moves on.
 const snap = 1.0 / 15.0;
 const error_texels = 4;
-/// The width the voxel selection takes for a pixel: it picks voxels of one to two, so splats of 2 to 4 texels.
 const voxel_texels = 2;
-/// Metres from each square's centre to the eye casters are selected from.
 const sun_distance = 1e5;
-/// How high above what it shades a caster is kept for, metres.
 const sweep_metres = 60;
-/// The region casters are kept for is the camera's view with its tangents this share wider, from a snap step
-/// behind the eye, so a kept cascade outlasts small turns and steps. The near ones, whose few casters cost little, outlast
-/// the frames in which the others have their turns.
 const turn_margin = [cascade_count]f32{ 0.4, 0.4, 0.1, 0.1 };
-/// Texels shading keeps from a cascade's edge: shaders/shadow.slang's EDGE.
 const edge_texels = 7;
-/// Pairs each of a cascade's four lists keeps.
 const pair_capacity = 1 << 18;
-/// Below this sine of its elevation the sun casts no shadow: it barely lights anything, and depth along it grows
-/// without end.
 const lowest_sun = 0.02;
-/// Without a terrain, casters are kept between these heights, metres; with one, `below` under its lowest ground
-/// to `above` over its highest.
 const no_ground = .{ -100, 1000 };
 const below = 2;
 const above = 40;
 
 pub const Settings = struct {
     enabled: bool = true,
-    /// Spend a tighter error budget on the two closest shadow cascades.
     fine_casters: bool = false,
-    /// Halve both and shadows are twice as fine and reach half as far; less for `near` alone and only those by the eye are.
     reach: Reach = .{},
-    /// Keeps each cascade until what it was drawn for moves, drawing at most one a frame, and what moves apart from the
-    /// rest; off, all of all four every frame.
     cache: bool = true,
-    /// Shadows of a hand's breadth and less, near the eye, from the depth buffer: a board's lip, blades of grass
-    /// (shaders/nearshadow.slang). Off, they are left out, as nothing coarser shows them.
     contact: bool = false,
-    /// What a gap, a fold or a foot on the floor leaves of the light about them, from the depth buffer (shaders/folds.slang):
-    /// with light indoors (`gi.Settings.rooms`), which is found from cells too wide for it.
     folds: bool = true,
-    /// Edges that blur with the way to what casts them, as the sun's width has it: sharp under a chair, soft under a tree.
-    /// Off, all blur alike.
     soft: bool = false,
-    /// With `soft`: how many times as wide as the sun the light is, for a lamp that stands in for it.
     wide: f32 = 1,
-    /// Texels that casters may go in the wind before their cascade is drawn again. Half a texel is
-    /// every frame or two in a breeze; two, 25 mm by the eye, are lost in the soft edge of a crown's shadow, and
-    /// past half a texel none is drawn more than every second frame for it. `App.setQuality` sets it.
     behind: f32 = 0.5,
 };
 
-/// What is drawn in place of the picture (`Renderer.show`), to find the part a fault comes from. All but the first two are without
-/// print, lens and tone curve, and from `colour` on without the air: `direct` and `indirect` and the air add up to `plain`.
-/// Water, glass and smoke draw over them as ever.
 pub const Show = enum(u32) {
     picture,
-    /// The picture with the sun's light tinted by the cascade that shadows it: red, green, blue, yellow from the finest, white past them.
     cascades,
     plain,
-    /// The materials' own colours, unlit.
     colour,
-    /// In the world, each axis from -1 to 1 as 0 to 1 of a display value.
     normals,
     roughness,
-    /// log2(1 + metres) / 16 as a display value.
     depth,
-    /// The light on it all as if of one matt grey that sends back half.
     clay,
-    /// What the sun and the lamps light, and what all else does.
     direct,
     indirect,
 };
 
-/// Mirrors `ShadowParams` in shaders/sky.slang.
 pub const Params = extern struct {
     proj: [cascade_count][4][4]f32 = @splat(@splat(@splat(0))),
-    /// Metres per texel, metres of depth, 1 / texels a side, unused.
     cascade: [cascade_count][4]f32 = @splat(@splat(0)),
-    /// The terrain's layer: world x and z of its corner, metres per texel, texels a side.
     ground: [4]f32 = @splat(0),
-    /// The height at depth 0, depth per metre, metres added to a receiver's height, unused.
     ground_depth: [4]f32 = @splat(0),
     screen: [2]f32 = .{ 1, 1 },
     count: u32 = 0,
     terrain: u32 = 0,
     show: Show = .picture,
-    /// From `Taa`: turns the filter's disc anew each frame, so its taps resolve over time; 0 without it.
     frame: u32 = 0,
-    /// Pixels of the scene, along each side, to a texel of the near shadows' layer; 0 without them.
     near: u32 = 0,
     soft: f32 = 0,
-    /// 1 when that layer holds what hides the sun close by, 2 when rays found it (gi.zig), and what hides the light about.
     contact: u32 = 0,
     folds: u32 = 0,
-    /// How much of the light about is the game's baked one (bakedlight.zig).
     baked: f32 = 0,
-    /// 1 when a thick cloud near by (plume.zig) shades by its map, and the rows to that.
     veiled: u32 = 0,
-    /// What each cascade's casters stood in when it was drawn.
     winds: [cascade_count]shared.Wind = @splat(.{}),
     veil: [3][4]f32 = @splat(@splat(0)),
     glow: [4]f32 = @splat(0),
 };
 
-/// Mirrors `Sweep` in shaders/terrainshadow.slang.
 pub const Sweep = extern struct {
     origin: [2]f32,
     texel: f32,
@@ -159,13 +89,10 @@ pub const Sweep = extern struct {
     _pad: [2]u32 = @splat(0),
 };
 
-/// What every pipeline that shades binds after the sky's own: `Params`, the depth array and its compare sampler.
 pub const bindings = [_]gpu.Binding{ .uniform, .texture, .sampler };
 
-/// The shadows as shading reads them; the sky's, so they come with its resources.
 pub const Maps = struct {
     params: gpu.Buffer,
-    /// `depth32_float`: a layer per cascade, then the terrain's, then the near shadows'.
     depth: gpu.Texture,
     compare: gpu.Sampler,
 
@@ -184,31 +111,22 @@ pub const Maps = struct {
     }
 };
 
-/// One cascade's square in the sun's plane.
 pub const Square = struct {
-    /// Orthographic: x and y -1 to 1 across the square, z 0 to 1 across its depth, 1 nearest the sun.
     view_proj: math.Mat4,
-    /// Along `x` and `y`, the plane's axes; metres.
     centre: [2]f32,
-    /// Half width, metres.
     radius: f32,
     texel: f32,
-    /// Metres of depth.
     depth: f32,
     x: math.Vec3,
     y: math.Vec3,
 };
 
-/// Cascade `k`'s square for the sun towards unit `l` around `eye`, its depth spanning casters from height `low` to
-/// `high` over the whole square. The centre snaps to steps of `snap` times the radius, and the square is a step wider
-/// than the radius, so the eye's surroundings stay inside it.
 pub fn square(l: math.Vec3, eye: math.Vec3, k: usize, reach: Reach, low: f32, high: f32) Square {
     const x = math.normalize(math.cross(if (@abs(l[0]) + @abs(l[2]) > 1e-6) .{ 0, 1, 0 } else .{ 0, 0, 1 }, l));
     const y = math.cross(l, x);
     const step = reach.radius(k) * snap;
     const centre: [2]f32 = .{ @round(math.dot(eye, x) / step) * step, @round(math.dot(eye, y) / step) * step };
     const r = reach.radius(k) + step;
-    // Distance along l from the plane through the origin, of the square's corners at the lowest and highest heights.
     var near: f32 = -std.math.inf(f32);
     var far: f32 = std.math.inf(f32);
     for ([_]f32{ -1, 1 }) |sa| for ([_]f32{ -1, 1 }) |sb| {
@@ -227,10 +145,7 @@ pub fn square(l: math.Vec3, eye: math.Vec3, k: usize, reach: Reach, low: f32, hi
     return .{ .view_proj = m, .centre = centre, .radius = r, .texel = 2 * r / resolution, .depth = depth, .x = x, .y = y };
 }
 
-/// The planes, as `math.frustumPlanes` gives them, of the region casters are kept for: `view`'s frustum with its
-/// tangents `margin` wider, its apex `back` metres behind the eye.
 fn region(view: render.View, back: f32, margin: f32) [6]math.Vec4 {
-    // No planes bound what a wide lens sees.
     if (view.wide() != 0) return render.everywhere;
     const f = view.ray[2];
     const apex = view.lod.eye - f * splat(back);
@@ -246,7 +161,6 @@ fn region(view: render.View, back: f32, margin: f32) [6]math.Vec4 {
     return planes;
 }
 
-/// `view`'s corner rays, in order around, with tangents `widen` times its own.
 fn corners(view: render.View, widen: f32) [4]math.Vec3 {
     const a = view.ray[0] * splat(widen);
     const b = view.ray[1] * splat(widen);
@@ -254,13 +168,11 @@ fn corners(view: render.View, widen: f32) [4]math.Vec3 {
     return .{ f + a + b, f - a + b, f - a - b, f + a - b };
 }
 
-/// The wind the casters stand in: none where nothing answers it, so that their cascades are kept.
 fn blowing(r: *const render.Renderer) shared.Wind {
     if (wind.on(r.wind_now)) for (r.wind.items) |mesh| for (mesh) |response| if (response.moves()) return r.wind_now;
     return .{};
 }
 
-/// Whether all `view` sees lies inside `planes`, a `region`.
 fn holds(planes: [6]math.Vec4, view: render.View) bool {
     if (view.wide() != 0) return std.meta.eql(planes, render.everywhere);
     for (planes[0..5]) |p| if (math.dot(math.xyz(p), view.lod.eye) + p[3] < 0) return false;
@@ -268,7 +180,6 @@ fn holds(planes: [6]math.Vec4, view: render.View) bool {
     return true;
 }
 
-/// What a cascade's last draw found, from its `shared.Counts`.
 pub const Stats = struct {
     instances: u32 = 0,
     pairs: u32 = 0,
@@ -292,43 +203,29 @@ pub const Stats = struct {
     }
 };
 
-/// The passes that draw the shadows, between the camera's visibility passes and the resolve.
 pub const Cascades = struct {
     fine_casters: bool = false,
     reach: Reach = .{},
     lists: [render.list_count]gpu.RenderPipeline,
-    /// Under wind, made with the first frame that has it; on the same groups.
     windy_lists: ?[render.list_count]gpu.RenderPipeline = null,
     voxels: [2]gpu.RenderPipeline,
     sweep: gpu.ComputePipeline,
     layer: gpu.RenderPipeline,
     contact: gpu.RenderPipeline,
-    /// Rays find this frame's near shadows instead, once their scene stands (gi.zig).
     by_rays: bool = false,
-    /// The light in folds, made when first asked for: its passes and what the first leaves.
     folds: ?struct { look: gpu.RenderPipeline, both: gpu.RenderPipeline, seen: ?struct { depth: gpu.Texture, found: gpu.Texture, look: gpu.BindGroup, both: gpu.BindGroup } = null } = null,
     sweep_buffer: gpu.Buffer,
     views: [cascade_count]gpu.Buffer,
-    /// Of each selection: a cascade's casters, all or those that stand still, then from `cascade_count` on each one's that move.
     occlusions: [2 * cascade_count]gpu.Buffer,
-    /// A `shared.Counts` per selection, as its last draw left it, readable with `Frame.readBuffer`.
     counts: [2 * cascade_count]gpu.Buffer,
     still: gpu.RenderPipeline,
-    /// Each cascade without what moves, from when something in it first does.
     copies: [cascade_count]?struct { depth: gpu.Texture, group: gpu.BindGroup } = @splat(null),
-    /// Built for the renderer's stream, whose instances buffer it is: the four lists every cascade draws in turn,
-    /// the far list and each cascade's bind groups.
     stream: ?Groups = null,
-    /// Built for the renderer's terrain, whose uniform buffer it is: the swept heights and the passes' groups.
     ground: ?struct { uniform: gpu.Buffer, sweep: gpu.BindGroup, layer: gpu.BindGroup } = null,
-    /// Built for the depth buffer the near shadows are read from.
     seen: ?struct { depth: gpu.Texture, group: gpu.BindGroup } = null,
     drawn: [cascade_count]?Drawn = @splat(null),
-    /// The sun the terrain's layer was swept for.
     swept: ?math.Vec3 = null,
-    /// Where the round of stale cascades goes on from.
     next: usize = 0,
-    /// Cascades the last frame redrew; cascades redrawn and terrain shadows swept in all.
     redrawn: u32 = 0,
     redraws: u64 = 0,
     sweeps: u64 = 0,
@@ -346,18 +243,11 @@ pub const Cascades = struct {
         sun: math.Vec3,
         wind: shared.Wind = .{},
         region: [6]math.Vec4,
-        /// How many had been drawn before it.
         turn: u64,
-        /// Half the width, metres, of the square about its centre whose casters it left to the finer cascade, which must then
-        /// keep its sun until this one is redrawn; 0 if it left out none.
         finer: f32 = 0,
-        /// What stands still in it has changed since.
         dirty: bool = false,
-        /// It shows something at two places, or at the wrong one, until it is drawn again: that cannot wait for its turn.
         now: bool = false,
-        /// What moves was left out, and drawn over a copy.
         apart: bool = false,
-        /// The farthest that anything may have gone since it was drawn over it, metres.
         way: f32 = 0,
     };
 
@@ -420,7 +310,6 @@ pub const Cascades = struct {
         return c;
     }
 
-    /// The pipelines of the four lists, with shaders/visibility.slang as built into `module`.
     fn casters(d: *gpu.Device, module: gpu.ShaderModule) ![render.list_count]gpu.RenderPipeline {
         var lists: [render.list_count]gpu.RenderPipeline = undefined;
         for (&lists, 0..) |*p, i| {
@@ -438,15 +327,12 @@ pub const Cascades = struct {
         return lists;
     }
 
-    /// Marks every cascade stale, as the world's instances have changed.
     pub fn invalidate(c: *Cascades) void {
         for (&c.drawn) |*x| if (x.*) |*dr| {
             dr.dirty = true;
         };
     }
 
-    /// Notes that a caster went from sphere `spheres[0]` to `spheres[1]`, no point of it by more than `way` metres; one of
-    /// radius 0 is not there. `apart` if it was marked `shared.moves` before.
     pub fn moved(c: *Cascades, spheres: [2]math.Vec4, way: f32, apart: bool) void {
         touch(&c.drawn, spheres, way, apart);
     }
@@ -468,14 +354,12 @@ pub const Cascades = struct {
                 dr.way = if (there) dr.way + way else std.math.inf(f32);
             } else {
                 dr.dirty = true;
-                // The finest that holds it is the one that shows it.
                 if (there and !shown) dr.now = true;
             }
             shown = shown or far < s.radius - edge_texels * s.texel;
         };
     }
 
-    /// Which of the `stale` cascades to draw this frame, all of them drawn before; the round goes on from `next`.
     fn choose(kept: *const [cascade_count]?Drawn, next: *usize, stale: [cascade_count]bool) [cascade_count]bool {
         var pick: [cascade_count]bool = @splat(false);
         for (0..cascade_count) |k| if (kept[k].?.now) {
@@ -484,8 +368,6 @@ pub const Cascades = struct {
             for (pick[k .. j + 1]) |*p| p.* = true;
         };
         for (0..cascade_count) |i| {
-            // In turn; a ringed cascade goes before the finer one its skipped casters rely on, but once: in a long turn of
-            // the view all are stale every frame.
             const k = (next.* + i) % cascade_count;
             if (!stale[k] or pick[k] or waits(kept, stale, k)) continue;
             pick[k] = true;
@@ -495,8 +377,6 @@ pub const Cascades = struct {
         return pick;
     }
 
-    /// `pick` and what the wind alone has put out, by `swung`, `lag` of each: the finest at once, for near the eye a shadow that goes
-    /// by steps shows, and the one of the others that is furthest behind where the turn went to none.
     fn sway(pick: [cascade_count]bool, swung: [cascade_count]f32) [cascade_count]bool {
         var all = pick;
         if (swung[0] > 1) all[0] = true;
@@ -505,18 +385,14 @@ pub const Cascades = struct {
         return all;
     }
 
-    /// How far casters went in the wind since their cascade was drawn, `since` metres, against how far they may: `Settings.behind` of
-    /// its texels. Where that is more than half of one, every second frame is enough: `went` metres are one frame's way.
     fn lag(texels: f32, texel: f32, went: f32, since: f32) f32 {
         return since / @max(texels * texel, if (texels > 0.5) 1.5 * went else 0);
     }
 
-    /// Whether the next coarser cascade, stale too, must be drawn no later than `k`.
     fn waits(kept: *const [cascade_count]?Drawn, stale: [cascade_count]bool, k: usize) bool {
         return k + 1 < cascade_count and stale[k + 1] and kept[k + 1].?.finer > 0 and kept[k + 1].?.turn < kept[k].?.turn;
     }
 
-    /// Draws what is stale for `view` and `e`, and writes what shading reads.
     pub fn draw(c: *Cascades, r: *render.Renderer, frame: *gpu.Frame, view: render.View, e: Environment) !void {
         const d = r.device;
         const l = e.sunDirection();
@@ -534,7 +410,6 @@ pub const Cascades = struct {
             p.glow = cloud.row.glow;
         };
         p.contact = @intFromBool(lit and r.shadows.contact);
-        // Rays find what stands close by themselves.
         const traced = if (r.clipmap.rooms) |x| x.rays != null and r.gi.enabled and r.gi.rays > 0 else false;
         c.by_rays = traced and p.contact != 0;
         if (c.by_rays) {
@@ -574,7 +449,6 @@ pub const Cascades = struct {
         for (pick, squares, 0..) |picked, s, k| if (picked) try c.drawOne(r, frame, view, l, k, s);
         for (&c.drawn, 0..) |*x, k| {
             const dr = &x.*.?;
-            // Less than half a texel does not show.
             if (!dr.apart or dr.way <= dr.square.texel / 2) continue;
             c.drawCasters(r, frame, cascade_count + k, r.sky.shadows.depth, @intCast(k), c.copies[k].?.group);
             dr.way = 0;
@@ -601,7 +475,6 @@ pub const Cascades = struct {
             .ray_y = .{ s.y[0], s.y[1], s.y[2], 1.0 / math.length(s.y) },
             .ray_z = vec4(-l),
             .size = .{ resolution, resolution },
-            // Sizes in units of a splat's width: the clusters picked stay those of `error_texels` texels.
             .proj_px = sun_distance / s.texel / voxel_texels,
             .threshold_px = (if (k < 2 and c.fine_casters) @as(f32, 1.5) else error_texels) / voxel_texels,
             .near = 0.1,
@@ -616,8 +489,6 @@ pub const Cascades = struct {
         }));
         const back = c.reach.radius(k) * snap;
         const planes = region(view, back, turn_margin[k]);
-        // The finer cascade's square, less its edge, less how far its centre may yet move while this one's stays,
-        // less this one's filter: casters wholly inside it cast only on what the finer one shades.
         var finer: f32 = 0;
         if (k > 0) if (c.drawn[k - 1]) |f| if (std.meta.eql(f.sun, l)) {
             const half = f.square.radius - edge_texels * f.square.texel - (c.reach.radius(k - 1) * snap + back) / 2 - edge_texels * s.texel;
@@ -631,7 +502,6 @@ pub const Cascades = struct {
             .scale = .{ 1, 1 },
             .near = 0.1,
             .valid = 1,
-            // Whatever the camera's culling, so its frames with and without it shade alike.
             .flags = .{ .instances = false, .clusters = false, .skip_moving = split and i == k, .skip_still = i != k },
             .levels = 1,
             .level = @splat(@splat(0)),
@@ -644,13 +514,11 @@ pub const Cascades = struct {
             c.copies[k] = .{ .depth = depth, .group = try d.createBindGroup(c.still, &.{.{ .texture = depth }}) };
         }
         if (split) c.drawCasters(r, frame, k, c.copies[k].?.depth, 0, null) else c.drawCasters(r, frame, k, r.sky.shadows.depth, @intCast(k), null);
-        // What moves is still to be drawn over it.
         c.drawn[k] = .{ .square = s, .sun = l, .wind = blows, .region = planes, .finer = finer, .turn = c.redraws, .apart = split, .way = std.math.inf(f32) };
         c.redrawn += 1;
         c.redraws += 1;
     }
 
-    /// Draws selection `i` into a layer of `depth`: over `copy` if there is one.
     fn drawCasters(c: *Cascades, r: *render.Renderer, frame: *gpu.Frame, i: usize, depth: gpu.Texture, layer: u32, copy: ?gpu.BindGroup) void {
         const d = r.device;
         const st = r.stream.?;
@@ -718,18 +586,14 @@ pub const Cascades = struct {
         break :blk l;
     };
 
-    /// The pair lists and the far list every cascade draws in turn, and each cascade's bind groups, for the
-    /// renderer's stream; the cascades are drawn afresh.
     fn build(c: *Cascades, r: *render.Renderer) !void {
         const d = r.device;
         const st = r.stream.?;
-        // shortcut: buffers of an older stream stay with the device, as the renderer's own do.
         const draws = try d.createBuffer(.{ .size = render.list_count * pair_capacity * @sizeOf(shared.Pair), .usage = .{ .storage = true } });
         const far_list = try d.createBuffer(.{ .size = (shared.far_header + @as(u64, st.instance_count)) * 4, .usage = .{ .storage = true } });
         var g: Groups = .{ .instances = st.instances, .select = undefined, .far = undefined, .lists = undefined, .voxels = undefined };
         for (0..2 * cascade_count) |i| {
             const k = i % cascade_count;
-            // Selection's retest buffer is the camera's, which the resolve does not read.
             const all = [_]gpu.Resource{
                 .{ .buffer = c.views[k] },  .{ .buffer = c.occlusions[i] }, .{ .buffer = st.instances }, .{ .buffer = st.instance_meshes }, .{ .buffer = st.meshes },
                 .{ .buffer = c.counts[i] }, .{ .buffer = r.pyramid.? },     .{ .buffer = st.retest },    .{ .buffer = st.selectables },     .{ .buffer = draws },
@@ -796,11 +660,9 @@ pub const Cascades = struct {
         pass.end();
     }
 
-    /// The terrain's layer, swept again when the sun moves.
     fn drawTerrain(c: *Cascades, r: *render.Renderer, frame: *gpu.Frame, t: *const Terrain, l: math.Vec3, p: *Params) !void {
         const d = r.device;
         const across = @sqrt(l[0] * l[0] + l[2] * l[2]);
-        // Straight overhead, the sun casts no terrain shadow.
         if (across < 1e-4) return;
         const u = t.selection.uniform;
         const texel = (t.selection.end - u.origin) / resolution;
@@ -809,7 +671,6 @@ pub const Cascades = struct {
         const per_metre = 1 / (u.high + 1 - base);
         p.terrain = 1;
         p.ground = .{ u.origin, u.origin, texel, resolution };
-        // A texel's fall of the sun's rays: the heights hold at texel centres, and lookups blend a texel either side.
         p.ground_depth = .{ base, per_metre, texel * fall, 0 };
         if (c.ground == null or !std.meta.eql(c.ground.?.uniform, t.uniform_buffer)) {
             const heights = try d.createBuffer(.{ .size = @as(u64, resolution) * resolution * 4, .usage = .{ .storage = true } });
@@ -857,15 +718,12 @@ test "a cascade's square holds the eye near its centre and the heights it spans 
         const s = square(l, eye, k, if (k == 0) .{ .near = 3, .far = 250 } else .{}, 0, 200);
         const at = math.mulVec(s.view_proj, .{ eye[0], eye[1], eye[2], 1 });
         try std.testing.expectApproxEqRel(@as(f32, 64), (s.radius - s.radius / (1 + snap)) / s.texel, 1e-4);
-        // Within half a snap step of the centre, of a square a step wider than the radius.
         try std.testing.expect(@abs(at[0]) <= 0.5 * snap / (1 + snap) + 1e-5 and @abs(at[1]) <= 0.5 * snap / (1 + snap) + 1e-5);
         try std.testing.expect(at[2] > 0 and at[2] < 1);
-        // Nearer the sun is greater depth; every corner's lowest and highest points fall within 0 to 1.
         const up = math.mulVec(s.view_proj, .{ eye[0] + l[0], eye[1] + l[1], eye[2] + l[2], 1 });
         try std.testing.expect(up[2] > at[2]);
         for ([_]f32{ -1, 1 }) |a| for ([_]f32{ -1, 1 }) |b| for ([_]f32{ 0, 200 }) |h| {
             const q = s.x * splat(s.centre[0] + a * s.radius) + s.y * splat(s.centre[1] + b * s.radius);
-            // The point of the corner's line along l at height h.
             const t = (h - q[1]) / l[1];
             const z = math.mulVec(s.view_proj, .{ q[0] + l[0] * t, h, q[2] + l[2] * t, 1 })[2];
             try std.testing.expect(z >= -1e-4 and z <= 1 + 1e-4);
@@ -887,17 +745,11 @@ test "what moves touches the cascades that draw it, and what stands still in the
         .finer = if (k > 0) fresh[k - 1].?.square.radius * 0.8 else 0,
         .turn = cascade_count - k,
     };
-    // Spheres of 0.2 m along the squares' x axis, metres from their centre; at null it is not there.
     const cases = [_]struct { from: f32 = 1, to: ?f32, touches: Each, now: Each }{
-        // By the eye: only the finest draws it.
         .{ .to = 1.1, .touches = .{ true, false, false, false }, .now = .{ true, false, false, false } },
-        // Out of its reach: the next.
         .{ .from = 30, .to = 30.2, .touches = .{ false, true, false, false }, .now = .{ false, true, false, false } },
-        // Across its edge: both.
         .{ .from = 12.5, .to = 12.9, .touches = .{ true, true, false, false }, .now = .{ true, true, false, false } },
-        // By its edge, but inside: the next draws it too, which can wait.
         .{ .from = 11, .to = 11.2, .touches = .{ true, true, false, false }, .now = .{ true, false, false, false } },
-        // Taken away, which can wait too.
         .{ .to = null, .touches = .{ true, false, false, false }, .now = @splat(false) },
     };
     const x_axis = fresh[0].?.square.x;
@@ -908,13 +760,11 @@ test "what moves touches the cascades that draw it, and what stands still in the
         const to = x_axis * splat(case.to orelse 0);
         Cascades.touch(&kept, .{ .{ from[0], from[1], from[2], 0.2 }, .{ to[0], to[1], to[2], if (case.to == null) 0 else 0.2 } }, 0.1, apart);
         for (kept, case.touches, case.now) |x, touches, now| {
-            // Drawn apart, what stands still stays as it is.
             try std.testing.expectEqual(touches and !apart, x.?.dirty);
             try std.testing.expectEqual(now and !apart, x.?.now);
             try std.testing.expectEqual(touches and apart, x.?.way > 0);
         }
     };
-    // While all are stale the others still have their turns, one a frame.
     var next: usize = 0;
     var kept = fresh;
     kept[0].?.now = true;
@@ -924,7 +774,6 @@ test "what moves touches the cascades that draw it, and what stands still in the
         want[k] = true;
         try std.testing.expectEqual(want, Cascades.choose(&kept, &next, @splat(true)));
     }
-    // One that left casters to it goes along if it is the older.
     kept[1].?.finer = 1;
     next = 2;
     try std.testing.expectEqual(Each{ true, true, true, false }, Cascades.choose(&kept, &next, @splat(true)));
@@ -943,7 +792,6 @@ test "a region holds the view it was made from, a small turn, and not a large on
     }.by;
     try std.testing.expect(holds(planes, render.View.init(size, eye, eye + turn(0.02), std.math.pi / 3.0, 0.1)));
     try std.testing.expect(!holds(planes, render.View.init(size, eye, eye + turn(0.3), std.math.pi / 3.0, 0.1)));
-    // Backing away further than the apex, or stepping aside, leaves it.
     try std.testing.expect(!holds(planes, render.View.init(size, eye + math.Vec3{ 0, 0, 2 }, eye + math.Vec3{ 0, 0, 1 }, std.math.pi / 3.0, 0.1)));
 }
 
@@ -951,7 +799,6 @@ test "in the wind the finest cascade is drawn every frame, or every second, and 
     for ([_]f32{ 0.5, 2 }, [_]u32{ 240, 120 }) |behind, finest| {
         var drawn: [cascade_count]u32 = @splat(0);
         var since: [cascade_count]f32 = @splat(0);
-        // A gale at 60 frames a second: 3.3 cm a frame.
         for (0..240) |_| {
             var swung: [cascade_count]f32 = undefined;
             for (&swung, &since, [_]f32{ 0.012, 0.051, 0.224, 0.977 }) |*x, *s, texel| {
@@ -966,14 +813,12 @@ test "in the wind the finest cascade is drawn every frame, or every second, and 
         try std.testing.expectEqual(finest, drawn[0]);
         for (drawn[1..]) |n| try std.testing.expect(n >= 2);
     }
-    // One that is drawn for another reason takes the others' turn, and what has not gone far enough is kept.
     try std.testing.expectEqual([_]bool{ true, false, true, false }, Cascades.sway(.{ false, false, true, false }, .{ 2, 2, 0, 2 }));
     try std.testing.expectEqual(@as([cascade_count]bool, @splat(false)), Cascades.sway(@splat(false), @splat(1)));
 }
 
 test "a head that leans turns the picture and its rays alike" {
     const level = render.View.init(.{ 1000, 1000 }, @splat(0), .{ 0, 0, -1 }, std.math.pi / 2.0, 0.1);
-    // A quarter turn to the left: what was to the left is now up.
     const leant = render.View.tilted(.{ 1000, 1000 }, @splat(0), .{ 0, 0, -1 }, .{ -1, 0, 0 }, std.math.pi / 2.0, 0.1);
     try std.testing.expectApproxEqAbs(0, math.length(leant.ray[1] + level.ray[0]), 1e-6);
     const at = math.mulVec(leant.view_proj, .{ -0.5, 0, -1, 1 });

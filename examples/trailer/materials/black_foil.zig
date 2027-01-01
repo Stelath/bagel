@@ -1,5 +1,3 @@
-//! The same film, black.
-
 const material = @import("material");
 const foil = @import("foil.zig");
 

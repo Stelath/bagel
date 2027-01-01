@@ -1,7 +1,3 @@
-//! A small OBJ reader: `v`, `vn` and `f` lines, everything else ignored. Polygons become triangle fans.
-//! Corners with the same position and normal index share one vertex. Corners without a normal get a
-//! smooth one, averaged from the faces around their position.
-
 const std = @import("std");
 const baked = @import("baked");
 
@@ -14,7 +10,6 @@ pub const Error = error{ MalformedObj, IndexOutOfRange, NoTriangles, TooManyVert
 
 const none = std.math.maxInt(u32);
 
-/// Parses OBJ text. On failure `line` holds the 1-based number of the offending line. The caller owns the result.
 pub fn parse(gpa: std.mem.Allocator, text: []const u8, line: *usize) Error!Mesh {
     var positions: std.ArrayList([3]f32) = .empty;
     defer positions.deinit(gpa);
@@ -46,7 +41,7 @@ pub fn parse(gpa: std.mem.Allocator, text: []const u8, line: *usize) Error!Mesh 
             while (tokens.next()) |corner| {
                 var parts = std.mem.splitScalar(u8, corner, '/');
                 const p = try resolve(parts.first(), positions.items.len);
-                _ = parts.next(); // texture coordinate
+                _ = parts.next();
                 const n = if (parts.next()) |s| (if (s.len > 0) try resolve(s, normals.items.len) else none) else none;
                 if (parts.next() != null) return error.MalformedObj;
                 const entry = try corners.getOrPut(gpa, .{ p, n });
@@ -64,7 +59,6 @@ pub fn parse(gpa: std.mem.Allocator, text: []const u8, line: *usize) Error!Mesh 
     }
     if (indices.items.len == 0) return error.NoTriangles;
 
-    // Area-weighted face normals, summed per position so smooth corners agree across faces.
     var sums = try gpa.alloc([3]f32, positions.items.len);
     defer gpa.free(sums);
     @memset(sums, .{ 0, 0, 0 });
@@ -87,7 +81,6 @@ pub fn parse(gpa: std.mem.Allocator, text: []const u8, line: *usize) Error!Mesh 
     return .{ .vertices = try vertices.toOwnedSlice(gpa), .indices = try indices.toOwnedSlice(gpa) };
 }
 
-/// The first three numbers; more (a `w`, or vertex colours) are ignored.
 fn vec3(tokens: *std.mem.TokenIterator(u8, .any)) Error![3]f32 {
     var v: [3]f32 = undefined;
     for (&v) |*x| {
@@ -97,7 +90,6 @@ fn vec3(tokens: *std.mem.TokenIterator(u8, .any)) Error![3]f32 {
     return v;
 }
 
-/// A 1-based OBJ index, or a negative one counting back from the last, as a 0-based index below `count`.
 fn resolve(token: []const u8, count: usize) Error!u32 {
     const i = std.fmt.parseInt(i64, token, 10) catch return error.MalformedObj;
     const n: i64 = @intCast(count);
@@ -110,7 +102,6 @@ fn cross(a: @Vector(3, f32), b: @Vector(3, f32)) @Vector(3, f32) {
     return .{ a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
 }
 
-/// `v` scaled to unit length; straight up if it has none, so a degenerate corner still has a usable normal.
 fn unit(v: [3]f32) [3]f32 {
     const x: @Vector(3, f32) = v;
     const len = @sqrt(@reduce(.Add, x * x));
@@ -145,7 +136,6 @@ test "corner forms, fans and shared vertices" {
         \\f 1/1/2 3//2 2//2
     );
     defer free(m);
-    // Quad as a fan, then the second face reuses vertices 0, 2, 3, then three new corners for the other normal.
     try std.testing.expectEqualSlices(u32, &.{ 0, 1, 2, 0, 2, 3, 0, 2, 3, 4, 5, 6 }, m.indices);
     try std.testing.expectEqual(@as(usize, 7), m.vertices.len);
     try std.testing.expectEqual([3]f32{ 0, 0, 1 }, m.vertices[0].normal);
@@ -154,12 +144,10 @@ test "corner forms, fans and shared vertices" {
 }
 
 test "smooth normals when the file has none" {
-    // Two triangles sharing the edge between positions 2 and 3, as `v` and `v/vt` corners.
     const m = try expectParse("v 0 0 0\nv 1 0 0\nv 0 1 0\nv 1 1 1\nf 1 2 3\nf 3/1 2/1 4/1\n");
     defer free(m);
     try std.testing.expectEqual(@as(usize, 4), m.vertices.len);
     try std.testing.expectEqual([3]f32{ 0, 0, 1 }, m.vertices[0].normal);
-    // Face normals, area-weighted: (0, 0, 1) and (-1, -1, 1). Shared corners get their normalised sum.
     const s: f32 = 1.0 / @sqrt(6.0);
     for ([_]usize{ 1, 2 }) |v| for (m.vertices[v].normal, [3]f32{ -s, -s, 2 * s }) |got, want| try std.testing.expectApproxEqAbs(want, got, 1e-6);
     const t: f32 = 1.0 / @sqrt(3.0);

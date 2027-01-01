@@ -1,5 +1,3 @@
-//! Crushed velvet: a nearly black red whose pile lies this way and that; the light at its edges is its `Finish`.
-
 const material = @import("material");
 
 pub const size = .{ 0.6, 0.6 };

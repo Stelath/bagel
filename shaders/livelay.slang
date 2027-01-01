@@ -1,4 +1,3 @@
-// The layers shaders/livefoam.slang lays, below the surface in r and on it in g.
 import shared;
 import live;
 

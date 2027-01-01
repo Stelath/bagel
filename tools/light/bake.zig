@@ -1,5 +1,3 @@
-//! Fills the points of a light file (src/render/light.zig) with what `trace` finds there.
-
 const std = @import("std");
 const light = @import("light");
 const baked = @import("baked");
@@ -9,27 +7,22 @@ const splat = trace.splat;
 const dot = @import("math").dot;
 
 pub const Options = struct {
-    /// The box the game is played in, and metres between points there.
     centre: V,
     half: V,
     detail: f32,
-    /// Rays a point sends at most, and at least; and the share of its light it may be off by, one standard error, to stop.
     rays: u32 = 256,
     least: u32 = 64,
     noise: f32 = 0.02,
     quiet: bool = false,
 };
 
-/// Rays between two looks at how noisy a point still is.
 const batch = 32;
 
 pub fn bake(gpa: std.mem.Allocator, io: std.Io, scene: light.Scene, meshes: []const baked.Mesh, o: Options) !light.Light {
     const inner: trace.Box = .{ .lo = o.centre - o.half, .hi = o.centre + o.half };
-    // A tenth of a cell off is not seen in points that far apart.
     const world: trace.World = try .init(gpa, io, scene, meshes, inner, 0.1 * o.detail);
     if (!o.quiet) std.debug.print("light: {d} instances, {d} triangles\n", .{ world.placed.len, world.triangles });
 
-    // The levels.
     var levels: std.ArrayList(light.Level) = .empty;
     var cells: std.ArrayList(u32) = .empty;
     for (0..light.max_levels) |i| {
@@ -46,12 +39,10 @@ pub fn bake(gpa: std.mem.Allocator, io: std.Io, scene: light.Scene, meshes: []co
         }
         try cells.appendNTimes(gpa, 0, @as(usize, level.dims[0]) * level.dims[1] * level.dims[2]);
         try levels.append(gpa, level);
-        // Nothing is farther out.
         const end = @as(V, level.origin) + sizeOf(level);
         if (@reduce(.And, @as(V, level.origin) <= world.box.lo) and @reduce(.And, end >= world.box.hi)) break;
     }
 
-    // The cells that surfaces pass through, or stand so near to that they ask for them.
     var next: std.atomic.Value(usize) = .init(0);
     try trace.each(gpa, io, struct {
         fn run(w: *const trace.World, all: []const light.Level, to: []u32, n: *std.atomic.Value(usize)) void {
@@ -62,7 +53,6 @@ pub fn bake(gpa: std.mem.Allocator, io: std.Io, scene: light.Scene, meshes: []co
             }
         }
     }.run, .{ &world, levels.items, cells.items, &next });
-    // Inside the level before all that has not got finer ones; outside it only those with surfaces.
     for (levels.items[1..], levels.items[0 .. levels.items.len - 1], 2..) |l, finer, count| {
         const last = count == levels.items.len;
         const inside: trace.Box = .{ .lo = @as(V, finer.origin) + splat(finer.cell()), .hi = @as(V, finer.origin) + sizeOf(finer) - splat(finer.cell()) };
@@ -76,7 +66,6 @@ pub fn bake(gpa: std.mem.Allocator, io: std.Io, scene: light.Scene, meshes: []co
         };
     }
 
-    // The bricks, and the points they share.
     var points: std.AutoArrayHashMapUnmanaged([4]u32, void) = .empty;
     var bricks: std.ArrayList(u32) = .empty;
     for (levels.items, 0..) |l, i| {
@@ -97,8 +86,6 @@ pub fn bake(gpa: std.mem.Allocator, io: std.Io, scene: light.Scene, meshes: []co
     defer gpa.free(found);
     const out = try gpa.alloc(light.Point, bricks.items.len);
     const made: light.Light = .{ .lit = scene.lit, .levels = levels.items, .cells = cells.items, .points = out };
-    // The first round follows few paths to their ends. The second takes what a ray meets as lit by the first, whose noise
-    // evens out over the many things a point sees, where what is lit by a small patch of sun would else need thousands.
     for (0..2) |round| {
         next = .init(0);
         var rays: std.atomic.Value(u64) = .init(0);
@@ -126,7 +113,6 @@ fn sizeOf(l: light.Level) V {
     return V{ @floatFromInt(l.dims[0]), @floatFromInt(l.dims[1]), @floatFromInt(l.dims[2]) } * splat(l.cell());
 }
 
-/// Whether `l` has a cell without a brick between `lo` and `hi`.
 fn missing(l: light.Level, cells: []const u32, lo: V, hi: V) bool {
     const from, const to = l.range(lo + splat(1e-4), hi - splat(1e-4)) orelse return true;
     for (from[2]..to[2] + 1) |z| for (from[1]..to[1] + 1) |y| for (from[0]..to[0] + 1) |x| {
@@ -151,8 +137,6 @@ const Marker = struct {
     }
 };
 
-/// The ways a point looks, spread evenly however many; each point's are shifted by its own `by`, so that its noise and its
-/// neighbours' go into each other.
 fn wayOf(i: u32, by: [2]f32) V {
     // Roberts 2018, "The Unreasonable Effectiveness of Quasirandom Sequences".
     const x: f64 = @floatFromInt(i);
@@ -180,7 +164,6 @@ fn pointAt(w: *const trace.World, at: V, seed: u64, o: *const Options, sent: *st
             inline for (0..3) |k| faces[2 * k + @intFromBool(d[k] < 0)] += s.light * splat(@abs(d[k]));
             n += 1;
         }
-        // What sees the backs of things is in something solid, or under the ground.
         if (n == batch and inside * 4 > n) {
             _ = sent.fetchAdd(n, .monotonic);
             return .{};

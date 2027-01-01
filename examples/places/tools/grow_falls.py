@@ -1,13 +1,3 @@
-"""Grows the plants of the falls that no scan has, from numbers alone; but for a maple leaf and the dead
-trunk's bark, which are scans.
-
-    blender --background --factory-startup --python-exit-code 1 --python grow_falls.py -- <assets folder> [plant...]
-
-Writes converted/places/<plant>.glb, and converted/places/maple_atlas, a set of single maple leaves that the forest's
-grow_tree.py makes trees of (grow_falls.sh). Blender's axes: x right, y ahead, z up. A plant that hangs has its lip at
-x along it, y = 0 and z = LIP, and falls towards -y: above its origin, since the wind moves only what is.
-"""
-
 import math
 import os
 import sys
@@ -18,7 +8,6 @@ import numpy as np
 SIZE = 1024
 LIP = 3.0
 UP = np.array([0.0, 0.0, 1.0])
-# sRGB from a strip's foot to its tip. The lit outside of a tussock, its shaded inside, and what has died on it.
 COLUMNS = {
     "green": ("#1d2e11", "#67803a", "#a3a865"),
     "deep": ("#101c0a", "#2c4a1a", "#4f6e2a"),
@@ -35,7 +24,6 @@ COLUMNS = {
     "russet": ("#332c22", "#5a4d3b", "#74654f"),
 }
 NAMES = list(COLUMNS)
-# Leaf, its veins, and what its edge fades to.
 MAPLES = [("#93a82a", "#c0c96a", "#b0a838"), ("#37602a", "#6f9150", "#4c6e30"), ("#18301a", "#3d5c33", "#223b1e"), ("#87992c", "#bcc064", "#b9772c")]
 OVALS = [("#2a421d", "#4c6535"), ("#3d5825", "#667f43"), ("#7d8b2e", "#a8ac5c"), ("#96962f", "#b9b35f"), ("#1a2d14", "#304724"), ("#566c2e", "#83934f"), ("#a89a36", "#c6b766"), ("#324c25", "#5a7440")]
 
@@ -62,12 +50,10 @@ def noise(rng, side, cells):
     return rows[:, i] * (1 - f) + rows[:, i + 1] * f
 
 
-# The way each of the maple's lobes points, degrees from the middle one.
 LOBES = (-96, -47, 0, 47, 96)
 
 
 def picture(path, side):
-    """An image file as (side, side, 3) floats as stored, top row first."""
     image = bpy.data.images.load(path)
     image.colorspace_settings.name = "Non-Color"
     image.scale(side, side)
@@ -78,8 +64,6 @@ def picture(path, side):
 
 
 class Maple:
-    """The greenest leaf of a scanned set (ambientCG's LeafSet027): its outline, and its veins without their colour."""
-
     def __init__(self, folder):
         cut = (slice(690, 1360), slice(730, 1290))
         there = picture(os.path.join(folder, "LeafSet027_2K-JPG_Opacity.jpg"), 2048)[cut][..., 0] > 0.5
@@ -88,7 +72,6 @@ class Maple:
         for axis in (0, 1):
             soft = np.apply_along_axis(lambda line: np.convolve(np.pad(line, 20, "edge"), np.ones(41) / 41, "valid"), axis, soft)
         self.detail = np.clip(grey / soft, 0.6, 1.5)
-        # The blade ends where the stalk's width begins.
         foot = np.nonzero(there.sum(1) > 60)[0].max()
         self.foot = np.array([np.nonzero(there[foot + 14])[0].mean(), foot - 6.0])
         a = np.radians(np.arange(-165, 165.5, 1.5))
@@ -100,7 +83,6 @@ class Maple:
         self.outline = np.c_[a, reach / self.long]
 
     def edge(self, slack):
-        """The outline's corners, as angle and radius, that keep it within `slack` of the leaf's length."""
         p = np.stack([np.sin(self.outline[:, 0]), np.cos(self.outline[:, 0])], 1) * self.outline[:, 1:]
         keep, spans = {0, len(p) - 1}, [(0, len(p) - 1)]
         while spans:
@@ -114,7 +96,6 @@ class Maple:
         return self.outline[sorted(keep)]
 
     def paint(self, side, colours, rng):
-        """The leaf in new colours, standing on its stalk in a square, and whether it is there."""
         leaf, vein, edge = (rgb(c) for c in colours)
         y, x = np.mgrid[0:side, 0:side] / side + 0.5 / side
         x, y = (x - 0.5) / 0.60, (0.70 - y) / 0.60
@@ -132,7 +113,6 @@ class Maple:
 
 
 def atlas(maple):
-    """Four maple leaves, then eight pointed ones, then a column for each strip's colours, foot down."""
     rng = np.random.default_rng(3)
     px = np.ones((SIZE, SIZE, 4), np.float32)
     for k, colours in enumerate(MAPLES):
@@ -156,8 +136,6 @@ def atlas(maple):
 
 
 class Plant:
-    """Triangles in numpy batches; texture coordinates count up from the picture's foot."""
-
     def __init__(self, seed):
         self.rng = np.random.default_rng(seed)
         self.p, self.n, self.uv, self.f, self.wood = [], [], [], [], []
@@ -171,7 +149,6 @@ class Plant:
         self.wood.append(np.full(len(self.f[-1]), wood))
 
     def strips(self, path, across, width, column, normal, v=None):
-        """Strips of (count, points, 3), each closing to its last point; `column` names one for each, or for all."""
         n, m = path.shape[:2]
         column = np.broadcast_to([NAMES.index(c) for c in np.atleast_1d(column)], n)
         v = np.broadcast_to(np.linspace(0.02, 0.98, m) if v is None else v, (n, m))
@@ -199,7 +176,6 @@ class Plant:
         self.add(p, n, uv, np.stack([k + s, k + q, k + sides + q, k + s, k + sides + q, k + sides + s], 2), wood)
 
     def leaves(self, shape, root, way, up, size, cell, soft=None):
-        """A leaf `size` long at each root, along `way`, its upper face towards `up`; `soft` pulls the normals together."""
         p, uv, f = shape
         way = unit(way)
         across = unit(np.cross(way, up))
@@ -217,7 +193,6 @@ class Plant:
     def save(self, folder, name, materials):
         p, n, uv, f, wood = (np.concatenate(x) for x in (self.p, self.n, self.uv, self.f, self.wood))
         assert np.isfinite(p).all() and np.isfinite(n).all() and uv.min() >= 0 and f.max() < len(p), name
-        # A face's front is the side its normals are on.
         back = (np.cross(p[f[:, 1]] - p[f[:, 0]], p[f[:, 2]] - p[f[:, 0]]) * n[f].sum(1)).sum(1) < 0
         f[back] = f[back][:, ::-1]
         export(folder, name, p, n, uv, f, materials, wood.astype(np.int32))
@@ -249,11 +224,9 @@ def export(folder, name, p, n, uv, f, materials, which):
 
 
 def maple_leaf(edge, rings):
-    """A leaf as a fan of `rings` about the end of its stalk, cupped, its tips bent down."""
     xy = [np.zeros((1, 2))] + [np.stack([np.sin(edge[:, 0]), np.cos(edge[:, 0])], 1) * edge[:, 1:] * r for r in rings]
     xy = np.concatenate(xy)
     r, a = np.hypot(*xy.T), np.arctan2(*xy.T)
-    # The lobes' own veins are its valleys.
     rib = np.min([np.abs(a - math.radians(w)) for w in LOBES], 0)
     z = 0.10 * r * np.sin(np.clip(rib / 0.45, 0, 1) * math.pi / 2) - 0.20 * r * r
     k = np.arange(len(edge) - 1)
@@ -265,7 +238,6 @@ def maple_leaf(edge, rings):
 
 
 def oval_leaf(wide):
-    """A pointed oval leaf folded along its midrib, twelve triangles: its foot, three rows of edge, midrib, edge, its tip."""
     y = np.r_[0, np.repeat([0.17, 0.45, 0.76], 3), 1]
     w = np.r_[0, np.outer([0.74, 1, 0.56], [-1, 0, 1]).ravel(), 0]
     z = np.r_[0, np.outer([1, 1, 1], [0.13, 0.05, 0.13]).ravel() * np.repeat([0.7, 1, 0.3], 3), -0.10]
@@ -278,7 +250,6 @@ OVAL, LANCE = oval_leaf(0.62), oval_leaf(0.30)
 
 
 def mane(seed, wide, long, blades, locks, colours, thick=0.0105, reach=1.5, lip=LIP, plumes=0.18):
-    """Grass that grows out over an edge and hangs in locks that draw to a point, long as `long`."""
     g = Plant(seed)
     u = g.rng.uniform
     middle = np.linspace(-wide / 2, wide / 2, locks) + u(-0.5, 0.5, locks) * wide / locks
@@ -289,7 +260,7 @@ def mane(seed, wide, long, blades, locks, colours, thick=0.0105, reach=1.5, lip=
     m = 7
     t = np.linspace(0, 1, m)[None]
     length = own[k] * np.sqrt(u(0.12, 1, blades))
-    layer = u(0, 1, blades)  # 0 against the rock, 1 the outermost
+    layer = u(0, 1, blades)
     rise = u(0.1, 0.5, blades) + 0.9 * layer
     fall = -1.46 + 0.5 * u(0, 1, blades) ** 3
     turn = off / (0.55 * wide / locks) * 0.22 + g.rng.normal(0, 0.18, blades)
@@ -315,7 +286,6 @@ def mane(seed, wide, long, blades, locks, colours, thick=0.0105, reach=1.5, lip=
     column = np.array(names)[pick]
     column[layer < 0.22] = "deep"
     g.strips(path, across, width, column, normal)
-    # Loose plumes and side blades roughen the outline.
     some = np.nonzero((g.rng.random(blades) < plumes) & (layer > 0.4))[0]
     for at in (3, 4, 5) if len(some) else ():
         for side in (-1, 1):
@@ -330,7 +300,6 @@ def mane(seed, wide, long, blades, locks, colours, thick=0.0105, reach=1.5, lip=
 
 
 def stalk(g, root, yaw, pitch, length, bend, points):
-    """A path from `root`, `pitch` above level at its foot and `bend` less at its tip."""
     a = pitch - bend * (np.arange(points - 1) + 0.5) / (points - 1)
     out = np.array([math.cos(yaw), math.sin(yaw), 0])
     step = (np.cos(a)[:, None] * out + np.sin(a)[:, None] * UP) * length / (points - 1)
@@ -344,7 +313,6 @@ def along(path, t):
 
 
 def leafy(g, path, gap, size, shape, cells, spread=0.9, sky=0.6, start=0.12, middle=None, taper=0.5, dark=None):
-    """Leaves in pairs along a stem, each pair square to the last; those within `dark` metres of `middle` are shaded ones."""
     total = np.linalg.norm(np.diff(path, axis=0), axis=1).sum()
     count = max(2, int(total * (1 - start) / gap))
     t = np.repeat(start + (1 - start) * (np.arange(count) + 0.6) / count, 2)
@@ -364,7 +332,6 @@ def leafy(g, path, gap, size, shape, cells, spread=0.9, sky=0.6, start=0.12, mid
 
 
 def herb(seed, stems, height, cells, pink=False):
-    """Tall soft herbs of a wet edge, leafy to the top."""
     g = Plant(seed)
     for k in range(stems):
         r, yaw = 0.42 * math.sqrt((k + 0.5) / stems), k * 2.4 + g.rng.uniform(-0.3, 0.3)
@@ -382,7 +349,6 @@ def herb(seed, stems, height, cells, pink=False):
 
 
 def spill(seed, stems, long, cells=(0, 1, 4, 7, 7, 1)):
-    """Shrubs and ivy that grow over the edge and hang."""
     g = Plant(seed)
     u = g.rng.uniform
     for k in range(stems):
@@ -394,7 +360,6 @@ def spill(seed, stems, long, cells=(0, 1, 4, 7, 7, 1)):
 
 
 def bush(seed, stems, height, size, cells, wide=0.75):
-    """A bush of thin arching stems, each with side twigs of small leaves."""
     g = Plant(seed)
     u = g.rng.uniform
     centre = np.array([0, 0, 0.35 * height])
@@ -413,7 +378,6 @@ def bush(seed, stems, height, size, cells, wide=0.75):
 
 
 def shoot(seed, height, size, cells, sides, shape):
-    """A young maple: one straight stem, short side shoots, broad leaves hanging off long stalks."""
     g = Plant(seed)
     u = g.rng.uniform
     main = stalk(g, np.array([0, 0, -0.05]), u(0, 6), 1.5, height, 0.1, 8)
@@ -438,8 +402,6 @@ def shoot(seed, height, size, cells, sides, shape):
     return g
 
 
-# The leaves before the lens, as the picture has them: across and down it (0 to 1), width over the picture's, degrees
-# its middle lobe turns from up (clockwise), which of MAPLES, and how far its face turns from the lens towards the sky.
 FRONT = [
     (0.292, 0.497, 0.060, -75, 0, 1.0), (0.342, 0.485, 0.050, 70, 0, 1.0), (0.365, 0.540, 0.068, 80, 0, 0.8), (0.342, 0.530, 0.035, -20, 1, 0.6),
     (0.014, 0.490, 0.070, -10, 1, 0.5), (0.036, 0.515, 0.040, 60, 0, 0.9), (0.088, 0.605, 0.095, 95, 1, 0.6), (0.185, 0.710, 0.095, 100, 1, 0.7),
@@ -454,7 +416,6 @@ FRONT = [
     (0.012, 0.960, 0.090, 40, 2, 0.5), (0.415, 0.985, 0.090, 100, 2, 0.6), (0.250, 0.985, 0.080, -30, 2, 0.6), (0.300, 0.760, 0.055, 100, 0, 0.9),
     (0.540, 0.700, 0.070, -70, 1, 0.9), (0.110, 0.880, 0.060, 30, 0, 0.8), (0.345, 0.805, 0.070, 85, 2, 0.8), (0.395, 0.660, 0.060, 30, 1, 0.9),
 ]
-# Their stems: points across and down the picture, metres ahead.
 STEMS = [
     [(0.10, 1.25, 1.7), (0.115, 0.95, 1.7), (0.10, 0.75, 1.65), (0.085, 0.62, 1.6)], [(0.03, 1.2, 1.6), (0.03, 0.8, 1.6), (0.02, 0.50, 1.7)],
     [(0.36, 1.25, 1.7), (0.385, 0.95, 1.6), (0.375, 0.72, 1.65), (0.345, 0.50, 1.8)], [(0.50, 1.25, 1.4), (0.465, 0.95, 1.4), (0.475, 0.74, 1.5), (0.56, 0.69, 1.5)],
@@ -464,7 +425,6 @@ EYE, PITCH, TALL, WIDE = 1.65, math.radians(7.5), math.tan(math.radians(17.3)), 
 
 
 def seen(x, y, ahead):
-    """Where a point of the picture lies, `ahead` metres along the lens's axis, over the ground the camera stands on."""
     a, b = (2 * x - 1) * WIDE * ahead, (1 - 2 * y) * TALL * ahead
     return np.array([a, ahead * math.cos(PITCH) - b * math.sin(PITCH), EYE + ahead * math.sin(PITCH) + b * math.cos(PITCH)])
 
@@ -482,7 +442,6 @@ def front(big):
     stems = np.concatenate(stems)
     for x, y, w, turn, cell, sky in FRONT:
         cell = 2 if cell == 1 else cell
-        # A leaf is a hand across.
         wide = np.interp(w, [0.035, 0.09, 0.15], [0.09, 0.15, 0.19])
         ahead, size = wide / (w * 2 * WIDE), wide / np.ptp(big[0][:, 0])
         lens = unit([0, 0, EYE] - seen(x, y, ahead))
@@ -500,7 +459,6 @@ def front(big):
 
 
 def spruce(height=20.0):
-    """A thin old spruce: drooping branches in whorls, some lost, hung with short twigs."""
     g = Plant(9)
     u = g.rng.uniform
     lean = np.linspace(0, 1, 12)
@@ -533,14 +491,12 @@ def packed(name, px, colour=True):
 
 
 def trunk(folder, bark, leaves):
-    """The dead tree: a leaning, tapered pole of split grey wood with burrs, stubs, a hanging limb and a broken head."""
     g = Plant(21)
     u, sides, rings, height = g.rng.uniform, 120, 620, 8.2
     z = np.linspace(-0.4, height, rings)
     a = np.linspace(0, math.tau, sides + 1)
     lean = lambda h: np.stack([-1.5 * (np.maximum(h, 0) / height) ** 1.15 + 0.05 * np.sin(h * 1.3), 0.06 * np.sin(h * 0.9), h], -1)
     r = np.interp(z, [-0.4, 0, 0.5, 2, 6.2, 7.0, 7.25, 7.5, 8.0, height], [0.33, 0.28, 0.22, 0.185, 0.14, 0.135, 0.158, 0.10, 0.085, 0.06])
-    # Long ridges that wander about the trunk, then lumps on them.
     grain = noise(g.rng, 256, 14)
     turn = (a[None, :] / math.tau + 0.035 * np.sin(z * 0.8)[:, None]) % 1
     ridge = grain[(np.clip((z + 0.4) / (height + 0.4), 0, 0.999) * 60).astype(int)[:, None], (turn * 255).astype(int)]
@@ -551,7 +507,6 @@ def trunk(folder, bark, leaves):
     for h, w, tall, wide in spots:
         d = np.abs((a - w + math.pi) % math.tau - math.pi)[None] * r[:, None]
         bump += tall * np.exp(-(d ** 2 + (z[:, None] - h) ** 2) / wide ** 2)
-    # The bark's own relief, twice about the trunk, and the long splits of dry wood.
     relief = picture(os.path.join(bark, "Oak_Bark_thqpeg2s_4K_Displacement.jpg"), 1024)[..., 0]
     relief = (relief - relief.mean()) / relief.std()
     bump += 0.075 * np.clip(relief[1023 - (z[:, None] / 2.6 % 1 * 1023).astype(int), (2 * a[None] / math.tau % 1 * 1023).astype(int)], -2, 2)
@@ -580,7 +535,6 @@ def trunk(folder, bark, leaves):
         at = len(g.uv)
         g.tube(path, thick * np.linspace(1.3, 0.35, 7), "bark", 6)
         g.uv[at] = np.stack(np.broadcast_arrays(np.arange(6)[None] / 24, np.linspace(0, long / 1.4, 7)[:, None]), 2).reshape(-1, 2)
-    # Rusty moss and dry fern sit on the lower trunk's lit side and on the broken head.
     count, tufts = 9000, 30
     middle = np.stack([np.r_[u(1.0, 1.45, 9), u(0.2, 6.5, 11), u(8.0, 8.25, 10)], np.r_[g.rng.normal(math.pi * 1.35, 0.5, 20), u(0, math.tau, 10)]], 1)
     which = g.rng.integers(0, tufts, count)
@@ -604,13 +558,11 @@ def trunk(folder, bark, leaves):
     links.new(base.outputs["Color"], shader.inputs["Base Color"])
     links.new(normal.outputs["Color"], bend.inputs["Color"])
     links.new(bend.outputs["Normal"], shader.inputs["Normal"])
-    # The wood's own repeats run past the picture's edge, which `save` holds the atlas's to.
     p, n, uv, f, w = (np.concatenate(x) for x in (g.p, g.n, g.uv, g.f, g.wood))
     export(folder, "dead_trunk", p, n, uv, f, [leaves, wood], w.astype(np.int32))
 
 
 def maple_atlas(folder, maple):
-    """Twelve single leaves, stalks down, under the names grow_tree.py looks for."""
     folder = os.path.join(folder, "maple_atlas")
     os.makedirs(folder, exist_ok=True)
     rng, side = np.random.default_rng(8), 512
@@ -633,7 +585,6 @@ PLANTS = {
     "turf_mid": lambda _: mane(2, 1.6, 2.2, 760, 8, [("green", 0.46), ("deep", 0.08), ("lime", 0.26), ("straw", 0.14), ("rust", 0.06)], reach=0.6),
     "turf_short": lambda _: mane(3, 1.3, 1.2, 640, 9, [("green", 0.52), ("deep", 0.14), ("lime", 0.28), ("straw", 0.06)], reach=0.6),
     "turf_rust": lambda _: mane(4, 1.4, 2.4, 1500, 7, [("rust", 0.34), ("straw", 0.30), ("green", 0.24), ("lime", 0.12)], thick=0.008, reach=0.6, plumes=0.6),
-    # Single tussocks that hang straight down, each of its own colour.
     "turf_beard_green": lambda _: mane(21, 1.0, 1.9, 1500, 6, [("green", 0.56), ("deep", 0.10), ("lime", 0.24), ("straw", 0.10)], thick=0.0075, reach=0.6, plumes=0.6),
     "turf_beard_lime": lambda _: mane(22, 0.9, 1.5, 1400, 6, [("lime", 0.52), ("green", 0.24), ("gold", 0.12), ("straw", 0.12)], thick=0.0075, reach=0.6, plumes=0.65),
     "turf_beard_gold": lambda _: mane(23, 0.95, 1.7, 1500, 5, [("gold", 0.36), ("straw", 0.32), ("lime", 0.18), ("rust", 0.14)], thick=0.0075, reach=0.55, plumes=0.75),
@@ -671,7 +622,6 @@ def main():
         texture.image = image
         links.new(texture.outputs["Color"], shader.inputs["Base Color"])
         if name == "falls_leaf":
-            # Two sides and an alpha test, with nothing to cut, are what the engine lights as leaves.
             cut = nodes.new("ShaderNodeMath")
             cut.operation = "GREATER_THAN"
             cut.inputs[1].default_value = 0.5

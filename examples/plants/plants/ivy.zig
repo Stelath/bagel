@@ -1,5 +1,3 @@
-//! A dead tree with ivy up its trunk: the crown's limbs left bare, and stems that cling to its side.
-
 const plant = @import("plant");
 const V = plant.V;
 
@@ -21,7 +19,6 @@ pub const materials = .{
         .roll = -0.15,
         .fold = 0.1,
         .roughness = 0.4,
-        // Pale veins on dark green, and a few that yellow.
         .tones = &.{
             .{ .young = .{ 0.016, 0.042, 0.013 }, .old = .{ 0.030, 0.064, 0.018 }, .vein = .{ 0.17, 0.21, 0.12 } },
             .{ .young = .{ 0.022, 0.056, 0.014 }, .old = .{ 0.042, 0.086, 0.020 }, .vein = .{ 0.19, 0.23, 0.12 } },
@@ -33,13 +30,11 @@ pub const materials = .{
 pub fn make(p: *plant.Plant) !void {
     const tree = try p.crown(.{ .high = 9, .wide = 7, .clear = 2.6, .leafy = 3, .trunk = 0.33, .limbs = 4, .mass = 1.3, .gap = 1.2, .apart = 0.55 });
     for (tree.wood) |limb| try p.wood("bark", limb);
-    // What the wind has not broken off.
     for (tree.branches) |branch| if (p.random.float(f32) < 0.7) try p.wood("bark", branch);
     try climb(p, tree.wood[0], 18, 0.35, 4.5);
     for (tree.wood[1..]) |limb| if (limb.radii[0] > 0.07) try climb(p, limb, 7, 0.1, 2);
 }
 
-/// `count` stems along the side of `on`, from `low` metres along it to somewhere short of `high`.
 fn climb(p: *plant.Plant, on: plant.Axis, count: u32, low: f32, high: f32) !void {
     const long = on.long();
     for (0..count) |k| {
@@ -53,7 +48,6 @@ fn climb(p: *plant.Plant, on: plant.Axis, count: u32, low: f32, high: f32) !void
         try p.wood("vine", vine);
         for (try p.along(vine, .{ .count = @intFromFloat(50 * top) })) |l| {
             const out = plant.unit(l.at - on.at((low + l.t * (top - low)) / long));
-            // Out from the bark on its stalk and then down, one over the other like tiles.
             const way = out * plant.splat(p.between(0.25, 0.8)) + plant.cross(l.way, out) * plant.splat(p.random.floatNorm(f32)) - V{ 0, p.between(-0.2, 0.9), 0 };
             try p.leaf("ivy", l.at, way, out + V{ 0, 0.6, 0 } + p.stray(0.2), p.between(0.05, 0.13));
         }

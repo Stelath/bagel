@@ -1,5 +1,3 @@
-//! The same in deep blue, a strip of violet here and there.
-
 const material = @import("material");
 const dark = @import("dark_tiles.zig");
 

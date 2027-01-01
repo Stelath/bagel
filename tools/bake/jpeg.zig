@@ -1,9 +1,4 @@
-//! A JPEG decoder for the bake: 8-bit sequential Huffman-coded files (baseline and extended), grey or
-//! three components (YCbCr, or RGB when the file says so), any whole-number chroma subsampling, restart
-//! intervals, interleaved or one scan per component. Output is 8-bit RGBA. The inverse DCT is in floating
-//! point and chroma is upsampled by replication, which is libjpeg's `-nosmooth`; see the test for how close.
-//! Progressive, arithmetic-coded, lossless, hierarchical, 12-bit and four-component (CMYK) files are named
-//! errors. Truncated or corrupt data is an error.
+//! As libjpeg's `-nosmooth`: chroma is upsampled by replication.
 
 const std = @import("std");
 const Image = @import("png.zig").Image;
@@ -14,34 +9,27 @@ pub const Error = error{
     ArithmeticJpegUnsupported,
     LosslessJpegUnsupported,
     HierarchicalJpegUnsupported,
-    /// Samples of other than 8 bits, such as 12-bit JPEG.
     JpegPrecisionUnsupported,
-    /// Neither one component (grey) nor three: CMYK and YCCK have four.
     JpegComponentsUnsupported,
-    /// Sampling factors that do not divide the largest, such as 3x1 beside 2x1.
     JpegSamplingUnsupported,
-    /// Wider or taller than `max_size`.
     JpegTooLarge,
     MalformedJpeg,
     OutOfMemory,
 };
 
-/// Largest width or height accepted, as for PNG.
 pub const max_size = 16384;
 
-/// Decodes `bytes`. The caller owns `pixels`.
 pub fn decode(gpa: std.mem.Allocator, bytes: []const u8) Error!Image {
     if (!std.mem.startsWith(u8, bytes, "\xff\xd8")) return error.NotJpeg;
     var d: Decoder = .{ .bytes = bytes };
     defer if (d.frame) |f| for (f.components[0..f.count]) |c| gpa.free(c.plane);
     var pos: usize = 2;
     while (true) {
-        // A marker, after any fill bytes.
         if (pos >= bytes.len or bytes[pos] != 0xff) return error.MalformedJpeg;
         while (pos < bytes.len and bytes[pos] == 0xff) pos += 1;
         if (pos >= bytes.len) return error.MalformedJpeg;
         const marker = bytes[pos];
-        if (marker == 0xd9) break; // end of image
+        if (marker == 0xd9) break;
         if (pos + 3 > bytes.len) return error.MalformedJpeg;
         const len = std.mem.readInt(u16, bytes[pos + 1 ..][0..2], .big);
         if (len < 2 or pos + 1 + len > bytes.len) return error.MalformedJpeg;
@@ -64,7 +52,7 @@ pub fn decode(gpa: std.mem.Allocator, bytes: []const u8) Error!Image {
             0xee => if (std.mem.startsWith(u8, segment, "Adobe") and segment.len >= 12) {
                 d.adobe_transform = segment[11];
             },
-            0xe1...0xed, 0xef, 0xfe => {}, // other application data and comments
+            0xe1...0xed, 0xef, 0xfe => {},
             else => return error.MalformedJpeg,
         }
     }
@@ -74,9 +62,7 @@ pub fn decode(gpa: std.mem.Allocator, bytes: []const u8) Error!Image {
 }
 
 const Huffman = struct {
-    /// Symbols in order of their codes.
     symbols: [256]u8 = undefined,
-    /// For each code length: one past its largest code, and where its symbols start less its first code.
     end: [17]i32 = @splat(0),
     offset: [17]i32 = @splat(0),
     defined: bool = false,
@@ -87,7 +73,6 @@ const Component = struct {
     h: u8,
     v: u8,
     quant: u8,
-    /// Samples, padded to whole MCUs.
     plane: []u8 = &.{},
     stride: usize = 0,
     dc_table: u8 = 0,
@@ -131,7 +116,6 @@ const Decoder = struct {
         var f: Frame = .{ .width = width, .height = height, .components = undefined, .count = n, .h_max = 1, .v_max = 1, .mcus_x = 0, .mcus_y = 0 };
         for (f.components[0..n], 0..) |*c, i| {
             const at = s[6 + 3 * i ..][0..3];
-            // One component is always coded one block at a time, whatever factors it declares.
             c.* = .{ .id = at[0], .h = if (n == 1) 1 else at[1] >> 4, .v = if (n == 1) 1 else at[1] & 15, .quant = at[2] };
             if (c.h < 1 or c.h > 4 or c.v < 1 or c.v > 4 or c.quant > 3) return error.MalformedJpeg;
             for (f.components[0..i]) |o| if (o.id == c.id) return error.MalformedJpeg;
@@ -142,7 +126,6 @@ const Decoder = struct {
         f.mcus_x = std.math.divCeil(usize, width, 8 * @as(usize, f.h_max)) catch unreachable;
         f.mcus_y = std.math.divCeil(usize, height, 8 * @as(usize, f.v_max)) catch unreachable;
         d.frame = f;
-        // Planes are allocated only once the frame is kept, so the deferred free in `decode` sees each once.
         for (d.frame.?.components[0..n]) |*c| {
             c.stride = f.mcus_x * c.h * 8;
             c.plane = try gpa.alloc(u8, c.stride * f.mcus_y * c.v * 8);
@@ -192,13 +175,11 @@ const Decoder = struct {
         }
     }
 
-    /// Decodes the scan whose header is `s` and whose coded data starts at `start`; returns where it ends.
     fn scan(d: *Decoder, s: []const u8, start: usize) Error!usize {
         const f = if (d.frame) |*f| f else return error.MalformedJpeg;
         if (s.len < 1) return error.MalformedJpeg;
         const n = s[0];
         if (n < 1 or n > f.count or s.len != 4 + 2 * @as(usize, n)) return error.MalformedJpeg;
-        // Spectral selection 0 to 63 and no successive approximation: sequential.
         if (s[1 + 2 * n] != 0 or s[2 + 2 * n] != 63 or s[3 + 2 * n] != 0) return error.MalformedJpeg;
         var members: [3]*Component = undefined;
         var blocks: usize = 0;
@@ -219,7 +200,6 @@ const Decoder = struct {
         }
         if (blocks > 10) return error.MalformedJpeg;
 
-        // One component alone is coded block by block over its own size; several, MCU by MCU.
         const single = members[0];
         const across = if (n == 1) std.math.divCeil(usize, std.math.divCeil(usize, f.width * single.h, f.h_max) catch unreachable, 8) catch unreachable else f.mcus_x;
         const down = if (n == 1) std.math.divCeil(usize, std.math.divCeil(usize, f.height * single.v, f.v_max) catch unreachable, 8) catch unreachable else f.mcus_y;
@@ -227,7 +207,7 @@ const Decoder = struct {
         for (0..across * down) |unit| {
             if (d.restart_interval != 0 and unit > 0 and unit % d.restart_interval == 0) {
                 const expected: u8 = @intCast(0xd0 + (unit / d.restart_interval - 1) % 8);
-                bits.count = 0; // the rest of the byte is padding
+                bits.count = 0;
                 if (bits.pos + 2 > d.bytes.len or d.bytes[bits.pos] != 0xff or d.bytes[bits.pos + 1] != expected) return error.MalformedJpeg;
                 bits.pos += 2;
                 for (members[0..n]) |m| m.prediction = 0;
@@ -245,7 +225,6 @@ const Decoder = struct {
         return bits.pos;
     }
 
-    /// Decodes one block of `c` into its plane at block column `bx`, row `by`.
     fn block(d: *Decoder, bits: *Bits, c: *Component, bx: usize, by: usize) Error!void {
         const q = &d.quant[c.quant].?;
         var coefficients: [64]f32 = @splat(0);
@@ -259,7 +238,7 @@ const Decoder = struct {
             const run = rs >> 4;
             const size = rs & 15;
             if (size == 0) {
-                if (run != 15) break; // end of block
+                if (run != 15) break;
                 k += 16;
                 continue;
             }
@@ -294,7 +273,6 @@ const Decoder = struct {
     }
 };
 
-/// The entropy-coded bits of a scan, with stuffed zero bytes removed. Running into a marker is truncation.
 const Bits = struct {
     data: []const u8,
     pos: usize,
@@ -325,7 +303,6 @@ const Bits = struct {
         return error.MalformedJpeg;
     }
 
-    /// The next `size` bits as JPEG's signed magnitude.
     fn extend(b: *Bits, size: u8) Error!i32 {
         var v: i32 = 0;
         for (0..size) |_| v = v << 1 | @as(i32, try b.bit());
@@ -338,7 +315,6 @@ fn clamp(v: f32) u8 {
     return @intFromFloat(@round(std.math.clamp(v, 0, 255)));
 }
 
-/// Natural (row-major) index of each zigzag position.
 const zigzag = [64]u8{
     0,  1,  8,  16, 9,  2,  3,  10, 17, 24, 32, 25, 18, 11, 4,  5,
     12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6,  7,  14, 21, 28,
@@ -346,7 +322,6 @@ const zigzag = [64]u8{
     58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63,
 };
 
-/// cos_table[x][u] = C(u) / 2 * cos((2x + 1) u pi / 16), C(0) = 1 / sqrt(2), else 1.
 const cos_table = blk: {
     @setEvalBranchQuota(100_000);
     var t: [8][8]f32 = undefined;
@@ -357,7 +332,6 @@ const cos_table = blk: {
     break :blk t;
 };
 
-/// Writes the 8x8 samples of `coefficients` (natural order, dequantised) to `out`, rows `stride` apart.
 fn inverseDct(coefficients: *const [64]f32, out: []u8, stride: usize) void {
     var rows: [64]f32 = undefined;
     for (0..8) |v| {
@@ -377,7 +351,6 @@ fn inverseDct(coefficients: *const [64]f32, out: []u8, stride: usize) void {
 
 const testing = std.testing;
 
-/// The pixels of a binary PGM or PPM file, as RGBA.
 fn readPnm(gpa: std.mem.Allocator, bytes: []const u8) !Image {
     var fields: [4]u32 = undefined;
     var rest = bytes;
@@ -399,9 +372,7 @@ fn readPnm(gpa: std.mem.Allocator, bytes: []const u8) !Image {
 
 test "decodes within three levels of libjpeg" {
     const gpa = testing.allocator;
-    // Against `djpeg -nosmooth`, which upsamples as this decoder does. What is left is libjpeg's integer
-    // inverse DCT, a level off now and then, which colour conversion scales by up to 1.8 in red and blue.
-    // Measured: 1 level at most for grey, 3 at most for colour, on 2 to 4% of samples.
+    // `djpeg -nosmooth` has an integer inverse DCT, a level off now and then.
     const cases = .{
         .{ "grey", 13, 11 }, .{ "444", 17, 9 },          .{ "420", 21, 19 },
         .{ "422", 19, 13 },  .{ "420_restart", 35, 21 }, .{ "420_scans", 23, 17 },
@@ -429,7 +400,6 @@ test "refuses what it does not decode, and corrupt or truncated files" {
     try testing.expectError(error.ArithmeticJpegUnsupported, decode(gpa, @embedFile("testdata/jpeg_arithmetic.jpg")));
     try testing.expectError(error.JpegPrecisionUnsupported, decode(gpa, @embedFile("testdata/jpeg_12bit.jpg")));
     try testing.expectError(error.LosslessJpegUnsupported, decode(gpa, @embedFile("testdata/jpeg_lossless.jpg")));
-    // A four-component (CMYK) frame header.
     try testing.expectError(error.JpegComponentsUnsupported, decode(gpa, "\xff\xd8\xff\xc0\x00\x14\x08\x00\x10\x00\x10\x04\x01\x11\x00\x02\x11\x00\x03\x11\x00\x04\x11\x00"));
     try testing.expectError(error.NotJpeg, decode(gpa, "\x89PNG"));
 
@@ -438,7 +408,6 @@ test "refuses what it does not decode, and corrupt or truncated files" {
         gpa.free(image.pixels);
         return error.TestUnexpectedResult;
     } else |_| {};
-    // Every byte flipped in turn: an error or an image, never a crash or a read out of bounds.
     const bad = try gpa.dupe(u8, good);
     defer gpa.free(bad);
     for (0..bad.len) |i| for ([_]u8{ 0x01, 0x80, 0xff }) |x| {

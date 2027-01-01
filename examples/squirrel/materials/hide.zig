@@ -1,5 +1,3 @@
-//! A squirrel's skin under its fur and on its pads: creased and a little damp.
-
 const material = @import("material");
 const smooth = material.smooth;
 

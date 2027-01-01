@@ -1,7 +1,3 @@
-// The light of the grass's second and third levels (src/render/grass.zig), a blade at a time at its root and its
-// tip, after the shadow cascades and the indirect light's gather and before the forward pass, which interpolates
-// it along the blade (shaders/grass.slang). The side lit is the one facing the eye, the normal not turned across
-// the blade; the contact shadows, which fade out over the same distances, are left to the near level.
 import shared;
 import lighting;
 import blade;
@@ -9,8 +5,8 @@ import blade;
 ConstantBuffer<View> view;
 ConstantBuffer<Grass> grass;
 StructuredBuffer<uint4> blades;
-StructuredBuffer<uint> args; // grassgen.slang's `DrawArgs`, 5 words a level: the second its instances of `Grass.batch` blades
-RWStructuredBuffer<uint4> light; // per blade from `Grass.first[1]` on: xy the root's rgb in f16, zw the tip's
+StructuredBuffer<uint> args;
+RWStructuredBuffer<uint4> light;
 
 [shader("compute")]
 [numthreads(64, 1, 1)]

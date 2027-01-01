@@ -1,5 +1,3 @@
-//! A toy rocket over a toy planet. Up and down climb and sink, from the ground to far out. The planet is this game's own
-//! small sky (toy_world.slang) on the engine's planet, and the rocket is lit by the same sun and the light off the ball.
 const std = @import("std");
 const bagel = @import("bagel");
 

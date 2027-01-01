@@ -1,25 +1,22 @@
-// Moves every grain by a frame (src/render/grains.zig): its weight, the air's drag, the wind and its eddies, and what it
-// meets, which is the solids the game names and whatever the last frame's depth shows.
 import shared;
 import fromdepth;
 import grain;
 import flow;
 
 ConstantBuffer<Flight> flight;
-ConstantBuffer<View> before; // the last frame's
-Texture2D<float> depth; // likewise
+ConstantBuffer<View> before;
+Texture2D<float> depth;
 StructuredBuffer<GrainSolid> solids;
 RWStructuredBuffer<Atomic<uint>> tally;
 RWStructuredBuffer<Grain> grains;
 RWStructuredBuffer<Landing> landings;
-ConstantBuffer<Flow> flow; // this frame's box, which the last one's air is moved into
+ConstantBuffer<Flow> flow;
 Texture3D<float4> air;
 SamplerState air_sampler;
 RWStructuredBuffer<Atomic<uint>> handed;
 
 static const float G = 9.81;
 
-/// The wind's eddies at `p`: waves that each blow across the way they run, so that none piles the air up.
 float3 eddies(float3 p, float t) {
     float3 v = 0;
     v += float3(0.8, 0.0, -0.6) * sin(dot(p, float3(0.9, 1.1, 1.2)) + 1.3 * t);
@@ -60,7 +57,6 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     float3 blows = flight.wind.xyz;
     float3 uv = (g.at - flow.was.xyz) / (FLOW_CELL * float3(FLOW_SIZE));
     if (flow.fresh == 0 && inFlow(uv)) blows = air.SampleLevel(air_sampler, uv, 0).xyz;
-    // What the cells are too coarse for: eddies as strong as the air there is torn along.
     blows += (flight.wind.w + 0.16 * length(blows - flight.wind.xyz)) * eddies(g.at, flight.time);
     float hold = k.adrift != 0 ? 0 : dt * dragOn(radius, k.colour.w, length(blows - v));
     uint3 cell = uint3(clamp(flowUv(flow, g.at), 0, 0.999) * float3(FLOW_SIZE));
@@ -76,7 +72,6 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
         float gone = k.touch.z > 0 ? goneOver(wideOf(k, age), flowUv(flow, g.at)) : 0;
         handed[i + 4].add(uint(face * (1 - gone)));
         if (gone > 0) {
-            // All but what had gone over a frame ago, by where it and the box were then; one just born had given nothing.
             float had = ageOf(g) < dt || flow.fresh != 0 ? 0 : goneOver(wideOf(k, age - dt), uv - v * dt / (FLOW_CELL * float3(FLOW_SIZE)));
             handed[i + 5].add(uint(face * max(gone - had, 0)));
             if (gone >= 1) {
@@ -97,7 +92,6 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
         float3 away = at - s.at.xyz;
         float bound = length(s.half.xyz) + reach + length(v - s.velocity.xyz) * dt;
         if (dot(away, away) > bound * bound) continue;
-        // Along the way it came as the solid sees it, for a thin board that moves fast.
         float4 back = float4(-s.turn.xyz, s.turn.w);
         float3 moves = s.velocity.xyz + cross(s.spin.xyz, away);
         float3 now = rotate(back, away);
@@ -124,7 +118,6 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
         if (clip.w > before.near && all(px >= 0) && all(px < int2(flight.scene))) {
             float d = depth.Load(int3(px, 0));
             float over = clip.w + min(radius, 0.01) - before.near / max(d, 1e-7);
-            // Well behind what is seen there may be room.
             if (d > 0 && over > 0 && over < 0.25 + 1.5 * length(v) * dt) {
                 View seen = before;
                 seen.size = flight.scene;

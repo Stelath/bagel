@@ -1,6 +1,3 @@
-//! A painted steel plate left outside: paint chipped to primer and bare metal, rust eating out from the chips and
-//! running down in the rain.
-
 const material = @import("material");
 const smooth = material.smooth;
 const mix = material.mix;
@@ -16,7 +13,6 @@ pub fn make(m: material.Maker) !material.Surface {
     const dents = try m.noise(.{ .size = .{ 0.3, 0.3 }, .seed = 4, .octaves = 2 });
     const grime = try m.noise(.{ .size = .{ 0.03, 0.4 }, .seed = 5, .octaves = 4 });
 
-    // Where paint is gone, and scratches through it.
     const bare = try m.field();
     for (bare, wear) |*b, w| b.* = smooth(1.42, 1.46, w);
     m.scatter(.{ .density = 28, .size = .{ 0.16, 0.0016 }, .smallest = 0.15, .turn = 0.9, .seed = 6 }, Scratch{ .bare = bare });
@@ -28,7 +24,6 @@ pub fn make(m: material.Maker) !material.Surface {
     var out = try m.surface();
     out.metal = try m.field();
     for (out.height, out.color, out.roughness, out.metal.?, bare, from, run, wear, grain, bumps, dents, grime) |*h, *c, *r, *metal, b, d, w, n, g, l, dent, gr| {
-        // Old chips have rusted through, fresh ones still shine; and rust lifts the paint around it.
         const rust = b * smooth(1.44, 1.62, n + 0.06 * l);
         const lifted = (1 - b) * smooth(0.012, 0, d) * smooth(1.2, 1.4, n);
         h.* = 0.0012 * dent + (1 - b) * 0.00045 + 0.0009 * lifted + rust * (0.0005 + 0.0004 * l + 0.0002 * g) + 0.00002 * g;
@@ -50,7 +45,6 @@ const Scratch = struct {
     bare: material.Field,
 
     pub fn draw(s: Scratch, at: material.Spot) void {
-        // Thin at the ends, and not all go through.
         if (at.random[0] < 0.6 and @abs(at.y) < 1 - at.x * at.x) s.bare[at.texel] = 1;
     }
 };

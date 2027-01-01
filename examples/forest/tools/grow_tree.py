@@ -1,16 +1,4 @@
-"""Grows a broadleaf tree no scan has the shape of, as one static .glb the bake tool reads: a crown drawn as a few
-overlapping ellipsoids, filled with flat clumps of leaves, and a trunk whose limbs grow to every clump.
-
-    blender --background --factory-startup --python grow_tree.py -- <form> <out.glb> --bark <folder> --leaf-atlas <folder> [options]
-
-Needs Blender for reading images only, as convert_tree.py does, whose texture and glTF writers it shares.
-  1. clumps are thrown into the crown, each clear of the others, densest near its surface;
-  2. the limbs grow by space colonisation (Runions et al. 2007): each clump draws the nearest branch end towards it;
-     a limb is as thick as the number of clumps it feeds asks for;
-  3. twigs fan out from each clump's middle and carry sprigs: curved cards, each a twig of seven leaves laid out from the
-     single leaves of the atlas, so a crown gets a leaf the size of a real one for a tenth of the triangles.
-Output is Y up, metres, the trunk standing at the origin.
-"""
+# The limbs grow by space colonisation (Runions et al. 2007).
 
 import argparse
 import os
@@ -22,33 +10,23 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import convert_tree as ct
 
-# Lengths are metres in a tree as tall as `height`. `lobes`: centre and half axes of the ellipsoids a crown is drawn with.
-# `bough`: least distance between two of the leafy boughs that stand out of it, their radius and how flat they are;
-# `clump`: radius and rise of a clump of twigs; `apart`: least distance between two, the vertical counted 1/flat times;
-# `inner`: share of the clumps tried that may stand deep inside; `bare`: the cone round the trunk kept clear of leaves,
-# as a height it reaches and its radius there; `limbs`: how many, the height they start at, their length and steepness.
 FORMS = {
-    # The dense round tree of field edges, leafy to the ground.
     "dome": dict(height=10.0, trunk=0.17, limbs=(5, 1.0, 2.2, 1.5), bough=(1.45, 1.10, 0.84), clump=(0.50, 0.24), apart=0.50, flat=0.72, inner=0.10, bare=(1.5, 0.9),
                  lobes=[((0, 4.8, 0), (2.6, 4.5, 2.5)), ((0.3, 2.4, -0.2), (2.6, 2.3, 2.5)), ((-0.2, 6.8, 0.2), (2.5, 2.6, 2.4))]),
-    # A tree as wide as it is tall, or a bush drawn small.
     "bush": dict(height=6.6, trunk=0.12, limbs=(6, 0.5, 1.5, 1.1), bough=(1.4, 1.05, 0.84), clump=(0.50, 0.24), apart=0.52, flat=0.72, inner=0.10, bare=(0.8, 0.6),
                  lobes=[((0, 3.3, 0), (2.5, 3.2, 2.4)), ((0.6, 2.1, -0.4), (2.5, 2.1, 2.4)), ((-0.5, 2.5, 0.5), (2.4, 2.4, 2.4))]),
-    # Leaves in flat layers with gaps between, on limbs that fan out from a low fork.
     "layered": dict(height=10.5, trunk=0.155, limbs=(6, 1.7, 3.0, 1.25), bough=(1.80, 1.32, 0.44), clump=(0.60, 0.17), apart=0.60, flat=0.56, inner=0.05, bare=(5.6, 2.2),
                     lobes=[((0, 6.2, 0), (3.1, 3.6, 3.0)), ((0.9, 4.2, 0.5), (3.4, 2.8, 3.2)), ((-1.1, 3.9, -0.7), (3.3, 2.6, 3.4)), ((-1.0, 7.9, 0.5), (1.9, 1.8, 1.9)), ((1.2, 7.6, -0.6), (1.9, 1.8, 1.8))]),
-    # An open umbrella over bare, steep limbs.
     "airy": dict(height=11.0, trunk=0.16, limbs=(7, 1.8, 3.6, 1.7), bough=(1.9, 1.0, 0.62), clump=(0.55, 0.22), apart=0.60, flat=0.7, inner=0.03, bare=(5.4, 2.2),
                  lobes=[((0, 7.3, 0), (3.3, 3.3, 3.2)), ((1.6, 6.7, 0.8), (2.5, 2.2, 2.4)), ((-1.7, 6.9, -0.6), (2.4, 2.2, 2.5)), ((0.3, 9.1, -0.6), (1.7, 1.5, 1.8))]),
-    # A young tree of a crowded wood: a few flat tiers of leaves about a thin stem, the sky between them.
     "thin": dict(height=10.0, trunk=0.085, limbs=(5, 4.6, 2.2, 1.9), bough=(1.85, 0.66, 0.40), clump=(0.50, 0.13), apart=0.72, flat=0.5, inner=0.01, bare=(6.0, 0.8),
                  lobes=[((0, 7.6, 0), (1.9, 2.4, 1.8)), ((0.8, 6.6, 0.3), (1.8, 1.4, 1.7)), ((-0.8, 6.2, -0.5), (1.8, 1.2, 1.9))]),
 }
 UP = np.array([0.0, 1.0, 0.0])
-STEP = 0.24  # metres a limb grows at a time
-SPRIG = 0.16  # metres a sprig is long
-CELLS = np.array([5, 3])  # sprigs across and down the leaf texture
-WIDE = CELLS[1] / CELLS[0]  # a card's width over its length
+STEP = 0.24
+SPRIG = 0.16
+CELLS = np.array([5, 3])
+WIDE = CELLS[1] / CELLS[0]
 
 
 def unit(v):
@@ -56,22 +34,18 @@ def unit(v):
 
 
 def depths(p, centres, axes):
-    """How far out `p` lies in each lobe: 1 on its surface, whose shoulders are fuller than an ellipsoid's."""
     q = np.abs((p - centres) / axes)
     return (np.hypot(q[:, 0], q[:, 2]) ** 2.7 + q[:, 1] ** 2.7) ** (1 / 2.7)
 
 
 def throw_clumps(form, rng):
-    """Middles of the clumps, and the way out of the crown at each."""
     centres, axes = (np.array([lobe[i] for lobe in form["lobes"]], float) for i in (0, 1))
     low, high = (centres - axes).min(0), (centres + axes).max(0)
-    # Boughs first: rounded masses just under the crown's surface, so its outline swells and shade gathers between them.
     gap, wide, flat = form["bough"]
     reach, cone = form["bare"]
     boughs = np.empty((0, 3))
     for p in rng.uniform(low, high, (20000, 3)):
         depth = depths(p, centres, axes).min()
-        # Gaps on three sides low in the crown let the fork be seen.
         if p[1] < 1.15 * reach and np.cos(3 * np.arctan2(p[2], p[0])) > 0.1:
             continue
         if 0.62 < depth < 0.84 and (len(boughs) == 0 or np.linalg.norm((boughs - p) * [1, 0.72 / flat, 1], axis=1).min() > gap):
@@ -88,14 +62,12 @@ def throw_clumps(form, rng):
             continue
         if len(clumps) == 0 or np.linalg.norm((clumps - p) * squash, axis=1).min() > form["apart"]:
             clumps = np.vstack([clumps, p])
-    # A clump faces out of its own bough, and the bough out of the crown.
     own = np.linalg.norm((clumps[:, None] - boughs) / size, axis=2).argmin(1)
     core = np.array([0, centres[:, 1].mean() - 0.8, 0])
     return clumps, unit(unit((clumps - boughs[own]) / size[own]) + 0.8 * unit(clumps - core))
 
 
 def grow_limbs(form, clumps, rng):
-    """The skeleton as nodes and each one's parent, parents first, with the node each clump hangs from."""
     count, fork, length, steep = form["limbs"]
     nodes, parent = [np.zeros(3)], [-1]
     drift = rng.normal(0, 0.05, 2)
@@ -106,7 +78,7 @@ def grow_limbs(form, clumps, rng):
     for k in range(count):
         a = 2 * np.pi * (k + rng.uniform(-0.25, 0.25)) / count
         way = unit(np.array([np.cos(a), steep * rng.uniform(0.75, 1.3), np.sin(a)]))
-        at = max(1, top - int(rng.integers(0, 4)))  # a fork is never all at one height
+        at = max(1, top - int(rng.integers(0, 4)))
         for _ in range(int(length * rng.uniform(0.8, 1.15) / STEP)):
             way = unit(way + 0.05 * UP + rng.normal(0, 0.07, 3))
             nodes.append(nodes[at] + way * STEP)
@@ -132,7 +104,6 @@ def grow_limbs(form, clumps, rng):
         nodes = np.vstack([nodes, fresh])
         if not closer[waiting].any():
             break
-    # Clumps that pull evenly against each other are never reached: a straight limb to each.
     for i in np.nonzero(waiting)[0]:
         hung[i] = near[i]
         for f in np.arange(STEP, dist[i] - STEP, STEP) / dist[i]:
@@ -143,7 +114,6 @@ def grow_limbs(form, clumps, rng):
 
 
 def tube(out, path, radii, bark):
-    """A round limb along `path`, its bark tiling every `bark` metres (round, along)."""
     sides = 10 if radii[0] > 0.09 else 7 if radii[0] > 0.035 else 4 if radii[0] > 0.012 else 3
     along = unit(np.gradient(path, axis=0))
     side = unit(np.cross(along[0], [0.31, 0.2, 0.93]))
@@ -165,7 +135,6 @@ def tube(out, path, radii, bark):
 
 
 def build_wood(form, nodes, parent, clumps, hung, bark, out):
-    """Tubes for every limb; the clumps' own ends are the last nodes."""
     ends = np.arange(len(nodes), len(nodes) + len(clumps))
     nodes, parent = np.vstack([nodes, clumps]), np.r_[parent, hung]
     fed = np.zeros(len(nodes))
@@ -174,13 +143,13 @@ def build_wood(form, nodes, parent, clumps, hung, bark, out):
         fed[parent[i]] += fed[i]
     twig = 0.007
     radius = twig * np.maximum(fed, 1) ** (np.log(form["trunk"] / twig) / np.log(len(clumps)))
-    radius *= 1 + 0.7 * np.exp(-np.maximum(nodes[:, 1], 0) / 0.22) * (radius > 0.6 * form["trunk"])  # root flare
+    radius *= 1 + 0.7 * np.exp(-np.maximum(nodes[:, 1], 0) / 0.22) * (radius > 0.6 * form["trunk"])
     main = np.full(len(nodes), -1)
     for i in range(1, len(nodes)):
         p = parent[i]
         if fed[i] > 0 and (main[p] < 0 or fed[i] > fed[main[p]]):
             main[p] = i
-    for _ in range(3):  # growth by steps kinks
+    for _ in range(3):
         inside = np.nonzero((main >= 0) & (parent >= 0))[0]
         nodes[inside] = 0.5 * nodes[inside] + 0.25 * (nodes[parent[inside]] + nodes[main[inside]])
     for i in range(len(nodes)):
@@ -198,7 +167,6 @@ def build_wood(form, nodes, parent, clumps, hung, bark, out):
 
 
 def build_clumps(form, ends, outward, rng, bark, wood, leaf):
-    """Twigs and sprigs of every clump. A clump is a shallow dome that leans out of the crown."""
     size, rise = form["clump"]
     stems, ways, ups, lens = [], [], [], []
     for c, away in zip(ends, outward):
@@ -243,12 +211,11 @@ def build_clumps(form, ends, outward, rng, bark, wood, leaf):
     leaf["uv"].append(((cell + np.concatenate([0.5 + 0.5 * t, 1 - s], 2)) / CELLS).reshape(-1, 2))
     quads = np.array([(k, k + 3, k + 1, k + 1, k + 3, k + 4) for r in range(rows - 1) for k in (3 * r, 3 * r + 1)]).reshape(-1, 3)
     leaf["tris"].append((quads[None] + np.arange(n)[:, None, None] * 3 * rows).reshape(-1, 3))
-    assert np.allclose(pos[:, 1], stems)  # a sprig hangs from its twig
+    assert np.allclose(pos[:, 1], stems)
     return n
 
 
 def sample(img, x, y):
-    """Bilinear, at pixel coordinates, clamped."""
     h, w = img.shape[:2]
     x, y = np.clip(x - 0.5, 0, w - 1.001), np.clip(y - 0.5, 0, h - 1.001)
     ix, iy = x.astype(int), y.astype(int)
@@ -257,7 +224,6 @@ def sample(img, x, y):
 
 
 def sprig_textures(folder, size, base, target, rng):
-    """CELLS sprigs laid out from the atlas's single leaves, stem at the bottom of each cell: {role: path}."""
     maps = ct.find_maps(folder, ("color", "opacity", "normal", "rough"), prefer="lea")
     if None in maps.values():
         raise SystemExit("grow_tree: %s lacks a map: %s" % (folder, maps))
@@ -277,7 +243,6 @@ def sprig_textures(folder, size, base, target, rng):
             x0, y0 = int(cx * cell) + 3, int(cy * tall) + 3
             x1, y1 = int((cx + 1) * cell) - 3, int((cy + 1) * tall) - 3
             px, py = np.meshgrid(np.arange(x0, x1) + 0.5, np.arange(y0, y1) + 0.5)
-            # In the cell, in its heights: u across from the middle, v down from the tip at 0 to the stem at 1.
             u, v = (px - (cx + 0.5) * cell) / tall, (py - cy * tall) / tall
             view = canvas[y0:y1, x0:x1]
             bend = rng.uniform(-0.05, 0.05)
@@ -297,7 +262,6 @@ def sprig_textures(folder, size, base, target, rng):
                 where = origin + s[inside][:, None] * vein + t[inside][:, None] * cross
                 got = sample(source, where[:, 0] * n, where[:, 1] * n)
                 got[:, :3] *= rng.uniform(0.80, 1.20) * np.array([rng.uniform(0.92, 1.12), 1, rng.uniform(0.85, 1.05)])
-                # The leaf turns in the picture, and its surface with it; each lies at its own tilt.
                 xy = (got[:, 4:6] * 2 - 1) * [1, -1]
                 turned = np.outer(along, unit(vein)) + np.outer(over, unit(cross))
                 xy = xy @ turned.T + rng.normal(0, 0.34, 2)
@@ -308,7 +272,6 @@ def sprig_textures(folder, size, base, target, rng):
                 got[:, 3] = 1
                 view[inside] = view[inside] * (1 - a) + got * a
     solid = canvas[..., 3] > 0.5
-    # Straight colour under a partly covered edge.
     written = {}
     for role, channels in (("color", slice(0, 3)), ("normal", slice(4, 7)), ("rough", slice(7, 8))):
         written[role] = "%s_leaf_%s.png" % (base, role)
@@ -329,7 +292,7 @@ def main():
     p.add_argument("--texture-size", type=int, default=2048)
     p.add_argument("--seed", type=int, default=1)
     args = p.parse_args(sys.argv[sys.argv.index("--") + 1:])
-    args.leaf_tint, args.leaf_roughness = "#ffffff", 0.6  # what write_glb asks a converted tree's options for
+    args.leaf_tint, args.leaf_roughness = "#ffffff", 0.6
     start, form = time.time(), FORMS[args.form]
     base = os.path.splitext(args.output)[0]
     bark_maps, bark = ct.bark_set(args.bark, None, base)

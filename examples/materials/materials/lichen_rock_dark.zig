@@ -1,5 +1,3 @@
-//! `lichen_rock` where no sun comes: more of the black crust, and only scraps of the pale ones.
-
 const material = @import("material");
 const rock = @import("lichen_rock.zig");
 

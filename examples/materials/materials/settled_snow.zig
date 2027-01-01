@@ -1,5 +1,3 @@
-//! Snow that fell without wind and has settled: soft and even, with shallow dents where crumbs sank into it, and a fine grain.
-
 const std = @import("std");
 const material = @import("material");
 const smooth = material.smooth;
@@ -22,7 +20,6 @@ pub fn make(m: material.Maker) !material.Surface {
     const near = try m.openness(out.height, 0.006);
     const far = try m.openness(out.height, 0.04);
     for (out.color, out.roughness, near, far, grain) |*c, *r, n, f, g| {
-        // Light goes on through it, so a hollow is hardly darker, and bluer; its shade is the light's to draw.
         const dark = 0.05 * (1 - smooth(0.2, 0.9, n)) + 0.12 * (1 - smooth(0.4, 1, f));
         c.* = shade(mix(.{ 0.87, 0.89, 0.91 }, .{ 0.64, 0.70, 0.76 }, dark), 1 + 0.012 * g);
         r.* = 0.64;

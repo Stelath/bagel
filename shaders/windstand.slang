@@ -1,10 +1,7 @@
-// The wind each instance stands in (`windAt`) and the beats its limbs keep (`beatOf`), this frame's and the last's, worked out once
-// for all their vertices and pixels: `windStood` and `beatIn` read them. They lie in `instances` past the instances themselves,
-// from `Wind.field.w` on, so whatever has those has them.
 import shared;
 
 ConstantBuffer<View> view;
-ConstantBuffer<Wind> last; // frame's
+ConstantBuffer<Wind> last;
 RWStructuredBuffer<Instance> instances;
 StructuredBuffer<uint> instance_meshes;
 StructuredBuffer<BakedMesh> meshes;

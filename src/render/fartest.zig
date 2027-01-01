@@ -1,23 +1,7 @@
-//! The self-test's checks of the far field (src/render/renderer.zig), after the occlusion checks on the forest, on
-//! one instance of each of the game's baked meshes, from the smallest up, each 1000 m above the one before so no camera
-//! sees two.
-//!
-//! (v0) The voxel records and their positions on the GPU are the ones a walk of each level's bricks finds, in
-//! the place its far level says. (v1) As the camera backs away from the first, doubling its distance from 12 m, every voxel draw holds the
-//! instances the CPU's rule (`lod.farClass`) gives it, and the pairs are the CPU reference's. (v2) In the band,
-//! every pixel the clusters keep and every pixel the voxels keep is on its own side of the ordered dither. (v3) At
-//! 32 pixels the voxel form covers within `max_cover` of the pixels the mesh does at up to 8 by 8 samples a pixel.
-//!
-//! Then it measures each mesh with its voxel cube `sizes` pixels tall under three suns:
-//! blurred as an eye would (Gaussian of 1.5 pixels), how far the mesh at one sample a pixel and the voxel form are
-//! from the mesh at up to 8 by 8 samples, and the voxel form's brightness against the mesh's, each over its own
-//! pixels. The plan's bar, at 32 pixels: no worse than the mesh by more than 0.5 of 255, and within 10% (20% at the
-//! low sun ahead).
-
 const std = @import("std");
 const baked = @import("baked");
 const gpu = @import("../gpu.zig");
-const math = @import("../math/math.zig");
+const math = @import("math");
 const lod = @import("lod.zig");
 const shared = @import("shared.zig");
 const render = @import("renderer.zig");
@@ -26,14 +10,11 @@ const Environment = @import("environment.zig").Environment;
 
 const distance_steps = 10;
 const first_distance = 12;
-// Sample both sides of the switch.
 const sizes = [_]f32{ 16, 32, 48, 64 };
 const max_cover = 0.5;
 const spacing = 1000;
-/// The dither of the band check: the middle of its step, so the CPU and GPU agree.
 const band_dither = 8;
 
-/// The three suns, by time of day, and the camera's place turned from the sun's azimuth.
 const suns = [_]struct { name: []const u8, hours: f32, turn: f32 }{
     .{ .name = "noon, side light", .hours = 12, .turn = std.math.pi / 2.0 },
     .{ .name = "low sun 30 degrees off ahead", .hours = 6.6, .turn = 150 * std.math.rad_per_deg },
@@ -41,7 +22,6 @@ const suns = [_]struct { name: []const u8, hours: f32, turn: f32 }{
 };
 
 pub const FarTest = struct {
-    // Eight captures per measurement, with up to two frames in flight before readback.
     pub const frame_allowance = files.names.len * sizes.len * suns.len * 8 * 3;
 
     allocator: std.mem.Allocator,
@@ -54,30 +34,20 @@ pub const FarTest = struct {
     index: usize = 0,
     pending: bool = false,
     failed: bool = false,
-    /// Of the current measurement: the background, the mesh at one sample and the voxels, each a window around
-    /// the centre of `window` pixels a side, then the background at the reference's zoom, `window` times its
-    /// samples a pixel a side; display-encoded 8-bit RGB.
     images: [4][]u8 = .{ &.{}, &.{}, &.{}, &.{} },
-    /// The luminance of the mesh's and the voxels' scene-referred light, before exposure and the tone curve, over
-    /// the same windows.
     light: [2][]f32 = .{ &.{}, &.{} },
-    /// The reference's window filtered down, and which of its samples cover the mesh.
     reference: []u8 = &.{},
     covered: []bool = &.{},
-    /// The mean display luminance of the covered samples.
     covered_light: f64 = 0,
     window: usize = 0,
-    /// `srgbToLinear` of every byte: the checks take it of tens of millions of samples.
     linear: [256]f32,
 
     const Step = enum { data, distance, band, background, mesh, mesh_light, voxels, voxels_light, zoomed_background, reference, reference_light, done };
 
-    /// Null when the game has no baked mesh.
     pub fn init(allocator: std.mem.Allocator, io: std.Io, device: *gpu.Device) !?FarTest {
         if (files.names.len == 0) return null;
         var r = try render.Renderer.init(device);
         errdefer r.deinit(allocator);
-        // Its lines compare single frames drawn at pixel centres.
         r.taa.on = false;
         r.gi.enabled = false;
         const blobs = try allocator.alloc([]const u8, files.names.len);
@@ -90,7 +60,7 @@ pub const FarTest = struct {
         defer allocator.free(order);
         for (files.names, blobs, meshes, order, 0..) |name, *blob, *m, *o, k| {
             blob.* = try files.load(io, allocator, name);
-            m.* = baked.read(blob.*) catch unreachable; // checked by `load`
+            m.* = baked.read(blob.*) catch unreachable;
             o.* = k;
         }
         std.mem.sortUnstable(usize, order, @as([]const baked.Mesh, meshes), struct {
@@ -98,7 +68,6 @@ pub const FarTest = struct {
                 return all[a].bounds[3] < all[b].bounds[3];
             }
         }.less);
-        // The smallest lowest: 45 km up a float's step is wider than the voxels of a mesh a few centimetres wide.
         for (order, 0..) |k, n| instances[k] = .{ .position = .{ 0, @floatFromInt(n * spacing), 0 }, .scale = 1, .rotation = .{ 0, 0, 0, 1 } };
         for (meshes, instances) |m, *inst| {
             const id = try r.addBakedMesh(allocator, m);
@@ -122,7 +91,6 @@ pub const FarTest = struct {
         self.renderer.deinit(self.allocator);
     }
 
-    /// One frame. Null while checks remain, then whether all passed.
     pub fn frame(self: *FarTest) !?bool {
         const d = self.device;
         var f = try d.beginFrame() orelse return null;
@@ -144,8 +112,6 @@ pub const FarTest = struct {
         try r.render(self.allocator, &f, self.view(), self.environment());
         switch (self.step) {
             .data => {
-                // The position array follows only the records actually packed
-                // on the device. The scene may contain more levels than fit.
                 const positions: u64 = r.stream.?.far_positions;
                 f.readBuffer(r.stream.?.voxels, 0, positions * 16 + (positions - shared.far_records) * 4);
             },
@@ -164,7 +130,6 @@ pub const FarTest = struct {
         return e;
     }
 
-    /// The mesh of the current measurement, and its voxel cube's size on screen.
     fn kind(self: *const FarTest) usize {
         return if (self.step == .data or self.step == .distance or self.step == .band) 0 else self.index / suns.len / sizes.len;
     }
@@ -173,7 +138,6 @@ pub const FarTest = struct {
         return sizes[self.index / suns.len % sizes.len];
     }
 
-    /// The reference's samples a pixel along each axis, as many as fit the frame up to 8.
     fn supersample(self: *const FarTest) usize {
         const s = self.device.size();
         return std.math.clamp(@min(s[0], s[1]) / self.window, 1, 8);
@@ -183,7 +147,6 @@ pub const FarTest = struct {
         return @as(math.Vec3, self.instances[k].position) + @as(math.Vec3, self.meshes[k].bounds[0..3].*);
     }
 
-    /// Side of the voxel cube of mesh `k`, the size its switch measures.
     fn sizeOf(self: *const FarTest, k: usize) f32 {
         const l = self.meshes[k].voxel_levels[0];
         return l.voxel_size * @as(f32, @floatFromInt(@max(l.dims[0], l.dims[1], l.dims[2])));
@@ -211,7 +174,6 @@ pub const FarTest = struct {
         const zoomed = self.step == .zoomed_background or self.step == .reference or self.step == .reference_light;
         const fov: f32 = if (zoomed) 2 * std.math.atan(@tan(std.math.pi / 6.0) / @as(f32, @floatFromInt(self.supersample()))) else std.math.pi / 3.0;
         var v: render.View = .init(size, c + dir * @as(math.Vec3, @splat(dist)), c, fov, 0.1);
-        // The reference draws the finest clusters: coarser ones thin out a sparse crown such as a scanned oak's.
         if (self.step == .reference or self.step == .reference_light) v.lod.threshold_px = 0.02;
         return v;
     }
@@ -275,8 +237,6 @@ pub const FarTest = struct {
         }
     }
 
-    /// (v0) Each voxel of each level, found from its brick's mask and base, has its record and position where its
-    /// far level puts it.
     fn checkData(self: *FarTest, bytes: []const u8) void {
         const positions = self.renderer.stream.?.far_positions * 16;
         var level: usize = 0;
@@ -309,7 +269,6 @@ pub const FarTest = struct {
         self.report(checked == count and level == self.renderer.stream.?.far_level_count and checked > 0 and wrong == 0, "far field: voxel records and positions on the GPU against a walk of every level's bricks: {d} voxels, {d} wrong", .{ checked, wrong });
     }
 
-    /// (v1) Every voxel draw's instances and the pairs against the CPU's.
     fn checkDistance(self: *FarTest, counts: shared.Counts) void {
         const r = &self.renderer;
         const v = self.view();
@@ -335,7 +294,6 @@ pub const FarTest = struct {
         });
     }
 
-    /// (v2) Cluster pixels where the dither is at or over the band's, voxel pixels under it.
     fn checkBand(self: *FarTest, ids: []align(1) const u32) void {
         const width = self.device.size()[0];
         const bayer = [16]u32{ 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
@@ -356,8 +314,6 @@ pub const FarTest = struct {
         self.report(clusters > 0 and voxels > 0 and wrong == 0, "far field, band at dither {d} of 16: {d} pixels from clusters, {d} from voxels, {d} on the other's side of the dither", .{ band_dither, clusters, voxels, wrong });
     }
 
-    /// The window of `n` pixels a side around the centre of `bytes`, a frame `scale` times as zoomed, box
-    /// filtered down in linear light, display-encoded RGB.
     fn crop(self: *FarTest, bytes: []const u8, scale: usize, n: usize) ![]u8 {
         const size = self.device.size();
         const out = try self.allocator.alloc(u8, n * n * 3);
@@ -369,7 +325,6 @@ pub const FarTest = struct {
                 const py = size[1] / 2 - n / 2 * scale + y * scale + j;
                 const p = bytes[(py * size[0] + px) * 4 ..][0..4];
                 const rgb: [3]u8 = if (bgra) .{ p[2], p[1], p[0] } else p[0..3].*;
-                // One sample is its own mean, and comes back from linear light as the byte it was.
                 if (scale == 1) out[(y * n + x) * 3 ..][0..3].* = rgb else for (0..3) |c| sum[c] += self.linear[rgb[c]];
             };
             if (scale == 1) continue;
@@ -378,8 +333,6 @@ pub const FarTest = struct {
         return out;
     }
 
-    /// Which samples of the reference frame `bytes` cover the mesh, those 2 of 255 or more from the zoomed
-    /// background's, and their mean display luminance.
     fn coveredSamples(self: *FarTest, bytes: []const u8) !struct { []bool, f64 } {
         const n = self.window * self.supersample();
         const rgb = try self.crop(bytes, 1, n);
@@ -397,7 +350,6 @@ pub const FarTest = struct {
         return .{ out, light / @as(f64, @floatFromInt(@max(count, 1))) };
     }
 
-    /// The luminance of the window of `n` pixels a side around the centre of the scene-referred frame `bytes`.
     fn sceneLight(self: *FarTest, bytes: []const u8, n: usize) ![]f32 {
         const size = self.device.size();
         const out = try self.allocator.alloc(f32, n * n);
@@ -410,11 +362,6 @@ pub const FarTest = struct {
         return out;
     }
 
-    /// The blurred difference of the mesh and the voxels from the reference, the voxels' brightness against the
-    /// mesh's at one sample and at the reference's, on screen and in the scene's light (`reference_light`, the
-    /// reference's), and the pixels the voxels cover against the reference's. The reference averages its samples
-    /// after the tone curve, which darkens a mesh whose highlights fall in a few of them; the scene's light is
-    /// what one sample a pixel of the mean light would show, and what the voxels draw.
     fn measure(self: *FarTest, reference_light: []const f32) void {
         if (!self.renderer.hasFarLevels(self.kind())) {
             self.report(std.mem.eql(u8, self.images[1], self.images[2]), "far field: {s} stays on clusters when the level table is full at {d} pixels", .{ files.names[self.kind()], self.pixels() });
@@ -431,7 +378,6 @@ pub const FarTest = struct {
             for (b.?, blurred[2].?) |x, y| sum += (x - y) * (x - y);
             e.* = @floatCast(@sqrt(sum / @as(f64, @floatFromInt(b.?.len))));
         }
-        // Brightness of each form's own pixels, those 2 of 255 or more from the background, on screen and in light.
         var display: [3]f64 = .{ 0, 0, self.covered_light };
         var light: [3]f64 = @splat(0);
         var covered: [3]f64 = @splat(0);
@@ -468,7 +414,6 @@ pub const FarTest = struct {
     }
 };
 
-/// A Gaussian blur of sigma 1.5 pixels, out to 4, of an `n`-pixel-square RGB image, edges clamped; null when out of memory.
 fn blur(allocator: std.mem.Allocator, image: []const u8, n: usize) ?[]f32 {
     var weights: [9]f32 = undefined;
     var total: f32 = 0;

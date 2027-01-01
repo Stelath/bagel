@@ -1,6 +1,3 @@
-//! What a hand has and the model leaves out: nails, knuckles and the skin that lies in folds over them, tendons, veins, and the
-//! lines of the palm. All of it is laid out by the hand's own joints as it stands.
-
 const std = @import("std");
 const vec = @import("material").space;
 const surface = @import("surface.zig");
@@ -11,15 +8,10 @@ const smooth = vec.smooth;
 const dot = vec.dot;
 const noise = vec.noise;
 
-/// At a place on it: `swell`, metres it stands out, and `crease`, metres a line goes in; `nail`, 0 to 1, whose `white` is where it
-/// stands free or begins; `vein`, `palm` and `knuckle` are how much of each there is, and `shade` how
-/// little light gets in.
 pub const Marks = struct { swell: f32 = 0, crease: f32 = 0, nail: f32 = 0, white: f32 = 0, vein: f32 = 0, palm: f32 = 0, knuckle: f32 = 0, shade: f32 = 0 };
 
-/// A joint's folds: how far along the finger they lie, metres to the next, how deep they are and how far the joint stands out.
 const Folds = struct { along: f32, apart: f32, deep: f32, out: f32 };
 const Finger = struct {
-    /// Its joints from the knuckle to the tip, and the way its nail faces.
     at: []const V,
     back: V,
     nail: [2]f32,
@@ -28,11 +20,9 @@ const Finger = struct {
 pub const Hand = struct {
     j: [21]V,
     elbow: V,
-    /// To the little finger's side, the way it points, and the way its back faces.
     across: V,
     ahead: V,
     back: V,
-    /// How far tendons and veins show, 0 to 1, and whose hand it is.
     lean: f32,
     seed: u32,
 
@@ -44,14 +34,12 @@ pub const Hand = struct {
     }
 
     fn finger(h: *const Hand, k: usize) Finger {
-        // The thumb's first joint is in the palm, and its back is turned to the side.
         return if (k == 0)
             .{ .at = h.j[2..5], .back = h.back * splat(0.5) - h.across * splat(0.85), .nail = .{ 0.0075, 0.0145 } }
         else
             .{ .at = h.j[1 + 4 * k ..][0..4], .back = h.back, .nail = ([_][2]f32{ .{ 0.0056, 0.0115 }, .{ 0.0059, 0.0120 }, .{ 0.0055, 0.0115 }, .{ 0.0045, 0.0095 } })[k - 1] };
     }
 
-    /// Of the skin at `p`, which faces along `n`, as it stands.
     pub fn at(h: *const Hand, p: V, n: V) Marks {
         var out: Marks = .{};
         const from = p - h.j[0];
@@ -63,7 +51,6 @@ pub const Hand = struct {
         const over = smooth(0.1, 0.6, facing);
         const wave = noise(p * splat(330), h.seed + 1);
 
-        // Which finger, if any: the nearest, past the web between them.
         var nearest: f32 = 1;
         var which: usize = 0;
         for (0..5) |k| {
@@ -96,11 +83,9 @@ pub const Hand = struct {
                 const here = @exp(-square(t / folds.along));
                 const dorsal = on * smooth(0.25, 0.75, top);
                 out.swell += folds.out * @exp(-square(t / 0.0075)) * dorsal;
-                // They bow round the joint, away from its middle.
                 const bowed = t * (1 - 14 * @abs(side)) + 0.00045 * wave;
                 out.crease += folds.deep * here * dorsal * line(@mod(bowed / folds.apart, 1) - 0.5, 0.16) * (0.7 + 0.5 * noise(p * splat(700), h.seed + 2));
                 out.knuckle += here * dorsal;
-                // On the other side it folds along one line, or two.
                 const under = on * smooth(-0.1, -0.5, top);
                 out.crease += 0.00045 * under * (line(t + 0.0004 * wave, 0.0006) + if (last) 0 else 0.7 * line(t - 0.0021 + 0.0005 * wave, 0.0005));
             }
@@ -111,7 +96,6 @@ pub const Hand = struct {
         }
         const rest = 1 - on;
         const x = dot(from, h.across);
-        // The knuckles themselves stand out most.
         for (1..5) |k| {
             const at_knuckle = h.j[1 + 4 * k];
             const off = p - at_knuckle;
@@ -120,7 +104,6 @@ pub const Hand = struct {
             out.swell += 0.0021 * here;
             out.knuckle += 0.7 * here;
             out.crease += 0.00016 * here * line(@mod(dot(off, h.ahead) / 0.0022 + 0.5 * wave, 1) - 0.5, 0.2);
-            // From each a tendon runs to the wrist, where they come together.
             const to = dot(at_knuckle - h.j[0], h.ahead);
             const share = up / to;
             if (share > 0 and share < 1) {
@@ -144,14 +127,10 @@ pub const Hand = struct {
     }
 };
 
-/// Draws a nail that is `size` half across and along: `u` runs from -1 to 1 over it and `v` from its free end to where it begins.
-/// `top` is 0 where the skin faces away from it, and `moon` how much of the pale half moon shows.
 pub fn nail(out: *Marks, u: f32, v: f32, size: [2]f32, top: f32, moon: f32) void {
     if (@abs(u) > 1.4 or v < -0.2 or v > 1.3 or top == 0) return;
-    // Metres inside its outline, which is round where it begins.
     const in = @min((1 - @abs(u)) * size[0], (1 - 0.30 * u * u - v) * size[1], (v - 0.10 * u * u) * size[1]);
     out.nail = smooth(-0.0001, 0.0002, in) * top;
-    // Skin rolls up against its sides and over where it begins; its free end throws a line of shade. It is bent across.
     const held = top * smooth(0.0, 0.12, v);
     out.crease += held * (0.00035 * line(in + 0.0002, 0.0003) - 0.00030 * line(in + 0.0013, 0.0008));
     out.crease = std.math.lerp(out.crease, -0.00045 * (1 - u * u), out.nail);
@@ -159,21 +138,18 @@ pub fn nail(out: *Marks, u: f32, v: f32, size: [2]f32, top: f32, moon: f32) void
     out.white = out.nail * @max(smooth(0.10, 0.07, v - 0.06 * u * u), 0.45 * moon * smooth(0.78, 0.84, v - 0.1 + 0.18 * u * u));
 }
 
-/// How much of a vein is at `p`, whose third number runs along the limb: a net drawn out that way, open here and there.
 pub fn veins(p: V, seed: u32) f32 {
     const bent = p + V{ noise(p * splat(55), seed), noise(p * splat(55), seed + 1), noise(p * splat(55), seed + 2) } * splat(0.006);
     const net = vec.cells(bent / V{ 0.021, 0.021, 0.048 }, seed + 3);
     return smooth(-0.15, 0.25, noise(p * splat(24), seed + 4)) * smooth(0.13, 0.0, net.next - net.near);
 }
 
-/// The palm's three great lines, from under the forefinger to under the little one, and from the wrist to the knuckles.
 const lines = [_][3][2]f32{
     .{ .{ 1.10, 0.72 }, .{ 0.60, 0.68 }, .{ 0.12, 0.98 } },
     .{ .{ -0.15, 0.72 }, .{ 0.45, 0.68 }, .{ 1.00, 0.42 } },
     .{ .{ -0.15, 0.74 }, .{ 0.42, 0.55 }, .{ 0.20, 0.03 } },
 };
 
-/// How far `q` is from the curve through `l`'s ends, drawn to its middle.
 fn awayFrom(l: [3][2]f32, q: [2]f32) f32 {
     var best: f32 = 9;
     var last = l[0];
@@ -198,7 +174,6 @@ fn square(a: f32) f32 {
     return a * a;
 }
 
-/// Pushes what stands out of `hands` into the points of `s`.
 pub fn shape(s: surface.Surface, hands: *const [2]Hand) void {
     for (s.points, s.normals) |*p, n| p.* += n * splat(hands[if (p[0] > 0) 0 else 1].at(p.*, n).swell);
 }
@@ -206,7 +181,6 @@ pub fn shape(s: surface.Surface, hands: *const [2]Hand) void {
 test "each finger has a nail at its end, on its back alone, and an arm further up has none" {
     var j: [21]V = undefined;
     j[0] = .{ 0.5, 1, 0 };
-    // A left hand held out before him, its palm down and its thumb to his right.
     for (1..5) |k| j[k] = .{ 0.48 - 0.02 * @as(f32, @floatFromInt(k)), 1, 0.02 + 0.025 * @as(f32, @floatFromInt(k)) };
     for (1..5) |f| for (0..4) |k| {
         j[1 + 4 * f + k] = .{ 0.45 + 0.02 * @as(f32, @floatFromInt(f)), 1, 0.09 + 0.028 * @as(f32, @floatFromInt(k)) };

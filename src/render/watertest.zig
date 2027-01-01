@@ -1,35 +1,7 @@
-//! The self-test's checks of the water (src/render/water.zig), after the indirect light's, on a world of its own: flat
-//! dark ground with a ridge across it at x -10 to 10 m, a straight stream along x from -240 to 240 m at z 0, its
-//! level 0.3 m over the bed, 20 m to each side, and a grey card tilted to the sun over it at x 90 m, with nothing but
-//! the sky behind it: what a screen-space march cannot see, hidden behind the card, would be the sky either way.
-//!
-//! (w1) Bindings: the water's pipeline samples 10 textures and reads 1 storage buffer, within core WebGPU's 16 and 8.
-//! (w2) Transmittance: shaders/watermedium.slang's through 0.1, 0.3 and 1 m of water within `transmittance_tolerance`
-//! of exp(-(absorption + scattering) d). (w3) Chunks: looking away from the stream, none is kept and the pass is not
-//! drawn; looking down it from its upstream end, the ridge hides `hidden_chunks` of its 8 and none without the height
-//! field. (w4) Mirror: with the ripples off, the centroid of what the card adds to the water within `mirror_px` of
-//! its mirror image's, projected, at 1080 rows and as many more or fewer as the frame has, and its area within
-//! `mirror_area` of that image's. The march's steps pass over the top few centimetres of the card's reflection,
-//! which pulls the centroid up by about 2 px at 1080 rows. (w5) Still camera: with the anti-aliasing on and the camera still over `still_frames` frames,
-//! the share of pixels changing by more than `change_levels` of 255 from frame to frame at most `max_frozen` with the
-//! water's clock stopped and `max_running` with it running. The plan's bound against the same view without water (2.5
-//! times) is not held here: nothing in this scene but the water moves, so the share without it is near none. The
-//! line gives it, and the bound is measured on the game's stream instead. (w6) Live water (src/render/live.zig): over a
-//! bed with bumps and between banks it raises no waves of its own, at most `at_rest` metres off its level after the
-//! seconds it starts with; then water falls in, and `ring_seconds` later the first ring has run as far as sqrt(g depth) takes it, within
-//! `ring_tolerance` of that way, and it is white where it lands; all this once its cells have been changed and changed back. (w7) The sea, turned on over this world that was drawn
-//! without: it floods the banks to its level, and there, where short waves are slower than long ones, what falls in
-//! leaves its highest ring at most `short_share` of sqrt(g depth)'s way out. Turned off, the window holds none of it.
-//! (w8) Spray: where a swell breaks on the ridge, clumps of it fly, none further than `spray_highest` over the sea, and are drawn.
-//! (w9) A waterfall (src/render/cascade.zig): after one flight from its lip to the pool its liquid is still in the air,
-//! none of it astray, and falls as fast as gravity has made it by then, within `fall_tolerance`; and it is drawn. (w10) With its
-//! spray left to the air (`heads`), `heads_seconds` later that hides the foot from above, not the ground behind the lip, and is a
-//! number everywhere.
-
 const std = @import("std");
 const baked = @import("baked");
 const gpu = @import("../gpu.zig");
-const math = @import("../math/math.zig");
+const math = @import("math");
 const format = @import("world_format");
 const render = @import("renderer.zig");
 const mesh = @import("mesh.zig");
@@ -51,56 +23,44 @@ const ridge_height = 6;
 const level = 0.3;
 const reach = 20;
 const stream_end = 240;
-/// Each side of the stream, and bumps in its bed, out of the card's way.
 const bank_height = 1;
 const bumps = .{ .from = 96, .to = 112, .height = 0.15 };
 const medium: water.Medium = .{ .absorption = .{ 0.9, 0.35, 0.25 }, .scattering = .{ 0.04, 0.05, 0.05 } };
 const paths = [_]f32{ 0.1, 0.3, 1 };
 const transmittance_tolerance = 0.001;
-/// Chunks 4 to 7 lie wholly behind the ridge from the upstream end.
 const hidden_chunks = 4;
 const card: math.Vec3 = .{ 90, 1.9, 0 };
-/// Facing the camera and up towards the noon sun.
 const card_normal: math.Vec3 = .{ -0.866, 0.5, 0 };
 const mirror_eye: math.Vec3 = .{ 60, 1, 0 };
 const mirror_target: math.Vec3 = .{ 90, 0.6, 0 };
 const mirror_px = 2;
 const mirror_area = .{ 0.75, 1.25 };
-/// Where the card stands while the frame without it is drawn: under the ground.
 const card_away: math.Vec3 = .{ 90, -20, 0 };
-/// Frames drawn before a frame is read, for the shadows and the indirect light to settle, or the history.
 const settle = 24;
 const still_frames = 6;
 const change_levels = 8;
 const max_frozen = 0.01;
 const max_running = 0.015;
-/// Low over the stream, which fills the frame's lower half.
 const still_eye: math.Vec3 = .{ 60, 1.2, 0 };
 const still_target: math.Vec3 = .{ 90, 0.3, 0 };
 
-/// The slowest stream runs at 0.2 m/s, and twice that over the bumps, where it so dips by u^2 / 2g: 6 mm.
 const at_rest = 0.01;
 const pour: math.Vec3 = .{ 78, level, 0 };
 const pour_radius = 0.4;
 const ring_seconds = 2.5;
 const ring_tolerance = 0.1;
-/// The least a ring moves the surface, metres.
 const ring_seen = 0.002;
 
-/// Over the banks, away from the stream.
 const sea_level = 1.9;
 const sea_eye: math.Vec3 = .{ 60, 3.5, 40 };
 const sea_target: math.Vec3 = .{ 90, sea_level, 40 };
 const sea_pour: math.Vec3 = .{ 78, sea_level, 40 };
 const short_share = 0.6;
-/// Towards the ridge, where a swell stands up in what is left of the water's depth and breaks.
 const spray_eye: math.Vec3 = .{ -34, 4, 40 };
 const spray_target: math.Vec3 = .{ -10, sea_level, 40 };
 const spray_swell = 0.45;
-/// Seconds it runs, and the most a clump may rise over the sea: what threw it fell less than a metre.
 const spray_seconds = 4;
 const spray_highest = 3;
-/// Over the plain, its opening to the camera; a drop of 12 m takes 1.56 s.
 const fall: cascade.Settings = .{ .centre = .{ -60, 60 }, .radius = 30, .crest = 14, .speed = 4 };
 const fall_level = 2;
 const fall_eye: math.Vec3 = .{ -62, 8, 60 };
@@ -108,10 +68,8 @@ const fall_target: math.Vec3 = .{ -40, 8, 62 };
 const fall_seconds = 1.6;
 const fall_tolerance = 0.12;
 const heads_seconds = 4;
-/// Down on the foot from over the pool, with the ground behind the lip across the frame's top.
 const heads_eye: math.Vec3 = .{ -60, 40, 60 };
 const heads_target: math.Vec3 = .{ -32, fall_level, 60 };
-/// What the spray hides where it stands thickest, of a twentieth of the frame's rows, and of that ground.
 const heads_foot = 0.25;
 const heads_behind = 0.1;
 
@@ -129,14 +87,11 @@ pub const WaterTest = struct {
     index: usize = 0,
     pending: bool = false,
     failed: bool = false,
-    /// (w4): the water's light without the card, per pixel; (w6): the live water at rest.
     bare: []f32 = &.{},
-    /// (w5): the frame before, and the pixels changed over the frames so far, and the share with the clock stopped.
     last: []u8 = &.{},
     changed: u64 = 0,
     frozen: f64 = 0,
     running: f64 = 0,
-    /// (w8): the clumps in the air, those of them where none should be, and whether they were drawn.
     flown: u32 = 0,
     landed: u32 = 0,
     astray: u32 = 0,
@@ -146,7 +101,6 @@ pub const WaterTest = struct {
         var r = try render.Renderer.init(device);
         errdefer r.deinit(allocator);
         r.taa.on = false;
-        // The card moves between frames compared.
         r.shadows.cache = false;
         const words = try allocator.alloc(u16, samples * samples);
         defer allocator.free(words);
@@ -177,7 +131,6 @@ pub const WaterTest = struct {
             .kinds = .of(&.{}),
             .kind_totals = &.{},
         };
-        // Dark, so the card's reflection stands out against the ridge's.
         const set = try ground_test.Set.init(allocator, .{ .colour = .{ 0.02, 0.02, 0.02 }, .pattern = 0 });
         defer set.deinit(allocator);
         const weights = try allocator.alloc(u8, @as(usize, index.texels) * index.texels);
@@ -238,7 +191,6 @@ pub const WaterTest = struct {
         self.allocator.free(self.points);
     }
 
-    /// One frame. Null while checks remain, then whether all passed.
     pub fn frame(self: *WaterTest) !?bool {
         const d = self.device;
         var f = try d.beginFrame() orelse return null;
@@ -263,7 +215,6 @@ pub const WaterTest = struct {
                 r.taa.cut();
             },
             .running => r.taa.cut(),
-            // Built anew in other cells and back, freeing what was there: the checks from here on are of the second.
             .dry => {
                 r.taa.cut();
                 r.live_detail = .{ .side = 256, .foam_side = 1024 };
@@ -288,7 +239,6 @@ pub const WaterTest = struct {
             },
             else => {},
         };
-        // Stopped, the clock is set back by the step `prepare` takes.
         if (self.step == .frozen or self.step == .dry) w.time = 0;
         w.on = self.step != .dry;
         const v = self.view();
@@ -331,7 +281,6 @@ pub const WaterTest = struct {
             .sea_spray => {
                 self.sprayed = self.sprayed or passed(r, "spray");
                 if (self.index >= spray_seconds * 60) {
-                    // Between two throws there may be none in the air: every frame read back for a second.
                     f.readBuffer(w.live.spray, 0, w.live.detail.clumps * @sizeOf(live.Clump));
                     self.pending = true;
                 }
@@ -376,7 +325,6 @@ pub const WaterTest = struct {
         };
     }
 
-    /// (w1): the water's bindings as core WebGPU counts them per stage.
     fn checkBindings(self: *WaterTest) void {
         var textures: u32 = 0;
         var storage: u32 = 0;
@@ -464,7 +412,6 @@ pub const WaterTest = struct {
         }
     }
 
-    /// (w7): `texels` are shaders/liveshape.slang's.
     fn checkSea(self: *WaterTest, texels: []align(1) const [4]f16) !void {
         const l = &self.renderer.water.?.live;
         var most: f32 = 0;
@@ -473,7 +420,6 @@ pub const WaterTest = struct {
             const x = l.detail.cell() * (@as(f32, @floatFromInt(l.corner[0] + @as(i32, @intCast(i % l.detail.side)))) + 0.5);
             const z = l.detail.cell() * (@as(f32, @floatFromInt(l.corner[1] + @as(i32, @intCast(i / l.detail.side)))) + 0.5);
             const away = std.math.hypot(x - sea_pour[0], z - sea_pour[2]);
-            // Past the water that still falls in.
             if (away > 10 or away < 2 * pour_radius) continue;
             const rise = @abs(t[0] - if (self.step == .sea_ring) self.bare[i] else 0);
             if (rise > most) {
@@ -491,7 +437,6 @@ pub const WaterTest = struct {
         self.report(most > ring_seen and ring <= short_share * way, "water (w7): {d} s after water falls into the sea, its highest ring, {d:.3} m, is {d:.2} m out, {d:.2} of sqrt(g depth)'s way (at most {d}: short waves are slower)", .{ ring_seconds, most, ring, ring / way, short_share });
     }
 
-    /// (w8), added up over a second.
     fn checkSpray(self: *WaterTest, clumps: []align(1) const live.Clump) void {
         const l = &self.renderer.water.?.live;
         for (clumps) |c| {
@@ -499,7 +444,6 @@ pub const WaterTest = struct {
             if (c.age < 0) self.landed += 1 else self.flown += 1;
             const x = c.at[0] / l.detail.cell() - @as(f32, @floatFromInt(l.corner[0]));
             const z = c.at[2] / l.detail.cell() - @as(f32, @floatFromInt(l.corner[1]));
-            // Not a number is astray too.
             if (!(@min(x, z) >= 0 and @max(x, z) <= @as(f32, @floatFromInt(l.detail.side)) and c.at[1] > sea_level - 2 and c.at[1] < sea_level + spray_highest)) self.astray += 1;
         }
         if (self.index < (spray_seconds + 1) * 60) return;
@@ -508,7 +452,6 @@ pub const WaterTest = struct {
         self.next();
     }
 
-    /// (w9): the middle speed downwards of what is within half a metre of 8 m under the lip, and what is nowhere it can be.
     fn checkFall(self: *WaterTest, parcels: []align(1) const liquid.Parcel) void {
         const height = fall.crest - fall_level;
         const depth = 8;
@@ -517,13 +460,11 @@ pub const WaterTest = struct {
         var flying: u32 = 0;
         var astray: u32 = 0;
         for (parcels) |p| {
-            // Not a number is astray too.
             if (!(p.at[1] > -3 and p.at[1] < height + 2 and p.at[2] > -4 and p.at[2] < fall.radius)) {
                 astray += 1;
                 continue;
             }
             if (p.at[1] > 1 and p.at[1] < height) flying += 1;
-            // What bounced off the pool flies up.
             if (@abs(p.at[1] - depth) > 0.5 or p.velocity[1] < 0) continue;
             at_depth += 1;
             sum += p.velocity[1];
@@ -533,7 +474,6 @@ pub const WaterTest = struct {
         self.report(passed(&self.renderer, "falls optics") and flying > parcels.len / 3 and astray <= parcels.len / 1000 and @abs(speed / free - 1) <= fall_tolerance, "water (w9): after {d} s of a waterfall {d} of its {d} parcels are in the air (a third wanted), {d} astray (a thousandth allowed), and {d} m down it falls at {d:.1} m/s, {d:.2} of free fall's (within {d})", .{ fall_seconds, flying, parcels.len, astray, depth, speed, speed / free, fall_tolerance });
     }
 
-    /// (w10): `texels` are shaders/cascademist.slang's, the light of the spray and how much comes through it.
     fn checkHeads(self: *WaterTest, texels: []align(1) const [4]f16) void {
         const wide = (self.device.size()[0] + 1) / 2;
         const rows = texels.len / wide;
@@ -558,7 +498,6 @@ pub const WaterTest = struct {
         return false;
     }
 
-    /// (w6): `texels` are shaders/liveshape.slang's.
     fn checkLive(self: *WaterTest, texels: []align(1) const [4]f16) !void {
         const l = &self.renderer.water.?.live;
         var most: f32 = 0;
@@ -567,14 +506,12 @@ pub const WaterTest = struct {
         for (texels, 0..) |t, i| {
             const x = l.detail.cell() * (@as(f32, @floatFromInt(l.corner[0] + @as(i32, @intCast(i % l.detail.side)))) + 0.5);
             const z = l.detail.cell() * (@as(f32, @floatFromInt(l.corner[1] + @as(i32, @intCast(i / l.detail.side)))) + 0.5);
-            // Where the banks do not yet rise from the bed, and clear of the window's sides.
             const from_side = @min(i % l.detail.side, l.detail.side - 1 - i % l.detail.side);
             if (@abs(z) > reach - 1 or from_side < 24) continue;
             const rise = t[0] - if (self.step == .ring) self.bare[i] else 0;
             const away = std.math.hypot(x - pour[0], z - pour[2]);
             most = @max(most, @abs(rise));
             if (away < 0.3) white = @max(white, t[3]);
-            // Across the stream, which carries the rings along.
             if (@abs(x - pour[0]) < 0.5 and @abs(rise) > ring_seen) reached = @max(reached, away);
         }
         if (self.step == .still) {
@@ -587,8 +524,6 @@ pub const WaterTest = struct {
         self.report(@abs(reached - way) <= ring_tolerance * way and white > 0.5, "water (w6): {d} s after water falls in, the first ring is {d:.2} m out ({d:.2} by sqrt(g depth), {d}% allowed), and foam covers {d:.2} where it lands (0.5 wanted)", .{ ring_seconds, reached, way, ring_tolerance * 100, white });
     }
 
-    /// (w4): in a window around where the card's mirror image projects, the centroid of the pixels the card brightens
-    /// by more than half the most it brightens one, against the area centroid of the mirror image's projected corners.
     fn checkMirror(self: *WaterTest, texels: []align(1) const [4]f16) void {
         const size = self.device.size();
         const v = self.view();
@@ -603,7 +538,6 @@ pub const WaterTest = struct {
             hi = @max(hi, c.*);
         }
         const want, const area = centroid(corners);
-        // The window reaches half the image's size past it on each side: short of the card itself above.
         const margin = (hi - lo) * @as(@Vector(2, f32), @splat(0.5));
         const x0: usize = @intFromFloat(@max(0, lo[0] - margin[0]));
         const y0: usize = @intFromFloat(@max(0, lo[1] - margin[1]));
@@ -637,8 +571,6 @@ pub const WaterTest = struct {
     }
 };
 
-/// The card's corners from its centre: 1 m square, across the stream and up its tilted face, counter-clockwise seen
-/// from in front.
 const card_corners = blk: {
     const across: math.Vec3 = .{ 0, 0, 0.5 };
     const up: math.Vec3 = .{ 0.5 * 0.5, 0.5 * 0.866, 0 };
@@ -657,7 +589,6 @@ fn cardMesh() render.Mesh {
     return .{ .vertices = &S.vertices, .indices = &S.indices, .bounds = mesh.boundingSphere(&S.vertices) };
 }
 
-/// The area centroid of a simple polygon, and its area.
 fn centroid(p: [4]@Vector(2, f32)) struct { [2]f32, f32 } {
     var a: f32 = 0;
     var c: [2]f32 = .{ 0, 0 };

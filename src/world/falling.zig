@@ -1,23 +1,15 @@
-//! The paths falling water takes from a lip: down in a thread, loose once the thread tears, off the rock it strikes or
-//! down its face, to the ground. A world's generator traces them once against what stands there (`trace`); the engine
-//! then finds any drop at any time with no state (shaders/falls.slang), as every step of a path has a closed form.
-
 const std = @import("std");
 
 const Vec3 = @Vector(3, f32);
 pub const gravity = 9.81;
-/// Paths of one strand. A drop keeps to the one of its index.
 pub const per_strand = 32;
 const max_steps = 8;
 
-/// One stretch of a path. With `drag`, the velocity tends to `drift` at that rate a second; without, it holds.
 pub const Step = extern struct {
     at: [3]f32,
-    /// Seconds after leaving the lip.
     start: f32 = never,
     velocity: [3]f32,
     drag: f32 = 0,
-    /// On rock, the way its face looks.
     drift: [3]f32,
     kind: Kind = .thread,
 
@@ -43,13 +35,9 @@ pub const Step = extern struct {
 };
 
 pub const Path = extern struct {
-    /// Seconds until it lands.
     life: f32 = 0,
-    /// The speed its drops would fall at in still air, m/s, which tells their size.
     terminal: f32,
-    /// Which of the strand's ropes it leaves the lip in.
     thread: u32,
-    /// Seconds until it first strikes something.
     strike: f32 = 0,
     steps: [max_steps]Step = @splat(.none),
 
@@ -66,27 +54,20 @@ pub const Path = extern struct {
 
 pub const Paths = [per_strand]Path;
 
-/// Where a line from one point to another first meets a surface, the share of it before that, and the way the surface
-/// faces there, towards the line's start.
 pub const Hit = struct { share: f32, normal: Vec3 };
 
 pub const Lip = struct {
     from: Vec3,
-    /// Metres a second as it leaves, level.
     velocity: Vec3,
-    /// Metres across.
     width: f32,
-    /// Metres a second it widens by.
     spread: f32,
     threads: u32,
 };
 
-/// Terminal speeds: water still in lumps, which goes with the air it pulls along, then ever finer drops. A drop of
-/// diameter D mm falls at 9.65 - 10.3 exp(-0.6 D) m/s (Atlas 1973).
+/// A drop of diameter D mm falls at 9.65 - 10.3 exp(-0.6 D) m/s (Atlas 1973).
 const lump = 13;
 const terminals = [8]f32{ lump, 7.5, lump, 4.5, lump, 7.5, lump, 2.6 };
 
-/// `surface.hit(from, to)` gives the first `Hit` between two points, or null.
 pub fn trace(lip: Lip, random: std.Random, surface: anytype) Paths {
     var paths: Paths = undefined;
     const pace = length(lip.velocity);
@@ -94,7 +75,6 @@ pub fn trace(lip: Lip, random: std.Random, surface: anytype) Paths {
     const across: Vec3 = .{ -out[2], 0, out[0] };
     const threads = @max(lip.threads, 1);
     for (&paths, 0..) |*p, i| {
-        // Paths of every size to each rope, whatever its count.
         const thread: u32 = @intCast((i / terminals.len + i) % threads);
         const side: f32 = if (threads > 1) (@as(f32, @floatFromInt(thread)) + 0.5) / @as(f32, @floatFromInt(threads)) * 2 - 1 else 0;
         p.* = .{ .terminal = terminals[i % terminals.len], .thread = thread };
@@ -102,13 +82,10 @@ pub fn trace(lip: Lip, random: std.Random, surface: anytype) Paths {
             .at = lip.from + across * splat(0.35 * lip.width * side),
             .start = 0,
             .velocity = lip.velocity + across * splat(0.55 * lip.spread * side),
-            // The air in a rope falls with it.
             .drag = gravity / @as(f32, lump),
             .drift = .{ 0, -lump - 4, 0 },
         };
-        // One rope in three holds together for much of the way.
         const tear = 0.15 + 0.4 * random.float(f32) + @as(f32, if (thread % 3 == 1) 0.4 else 0);
-        // Fine drops go with the wind the fall itself makes, out and down.
         const fine = 1 - p.terminal / lump;
         const wind = out * splat(0.5 * fine) + across * splat(0.5 * fine * (random.float(f32) * 2 - 1));
         const loose: Step = .{ .at = @splat(0), .velocity = @splat(0), .drag = gravity / p.terminal, .drift = wind + Vec3{ 0, -p.terminal - 4 * (1 - fine), 0 }, .kind = .loose };
@@ -124,12 +101,10 @@ pub fn trace(lip: Lip, random: std.Random, surface: anytype) Paths {
                 continue;
             }
             if (p.strike == 0) p.strike = end.t;
-            // Room for one more fall after a run down the rock.
             const hit = end.hit orelse break;
             if (hit.normal[1] > 0.93 or n + 2 > max_steps) break;
             const v = s.speed(end.t);
             const into = @min(dot(v, hit.normal), 0);
-            // Most of the speed into the rock is lost, and some of that along it.
             var off = (v - hit.normal * splat(into)) * splat(0.6) - hit.normal * splat(0.2 * into);
             var from = s.place(end.t) + hit.normal * splat(0.03);
             var t = end.t;
@@ -190,7 +165,6 @@ const Run = struct {
     const longest = 200;
 };
 
-/// Down a face from `from` until it turns under, or levels out and the water stands.
 fn slide(from: Vec3, velocity: Vec3, normal: Vec3, surface: anytype) Run {
     var r: Run = .{ .points = undefined, .normals = undefined, .velocity = velocity };
     r.points[0] = from;
@@ -198,7 +172,6 @@ fn slide(from: Vec3, velocity: Vec3, normal: Vec3, surface: anytype) Run {
     var n = normal;
     while (r.count < Run.longest) {
         const down = Vec3{ 0, -1, 0 } + n * splat(n[1]);
-        // A film on a steep face runs at some 3 m/s.
         r.velocity += (down * splat(3) - r.velocity) * splat(Run.every * 5);
         r.velocity -= n * splat(dot(r.velocity, n));
         const to = r.points[r.count] + r.velocity * splat(Run.every);
@@ -230,7 +203,6 @@ fn length(a: Vec3) f32 {
 }
 
 test "water keeps above the ground and off a spur, lands on the ground, and fine drops are the last down" {
-    // Level ground at 0, and under the fall a spur that slopes from height 6 at the wall to the ground 3 m out.
     const Spur = struct {
         fn over(p: Vec3) f32 {
             return p[1] - @max(0, 6 - 2 * p[0]);
@@ -256,7 +228,6 @@ test "water keeps above the ground and off a spur, lands on the ground, and fine
         try std.testing.expect(@abs(p.place(p.life)[1]) < 0.3);
     }
     try std.testing.expect(ran);
-    // No spur: 10 m of air tells the sizes apart.
     const Flat = struct {
         pub fn hit(_: @This(), a: Vec3, b: Vec3) ?Hit {
             return if (b[1] < 0) .{ .share = a[1] / (a[1] - b[1]), .normal = .{ 0, 1, 0 } } else null;

@@ -1,5 +1,3 @@
-"""blender -b --factory-startup -P man.py -- BODY_FOLDER OUT_FOLDER DECALS job...: the man on the bike of close.py, half a metre before the lens: `skin`, `clothes`
-(thrown into folds as he sits down), `hair`; `clothes` first, as the others lie against them. For glb.py. Frames as in gear.py."""
 import functools
 import os
 import sys
@@ -18,21 +16,18 @@ from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
 A, unit, ART, BODY = np.array, K.unit, C.ART, G.FOLDER
-# No one's face: the project's mean of three with a longer, squarer head, a smile, his eyes narrowed by the sun.
 FACE = {f'targets/{k}': v for k, v in {'head-age-incr': 0.45, 'head-rectangular': 0.5, 'nose-scale-vert-incr': 0.35, 'nose-hump-incr': 0.4, 'nose-width2-decr': 0.5, 'chin-width-incr': 0.4, 'chin-prominent-incr': 0.4, 'l-cheek-bones-incr': 0.4, 'r-cheek-bones-incr': 0.4, 'l-cheek-volume-decr': 0.3, 'r-cheek-volume-decr': 0.3, 'neck-scale-horiz-incr': 0.4, 'neck-scale-depth-incr': 0.4, 'mouth-corner-puller': 0.55, 'eye-left-slit': 0.4, 'eye-right-slit': 0.4}.items()}
 SMOOTH = {**MAN, 'caucasian-male-young': 0.60, 'asian-male-young': 0.15, 'african-male-young': 0.25}
 B = G.B = R.B = Body(BODY, {**SMOOTH, **FACE}); Z = B.points[:, 2]
 EYES = R.EYES = np.mean([B.points[[i for q in B.groups[f'helper-{s}-eye'] for i in q]].mean(0) for s in 'lr'], 0)
 rest = lambda k, tail=False: B.bones[k][1 if tail else 0]
 
-# The bars are turned to his right by this much, and the lens stands here (in the bike's frame).
 STEER, LENS, TOP = np.radians(-37.3), A([-0.741, -0.682, 1.096]), A([0, -0.353, 1.006])
 AXIS = A([0, np.sin(np.radians(27)), np.cos(np.radians(27))])
 TURN = rotation(AXIS, np.degrees(STEER)); steered = lambda p: TURN @ np.asarray(p, float) + TOP
 
 
 def seated():
-    """His pose, and how far it is to be moved: hips on the saddle, eyes where the reel's are, face to the lens, a hand on each grip and fingers over the levers."""
     rng = np.random.default_rng(3); hip, eyes = A([0.0, 0.25, 1.005]), A([-0.200, -0.030, 1.460]); X, Y, Z_ = np.eye(3)
     def spine(q): return {'root': [(X, q[0])], 'spine04': [(X, q[1]), (Z_, q[3] * 0.4)], 'spine02': [(X, q[2]), (Y, q[4]), (Z_, q[3] * 0.6)], 'neck02': [(X, q[5])]}
     def off(pose, back=0.0): return hip + [0, back, 0] - (B.joint('upperleg01.L', pose) + B.joint('upperleg01.R', pose)) / 2
@@ -46,7 +41,6 @@ def seated():
             if c < best: q, best = new, c
             if k % 200 == 199: step *= 0.62
         pose = spine(q); d = off(pose, q[6] / 200)
-        # Face to the lens, a little past it, the head tipped to one side; that moves his eyes, so once more for where they came to.
         e = B.frames(pose)['head']; e = e[:, :3] @ EYES + e[:, 3] + d; face = unit(unit(LENS - e) + [0.06, -0.12, -0.10]); up = unit(A([0, 0, 1.0]) - face * face[2]); left = np.cross(-face, up); want = rotation(face, 7) @ np.stack([left, -face, up], 1)
         axis, angle = R.axis_turn(B.frames(pose)['neck02'][:, :3].T @ want); pose['neck02'] = pose['neck02'] + [(axis, angle * 0.35)]; pose['head'] = [R.axis_turn(B.frames(pose)['neck03'][:, :3].T @ want)]; e = B.frames(pose)['head']; e = e[:, :3] @ EYES + e[:, 3] + d; eyes += aim - e
     print('spine', q.round(1), 'eyes miss %.0f mm' % (1e3 * np.linalg.norm(aim - e)), flush=True)
@@ -59,7 +53,6 @@ def seated():
 
 
 def laid(pose, side, finger, over, tip):
-    """`pose` with a finger stretched so that its last joint lies at `over` and its end at `tip`."""
     names = [f'finger{finger}-{j}.{side}' for j in (1, 2, 3)]; parent = B.frames(pose)[B.bones[names[0]][2]]; _, _, a, f, n = R.closed(side, 0.0172); rng = np.random.default_rng(finger); heads = [B.bones[k] for k in names]
     sign = 1 if np.cross(a, f) @ n > 0 else -1; turns = lambda q: ([(n, q[0]), (a, sign * q[1])], [(a, sign * q[2])], [(a, sign * q[3])])
     def ends(q):
@@ -79,7 +72,6 @@ def laid(pose, side, finger, over, tip):
 
 
 def corners():
-    """Each face of the body and where its corners lie in a skin's picture."""
     places, name, out = [], '', []
     for l in open(f'{BODY}/base.obj'):
         t = l.split()
@@ -91,7 +83,6 @@ def corners():
 
 
 def along_arm(p, s):
-    """How far round (0 to 1, from the inner side) and how many metres down his arm on side `s` places at rest are."""
     q = [rest(f'{k}.{"L" if s > 0 else "R"}') for k in ('upperarm01', 'lowerarm01', 'wrist', 'finger3-1')]; best = np.full(len(p), 1e9); u, v, m = np.zeros(len(p)), np.zeros(len(p)), 0.0
     for a, b in zip(q, q[1:]):
         w = b - a; far = np.linalg.norm(w); w = w / far; t = np.clip((p - a) @ w, 0, far); r = p - a - t[:, None] * w; d = np.linalg.norm(r, axis=1); e = unit(np.cross(w, (0, -1, 0))); c = np.cross(w, e); mine = d < best; best[mine] = d[mine]; u[mine] = np.arctan2(r[mine] @ c * s, -(r[mine] @ e)) / (2 * np.pi) + 0.5; v[mine] = m + t[mine]; m += far
@@ -99,7 +90,6 @@ def along_arm(p, s):
 
 
 def skin():
-    """Head, neck, arms and hands with a photographed skin, pores and creases, the arms inked."""
     pose, d = seated(); p = B.posed(pose) + d; show = lambda i: G.BONE[i] == '' or abs(B.points[i, 0]) > 0.20 or Z[i] > 1.30; q = [(f, uv) for f, uv in corners() if all(show(i) for i in f) and not G.limbs(f[0]).startswith(G.LEGS)]
     used = sorted({i for f, _ in q for i in f}); new = {i: k for k, i in enumerate(used)}; inked = [k for k, (f, _) in enumerate(q) if abs(B.points[f, 0]).mean() > 0.16 and G.limbs(f[0]).startswith(('upperarm', 'lowerarm', 'wrist', 'metacarpal'))]; inked = set(inked)
     wet = dict(dust=0.03, grain=(1500, 0.00007), lumps=(260, 0.00030), scratch=0.0, round=0.0002)
@@ -113,16 +103,12 @@ def skin():
 
 
 class Worn:
-    """A piece of clothing as thrown, on which what is sewn to it is laid by its places at rest."""
     def __init__(w, d): w.d = d; w.tree = BVHTree.FromPolygons(d['rest'].tolist(), d['triangles'].tolist()); w.now = None
     def at(w, p, way):
-        """Where the cloth met first from `p` along `way` at rest lies now, and which way is out there."""
         hit, _, i, _ = w.tree.ray_cast(Vector(p), Vector(way))
         if hit is None: hit, _, i, _ = w.tree.find_nearest(Vector(p))
         t = w.d['triangles'][i]; a, b, c = w.d['rest'][t]; m = np.linalg.lstsq(np.stack([a, b, c], 1), np.array(hit), rcond=None)[0]; m = np.clip(m, 0, 1); m /= m.sum(); return m @ w.d['points'][t], unit(m @ w.d['normals'][t])
     def patch(w, corner, across, down, way, shape, lift, n, m, shift=(0.0, 0.0)):
-        """A piece of cloth from `corner` by the ways `across` and `down`: `shape(u, v)` moves its grid (0 to 1) about and `lift(u, v)` is how far it stands off. Its
-        edges are tucked under. With where it lies in the print."""
         U, V = np.meshgrid(np.linspace(0, 1, n), np.linspace(0, 1, m)); S, T_ = shape(U, V); H = lift(U, V); H = np.where((U == 0) | (U == 1) | (V == 0) | (V == 1), -0.0012, H); rows = []
         for j in range(m): rows.append([]); [rows[-1].append((lambda q: q[0] + q[1] * H[j, i])(w.at(A(corner) + S[j, i] * A(across) + T_[j, i] * A(down) - 0.35 * A(way), way))) for i in range(n)]
         rows = A(rows)
@@ -131,7 +117,6 @@ class Worn:
 
 
 def cut_shirt():
-    """A wide shirt about the body at rest, open at neck, sleeves and hem: its points, faces and the planes it ends at."""
     from numpy import cos, sin
     faces = B.groups['helper-tights']; used = sorted({i for f in faces for i in f}); new = {i: k for k, i in enumerate(used)}; near = G.remeshed(B.points[used], [[new[i] for i in f] for f in faces], 0.013, 0.008, 6)
     shoulder, elbow, neck = rest('upperarm01.L'), rest('lowerarm01.L'), rest('neck01'); hem = rest('upperleg01.L')[2] - 0.15; own = [i for i in used if not G.limbs(i).startswith(('upperarm', 'lowerarm', 'wrist')) and abs(B.points[i, 0]) < 0.20]; q = B.points[own]; rows = []
@@ -144,7 +129,6 @@ def cut_shirt():
     m = bpy.data.meshes.new_from_object(o.evaluated_get(bpy.context.evaluated_depsgraph_get())); b = bmesh.new(); b.from_mesh(m)
     planes = [(neck + [0, -0.045, 0.012], unit((0, -0.50, 0.87)), lambda x, z: z > shoulder[2] - 0.08 and abs(x) < 0.14), (A([0, 0, hem]), A([0, 0, -1.0]), lambda x, z: abs(x) < 0.3 and z < hem + 0.2)] + [((shoulder + way * end) * [s, 1, 1], way * [s, 1, 1], lambda x, z, s=s: x * s > 0.20) for s in (1, -1)]
     for at, out, mine in planes: some = {v for v in b.verts if mine(v.co.x, v.co.z)}; bmesh.ops.bisect_plane(b, geom=[*some] + [q for g in (b.edges, b.faces) for q in g if some.issuperset(q.verts)], plane_co=at, plane_no=out, dist=0.001, clear_outer=True)
-    # What is left of the legs under the hem goes, and any crumbs.
     bmesh.ops.delete(b, geom=[v for v in b.verts if v.co.z < hem - 0.001], context='VERTS'); left, parts = set(b.verts), []
     while left:
         go = [left.pop()]; part = set(go)
@@ -154,8 +138,6 @@ def cut_shirt():
 
 
 def settled(p, f, pose, pins, over, **k):
-    """The cloth `p`, cut about the body at rest, as it hangs on him as he sits: brought there with the limbs, evened out, a little too wide for him and let fall. Thrown
-    all the way from standing it creeps up his arms. `over` is what else it lies on."""
     G.clear(); s = bpy.context.scene; s.frame_start, s.frame_end = 1, G.MOVE + G.SETTLE; o = G.mesh('cut', p, f); R.follow(o, pose); s.frame_set(G.MOVE + 5); q = G.evaluated(o)[0]
     G.clear(); under = [K.block([(B.posed(pose), B.groups['helper-tights'])]), K.block([(over['points'], over['triangles'].tolist())])]; m = under[1].modifiers.new('d', 'DECIMATE'); m.ratio = 0.12; trees = []
     for u in under: u.modifiers.new('c', 'COLLISION'); u.collision.thickness_outer = 0.003; u.collision.cloth_friction = 6; v, n, t = G.evaluated(u); trees.append((BVHTree.FromPolygons(v.tolist(), t.tolist())))
@@ -168,12 +150,10 @@ def settled(p, f, pose, pins, over, **k):
                     h, n, _, far = tree.find_nearest(Vector(x), 0.05)
                     if h is not None and held[i] < 0.5 and (Vector(x) - h).dot(n) < 0.007: q[i] = A(h) + A(n) * 0.007
     o = G.mesh('cloth', q, f); [setattr(w, 'use_smooth', True) for w in o.data.polygons]; lie = dict(zip(map(tuple, A([v.co[:] for v in o.data.vertices]).tolist()), p)); out = G.draped(o, lambda x: pins(lie[tuple(x.tolist())]), **k)
-    # Where each point was before he sat down, for the print.
     o = G.mesh('rest', p, f); m = o.modifiers.new('t', 'SOLIDIFY'); m.thickness, m.offset = 0.0016, 0; m = o.modifiers.new('s', 'SUBSURF'); m.levels = m.render_levels = 1; out['rest'] = G.evaluated(o)[0]; return out
 
 
 def throw():
-    """The cloth of shirt and trousers as it falls when he sits, for `clothes`."""
     pose, d = seated(); p, f, planes = cut_shirt(); neck, nw, _ = planes[0]; leg = lambda i: G.limbs(i).startswith(G.LEGS)
     end = 0.12; z = Z / (Z[:13380].max() / 1.666); keep = lambda i: (G.limbs(i).startswith(G.LEGS) and z[i] < 1.07 or z[i] < 1.045 and abs(B.points[i, 0]) < 0.24 and not G.limbs(i).startswith(('upperarm', 'lowerarm', 'wrist', 'finger', 'metacarpal'))) and end - 0.06 < z[i]; kept = f'{G.OUT}/man_trousers.npz'
     if os.path.exists(kept): trousers = dict(np.load(kept))
@@ -184,12 +164,10 @@ def throw():
 
 
 def loops(d, scale=2.0, shift=(0, 0)):
-    """Triangles laid on a print that repeats every half metre by the side they faced at rest."""
     r = d['rest'][d['triangles']]; axis = np.abs(np.cross(r[:, 1] - r[:, 0], r[:, 2] - r[:, 0])).argmax(1); uv = np.where((axis == 0)[:, None, None], r[..., [1, 2]] + 0.13, np.where((axis == 1)[:, None, None], r[..., [0, 2]], r[..., [0, 1]] + 0.31)); return (uv * scale + shift).reshape(-1, 2)
 
 
 def pressed(d, much=0.9, turns=130):
-    """The crumples of a finger's breadth taken out of thrown cloth, its folds left in."""
     t, p = d['triangles'], d['points']; a, b = np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]).T; n = np.maximum(np.bincount(a, minlength=len(p)), 1)[:, None]; q = p
     for k in range(2 * turns): q = q + (np.stack([np.bincount(a, q[b, i], len(p)) for i in range(3)], 1) / n - q) * (-0.52 if k % 2 else 0.5)
     q = p + (q - p) * much; c = np.cross(q[t[:, 1]] - q[t[:, 0]], q[t[:, 2]] - q[t[:, 0]]); m = np.stack([sum(np.bincount(t[:, k], c[:, i], len(p)) for k in range(3)) for i in range(3)], 1); d['points'], d['normals'] = q, m / np.maximum(np.linalg.norm(m, axis=1, keepdims=True), 1e-12)
@@ -199,7 +177,6 @@ def clothes():
     raw = np.load(f'{G.OUT}/man_cloth.npz'); part = lambda n: {k: raw[f'{n}.{k}'].astype(np.int64 if k == 'triangles' else np.float64) for k in ('points', 'normals', 'triangles', 'rest')}; top, trousers = part('top'), part('trousers'); pose, d = seated(); *_, planes = cut_shirt(); K.fresh()
     cloth = dict(dust=0.03, grain=(1800, 0.00006), lumps=(180, 0.00025), scratch=0.0, round=0.0004); camo = stuff('camo', (1, 1, 1), 0, 0.82, image=f'{ART}/camo.png', weave=420, wear=((0.16, 0.16, 0.165), 0, 0.9), worn=0.35, **cloth); twill = stuff('twill', (0.0125, 0.0125, 0.0135), 0, 0.86, weave=420, wear=((0.05, 0.05, 0.052), 0, 0.9), worn=0.4, **{**cloth, 'dust': 0.08})
     pressed(top)
-    # Hems are folded double and stitched; the sleeves are set in with a seam.
     shoulder, way = rest('upperarm01.L'), unit(rest('lowerarm01.L') - rest('upperarm01.L')); r = top['rest']; move = np.zeros(len(r))
     for at, out, mine in planes[1:]: own = A([mine(x, z) for x, _, z in r]); far = -(r - at) @ out; move += own * (0.0014 * smooth((0.024 - far) / 0.003) - 0.0012 * np.exp(-((far - 0.024) / 0.003) ** 2))
     for s in (1, -1): far = (r - (shoulder - 0.012 * way) * [s, 1, 1]) @ (way * [s, 1, 1]); move += (r[:, 0] * s > 0.1) * (0.0016 * np.exp(-((far + 0.008) / 0.006) ** 2) - 0.0022 * np.exp(-(far / 0.004) ** 2))
@@ -215,14 +192,12 @@ def clothes():
         c, t, wide, tall = 0.092 * s, S - 0.042, 0.126, 0.142; chop = lambda U, V: (U, V + 0.0 * U - 0.13 * V * np.maximum(np.abs(U - 0.5) * 2 - 0.70, 0) / 0.30)
         edge = lambda U, V: np.minimum(np.minimum(U, 1 - U) * wide, (1 - V) * tall); sew(A([c - wide / 2, -0.30, t]), (wide, 0, 0), (0, 0, -tall), back, chop, lambda U, V: 0.0024 + 0.0016 * np.sin(np.pi * U) * np.sin(np.pi * V) - 1.3 * stitch(edge(U, V) - 0.0025) - 1.3 * stitch(edge(U, V) - 0.0085), 74, 84, shift=(0.17 + 0.2 * s, 0.33))
         point = lambda U, V: (U, V * (0.74 + 0.26 * (1 - np.abs(2 * U - 1)))); edge2 = lambda U, V: np.minimum(np.minimum(U, 1 - U) * wide, (1 - V) * 0.050); sew(A([c - wide / 2 - 0.002, -0.30, t + 0.008]), (wide + 0.004, 0, 0), (0, 0, -0.066), back, point, lambda U, V: 0.0062 + 0.0060 * V ** 2 + 0.0016 * np.sin(3 * np.pi * U) * V - 1.3 * stitch(edge2(U, V) - 0.0030), 76, 40, shift=(0.05 + 0.3 * s, 0.11)); p, n = w.at((c, -0.6, t - 0.040), back); snap(p + 0.0108 * n, n)
-        # A deep pocket with its flap on the thigh.
         hip, knee = rest('upperleg01.L') * [s, 1, 1], rest('lowerleg01.L') * [s, 1, 1]; o = hip * 0.52 + knee * 0.48 + A([0.16 * s, -0.075, 0.085]); side = A([-1.0 * s, 0.25, 0])
         sew(o, (0, 0.150, 0), (0, 0, -0.185), side, same, lambda U, V: 0.0045 + 0.004 * np.sin(np.pi * U) * V - 1.5 * stitch(np.minimum(np.minimum(U, 1 - U) * 0.15, (1 - V) * 0.185) - 0.004), 50, 60, material=twill, w=tw); sew(o + [0, -0.002, 0.010], (0, 0.154, 0), (0, 0, -0.062), side, same, lambda U, V: 0.0090 + 0.004 * V - 1.5 * stitch(np.minimum(np.minimum(U, 1 - U) * 0.154, (1 - V) * 0.062) - 0.004), 50, 24, material=twill, w=tw)
     collar(w, pose, d, nw, camo); cap(pose, d); glasses(pose, d); bake(f'{G.OUT}/man_clothes.npz')
 
 
 def collar(w, pose, d, nw, material):
-    """What closes the shirt about his neck: a yoke from the cloth in to the skin, a stand on it and a leaf folded over that, longer to its points at the front."""
     F = B.frames(pose); F = F['neck01'] * 0.6 + F['spine01'] * 0.4; up = unit(F[:, :3] @ nw); mid = F[:, :3] @ (rest('neck01') + [0, -0.018, 0.030]) + F[:, 3] + d; n = 180; t = np.linspace(0, 1, n); a = np.radians(-90 + 3 + 354 * t); ends = np.minimum(t, 1 - t)
     e = unit(F[:, :3] @ A([1.0, 0, 0])); e = unit(e - up * (e @ up)); g = np.cross(up, e); way = np.cos(a)[:, None] * e + np.sin(a)[:, None] * g
     own = B.posed(pose) + d; bare = [f for f in B.groups['body'] if G.limbs(f[0]) in ('neck01', 'neck02', 'neck03', 'head', 'spine01', 'clavicle')]; skin_ = BVHTree.FromPolygons(own.tolist(), bare); r = A([(skin_.ray_cast(Vector(mid), Vector(q))[3] or 0.070) for q in way]).clip(0.045, 0.074)
@@ -238,23 +213,19 @@ def collar(w, pose, d, nw, material):
     for v in np.linspace(0, 1, 28)[1:]:
         row = foot + up * (tall - long * (0.86 * v - 0.10 * v ** 2))[:, None] + out * (0.004 + long * (0.52 * v + 0.10 * v ** 2))[:, None] + fold * (0.034 * v * splay)[:, None]
         for i, p in enumerate(row):
-            # Over the yoke, then over the shirt.
             k = np.argmin(((bed - p) ** 2).sum(1)); q = bed[k]; m = unit(up * 0.75 + out[k % n] * 0.65); gone = (p - q) @ m; row[i] = clear(p + m * (0.0060 - gone) if gone < 0.0060 and np.linalg.norm(p - q) < 0.02 else p, now, 0.0070)
         rows.append(row)
     rows = A(rows)
     for _ in range(3): rows[18:-1, 1:-1] = (rows[17:-2, 1:-1] + rows[19:, 1:-1] + rows[18:-1, :-2] + rows[18:-1, 2:]) / 4
-    # A line of stitching round the leaf's edge.
     r, c = np.meshgrid(range(len(rows)), range(n), indexing='ij'); edge = np.minimum((len(rows) - 1 - r) * 0.0021, np.minimum(c, n - 1 - c) * 0.0024); m = np.cross(np.gradient(rows, axis=1), np.gradient(rows, axis=0)); m /= np.linalg.norm(m, axis=2, keepdims=True); rows = rows - m * (0.0009 * np.exp(-((edge - 0.006) / 0.0016) ** 2) * (r > 18))[..., None]
     for q, on in ((A(yoke), 0.7), (rows, 0.4)): r, c = np.meshgrid(range(len(q)), range(n), indexing='ij'); P, F_ = loft(q); uv = np.stack([c * 0.0025, r * 0.0021 if on == 0.4 else r * 0.0040], -1).reshape(-1, 2) * 2 + on; add(material, [(P, F_)], thick=0.0024, bevel=0.0007, uvs=dict(art=[uv[i] for f in F_ for i in f]))
 
 
 def head(pose, d):
-    """Places about the head at rest as they are now."""
     m = B.frames(pose)['head']; return lambda p: np.asarray(p) @ m[:, :3].T + m[:, 3] + d
 
 
 def cap(pose, d):
-    """A cap with a high front and a flat peak, its panels sewn together, the letters stitched thick."""
     put = head(pose, d); skull = B.points[[i for i in range(13380) if G.limbs(i) == 'head' and Z[i] > EYES[2] + 0.030]]; z0 = EYES[2] + 0.030; ring = skull[np.abs(skull[:, 2] - z0 - 0.02) < 0.02]; a, f, b = np.abs(ring[:, 0]).max() + 0.006, ring[:, 1].min() - 0.007, ring[:, 1].max() + 0.007; cy, half = (f + b) / 2, (b - f) / 2; H = skull[:, 2].max() - z0 + 0.016
     q, v = np.meshgrid(np.linspace(0, 2 * np.pi, 289), np.linspace(0, 1, 70)); s = np.maximum(1 - np.clip((v - 0.30) / 0.70, 0, 1) ** 2.3, 0) ** 0.62; ahead = np.clip(np.cos(q), 0, 1) ** 1.5; s = s + 0.10 * ahead * np.sin(np.pi * np.clip(v, 0, 1)) ** 1.0 * (v < 0.999)
     back = 0.10 * (1 - np.cos(q)) / 2; h = H * (np.sin(np.clip(v, 0, 1) * np.pi / 2) ** 1.05) + 0.010 * ahead * np.sin(np.pi * v) - 0.012 * (1 - np.cos(q)) / 2 * (1 - v); seam = np.abs((q / (np.pi / 3) + 0.5) % 1 - 0.5) * np.pi / 3 * a * np.maximum(s, 0.1); groove = -0.0013 * np.exp(-(seam / 0.0012) ** 2) + 0.0006 * np.exp(-((seam - 0.0045) / 0.0012) ** 2)
@@ -268,7 +239,6 @@ def cap(pose, d):
 
 
 def glasses(pose, d):
-    """Dark glasses that wrap round, one lens an eye in a black frame."""
     put = head(pose, d); face = B.points[:13380]; frame = stuff('frame', (0.012, 0.012, 0.013), 0, 0.22, dust=0.04, scratch=0.3); lens = stuff('lens', (0.010, 0.0085, 0.0075), 0, 0.03, dust=0.03, scratch=0.15); cy = EYES[1] + 0.062
     def on(t, z): return A([0.0745 * np.sin(t), cy - 0.0905 * np.cos(t) - 0.004, EYES[2] + z])
     for s in (1, -1):
@@ -279,12 +249,9 @@ def glasses(pose, d):
 
 
 def hair():
-    """What shows under the cap: locks that curl from his temples, over his ears and from his nape, each of some thirty hairs that part towards their ends; and the
-    stubble on his jaw. Strips of their own, as nothing is baked: a hair's picture runs from root to tip and is a little other for each."""
     pose, d = seated(); put = head(pose, d); r = np.random.default_rng(23); faces = [f for f in B.groups['body'] if G.limbs(f[0]) in ('head', 'neck03', 'neck02') and max(f) < 13380]; tree = BVHTree.FromPolygons(B.points.tolist(), faces); rows, wides, tints = [], [], []
     turn = B.frames(pose)['head'][:, :3]; down = turn.T @ A([0.12, 0.10, -1.0]); middle = A([0, EYES[1] + 0.085, EYES[2] + 0.02]); steps = 22
     def lay(root, n, long, curl, wave, count, spread, wide):
-        """A lock from `root`: out, over and down, wound about its own line."""
         side = unit(np.cross(n, down)); line, way = [root], unit(n * 0.9 + 0.5 * down + side * r.normal(0, 0.25)); far = long / (steps - 1)
         for _ in range(steps - 1): way = unit(way + 0.17 * down + r.normal(0, 0.05, 3)); line.append(line[-1] + way * far)
         line = A(line); t = np.linspace(0, 1, steps)[:, None]; e = unit(np.cross(line[-1] - line[0], n)); g = unit(np.cross(e, line[-1] - line[0])); w = 2 * np.pi * long / wave * t + r.uniform(0, 6.28); line = line + curl * np.minimum(t * 3, 1) * (np.cos(w) * e + np.sin(w) * g) * (0.6 + 0.6 * t)
@@ -302,7 +269,6 @@ def hair():
     for k in r.choice(len(jaw), 5200, p=weight): p, n, _ = jaw[k]; p = p + r.normal(0, 0.004, 3); p = A(tree.find_nearest(Vector(p))[0]); way = unit(n * 0.6 + 0.8 * down + r.normal(0, 0.25, 3)); long = r.uniform(0.0012, 0.0032); rows.append(p + way * np.linspace(-0.0004, long, 5)[:, None]); wides.append(0.00013); tints.append(r.uniform())
     P, N, U, T_ = [], [], [], []; n = 0
     for own, wide, tint in zip(rows, wides, tints):
-        # Three sides round, so that it is as wide from everywhere.
         own = put(own); own = own[np.r_[True, np.linalg.norm(np.diff(own, axis=0), axis=1) > 1e-6]]; t = np.gradient(own, axis=0); t /= np.linalg.norm(t, axis=1, keepdims=True) + 1e-9; e = np.cross(t, (0.31, 0.2, 0.93)); e /= np.linalg.norm(e, axis=1, keepdims=True) + 1e-9; g = np.cross(t, e); m = len(own)
         if not np.isfinite(e).all(): continue
         v = np.linspace(0, 1, m); w = (wide * np.minimum(1.0, 2.6 * (1 - v) + 0.15))[:, None]

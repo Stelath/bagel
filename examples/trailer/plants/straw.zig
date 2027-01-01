@@ -1,5 +1,3 @@
-//! A tuft of the dry country's bunch grass in late summer, bleached to straw: fine blades to the knee that arch out and over.
-
 const plant = @import("plant");
 const turf = @import("turf.zig");
 const V = plant.V;
@@ -16,7 +14,6 @@ const blade: plant.Shape = shape: {
     l.texels = 1024;
     l.wide = 0.014;
     l.curl = 1.0;
-    // A dry blade is rolled up, so light crosses several layers of it: far less comes through than through one flat dead leaf, whose share turns a whole tuft to brass against the sun. A guess, not a measurement.
     l.through = .{ 0.25, 0.19, 0.13 };
     break :shape l;
 };

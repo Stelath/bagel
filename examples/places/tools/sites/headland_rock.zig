@@ -1,12 +1,8 @@
-//! The headland's stone: outcrops through the grass of its slope, split blocks heaped at the water's edge, and rocks awash
-//! off it. Placed where the photo shows them, on whatever ground is there, and sunk into it.
-
 const site = @import("../site.zig");
 const Scene = @import("../world.zig").Scene;
 
 const photo: site.Photo = .{ .eye = 1.7, .pitch = -0.5, .fov = 39 };
 
-/// Where in the photo, scale, turn, and the lift of its middle over the ground, in its own metres.
 const outcrops = [_]struct { []const u8, f32, f32, f32, f32, f32 }{
     .{ "rock_slab_a", 0.70, 0.470, 0.60, 0.35, -0.25 },
     .{ "rock_slab_a", 0.79, 0.455, 0.68, 0.40, -0.05 },
@@ -24,7 +20,6 @@ const outcrops = [_]struct { []const u8, f32, f32, f32, f32, f32 }{
     .{ "rock_block_b", 0.365, 0.530, 0.90, 0.90, 0.14 },
     .{ "rock_block_a", 0.415, 0.520, 0.60, 0.20, 0.00 },
 };
-/// The heap: where, scale, turn, and metres its middle is lifted off the ground.
 const heap = [_][5]f32{
     .{ 0.215, 0.622, 0.90, 2.6, 0.18 }, .{ 0.240, 0.620, 1.12, 5.3, 0.30 }, .{ 0.268, 0.625, 1.08, 1.0, 0.24 }, .{ 0.290, 0.630, 0.90, 4.0, 0.18 },
     .{ 0.225, 0.608, 0.77, 0.5, 0.54 }, .{ 0.250, 0.605, 1.04, 2.1, 0.72 }, .{ 0.278, 0.605, 1.04, 4.2, 0.72 }, .{ 0.302, 0.605, 0.84, 0.8, 0.42 },
@@ -33,7 +28,6 @@ const heap = [_][5]f32{
     .{ 0.285, 0.655, 0.84, 3.7, 0.06 }, .{ 0.232, 0.640, 0.63, 5.7, 0.00 }, .{ 0.300, 0.645, 0.63, 1.7, 0.12 }, .{ 0.318, 0.603, 0.80, 1.9, 0.2 },
     .{ 0.330, 0.590, 0.75, 0.3, 0.3 },  .{ 0.345, 0.578, 0.60, 2.6, 0.2 },  .{ 0.312, 0.622, 0.70, 4.4, 0.1 },
 };
-/// Awash: where on the still sea, and scale.
 const awash = [_][3]f32{ .{ 0.136, 0.641, 0.55 }, .{ 0.160, 0.648, 0.60 }, .{ 0.173, 0.649, 0.60 }, .{ 0.168, 0.666, 0.85 }, .{ 0.138, 0.666, 0.35 }, .{ 0.200, 0.619, 0.75 }, .{ 0.212, 0.667, 0.85 }, .{ 0.226, 0.673, 0.70 }, .{ 0.240, 0.660, 1.00 } };
 
 pub fn place(s: *Scene) !void {

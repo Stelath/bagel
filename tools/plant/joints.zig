@@ -1,6 +1,3 @@
-//! What of a plant turns about what in the wind: for each corner its leaf's foot, and those of the twig and the bough it hangs
-//! on, from the limbs and leaves as the recipe drew them. The engine turns them (shaders/shared.slang, `windJoint`).
-
 const std = @import("std");
 const material = @import("material");
 const plant = @import("plant.zig");
@@ -9,30 +6,22 @@ const splat = plant.splat;
 const dot = plant.dot;
 const length = plant.length;
 
-/// A limb or, without an axis, a leaf: the corners drawn for it, and where it begins.
 pub const Grown = struct { first: u32, end: u32, foot: V, axis: ?plant.Axis = null };
 
 const none: [4]f32 = @splat(0);
-/// Metres a cell of the search is wide.
 const cell = 0.25;
-/// Metres outside a limb's bark at which something is still on it.
 const near = 0.1;
-/// Metres past which a limb that bears others is too stiff to swing by itself and bends with the stem it is on. Were it a bough,
-/// a handful of them would carry a crown's leaves, and all on one would go together.
 const stiff = 5;
 
 const Limb = struct {
     axis: plant.Axis,
     foot: V,
     long: f32,
-    /// What it grew on, null for one out of the ground, and whether it is only a cover on that.
     on: ?u32 = null,
     cover: bool = false,
     bears: bool = false,
-    /// It bends with the whole plant and turns about nothing.
     stem: bool = false,
 
-    /// Metres from `q` to its bark, less than 0 inside.
     fn gap(l: Limb, q: V) f32 {
         const p = l.axis.points;
         var best: f32 = std.math.inf(f32);
@@ -53,7 +42,6 @@ const Limbs = struct {
         return @as(@Vector(3, i32), @intFromFloat(@floor(q / splat(cell))));
     }
 
-    /// The limb before `end` that `q` is on or deepest in.
     fn at(l: Limbs, q: V, end: usize) ?u32 {
         const h = home(q);
         var best: f32 = near;
@@ -70,7 +58,6 @@ const Limbs = struct {
         return found;
     }
 
-    /// The feet of the twig and the bough that what is on limb `i` hangs on: the first limb off the stem is a bough.
     fn feet(l: Limbs, i: u32) [2][4]f32 {
         var twig = i;
         while (l.all[twig].cover) twig = l.all[twig].on.?;
@@ -89,8 +76,6 @@ const Limbs = struct {
     }
 };
 
-/// The feet of the leaf, the twig and the bough of each of `m`'s corners, with 1 or the limb's length in metres after them and 0
-/// for none. `placed` for a piece that is put on something, whose first limb is a bough and no trunk. Null if nothing grew.
 pub fn of(gpa: std.mem.Allocator, m: material.Mesh, grown: []const Grown, placed: bool) !?[]([3][4]f32) {
     if (grown.len == 0) return null;
     var limbs: Limbs = .{ .all = &.{} };
@@ -115,7 +100,6 @@ pub fn of(gpa: std.mem.Allocator, m: material.Mesh, grown: []const Grown, placed
             if (!l.cover) limbs.all[on].bears = true;
         } else roots += 1;
     }
-    // A plant on one limb bends as a whole. What bears a limb is drawn before it.
     for (limbs.all) |*l| {
         const on_stem = if (l.on) |on| limbs.all[on].stem else true;
         l.stem = on_stem and !l.cover and (l.bears and l.long > stiff or l.on == null and !placed and roots == 1);
@@ -125,7 +109,6 @@ pub fn of(gpa: std.mem.Allocator, m: material.Mesh, grown: []const Grown, placed
     var limb: u32 = 0;
     var next: usize = 0;
     for (grown) |g| {
-        // What was drawn by hand between them is on the nearest limb.
         for (next..g.first) |i| joints[i] = loose(limbs, m.positions.items[i]);
         next = g.end;
         const on: ?u32 = if (g.axis != null) limb else limbs.at(g.foot, limbs.all.len);
@@ -154,7 +137,6 @@ test "a leaf hangs on its twig, that on its bough, and the bough on a trunk that
             try q.wood("bark", a);
             return a;
         }
-        /// A bough with a branch in its middle that bears a twig with a leaf at its end; the corner each begins at.
         fn bough(q: *plant.Plant, at: V) ![4]u32 {
             var first: [4]u32 = undefined;
             var from = at;
@@ -168,7 +150,6 @@ test "a leaf hangs on its twig, that on its bough, and the bough on a trunk that
         }
     };
     _ = try Draw.limbOf(&p, @splat(0), plant.up, 4, 0.1);
-    // Moss on the trunk's foot stays where that is.
     const moss: u32 = @intCast(p.mesh.positions.items.len);
     _ = try Draw.limbOf(&p, @splat(0), plant.up, 0.5, 0.11);
     const at: V = .{ 0, 2, 0 };
@@ -179,19 +160,16 @@ test "a leaf hangs on its twig, that on its bough, and the bough on a trunk that
     try std.testing.expectEqual([3][4]f32{ none, none, none }, j[moss]);
     try std.testing.expectEqual([3][4]f32{ none, none, .{ 0, 2, 0, j[first[0]][2][3] } }, j[first[0]]);
     try std.testing.expectApproxEqAbs(2, j[first[0]][2][3], 1e-3);
-    // The branch between them goes along with the bough, the twig has its own foot too, and the leaf all three.
     try std.testing.expectEqual(j[first[0]], j[first[1]]);
     try std.testing.expectApproxEqAbs(1, j[first[2]][1][0], 1e-3);
     try std.testing.expectApproxEqAbs(0.4, j[first[2]][1][3], 1e-3);
     try std.testing.expectEqual(j[first[2]][1..3].*, j[first[3]][1..3].*);
     try std.testing.expectEqual(1, j[first[3]][0][3]);
     try std.testing.expectApproxEqAbs(1.2, j[first[3]][0][0], 1e-3);
-    // The same bough by itself, to be put on something: it is its first limb that turns.
     var q: plant.Plant = try .init(gpa, random.random(), .{ .bark = plant.Bark(.{ .texels = 64 }), .leaf = plant.Leaf(.{ .texels = 64 }) });
     _ = try Draw.bough(&q, @splat(0));
     try std.testing.expectApproxEqAbs(2, (try of(gpa, q.mesh, q.grown.items, true)).?[0][2][3], 1e-3);
     try std.testing.expectEqual(null, try of(gpa, q.mesh, &.{}, false));
-    // A limb too long to swing by itself bends with the trunk, and what grows on it are the boughs.
     var r: plant.Plant = try .init(gpa, random.random(), .{ .bark = plant.Bark(.{ .texels = 64 }), .leaf = plant.Leaf(.{ .texels = 64 }) });
     _ = try Draw.limbOf(&r, @splat(0), plant.up, 8, 0.1);
     const limb: u32 = @intCast(r.mesh.positions.items.len);
