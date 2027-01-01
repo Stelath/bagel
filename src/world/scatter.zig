@@ -1,7 +1,7 @@
 const std = @import("std");
-const Ground = @import("world_format").Ground;
-const water = @import("../render/water.zig");
-const Instance = @import("../render/shared.zig").Instance;
+const format = @import("world_format");
+const Ground = format.Ground;
+const Instance = format.Instance;
 
 const side = 9;
 const metres = 8;
@@ -48,7 +48,7 @@ pub const Layer = struct {
         renderer.clipmap.invalidate();
     }
 
-    fn fill(layer: Layer, ground: Ground, n: usize, tile: Tile, batch: []Instance, levels: ?*const water.Levels) void {
+    fn fill(layer: Layer, ground: Ground, n: usize, tile: Tile, batch: []Instance, levels: ?*const format.StreamLevels) void {
         const rule = layer.rule;
         var prng = std.Random.DefaultPrng.init(@as(u64, @bitCast(tile)) ^ (@as(u64, rule.seed) *% 0x9e3779b97f4a7c15));
         const rng = prng.random();
@@ -73,7 +73,7 @@ pub const Layer = struct {
                 const scale = rule.scale * (0.62 + rng.float(f32) * 0.83);
                 batch[used] = placed(ground, x, z, scale, rng.float(f32) * std.math.tau, rule.sink * scale, rule.align_normal);
                 if (levels) |map| {
-                    const key = [2]i32{ @intFromFloat(@floor(x / water.level_side)), @intFromFloat(@floor(z / water.level_side)) };
+                    const key = [2]i32{ @intFromFloat(@floor(x / format.stream_level_side)), @intFromFloat(@floor(z / format.stream_level_side)) };
                     if (map.get(key)) |level| if (batch[used].position[1] <= level) {
                         batch[used].scale = 0;
                         continue;
@@ -224,11 +224,11 @@ test "scatter is repeatable at negative coordinates and clears excluded tiles" {
     layer.fill(g, 2, .{ -1, -1 }, &b, null);
     try std.testing.expectEqualSlices(Instance, &a, &b);
     for (a) |i| try std.testing.expect(i.scale > 0 and i.position[1] == 2);
-    var levels: water.Levels = .empty;
+    var levels: format.StreamLevels = .empty;
     defer levels.deinit(std.testing.allocator);
     for (a) |i| {
         const p = i.position;
-        try levels.put(std.testing.allocator, .{ @intFromFloat(@floor(p[0] / water.level_side)), @intFromFloat(@floor(p[2] / water.level_side)) }, 2);
+        try levels.put(std.testing.allocator, .{ @intFromFloat(@floor(p[0] / format.stream_level_side)), @intFromFloat(@floor(p[2] / format.stream_level_side)) }, 2);
     }
     layer.fill(g, 2, .{ -1, -1 }, &b, &levels);
     for (b) |i| try std.testing.expect(i.scale == 0);

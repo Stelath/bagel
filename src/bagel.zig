@@ -51,7 +51,7 @@ pub const Mood = @import("world/life.zig").Mood;
 pub const pointArm = @import("world/limb.zig").pointArm;
 pub const Arm = @import("world/limb.zig").Arm;
 pub const Bone = baked.rigged.Bone;
-pub const Stance = @import("render/bend.zig").Stance;
+pub const Stance = baked.rigged.Stance;
 pub const Finish = baked.Finish;
 pub const MeshId = @import("render/renderer.zig").MeshId;
 pub const Environment = environment.Environment;
@@ -473,6 +473,11 @@ pub const App = struct {
         const rig: baked.rigged.Rig = try .read(bytes);
         const id = try self.addBakedMesh(mesh_name);
         return .{ .mesh = id, .rig = rig.header, .bend = try self.renderer.bend(self.allocator, id, .{ .person = rig }, reach) };
+    }
+
+    pub fn conditions(self: *const App) nature.Conditions {
+        const e = self.environment;
+        return .{ .hour = e.time_of_day, .seconds = e.seconds, .wind_speed = e.weather.wind_speed, .wind_direction = e.weather.wind_direction };
     }
 
     pub fn stand(self: *App, person: Person, stance: Stance) void {

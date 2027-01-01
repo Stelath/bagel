@@ -1,9 +1,8 @@
 const std = @import("std");
 const math = @import("../math/math.zig");
-const bend = @import("../render/bend.zig");
 const rigged = @import("baked").rigged;
 const V = math.Vec3;
-const Move = bend.Move;
+const Move = rigged.Move;
 const Turn = [3]V;
 
 pub const Arm = struct {
@@ -14,7 +13,7 @@ pub const Arm = struct {
     thumb: V,
 };
 
-pub fn pointArm(rig: *const rigged.Header, stance: *bend.Stance, side: u1, to: Arm) void {
+pub fn pointArm(rig: *const rigged.Header, stance: *rigged.Stance, side: u1, to: Arm) void {
     const first: usize = @backingInt(if (side == 0) rigged.Bone.left_arm else .right_arm);
     const j = rig.joint[first..][0..24];
     const at = struct {
@@ -88,7 +87,7 @@ test "an arm points where it is told, as long as it was and in one piece" {
     const places = [_]V{ .{ 0.02, 1.4, 0 }, .{ 0.19, 1.4, 0 }, .{ 0.45, 1.38, -0.02 }, .{ 0.7, 1.38, 0.02 } };
     const j = rig.joint[32..56];
     for (j, 0..) |*x, i| x.* = .{ .place = if (i < 4) places[i] else V{ 0.79, 1.38, 0.05 - 0.02 * @as(f32, @floatFromInt(i / 4)) }, .parent = 3, .turn = .{ 1, 0, 0, 0, 1, 0, 0, 0, 1 } };
-    var stance: bend.Stance = .{};
+    var stance: rigged.Stance = .{};
     const to: Arm = .{ .upper = .{ 0, -0.1, 1 }, .lower = .{ 0.3, -0.6, 0.7 }, .hand = .{ 0, 0, 1 }, .bends = .{ 0, -1, 0 }, .thumb = .{ 1, 0, 0 } };
     pointArm(&rig, &stance, 0, to);
     const s = stance.joints[32..56];

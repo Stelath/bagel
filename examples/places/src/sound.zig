@@ -53,7 +53,7 @@ pub fn update(app: *bagel.App, sea: bagel.WorldSea, dt: f32) void {
             air.thunder(m, app.camera.position + bagel.math.Vec3{ 30_000 / air.rain, 0, 600 });
         }
     }
-    air.update(m, app.camera.position, app.camera.target, app.environment, true, dt);
+    air.update(m, app.camera.position, app.camera.target, app.conditions(), true, dt);
 }
 var next_flash: f32 = 2;
 

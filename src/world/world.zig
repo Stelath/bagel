@@ -2,7 +2,6 @@ const std = @import("std");
 const builtin = @import("builtin");
 const format = @import("world_format");
 const math = @import("../math/math.zig");
-const shared = @import("../render/shared.zig");
 
 pub const hysteresis: f32 = 32;
 
@@ -10,11 +9,6 @@ pub const regions_per_update = 4;
 
 /// A 2 KB boundary meets any GPU's alignment for storage buffer offsets.
 const slot_granule = 64;
-
-comptime {
-    std.debug.assert(@sizeOf(format.Instance) == @sizeOf(shared.Instance));
-    for (.{ "position", "scale", "rotation" }) |f| std.debug.assert(@offsetOf(format.Instance, f) == @offsetOf(shared.Instance, f));
-}
 
 pub const Source = union(enum) {
     folder: std.Io.Dir,
@@ -42,7 +36,7 @@ pub const World = struct {
     radius: f32,
     offsets: []const u32,
     dedicated: []const u32,
-    instances: []shared.Instance,
+    instances: []format.Instance,
     slot_capacity: u32,
     slot_count: u32,
     arena: std.heap.ArenaAllocator,
@@ -104,7 +98,7 @@ pub const World = struct {
         w.offsets = layout.offsets;
         w.dedicated = layout.dedicated;
         w.slot_count = @intCast(layout.offsets.len - 1);
-        w.instances = try gpa.alloc(shared.Instance, layout.offsets[w.slot_count]);
+        w.instances = try gpa.alloc(format.Instance, layout.offsets[w.slot_count]);
         errdefer gpa.free(w.instances);
         w.slots = .{ .instances = w.instances, .starts_all = try a.alloc(u32, w.slot_count * (kinds + 1)), .offsets = w.offsets, .counts = w.index.region_counts, .kinds = @intCast(kinds), .side = @intCast(side) };
         w.state = try a.alloc(State, w.slot_count);
@@ -313,7 +307,7 @@ fn regionPath(buffer: *[64]u8, region: u32, side: u32) []const u8 {
 }
 
 const Slots = struct {
-    instances: []shared.Instance,
+    instances: []format.Instance,
     starts_all: []u32,
     offsets: []const u32,
     counts: []align(1) const u32,

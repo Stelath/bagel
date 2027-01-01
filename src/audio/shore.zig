@@ -1,5 +1,6 @@
 const std = @import("std");
 const Ground = @import("world_format").Ground;
+const shallows = @import("../world/shallows.zig");
 const air = @import("air.zig");
 const smooth = air.smooth;
 const lerp = std.math.lerp;
@@ -42,11 +43,6 @@ pub fn swellAt(sea: Sea, seconds: f64, x: f32, z: f32, arrival: f32, early: f32)
 
 fn earlyAt(x: f32, z: f32) f32 {
     return 0.35 * air.field(x / 19, z / 19, 1024, 71);
-}
-
-pub fn speed(depth: f32) f32 {
-    const d = std.math.clamp(depth, 0.06, 2.5);
-    return @sqrt(gravity * (d + @min(0.2, 0.7 * d)));
 }
 
 pub const Breaker = struct {
@@ -139,7 +135,7 @@ pub fn shores(allocator: std.mem.Allocator, ground: Ground, level: f32, spacing:
             const px = s.at[0] + s.out[0] * @as(f32, @floatFromInt(m));
             const pz = s.at[1] + s.out[1] * @as(f32, @floatFromInt(m));
             depth.* = @max(level - ground.height(px, pz), 0);
-            if (m > 0) time += 1 / speed((s.depth[m - 1] + depth.*) / 2);
+            if (m > 0) time += 1 / shallows.speed((s.depth[m - 1] + depth.*) / 2);
             if (m > 1 and depth.* == 0) time = 1000;
             arrival.* = time;
             early.* = earlyAt(px, pz);

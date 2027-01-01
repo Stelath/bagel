@@ -4,15 +4,10 @@ const baked = @import("baked");
 const shared = @import("shared.zig");
 const rigged = baked.rigged;
 
-pub const Move = [12]f32;
-pub const still: Move = .{ 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 };
+const Move = rigged.Move;
+const Stance = rigged.Stance;
+const still = rigged.still;
 
-pub const Stance = extern struct {
-    joints: [rigged.joints]Move = @splat(still),
-    shapes: [std.mem.alignForward(usize, rigged.shapes, 4)]f32 = @splat(0),
-    eyes: [2][4]f32 = @splat(@splat(0)),
-    count: [4]u32 = @splat(0),
-};
 pub const Uniform = extern struct { first: u32, count: u32, fresh: u32, pad: u32 = 0 };
 
 /// The most WebGPU allows, of which it dispatches no more than 65535 groups.

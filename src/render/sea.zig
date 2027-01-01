@@ -2,7 +2,7 @@ const std = @import("std");
 const gpu = @import("../gpu.zig");
 const math = @import("../math/math.zig");
 const format = @import("world_format");
-const shore = @import("../audio/shore.zig");
+const shallows = @import("../world/shallows.zig");
 const water = @import("water.zig");
 const live_water = @import("live.zig");
 const Live = live_water.Live;
@@ -150,7 +150,7 @@ pub fn arrivals(allocator: std.mem.Allocator, depth: []const f32, side: usize, c
         if (depth[at] <= 0) continue;
         const a = @min(if (x > 0) t[at - 1] else none, if (x + 1 < side) t[at + 1] else none);
         const b = @min(if (z > 0) t[at - side] else none, if (z + 1 < side) t[at + side] else none);
-        const slow = cell / shore.speed(depth[at]);
+        const slow = cell / shallows.speed(depth[at]);
         const met = if (@abs(a - b) >= slow) @min(a, b) + slow else 0.5 * (a + b + @sqrt(2 * slow * slow - (a - b) * (a - b)));
         t[at] = @min(t[at], met);
     };
@@ -496,7 +496,7 @@ test "arrivals: time to a straight shore over an even bed is distance over speed
     for (&depth, 0..) |*d, i| d.* = if (i % side < 8) -1 else 1;
     const t = try arrivals(testing.allocator, &depth, side, 2);
     defer testing.allocator.free(t);
-    const c = shore.speed(1);
+    const c = shallows.speed(1);
     try testing.expectEqual(@as(f32, 0), t[20 * side + 7]);
     try testing.expectApproxEqRel(2 * 30 / c, t[20 * side + 37], 0.01);
 }

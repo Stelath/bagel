@@ -80,6 +80,16 @@ pub const Shape = enum(u16) {
 };
 pub const shapes = std.enums.values(Shape).len;
 
+pub const Move = [12]f32;
+pub const still: Move = .{ 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 };
+
+pub const Stance = extern struct {
+    joints: [joints]Move = @splat(still),
+    shapes: [std.mem.alignForward(usize, shapes, 4)]f32 = @splat(0),
+    eyes: [2][4]f32 = @splat(@splat(0)),
+    count: [4]u32 = @splat(0),
+};
+
 pub const Header = extern struct {
     magic: [4]u8 = magic,
     version: u32 = version,

@@ -3,7 +3,6 @@ const mixer = @import("mixer.zig");
 const air = @import("air.zig");
 const math = @import("../math/math.zig");
 const format = @import("world_format");
-const Environment = @import("../render/environment.zig").Environment;
 const Mixer = mixer.Mixer;
 const Heard = air.Heard;
 const Spectrum = air.Spectrum;
@@ -21,6 +20,8 @@ const tick_frames = mixer.ramp;
 const ticks_per_second = mixer.rate / tick_frames;
 const look_ticks = 4;
 const level = 5.547 * 0.7;
+
+pub const Conditions = struct { hour: f32, seconds: f64, wind_speed: f32, wind_direction: f32 };
 
 pub const Maps = struct {
     side: usize,
@@ -152,20 +153,19 @@ pub const Nature = struct {
         return .{ .around = around, .detours = detours };
     }
 
-    pub fn update(n: *Nature, m: *Mixer, position: Vec3, target: Vec3, sky: Environment, walking: bool, dt: f32) void {
+    pub fn update(n: *Nature, m: *Mixer, position: Vec3, target: Vec3, at: Conditions, walking: bool, dt: f32) void {
         const clock = m.clock.load(.acquire);
         n.due = @max(n.due, clock);
         const count = (clock + m.lead + tick_frames - 1 -| n.due) / tick_frames;
         if (count == 0) return;
-        const w = sky.weather;
-        const blown_by = @as(f64, w.wind_speed) * sky.seconds;
-        const scroll = [2]f64{ blown_by * @cos(@as(f64, w.wind_direction)), blown_by * @sin(@as(f64, w.wind_direction)) };
+        const blown_by = @as(f64, at.wind_speed) * at.seconds;
+        const scroll = [2]f64{ blown_by * @cos(@as(f64, at.wind_direction)), blown_by * @sin(@as(f64, at.wind_direction)) };
         const cut = if (n.last) |l| math.length(position - l.eye) > if (walking) 2 else @max(12, 400 * dt) else true;
         if (cut) {
             n.speed = 0;
             n.walked = 0;
         }
-        const from = if (cut) @TypeOf(n.last.?){ .eye = position, .scroll = scroll, .seconds = sky.seconds } else n.last.?;
+        const from = if (cut) @TypeOf(n.last.?){ .eye = position, .scroll = scroll, .seconds = at.seconds } else n.last.?;
         const forward = target - position;
         const right = math.normalize(.{ -forward[2], 0, forward[0] });
         n.right = right;
@@ -178,16 +178,16 @@ pub const Nature = struct {
                 .height = eye[1] - n.around.ground.height(eye[0], eye[2]),
                 .moved = math.length(position - from.eye) / @as(f32, @floatFromInt(count)),
                 .walking = walking,
-                .hour = sky.time_of_day,
-                .wind = 4.62 * w.wind_speed / (w.wind_speed + 9.4),
-                .speed = w.wind_speed,
-                .along = .{ @cos(w.wind_direction), 0, @sin(w.wind_direction) },
+                .hour = at.hour,
+                .wind = 4.62 * at.wind_speed / (at.wind_speed + 9.4),
+                .speed = at.wind_speed,
+                .along = .{ @cos(at.wind_direction), 0, @sin(at.wind_direction) },
                 .scroll = .{ lerp(from.scroll[0], scroll[0], t), lerp(from.scroll[1], scroll[1], t) },
-                .seconds = lerp(from.seconds, sky.seconds, t),
+                .seconds = lerp(from.seconds, at.seconds, t),
             });
             n.due += tick_frames;
         }
-        n.last = .{ .eye = position, .scroll = scroll, .seconds = sky.seconds };
+        n.last = .{ .eye = position, .scroll = scroll, .seconds = at.seconds };
     }
 
     fn tick(n: *Nature, m: *Mixer, now: Now) void {
@@ -1032,7 +1032,7 @@ const Plain = struct {
         for (0..out.len / (2 * frames)) |i| {
             const t = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(fps));
             const eye = from + Vec3{ speed * t, 0, 0 };
-            p.f.update(&p.m, eye, eye + Vec3{ 0, 0, -1 }, .{ .seconds = t, .time_of_day = 7, .weather = .{ .wind_speed = p.breeze } }, walking, 1 / @as(f32, @floatFromInt(fps)));
+            p.f.update(&p.m, eye, eye + Vec3{ 0, 0, -1 }, .{ .hour = 7, .seconds = t, .wind_speed = p.breeze, .wind_direction = 0 }, walking, 1 / @as(f32, @floatFromInt(fps)));
             p.m.mix(out[2 * frames * i ..][0 .. 2 * frames]);
         }
     }
