@@ -1,12 +1,13 @@
 const std = @import("std");
 const bagel = @import("bagel");
 const math = bagel.math;
+const Window = @import("windows").Window;
 const film = @import("film.zig");
 
 const upright: math.Quat = .{ 0, 0, 0, 1 };
 const placed = @embedFile("placed");
 const panes = @embedFile("panes");
-var door_pane: struct { i: usize, rest: bagel.Pane } = undefined;
+var door_pane: struct { i: usize, rest: bagel.Glazing } = undefined;
 
 const Part = struct { id: bagel.InstanceId, rest: bagel.Instance };
 var leaf: ?Part = null;
@@ -54,15 +55,15 @@ pub fn build(app: *bagel.App) !void {
         part.* = .{ .id = try app.addInstance(mesh, instances[0]), .rest = instances[0] };
     }
     const count = std.mem.readInt(u32, panes[0..4], .little);
-    const list = try app.allocator.alloc(bagel.Pane, count);
+    const list = try app.allocator.alloc(Window, count);
     defer app.allocator.free(list);
     for (list, 0..) |*p, i| {
         var v: [16]f32 = undefined;
         @memcpy(std.mem.asBytes(&v), panes[4 + 64 * i ..][0..64]);
-        p.* = .{ .corner = v[0..3].*, .across = v[3..6].*, .up = v[6..9].*, .sheets = v[9], .map = v[10..14].*, .dirt = v[14], .screen = v[15] };
+        p.* = .{ .glazing = .{ .corner = v[0..3].*, .across = v[3..6].*, .up = v[6..9].*, .sheets = v[9], .screen = v[15] }, .map = v[10..14].*, .dirt = v[14] };
     }
-    try app.drawPanes(list, panes[4 + 64 * count ..]);
-    door_pane = .{ .i = count - 1, .rest = list[count - 1] };
+    try app.extras().windows.add(app, list, panes[4 + 64 * count ..]);
+    door_pane = .{ .i = count - 1, .rest = list[count - 1].glazing };
 }
 
 const Look = struct {
@@ -133,7 +134,7 @@ pub fn swing(app: *bagel.App, angle: f32, press: f32) !void {
     var pane = door_pane.rest;
     pane.corner = hinge + math.rotate(turn, pane.corner - hinge);
     pane.across = math.rotate(turn, pane.across);
-    app.setPane(door_pane.i, pane);
+    app.extras().windows.move(app, door_pane.i, pane);
     for (levers) |lever| if (lever) |part| {
         now = part.rest;
         now.position = hinge + math.rotate(turn, @as(math.Vec3, part.rest.position) - hinge);

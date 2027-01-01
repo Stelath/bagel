@@ -22,6 +22,8 @@ pub const Gpu = enum { metal, vulkan, webgpu };
 
 pub const Kit = struct { target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, gpu: Gpu };
 
+pub const Shader = struct { name: []const u8, suffix: []const u8 = "", defines: []const []const u8 = &.{}, only: ?Gpu = null };
+
 pub const Package = struct {
     part: Part,
     name: []const u8,
@@ -31,6 +33,7 @@ pub const Package = struct {
     spreads: bool = false,
     planet: bool = false,
     raw: bool = false,
+    shaders: []const Shader = &.{},
 };
 
 pub const Clashes = struct {
@@ -57,6 +60,8 @@ pub const dome: Package = .{ .part = .sky, .name = "Dome", .module = "dome" };
 pub const planet: Package = .{ .part = .sky, .name = "WholePlanet", .module = "planet", .planet = true };
 pub const nature: Package = .{ .part = .extra, .name = "Nature", .module = "nature" };
 pub const footsteps: Package = .{ .part = .extra, .name = "Footsteps", .module = "footsteps" };
+pub const windows: Package = .{ .part = .extra, .name = "Windows", .module = "windows", .shaders = &.{ .{ .name = "windows" }, .{ .name = "windows", .suffix = "_rooms", .defines = &.{ "WEATHER", "ROOMS" } } } };
+pub const glass: Package = .{ .part = .extra, .name = "Glass", .module = "glass", .shaders = &.{ .{ .name = "glass" }, .{ .name = "glass", .suffix = "_weather", .defines = &.{"WEATHER"} } } };
 pub const shading = [_]Package{ realistic, haze, dust, daylight, lamps, cel, layered, people, plain, varied, dome, planet };
 
 pub fn clash(use: []const Package, clashes: Clashes) ?[2]Package {
@@ -105,9 +110,11 @@ pub fn source(arena: std.mem.Allocator, use: []const Package, clashes: Clashes) 
 pub fn steps(arena: std.mem.Allocator, use: []const Package) ![]const u8 {
     var out: std.Io.Writer.Allocating = .init(arena);
     const w = &out.writer;
-    try w.writeAll("const Step = @import(\"bagel\").Step;\n");
+    try w.writeAll("const bagel = @import(\"bagel\");\npub const Extras = struct {");
+    for (use) |p| if (p.part == .extra) try w.print(" {f}: bagel.LayerOf(@import(\"{s}\")) = .{{}},", .{ std.zig.fmtId(p.module), p.module });
+    try w.writeAll(" };\n");
     for ([_]Part{ .rebuild, .between }) |part| {
-        try w.print("pub const {t}: []const Step = &.{{", .{part});
+        try w.print("pub const {t}: []const bagel.Step = &.{{", .{part});
         for (use) |p| if (p.part == part) try w.print(" @import(\"{s}\").{f},", .{ p.module, std.zig.fmtId(p.name) });
         try w.writeAll(" };\n");
     }
@@ -123,8 +130,9 @@ test "steps are listed for the engine" {
     try std.testing.expectEqual(null, clash(&.{ one, cel, two }, .{ .rebuild = .first }));
     const three: Package = .{ .part = .between, .name = "more", .module = "vendor" };
     try std.testing.expectEqual(null, clash(&.{ one, three }, .{}));
-    try std.testing.expect(std.mem.endsWith(u8, try steps(arena.allocator(), &.{}), "pub const rebuild: []const Step = &.{ };\npub const between: []const Step = &.{ };\n"));
-    try std.testing.expect(std.mem.endsWith(u8, try steps(arena.allocator(), &.{ one, cel, two, three }), "pub const rebuild: []const Step = &.{ @import(\"vendor\").sharp, @import(\"mine\").own, };\npub const between: []const Step = &.{ @import(\"vendor\").more, };\n"));
+    try std.testing.expect(std.mem.endsWith(u8, try steps(arena.allocator(), &.{}), "pub const Extras = struct { };\npub const rebuild: []const bagel.Step = &.{ };\npub const between: []const bagel.Step = &.{ };\n"));
+    try std.testing.expect(std.mem.endsWith(u8, try steps(arena.allocator(), &.{ one, cel, two, three }), "pub const rebuild: []const bagel.Step = &.{ @import(\"vendor\").sharp, @import(\"mine\").own, };\npub const between: []const bagel.Step = &.{ @import(\"vendor\").more, };\n"));
+    try std.testing.expect(std.mem.indexOf(u8, try steps(arena.allocator(), &.{ nature, one, glass }), "pub const Extras = struct { nature: bagel.LayerOf(@import(\"nature\")) = .{}, glass: bagel.LayerOf(@import(\"glass\")) = .{}, };\n") != null);
 }
 
 test "a game's parts are the engine's until a package does one" {

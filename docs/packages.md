@@ -43,8 +43,26 @@ bagel.addGame(b, .{ .name = "hike", .root = b.path("game.zig"), .use = &.{ bagel
 | --- | --- |
 | `bagel.nature` | The [sound of the open air](audio.md): wind, water, rain, thunder, birds, insects |
 | `bagel.footsteps` | The sound of walking, by what is underfoot |
+| `bagel.glass` | [Bottles, lenses and thick panes](#lamps-and-dust) that bend and mirror |
+| `bagel.windows` | [Flat windows](#lamps-and-dust) that mirror and carry dirt |
 
-An extra gets the engine's core modules, `audio`, `math` and `world_format`, and nothing else, so it cannot reach into the engine or into another extra: the game passes one what the other knows. For one of your own, `.{ .part = .extra, .name = "Forge", .module = "forge", .file = b.path("forge.zig") }`.
+An extra gets what a game gets, `bagel`, and the core modules `audio`, `math` and `world_format`. The engine's inner files and other extras are out of its reach: the game passes one what the other knows. For one of your own, `.{ .part = .extra, .name = "Forge", .module = "forge", .file = b.path("forge.zig") }`.
+
+### Extras that draw
+
+An extra that draws has a public `Layer`, a struct whose fields all have defaults, and a function in it for each moment of a frame it takes part in. A game finds it as `app.extras().forge`.
+
+| Moment | When it is called | What it may do |
+| --- | --- | --- |
+| `shadow(layer, stage)` | After the shadows and the bounced light, before anything has its colour | Work out light of its own. `stage.mirror` draws what flat glazing mirrors |
+| `colour(layer, stage)` | After all that is solid has its colour, before the water | Draw onto `stage.colour` |
+| `seeThrough(layer, stage)` | After the water, before the lens | Draw a new picture from `stage.colour` and `stage.depth` and put it in their place |
+
+`bagel.Stage` holds the device, the frame, the camera, the light and the pictures so far. `stage.renewed` changes when those pictures are made anew, as after a change of size; what an extra made to fit them has to go then. `stage.passes.label` names a pass for `--passes`, one call for each. A `deinit(layer, device, allocator)` is called at the end.
+
+Its shaders lie beside its file and are listed in its package, `.shaders = &.{.{ .name = "forge" }}`; the extra reads one with `@embedFile("shaders/forge")`. They can import the engine's.
+
+The list of extras is fixed when the game is built. A frame calls them directly, in the order of `use`, and a game that lists none has no trace of them.
 
 ## Finishes
 
@@ -94,7 +112,7 @@ app.environment.dust = &dust;
 
 Every surface answers a lamp as it does the sun, so finishes and cartoons work under them. The 16 lamps whose light is nearest the camera are lit and the 4 nearest boxes of dust drawn; a box with `puff` thins out from its middle, for breath or gas. A lamp casts no shadow: give it no more `reach` than its room, or a way to face. The shaft and the motes follow the sun's own shadows, through whatever window or hole there is.
 
-Glass is no package but a pass of its own, which a game has once it calls `addGlass` or `addBakedGlass`. Pieces show through each other, bend, tint and blur what is behind them and mirror what is before them. `moveGlass` puts one elsewhere, or away. They cast no shadow, and the lens's blur takes them for as far off as what is behind them. For flat windows, `drawPanes` costs less: a pane mirrors the light about it and carries dirt, but bends nothing. Rooms get the less light through one for its sheets and for an insect screen before it (`Pane.screen`); without ray tracing the sun's own patches on the floor do not, yet.
+Glass is an [extra](#extras), `bagel.glass`, which draws once a game adds a piece: `app.extras().glass.add(app, mesh, .{}, &.{place})`, or `addBaked` with the name of a mesh. Pieces show through each other, bend, tint and blur what is behind them and mirror what is before them. `move` puts one elsewhere, or away. They cast no shadow, and the lens's blur takes them for as far off as what is behind them. For flat windows, `bagel.windows` costs less: `app.extras().windows.add(app, windows, dirt)` draws panes that mirror the light about them and carry dirt, but bend nothing, and `move` swings one with its door. Rooms get the less light through one for its sheets and for an insect screen before it (`Glazing.screen`); without ray tracing the sun's own patches on the floor do not, yet. That holds for any flat glazing, drawn or not: `app.addGlazing` is all the light needs.
 
 ## A planet
 

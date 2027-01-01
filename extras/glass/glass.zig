@@ -1,9 +1,9 @@
 const std = @import("std");
-const gpu = @import("../gpu.zig");
+const bagel = @import("bagel");
 const math = @import("math");
-const lod = @import("lod.zig");
-const shared = @import("shared.zig");
-const mesh = @import("mesh.zig");
+const gpu = bagel.gpu;
+const Instance = bagel.Instance;
+const Vertex = bagel.Vertex;
 
 pub const Glass = struct {
     colour: [3]f32 = .{ 0.93, 0.96, 0.94 },
@@ -13,16 +13,16 @@ pub const Glass = struct {
     round: bool = false,
 };
 
-pub const GlassId = u32;
+pub const Id = u32;
 
-pub const Uniform = extern struct {
+const Uniform = extern struct {
     place: [4]f32,
     rotation: [4]f32,
     colour: [4]f32,
     body: [4]f32,
 };
 
-pub const max_groups = 6;
+const max_groups = 6;
 const own_bindings = [_]gpu.Binding{ .uniform, .uniform, .texture, .texture };
 
 const Piece = struct {
@@ -33,14 +33,13 @@ const Piece = struct {
     glass: Glass,
     box: Box,
     placed: Box,
-    groups: [2][3]gpu.BindGroup = undefined,
 };
 
-pub const Box = struct {
+const Box = struct {
     middle: math.Vec3,
     half: [3]math.Vec3,
 
-    fn of(vertices: []const mesh.Vertex) Box {
+    fn of(vertices: []const Vertex) Box {
         var lo: math.Vec3 = @splat(std.math.inf(f32));
         var hi: math.Vec3 = @splat(-std.math.inf(f32));
         for (vertices) |v| {
@@ -51,7 +50,7 @@ pub const Box = struct {
         return .{ .middle = lo + h, .half = .{ .{ h[0], 0, 0 }, .{ 0, h[1], 0 }, .{ 0, 0, h[2] } } };
     }
 
-    fn at(b: Box, i: shared.Instance) Box {
+    fn at(b: Box, i: Instance) Box {
         const scale: math.Vec3 = @splat(i.scale);
         var to: Box = .{ .middle = @as(math.Vec3, i.position) + math.rotate(i.rotation, b.middle) * scale, .half = undefined };
         for (&to.half, b.half) |*h, from| h.* = math.rotate(i.rotation, from) * scale;
@@ -75,7 +74,7 @@ pub const Box = struct {
     }
 };
 
-pub const Seen = struct {
+const Seen = struct {
     piece: u32,
     at: [2]f32,
     radius: f32,
@@ -92,66 +91,62 @@ pub const Seen = struct {
 pub const Layer = struct {
     pieces: std.ArrayList(Piece) = .empty,
     seen: std.ArrayList(Seen) = .empty,
-    pipelines: [2]gpu.RenderPipeline,
-    copy: gpu.RenderPipeline,
+    pipelines: ?struct { copy: gpu.RenderPipeline, glass: [2]gpu.RenderPipeline } = null,
+    pictures: ?struct { colour: [2]gpu.Texture, depth: gpu.Texture } = null,
+    under: std.ArrayList(Under) = .empty,
+    renewed: u32 = 0,
     on: bool = true,
 
-    pub const Target = struct {
-        colour: [2]gpu.Texture,
-        depth: gpu.Texture,
-        copies: [2][3]gpu.BindGroup,
-        tone: [2]gpu.BindGroup,
-        meter: [2]gpu.BindGroup,
-    };
-    pub const Under = struct { colour: gpu.Texture, depth: gpu.Texture };
+    const Under = struct { colour: gpu.Texture, depth: gpu.Texture, copies: [3]gpu.BindGroup, pieces: [][3]gpu.BindGroup };
 
-    pub fn init(d: *gpu.Device, comptime sky: anytype) !Layer {
-        var self: Layer = .{ .pipelines = undefined, .copy = try d.createRenderPipeline(.{
-            .module = try d.createShaderModule(@embedFile("shaders/watercopy")),
-            .vertex_entry = "vs_main",
-            .fragment_entry = "fs_main",
-            .color_format = .rgba16_float,
-            .depth = .{ .compare = .always, .write = false },
-            .cull_mode = .none,
-            .bindings = &.{.texture},
-        }) };
-        for (&self.pipelines, [_][]const u8{ @embedFile("shaders/glass"), @embedFile("shaders/glass_weather") }) |*p, code| p.* = try d.createRenderPipeline(.{
-            .module = try d.createShaderModule(code),
-            .vertex_entry = "vs_main",
-            .fragment_entry = "fs_main",
-            .vertex = .{ .stride = @sizeOf(mesh.Vertex), .attributes = &.{
-                .{ .format = .float32x3, .offset = @offsetOf(mesh.Vertex, "position"), .location = 0 },
-                .{ .format = .float32x3, .offset = @offsetOf(mesh.Vertex, "normal"), .location = 1 },
-            } },
-            .color_format = .rgba16_float,
-            .depth = .{ .compare = .greater, .write = true },
-            .cull_mode = .back,
-            .bindings = &(own_bindings ++ sky),
-        });
-        return self;
-    }
-
-    pub fn deinit(self: *Layer, allocator: std.mem.Allocator) void {
+    pub fn deinit(self: *Layer, d: *gpu.Device, allocator: std.mem.Allocator) void {
+        self.forget(d, allocator);
+        self.under.deinit(allocator);
         self.pieces.deinit(allocator);
         self.seen.deinit(allocator);
     }
 
-    pub fn add(self: *Layer, d: *gpu.Device, allocator: std.mem.Allocator, m: mesh.Mesh, glass: Glass, instances: []const shared.Instance) !GlassId {
+    pub fn add(self: *Layer, app: *bagel.App, m: bagel.Mesh, glass: Glass, instances: []const Instance) !Id {
+        try m.validate();
+        const d = app.renderer.device;
+        const allocator = app.allocator;
         const vertices = try upload(d, std.mem.sliceAsBytes(m.vertices), .{ .vertex = true, .copy_dst = true });
         const indices = try upload(d, std.mem.sliceAsBytes(m.indices), .{ .index = true, .copy_dst = true });
-        const args = try upload(d, std.mem.asBytes(&shared.DrawArgs{ .index_count = @intCast(m.indices.len), .instance_count = 1 }), .{ .indirect = true, .copy_dst = true });
+        const args = try upload(d, std.mem.asBytes(&bagel.DrawArgs{ .index_count = @intCast(m.indices.len), .instance_count = 1 }), .{ .indirect = true, .copy_dst = true });
         try self.pieces.ensureUnusedCapacity(allocator, instances.len);
         try self.seen.ensureTotalCapacity(allocator, self.pieces.items.len + instances.len);
-        const first: GlassId = @intCast(self.pieces.items.len);
+        self.forget(d, allocator);
+        const first: Id = @intCast(self.pieces.items.len);
         for (instances, first..) |i, id| {
             const uniform = try d.createBuffer(.{ .size = @sizeOf(Uniform), .usage = .{ .uniform = true, .copy_dst = true } });
             self.pieces.appendAssumeCapacity(.{ .vertices = vertices, .indices = indices, .args = args, .uniform = uniform, .glass = glass, .box = .of(m.vertices), .placed = undefined });
-            self.move(d, @intCast(id), i);
+            self.place(d, @intCast(id), i);
         }
         return first;
     }
 
-    pub fn move(self: *Layer, d: *gpu.Device, id: GlassId, to: shared.Instance) void {
+    pub fn addBaked(self: *Layer, app: *bagel.App, mesh_name: []const u8, glass: Glass, instances: []const Instance) !Id {
+        const m = try app.readMesh(app.allocator, mesh_name);
+        defer app.allocator.free(m.vertices);
+        defer app.allocator.free(m.indices);
+        return self.add(app, m, glass, instances);
+    }
+
+    pub fn move(self: *Layer, app: *bagel.App, id: Id, to: Instance) error{InvalidGlass}!void {
+        if (id >= self.pieces.items.len) return error.InvalidGlass;
+        self.place(app.renderer.device, id, to);
+    }
+
+    pub fn seeThrough(self: *Layer, stage: *bagel.Stage) !void {
+        if (self.pieces.items.len == 0) return;
+        if (self.renewed != stage.renewed) self.forget(stage.device, stage.allocator);
+        const under = try self.below(stage);
+        if (!self.prepare(stage.view, math.normalize(stage.ray[0]), math.normalize(stage.ray[1]), stage.ray[2])) return;
+        for (0..self.passes()) |_| stage.passes.label("glass");
+        stage.colour = self.pictures.?.colour[self.draw(stage.frame, under, stage.weather)];
+    }
+
+    fn place(self: *Layer, d: *gpu.Device, id: Id, to: Instance) void {
         const p = &self.pieces.items[id];
         const glass = p.glass;
         d.writeBuffer(p.uniform, 0, std.mem.asBytes(&Uniform{
@@ -163,24 +158,38 @@ pub const Layer = struct {
         p.placed = p.box.at(to);
     }
 
-    pub fn target(self: *Layer, d: *gpu.Device, size: [2]u32, view: gpu.Buffer, under: [2]Under, sky: anytype, readers: anytype) !Target {
-        var t: Target = undefined;
-        for (&t.colour) |*c| c.* = try d.createTexture(.{ .width = size[0], .height = size[1], .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true, .copy_src = true } });
-        t.depth = try d.createTexture(.{ .width = size[0], .height = size[1], .format = .depth32_float, .usage = .{ .render_target = true } });
-        for (&t.tone, &t.meter, t.colour) |*tone, *meter, c| {
-            tone.* = try d.createBindGroup(readers.tone, &.{ .{ .buffer = readers.tone_uniform }, .{ .texture = c }, .{ .buffer = readers.adapted } });
-            meter.* = try d.createBindGroup(readers.meter, &.{ .{ .buffer = readers.tone_uniform }, .{ .texture = c }, .{ .buffer = readers.adapted } });
-        }
-        for (under, 0..) |u, wet| for ([_]gpu.Texture{ u.colour, t.colour[0], t.colour[1] }, 0..) |source, k| {
-            t.copies[wet][k] = try d.createBindGroup(self.copy, &.{.{ .texture = source }});
-            for (self.pieces.items) |*p| p.groups[wet][k] = try d.createBindGroup(self.pipelines[0], &([_]gpu.Resource{
-                .{ .buffer = view }, .{ .buffer = p.uniform }, .{ .texture = source }, .{ .texture = u.depth },
-            } ++ sky));
-        };
-        return t;
+    fn forget(self: *Layer, d: *gpu.Device, allocator: std.mem.Allocator) void {
+        for (self.under.items) |u| allocator.free(u.pieces);
+        self.under.clearRetainingCapacity();
+        if (self.pictures) |p| for ([_]gpu.Texture{ p.colour[0], p.colour[1], p.depth }) |texture| d.destroyTexture(texture);
+        self.pictures = null;
     }
 
-    pub fn prepare(self: *Layer, v: lod.View, right: math.Vec3, up: math.Vec3, forward: math.Vec3) bool {
+    fn below(self: *Layer, stage: *const bagel.Stage) !Under {
+        for (self.under.items) |u| if (std.meta.eql(u.colour, stage.colour) and std.meta.eql(u.depth, stage.depth)) return u;
+        const d = stage.device;
+        if (self.pipelines == null) self.pipelines = .{ .copy = try copyPipeline(d), .glass = .{ try glassPipeline(d, @embedFile("shaders/glass")), try glassPipeline(d, @embedFile("shaders/glass_weather")) } };
+        if (self.pictures == null) {
+            self.pictures = .{ .colour = .{ try picture(stage, .rgba16_float), try picture(stage, .rgba16_float) }, .depth = try picture(stage, .depth32_float) };
+            self.renewed = stage.renewed;
+        }
+        const pipelines = self.pipelines.?;
+        const made = self.pictures.?.colour;
+        const light = stage.light.resources();
+        try self.under.ensureUnusedCapacity(stage.allocator, 1);
+        var u: Under = .{ .colour = stage.colour, .depth = stage.depth, .copies = undefined, .pieces = try stage.allocator.alloc([3]gpu.BindGroup, self.pieces.items.len) };
+        errdefer stage.allocator.free(u.pieces);
+        for ([_]gpu.Texture{ stage.colour, made[0], made[1] }, 0..) |source, k| {
+            u.copies[k] = try d.createBindGroup(pipelines.copy, &.{.{ .texture = source }});
+            for (self.pieces.items, u.pieces) |p, *groups| groups[k] = try d.createBindGroup(pipelines.glass[0], &([_]gpu.Resource{
+                .{ .buffer = stage.uniform }, .{ .buffer = p.uniform }, .{ .texture = source }, .{ .texture = stage.depth },
+            } ++ light));
+        }
+        self.under.appendAssumeCapacity(u);
+        return u;
+    }
+
+    fn prepare(self: *Layer, v: bagel.LodView, right: math.Vec3, up: math.Vec3, forward: math.Vec3) bool {
         self.seen.clearRetainingCapacity();
         if (!self.on) return false;
         pieces: for (self.pieces.items, 0..) |p, i| {
@@ -212,21 +221,23 @@ pub const Layer = struct {
         return all.len > 0;
     }
 
-    pub fn draw(self: *const Layer, frame: *gpu.Frame, t: Target, wet: bool, weather: bool) usize {
+    fn draw(self: *const Layer, frame: *gpu.Frame, under: Under, weather: bool) usize {
+        const pipelines = self.pipelines.?;
+        const pictures = self.pictures.?;
         var rest = self.seen.items;
         var source: usize = 0;
         var group: usize = 1;
         while (rest.len > 0) : (group += 1) {
             const n = if (group == max_groups) rest.len else apart(rest);
             const to: usize = if (source == 1) 1 else 0;
-            var pass = frame.beginRenderPass(.{ .color = .{ .texture = t.colour[to] }, .depth = .{ .texture = t.depth } });
-            pass.setPipeline(self.copy);
-            pass.setBindGroup(t.copies[@intFromBool(wet)][source]);
+            var pass = frame.beginRenderPass(.{ .color = .{ .texture = pictures.colour[to] }, .depth = .{ .texture = pictures.depth } });
+            pass.setPipeline(pipelines.copy);
+            pass.setBindGroup(under.copies[source]);
             pass.draw(3, 1);
-            pass.setPipeline(self.pipelines[@intFromBool(weather)]);
+            pass.setPipeline(pipelines.glass[@intFromBool(weather)]);
             for (rest[0..n]) |s| {
                 const p = self.pieces.items[s.piece];
-                pass.setBindGroup(p.groups[@intFromBool(wet)][source]);
+                pass.setBindGroup(under.pieces[s.piece][source]);
                 pass.setVertexBuffer(p.vertices);
                 pass.setIndexBuffer(p.indices);
                 pass.drawIndexedIndirect(p.args, 0);
@@ -238,7 +249,7 @@ pub const Layer = struct {
         return source - 1;
     }
 
-    pub fn passes(self: *const Layer) usize {
+    fn passes(self: *const Layer) usize {
         var rest = self.seen.items;
         var count: usize = 0;
         while (rest.len > 0) {
@@ -249,9 +260,42 @@ pub const Layer = struct {
     }
 };
 
-pub fn apart(seen: []const Seen) usize {
+fn apart(seen: []const Seen) usize {
     for (seen[1..], 1..) |s, i| for (seen[0..i]) |before| if (s.covers(before)) return i;
     return seen.len;
+}
+
+fn copyPipeline(d: *gpu.Device) !gpu.RenderPipeline {
+    return d.createRenderPipeline(.{
+        .module = try d.createShaderModule(bagel.Stage.copy_shader),
+        .vertex_entry = "vs_main",
+        .fragment_entry = "fs_main",
+        .color_format = .rgba16_float,
+        .depth = .{ .compare = .always, .write = false },
+        .cull_mode = .none,
+        .bindings = &.{.texture},
+    });
+}
+
+fn glassPipeline(d: *gpu.Device, code: []const u8) !gpu.RenderPipeline {
+    return d.createRenderPipeline(.{
+        .module = try d.createShaderModule(code),
+        .vertex_entry = "vs_main",
+        .fragment_entry = "fs_main",
+        .vertex = .{ .stride = @sizeOf(Vertex), .attributes = &.{
+            .{ .format = .float32x3, .offset = @offsetOf(Vertex, "position"), .location = 0 },
+            .{ .format = .float32x3, .offset = @offsetOf(Vertex, "normal"), .location = 1 },
+        } },
+        .color_format = .rgba16_float,
+        .depth = .{ .compare = .greater, .write = true },
+        .cull_mode = .back,
+        .bindings = &(own_bindings ++ bagel.Stage.light_bindings),
+    });
+}
+
+fn picture(stage: *const bagel.Stage, format: gpu.TextureFormat) !gpu.Texture {
+    const colour = format != .depth32_float;
+    return stage.device.createTexture(.{ .width = stage.size[0], .height = stage.size[1], .format = format, .usage = .{ .render_target = true, .sampled = colour, .copy_src = colour } });
 }
 
 fn upload(d: *gpu.Device, bytes: []const u8, usage: gpu.BufferUsage) !gpu.Buffer {
@@ -280,4 +324,12 @@ test "pieces that cover each other are drawn one after the other" {
     };
     try std.testing.expectEqual(2, apart(&seen));
     try std.testing.expectEqual(1, apart(seen[2..]));
+}
+
+test "the shader reads a piece as it is written" {
+    inline for (.{ "metal", "spirv", "wgsl" }) |format| {
+        const reflection = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, @embedFile("reflection/glass/" ++ format), .{});
+        defer reflection.deinit();
+        try bagel.expectLayout(Uniform, reflection.value, "piece");
+    }
 }

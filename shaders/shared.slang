@@ -1266,11 +1266,10 @@ float bareCover(float2 p, float weight) {
     return smoothstep(0.14, 0.46, weight + 0.16 * (valueNoise(p * 2, 1024, 136) - 0.5));
 }
 
-struct Pane {
+struct Glazing {
     float4 corner;
     float4 across;
     float4 up;
-    float4 map;
 };
 
 float paneMirrors(float sheets, float slant) {
@@ -1283,7 +1282,7 @@ float screenPasses(float share, float slant) {
     return pow(1 - share, 1 / max(slant, 0.12));
 }
 
-float3 facing(Pane p, float3 eye) {
+float3 facing(Glazing p, float3 eye) {
     float3 n = normalize(cross(p.across.xyz, p.up.xyz));
     return dot(eye - p.corner.xyz, n) < 0 ? -n : n;
 }
@@ -1293,10 +1292,10 @@ struct MirrorOut {
     float3 world : WORLD;
     nointerpolation uint pane : PANE;
 
-    __init(View view, StructuredBuffer<Pane> panes, uint vid) {
+    __init(View view, StructuredBuffer<Glazing> glazing, uint vid) {
         static const float2 corners[6] = { float2(0, 0), float2(1, 0), float2(1, 1), float2(0, 0), float2(1, 1), float2(0, 1) };
         pane = vid / 6;
-        Pane p = panes[pane];
+        Glazing p = glazing[pane];
         world = p.corner.xyz + corners[vid % 6].x * p.across.xyz + corners[vid % 6].y * p.up.xyz;
         position = projectRelative(view, world - view.eye.xyz);
     }

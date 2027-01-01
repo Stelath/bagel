@@ -11,6 +11,14 @@ pub const View = struct {
     threshold_px: f32,
     relax: f32 = 0,
     near: f32,
+
+    pub fn sees(v: View, min: math.Vec3, max: math.Vec3) bool {
+        for (v.planes) |p| {
+            const corner: math.Vec3 = .{ if (p[0] >= 0) max[0] else min[0], if (p[1] >= 0) max[1] else min[1], if (p[2] >= 0) max[2] else min[2] };
+            if (math.dot(math.xyz(p), corner) + p[3] < 0) return false;
+        }
+        return true;
+    }
 };
 
 pub const Far = struct {
