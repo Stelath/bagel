@@ -1,5 +1,3 @@
-// The noise a plume is torn by (src/render/plume.zig), once: a tile of it that repeats. x from 0 in a crease to 1 on a bulge, as
-// the tops of clouds have them; yzw a push any way that nowhere draws together or apart.
 import shared;
 import plume;
 
@@ -11,7 +9,6 @@ float3 point(int3 c, int n) {
     return float3(hash01(k, 201), hash01(k, 202), hash01(k, 203));
 }
 
-/// One less the way to the nearest of points strewn one to a cell, `n` cells a side.
 float bulges(float3 p, int n) {
     p *= float(n);
     int3 c = int3(floor(p));
@@ -24,7 +21,6 @@ float bulges(float3 p, int n) {
     return 1 - saturate(sqrt(near));
 }
 
-/// The slope of smooth noise `n` cells a side, by cell.
 float3 slope(float3 p, int n, uint seed) {
     p *= float(n);
     int3 i = int3(floor(p));

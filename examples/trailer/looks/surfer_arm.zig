@@ -1,7 +1,5 @@
 const person = @import("person");
 
-/// The surfer's left arm, held out: he lies on the air behind it, so that nothing but the arm comes before the lens however it is turned about
-/// the shoulder.
 pub const look: person.Look = blk: {
     var him = @import("surfer.zig").look;
     him.skin.wet = 0.7;

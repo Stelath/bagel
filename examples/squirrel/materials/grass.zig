@@ -1,5 +1,3 @@
-//! Blades of grass.
-
 const material = @import("material");
 const herb = @import("herb.zig");
 

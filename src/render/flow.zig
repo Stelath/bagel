@@ -1,9 +1,3 @@
-//! The air about the eye: a box of cells, 16 by 8 by 16 metres, that the wind blows through, that flying matter drags along
-//! with it and is carried by, and that holds what hangs in it: powder, dust, mist. Incompressible, so that a jet of snow
-//! rolls up at its edges as it slows (shaders/flowstep.slang, flowpress.slang). Light goes through it to all that lies in it
-//! and behind it (flowlight.slang), and the view goes through it from inside (flowfrost.slang). It runs while there are
-//! grains about (grains.zig); a shader gives it matter and push by adding to `handed` (`FLOW_WORDS` in shaders/flow.slang).
-
 const std = @import("std");
 const gpu = @import("../gpu.zig");
 const math = @import("../math/math.zig");
@@ -14,12 +8,9 @@ const cells = size[0] * size[1] * size[2];
 const cell = 0.125;
 const words = 6;
 const frost = [3]u32{ 320, 180, 48 };
-/// The box goes with the eye by this many cells at a time.
 const stride = 8;
-/// Turns the pressure is gone over, red and black.
 const turns = 8;
 
-/// Mirrors `Flow` in shaders/flow.slang.
 pub const Row = extern struct {
     corner: [4]f32 = @splat(0),
     was: [4]f32 = @splat(0),
@@ -38,20 +29,15 @@ pub const Row = extern struct {
 pub const Flow = struct {
     row: Row = .{},
     uniform: gpu.Buffer,
-    /// What flying matter does to it, `words` a cell; whoever adds to it does so for the next frame.
     handed: gpu.Buffer,
-    /// Metres a second, and how thick what hangs is, a metre: the last frame's until `blow` is through.
     air: gpu.Texture,
-    /// How light reaches each cell, and what the view sees before each of its slices, from `light` on.
     lit: gpu.Texture,
     frost: gpu.Texture,
-    /// Linear, clamped to the edges.
     sampler: gpu.Sampler,
     next: gpu.Texture,
     thick: gpu.Texture,
     projection: Projection,
     step: gpu.ComputePipeline,
-    /// Without and with weather.
     light_pipelines: [2]gpu.ComputePipeline,
     frost_pipelines: [2]gpu.ComputePipeline,
     step_group: ?gpu.BindGroup = null,
@@ -89,7 +75,6 @@ pub const Flow = struct {
         for ([_]gpu.Buffer{ self.uniform, self.handed, self.projection.buffer }) |b| d.destroyBuffer(b);
     }
 
-    /// Sets the box about `eye`, most of it ahead, for this frame.
     pub fn place(self: *Flow, d: *gpu.Device, eye: math.Vec3, forward: math.Vec3, seconds: f32, wind: [3]f32, scene: [2]f32, known: bool, solids: u32) void {
         const r = &self.row;
         r.was = r.corner;
@@ -99,7 +84,6 @@ pub const Flow = struct {
             r.corner[a] = @round((middle - cell * @as(f32, @floatFromInt(size[a])) / 2) / by) * by;
         }
         r.moved = @intFromBool(!std.meta.eql(r.was, r.corner));
-        // Hanging matter thins out in some seconds.
         r.wind = .{ wind[0], wind[1], wind[2], 0.25 };
         r.scene = scene;
         r.seconds = seconds;
@@ -109,7 +93,6 @@ pub const Flow = struct {
         d.writeBuffer(self.uniform, 0, std.mem.asBytes(r));
     }
 
-    /// The air a frame on, after what flies has handed it all it does.
     pub fn blow(self: *Flow, d: *gpu.Device, frame: *gpu.Frame, r: *render.Renderer, before: gpu.Buffer, depth: gpu.Texture, depth_new: bool, solids: gpu.Buffer) !void {
         if (self.step_group == null or depth_new)
             self.step_group = try d.createBindGroup(self.step, &.{ .{ .buffer = self.uniform }, .{ .buffer = before }, .{ .texture = depth }, .{ .buffer = solids }, .{ .texture = self.air }, .{ .sampler = self.sampler }, .{ .buffer = self.handed }, .{ .texture = self.next }, .{ .texture = self.thick } });
@@ -118,7 +101,6 @@ pub const Flow = struct {
         self.row.fresh = 0;
     }
 
-    /// The light in it and what `view` sees of it, once the frame's shadows are drawn.
     pub fn light(self: *Flow, d: *gpu.Device, frame: *gpu.Frame, r: *render.Renderer, view: gpu.Buffer, weather: bool) !void {
         if (self.light_groups == null) {
             var lights: [2]gpu.BindGroup = undefined;
@@ -147,12 +129,10 @@ pub fn compute(d: *gpu.Device, code: []const u8, own: []const gpu.Binding, sky_b
     return d.createComputePipeline(.{ .module = try d.createShaderModule(code), .entry = "cs_main", .workgroup_size = 64, .bindings = all[0 .. own.len + sky_bindings.len] });
 }
 
-/// Red-black pressure solve shared by the camera air box and the waterfall's larger grid.
 pub const Projection = struct {
     buffer: gpu.Buffer,
     pipelines: [4]gpu.ComputePipeline,
     groups: [4]gpu.BindGroup,
-    /// Turns it is gone over, red and black.
     turns: u32 = turns,
 
     pub fn init(d: *gpu.Device, uniform: gpu.Buffer, next: gpu.Texture, air: gpu.Texture, count: u32, comptime variant: []const u8) !Projection {

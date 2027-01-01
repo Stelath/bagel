@@ -1,9 +1,3 @@
-//! A plunging wave that breaks along its crest, to be seen from inside its tube as well as from outside. The sea's height
-//! field cannot turn over; this is a body of its own. As it breaks at an even speed along its crest it looks the same to whoever goes along, so
-//! each place along the crest shows one age of a wave that turns over all at once (src/render/breaker.zig, the exact equations
-//! of ideal water). Its ages lie one after the other in a texture that holds how far the surface is and which water is there
-//! (shaders/plungefill.slang, once), and shaders/plungeview.slang marches the sightlines through it.
-//! A sea asks for one with `plunge`; without, nothing here is made or run.
 const std = @import("std");
 const gpu = @import("../gpu.zig");
 const Renderer = @import("renderer.zig").Renderer;
@@ -13,20 +7,13 @@ const sky = @import("sky.zig");
 const R = gpu.Resource;
 
 pub const Settings = struct {
-    /// Where its lip comes down when the clock is at 0, along x and z.
     at: [2]f32 = .{ 0, 0 },
-    /// The way it rolls, radians from +x towards +z. Seen along it, it breaks towards the left; `peel` below 0 for the right.
     direction: f32 = 0,
-    /// Metres from its foot to its crest.
     height: f32 = 2.5,
-    /// Metres a second that the breaking runs along the crest.
     peel: f32 = 7,
-    /// Metres a second that it rolls on. Null for what gravity gives a wave of its size over deep water; over a reef it is slower.
     roll: ?f32 = null,
-    /// Metres before where its lip comes down that the foam begins which the wave before it has left on the water. Null for clean water.
     foam: ?f32 = null,
 
-    /// How fast the whole wave goes, metres a second along x and z: what goes along with it and with the breaking sees it stand still.
     pub fn velocity(s: Settings) [2]f32 {
         const roll = s.roll orelse @sqrt(gravity * s.height / standing) * @as(f32, @floatCast(@sqrt(std.math.tanh(shape.depth))));
         const x = @cos(s.direction);
@@ -37,31 +24,20 @@ pub const Settings = struct {
 
 const gravity = 9.81;
 const shape: breaker.Shape = .{};
-/// The mark of the water at its lip's edge. Mirrored likewise.
 const edge = 1.52;
-/// Units that the wave in the table rolls on from one age to the next. Mirrored likewise.
 const rolls = 0.04757;
-/// The mark of the water that its lip comes down on.
 const under = 3.15;
-/// How high the wave of that shape stands in the table, for those who ask before it is made.
 const standing = 0.906;
-/// Cells along, up and by age. Mirrored in shaders/plunge.slang, as are how far up they start and end.
 const cells = [3]u32{ 512, 128, breaker.ages };
-/// The ages between which its lip flies, and the slices of the shape for each of those. Mirrored likewise.
-/// shortcut: 128 MB for all of the shape, keep only the bricks near its surface before a game ships with it.
 const flies = [2]u32{ 56, 96 };
 const finer = 10;
 const slices = cells[2] + (flies[1] - flies[0]) * (finer - 1);
 const low = -0.06;
 const top = 1.22;
 
-/// Mirrors `Plunge` in shaders/plunge.slang.
 pub const Uniform = extern struct {
-    /// Where the lip comes down now: x, still level, z; and metres to a unit.
     at: [4]f32 = @splat(0),
-    /// The way it rolls along x and z, the ages a metre along its crest towards where it has broken, and the age at `at`.
     way: [4]f32 = @splat(0),
-    /// How far it has gone since last frame, along x and z; and the mark of the water where old foam begins on it, 0 for none.
     goes: [4]f32 = @splat(0),
 };
 
@@ -69,22 +45,17 @@ pub const Plunge = struct {
     landed: f32,
     high: f32,
     rows: gpu.Buffer,
-    /// Units to the surface, less than 0 in the water, and along it from there to the lip's edge.
     gap: gpu.Texture,
-    /// Which water the nearest point of the surface is.
     label: gpu.Texture,
     clamp: gpu.Sampler,
     fill: gpu.ComputePipeline,
     fill_group: gpu.BindGroup,
     filled: bool = false,
     views: [2]gpu.RenderPipeline,
-    /// For the scene it was made with.
     view: ?gpu.BindGroup = null,
     move: gpu.ComputePipeline,
     move_group: ?gpu.BindGroup = null,
-    /// How far the water that a pixel shows has come since last frame, as src/render/taa.zig takes it from a great waterfall.
     moves: ?gpu.Texture = null,
-    /// Where it was last frame.
     was: ?[2]f64 = null,
 
     pub fn init(d: *gpu.Device) !Plunge {
@@ -128,7 +99,6 @@ pub const Plunge = struct {
         self.forget(d);
     }
 
-    /// Before the scene is made anew.
     pub fn forget(self: *Plunge, d: *gpu.Device) void {
         self.view = null;
         self.move_group = null;
@@ -136,14 +106,12 @@ pub const Plunge = struct {
         self.moves = null;
     }
 
-    /// Where the wave of `s` is after `seconds`, on a sea `level` metres high.
     pub fn place(self: *Plunge, s: Settings, level: f32, seconds: f64) Uniform {
         const metres = s.height / self.high;
         const go = s.velocity();
         const at = [2]f64{ s.at[0] + go[0] * seconds, s.at[1] + go[1] * seconds };
         const was = self.was orelse at;
         self.was = at;
-        // Another wave, or another time, is none that has moved.
         const goes: [2]f64 = if (std.math.hypot(at[0] - was[0], at[1] - was[1]) < 2) .{ at[0] - was[0], at[1] - was[1] } else .{ 0, 0 };
         return .{
             .at = .{ @floatCast(at[0]), level, @floatCast(at[1]), metres },
@@ -152,7 +120,6 @@ pub const Plunge = struct {
         };
     }
 
-    /// Over `colour` and `depth`, which the sea is in, before what `scene_depth` has, the scene without any water.
     pub fn draw(self: *Plunge, r: *Renderer, frame: *gpu.Frame, colour: gpu.Texture, depth: gpu.Texture, scene_depth: gpu.Texture, weather: bool) !void {
         const sea = &r.water.?.sea.?;
         if (!self.filled) flow.run(frame, r, "wave", self.fill, self.fill_group, cells[0] * cells[1] * slices / 256);
@@ -186,7 +153,6 @@ test "the wave is as high, and its lip of the water, that is said before it is m
         tip = p;
     };
     try std.testing.expectApproxEqAbs(edge, tip[2], 0.1);
-    // The level water nearest to there, clear of the lip.
     var below = table.points[@round(table.landed)][breaker.count - 1];
     for (table.points[@round(table.landed)]) |p| if (p[2] > 2 and @abs(p[0] - breaker.Table.touch) < @abs(below[0] - breaker.Table.touch)) {
         below = p;

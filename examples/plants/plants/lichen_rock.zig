@@ -1,5 +1,3 @@
-//! Weathered granite under lichens: map lichen in yellow-green with its black rim, grey-white crusts and a few of orange.
-
 const material = @import("material");
 const smooth = material.smooth;
 const mix = material.mix;
@@ -17,14 +15,12 @@ pub fn make(m: material.Maker) !material.Surface {
     const wander: material.Bend = .{ .x = try m.scale(frayed, 0.0025), .y = try m.scale(lumps, 0.004) };
     const large = try m.cells(.{ .size = .{ 0.075, 0.075 }, .seed = 7, .bend = wander });
     const small = try m.cells(.{ .size = .{ 0.026, 0.026 }, .seed = 8, .bend = wander });
-    // The crust itself is cracked into islands a millimetre or two wide.
     const islands = try m.cells(.{ .size = .{ 0.0022, 0.0022 }, .seed = 9 });
 
     const out = try m.surface();
     for (out.height, out.color, out.roughness, lumps, veins, parts, 0..) |*h, *c, *r, l, v, s, i| {
         const crack = smooth(0.035, 0, @abs(v)) * smooth(0.2, 0.8, s);
         const id = grains.id[i];
-        // Feldspar, quartz and mica.
         const grain: material.Color = if (id < 0.55) .{ 0.225, 0.205, 0.18 } else if (id < 0.85) .{ 0.145, 0.14, 0.135 } else .{ 0.045, 0.043, 0.042 };
         c.* = shade(mix(grain, .{ 0.165, 0.15, 0.13 }, 0.4), 1 + 0.16 * l - 0.6 * crack);
         h.* = 0.006 * l + 0.0004 * grains.tilt[i] - 0.006 * crack;
@@ -32,7 +28,6 @@ pub fn make(m: material.Maker) !material.Surface {
 
         for ([_]material.Cells{ large, small }, 0..) |of, n| {
             const kind = of.id[i];
-            // Colonies stand together, and each has grown for its own time.
             const age = 0.62 * (kind * 7 - @floor(kind * 7)) + 0.34 * where[i];
             const in = age - (1 - of.inside[i]) + 0.05 * frayed[i];
             if (age < 0.2 or in < 0) continue;
@@ -44,7 +39,6 @@ pub fn make(m: material.Maker) !material.Surface {
             const gap = smooth(0.25, 0.05, islands.inside[i]);
             color = mix(color, if (yellow) .{ 0.03, 0.03, 0.022 } else shade(color, 0.45), 0.75 * gap);
             if (yellow) color = mix(color, .{ 0.022, 0.022, 0.018 }, rim);
-            // The oldest of them die from the middle.
             const bare = smooth(0.55, 0.75, in + 0.1 * frayed[i]) * @as(f32, if (n == 0) 1 else 0);
             const here = crust * (1 - 0.8 * bare);
             c.* = mix(c.*, color, here);

@@ -1,5 +1,3 @@
-//! Rubber of grips and hoses and the vinyl of a bar's pad: black, dull and dusty.
-
 const material = @import("material");
 const plastic = @import("moto_plastic.zig");
 

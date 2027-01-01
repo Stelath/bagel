@@ -1,24 +1,20 @@
-// What a plume carries, a frame on (src/render/plume.zig): gone with the air and with eddies finer than its cells, kept sharp by
-// reading it with a cubic, and filled where jets throw it up.
 import shared;
 import plume;
 
 ConstantBuffer<Plume> plume;
-Texture3D<float4> air; // this frame's
+Texture3D<float4> air;
 Texture3D<float4> matter;
 Texture3D<float4> noise;
 SamplerState clamped;
 SamplerState tiled;
 [format("rgba16f")] WTexture3D<float4> next;
 
-/// Catmull-Rom from eight blended reads, within what lies nearest; x alone, the rest as it lies between the cells.
 float4 matterAt(float3 uv, float3 size) {
     float4 plain = matter.SampleLevel(clamped, uv, 0);
     if (plain.x <= 0) return plain;
     float3 p = uv * size - 0.5, i = floor(p), f = p - i;
     float3 w0 = f * (-0.5 + f * (1 - 0.5 * f)), w1 = 1 + f * f * (-2.5 + 1.5 * f), w2 = f * (0.5 + f * (2 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f);
     float3 w12 = w1 + w2, t0 = (i - 0.5) / size, t12 = (i + 0.5 + w2 / w12) / size, t3 = (i + 2.5) / size;
-    // The corner reads weigh next to nothing and are left out.
     float sum = 0, total = 0;
     float w = w12.x * w12.y * w12.z;
     sum += w * matter.SampleLevel(clamped, t12, 0).x; total += w;
@@ -32,7 +28,6 @@ float4 matterAt(float3 uv, float3 size) {
     return float4(clamp(sum / total, 0.6 * plain.x, 1.5 * plain.x), plain.yzw);
 }
 
-/// The push of eddies `finer` than the widest, that last `turnover` seconds.
 float3 eddies(float3 p, float finer, float turnover) {
     float at = plume.scene.z / turnover, late = frac(at);
     float3 sum = 0;
@@ -58,7 +53,6 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
         v = air.SampleLevel(clamped, (p - 0.5 * dt * v.xyz - plume.corner.xyz) / side, 0);
         float3 at = (p - plume.was.xyz) / side;
         float3 carried = matter.SampleLevel(clamped, saturate(at), 0).yzw;
-        // Eddies the air's cells leave out, which go with the matter and turn over: ones that stayed would comb it into threads.
         float3 fine = v.w > 0.02 ? eddies(p - carried, 1, 0.16) + 0.6 * eddies(p - carried, 2.7, 0.07) : 0;
         float3 gone = dt * (v.xyz + max(v.w, 0) * fine - float3(0, plume.clock.y, 0));
         float3 from = (p - gone - plume.was.xyz) / side;
@@ -66,7 +60,6 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
             m = matterAt(from, float3(size));
             m.x *= exp(-dt * plume.wind.w);
             m.x = max(m.x - 0.02 * dt, 0);
-            // Where that draws the noise out it lets go of the matter, the sooner the longer it has grown.
             float3 e = plume.corner.w / side;
             float drawn = 0;
             [unroll] for (uint a = 0; a < 3; a++) {

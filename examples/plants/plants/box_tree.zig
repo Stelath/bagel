@@ -1,5 +1,3 @@
-//! An old box clipped up into a small tree: a bare crooked stem that forks low, under a thick dark dome of small hard leaves.
-
 const plant = @import("plant");
 
 pub const materials = .{

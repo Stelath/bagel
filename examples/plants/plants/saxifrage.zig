@@ -1,6 +1,3 @@
-//! A mat of strawberry saxifrage, ground cover in shade: round scalloped leaves a few centimetres across, veined in silver, each level on its own hairy stalk and
-//! laid over its neighbours like tiles. A patch about 30 cm across; set many side by side.
-
 const plant = @import("plant");
 const V = plant.V;
 
@@ -9,19 +6,16 @@ pub const materials = .{
     .leaf = plant.Leaf(.{
         .long = 0.045,
         .texels = 1024,
-        // Nearly round, its edge in shallow scallops.
         .wide = 1.12,
         .widest = 0.50,
         .foot = 0.42,
         .tip = 0.42,
-        // Its sides hang down past the stalk.
         .heart = 0.09,
         .stalk = 0.09,
         .lobes = 6,
         .cut = 0.08,
         .veins = 4,
         .slant = 0.70,
-        // A shallow saucer with a wavy rim.
         .fold = 0.16,
         .curl = -0.12,
         .roll = 0.32,
@@ -30,7 +24,6 @@ pub const materials = .{
         .varied = 0.08,
         .rows = 5,
         .across = 4,
-        // Hairs all over it scatter most of what a bare leaf would mirror: a soft sheen is left where it faces the sky.
         .roughness = 0.54,
         .tones = &.{
             .{ .young = .{ 0.056, 0.098, 0.044 }, .old = .{ 0.084, 0.130, 0.062 }, .vein = .{ 0.200, 0.250, 0.150 }, .edge = .{ 0.09, 0.09, 0.045 }, .spots = 0.02 },
@@ -42,7 +35,6 @@ pub const materials = .{
 };
 
 pub fn make(p: *plant.Plant) !void {
-    // Those below fill what the ones on top leave open.
     for (0..230) |i| {
         const low = i >= 150;
         const n: f32 = if (low) 80 else 150;
@@ -51,12 +43,10 @@ pub fn make(p: *plant.Plant) !void {
         const out: V = .{ @cos(turn), 0, @sin(turn) };
         const foot = out * plant.splat(0.15 * f) + p.stray(0.012) * V{ 1, 0, 1 };
         const long = if (low) p.between(0.014, 0.026) else p.between(0.020, 0.042);
-        // The large ones stand highest, and the mat comes down to the ground at its rim.
         const high = (0.010 + 0.60 * long) * (1.15 - 0.75 * f * f) * @as(f32, if (low) 0.55 else 1) + p.between(-0.003, 0.007);
         const lean = out * plant.splat(0.15 + 0.75 * f * f) + p.stray(0.4) * V{ 1, 0, 1 };
         const top = foot + V{ 0, @max(high, 0.004), 0 } + lean * plant.splat(0.018);
         try p.wood("stalk", .{ .points = try p.gpa.dupe(V, &.{ foot - V{ 0, 0.01, 0 }, plant.splat(0.5) * (foot + top) + p.stray(0.002), top }), .radii = try p.gpa.dupe(f32, &.{ 0.0009, 0.0007, 0.0006 }) });
-        // Round on its stalk: the blade goes out from there, its face to the light and outwards.
         const way = plant.unit(lean + p.stray(0.8) * V{ 1, 0, 1 }) - V{ 0, p.between(0.0, 0.25), 0 };
         try p.leaf("leaf", top - plant.unit(way) * plant.splat(0.25 * long), way, plant.up + lean * plant.splat(0.7) + p.stray(0.28), long);
     }

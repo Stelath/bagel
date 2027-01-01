@@ -1,9 +1,3 @@
-"""Carves the places' rock into game models: the falls' tufa cliff in pieces, its wet boulders, the beach's angular ones,
-and the headland's slabs and blocks. Shapes and colours come from noise; the grain of the stone and the moss come from
-scanned surfaces in the folder of models, listed in README.md.
-
-blender -b -P tools/carve_rocks.py -- "$HOME/3D Assets" [name...]: writes converted/places/<name>.glb, all or those named.
-"""
 import glob
 import json
 import os
@@ -17,7 +11,6 @@ import numpy as np
 F = np.float32
 
 
-# Noise: value noise of 2 or 3 coordinates, about -1 to 1, and its octaves.
 def lattice(seed, *cell):
     h = np.full(cell[0].shape, seed * 0x9E3779B1 & 0xFFFFFFFF, np.uint32)
     for c, k in zip(cell, (0x8DA6B343, 0xD8163841, 0xCB1AB31F)):
@@ -57,7 +50,6 @@ def fbm(seed, octaves, *p, gain=0.5):
 
 
 def ribs(n):
-    """Rounded ribs with creases between them, 0 to 1."""
     return np.sqrt(1 - (1 - np.clip(1.5 * np.abs(n), 0, 1)) ** 2)
 
 
@@ -70,9 +62,7 @@ def lerp(a, b, t):
     return a + (b - a) * t
 
 
-# Files.
 def picture(path, linear=False):
-    """An image, from sRGB unless `linear`, and a repeating bilinear lookup in repeats."""
     image = bpy.data.images.load(path)
     image.colorspace_settings.name = "Non-Color"
     w, h = image.size
@@ -110,7 +100,6 @@ def srgb(x):
 
 
 def write(path, parts):
-    """`parts`: (positions, normals, uvs or None, triangles, material), a material (colour, normal, roughness) images or a colour."""
     views, accessors, prims, materials, images, blob = [], [], [], [], [], bytearray()
 
     def view(data):
@@ -146,7 +135,6 @@ def write(path, parts):
     print(f"{path}: {sum(len(t) for *_, t, _ in parts)} triangles, {os.path.getsize(path) >> 20} MB", flush=True)
 
 
-# Shared by the sheets: a grid of points, rows down the image, columns along it.
 def grid_triangles(rows, columns, base=0):
     i = (np.arange(rows - 1)[:, None] * columns + np.arange(columns - 1)).ravel() + base
     return np.concatenate([np.stack([i, i + 1, i + columns], 1), np.stack([i + 1, i + columns + 1, i + columns], 1)])
@@ -158,7 +146,6 @@ def grid_normals(p):
 
 
 def enlarge(a, rows, columns):
-    """`a`, whose first and last samples lie on the image's edges, at each texel's centre."""
     r = np.clip((np.arange(rows) + 0.5) / rows * (a.shape[0] - 1), 0, a.shape[0] - 1.001)
     c = np.clip((np.arange(columns) + 0.5) / columns * (a.shape[1] - 1), 0, a.shape[1] - 1.001)
     r0, c0 = r.astype(int), c.astype(int)
@@ -171,13 +158,11 @@ def enlarge(a, rows, columns):
 
 
 def stone_look(p, n, relief, scan, across=3.1):
-    """The scanned rock's colour over its mean at points `p`, from the three axes, and a height in metres from it and noise."""
     out = 0
     w = np.abs(n) ** 4
     w /= w.sum(-1, keepdims=True)
     for axis, (a, b) in enumerate(((2, 1), (0, 2), (0, 1))):
         u, v = p[..., a], -p[..., b]
-        # Two turned repeats of unlike size, swapped by noise, hide the scan's own.
         swap = step(-0.15, 0.15, noise(90 + axis, u / 1.7, v / 1.7))[..., None]
         out = out + w[..., axis : axis + 1] * lerp(look(scan, u / across, v / across), look(scan, (0.8 * u - 0.6 * v) / (0.74 * across) + 0.37, (0.6 * u + 0.8 * v) / (0.74 * across)), swap)
     out = out / scan.mean((0, 1))
@@ -186,7 +171,6 @@ def stone_look(p, n, relief, scan, across=3.1):
 
 
 def normal_map(h, p, strength=1.0):
-    """From heights `h` in metres over points `p`."""
     du = np.linalg.norm(np.gradient(p, axis=1), axis=-1)
     dv = np.linalg.norm(np.gradient(p, axis=0), axis=-1)
     x = -strength * np.gradient(h, axis=1) / np.maximum(du, 1e-4)
@@ -208,13 +192,11 @@ def blur(a, radius):
     return a
 
 
-# The falls' cliff. As tools/sites/falls.zig has them: the lip, and heights over the sea.
 LIP = np.array([(60, 14), (30, 22), (13, 28), (5, 33), (-3, 41), (-9, 51), (-14, 61), (-19, 72), (-16, 84), (0, 110)], float)
 FLOOR, TOP = 5.0, 19.2
 CELL = 0.06
 PIECES = 8
-START, PIECE, LAP = 28.0, 13.0, 8  # metres along the lip, and cells
-# Aprons of tufa that falling water has built out from the wall: metres right and ahead, height over the floor, reach, half width.
+START, PIECE, LAP = 28.0, 13.0, 8
 APRONS = [(2.8, 35.2, 6.6, 1.0, 0.30), (-2.0, 40.0, 7.2, 1.1, 0.32), (-6.4, 46.7, 3.6, 0.8, 0.4), (-10.4, 54.0, 5.0, 0.9, 0.5), (-14.6, 62.2, 7.6, 1.1, 1.2), (9.4, 30.2, 1.2, 0.9, 1.0), (12.4, 28.4, 1.0, 0.8, 0.9)]
 
 
@@ -236,12 +218,10 @@ def cliff(names):
     keep = (s >= START) & (s <= START + PIECES * PIECE + 12 * CELL)
     s, lip, out = s[keep], lip[keep], out[keep]
     n = len(s)
-    # How deep the hollow is, deepest on the right where the photo is blackest, and how the mat over it wanders.
     where = np.interp(s, [28, 45, 52, 58, 64, 72, 84, 95, 104, 132], [1.8, 2.6, 3.1, 2.9, 2.0, 1.9, 1.6, 1.2, 1.6, 1.2])
     hollow = np.clip(where + 0.5 * noise(1, s / 5.1, s * 0), 0.7, 3.2)
     mat = 0.55 * noise(2, s / 3.7, s * 0) + 0.3 * noise(3, s / 1.3, s * 0)
     thick = 0.9 + 0.35 * noise(4, s / 2.9, s * 0)
-    # The profile, metres out from the lip and up, from the back of the cap over the rim and down the wall.
     o = np.stack([s * 0 - 7.5, s * 0 - 5.2, s * 0 - 2.5, mat - 0.5, mat, mat - 0.15, -0.55 * hollow, -hollow, -hollow - 0.1, -0.8 * hollow, -0.5 * hollow, -0.25 * hollow + 0.3, 0 * s + 0.4])
     y = np.stack([s * 0 + TOP - 0.8, s * 0 + TOP + 0.12, s * 0 + TOP + 0.12, s * 0 + TOP, TOP - 0.4 * thick, TOP - thick, TOP - thick - 0.7, TOP - thick - 2.0, s * 0 + 13.4, s * 0 + 10.6, s * 0 + 7.8, s * 0 + FLOOR, s * 0 + FLOOR - 1.4])
     length = np.r_[0, np.cumsum(np.hypot(np.diff(o, axis=0), np.diff(y, axis=0)).mean(1))]
@@ -252,30 +232,26 @@ def cliff(names):
     o, y = lerp(o[k], o[k + 1], t), lerp(y[k], y[k + 1], t)
     o, y = (np.apply_along_axis(lambda x: np.convolve(np.pad(x, 6, "edge"), np.ones(13) / 13, "valid"), 0, a) for a in (o, y))
     S = np.broadcast_to(s, o.shape)
-    wall = step(length[4], length[6] + 0.6, q)[:, None]  # 0 on the cap, 1 down the face
-    # The aprons, ribs fanning out from their tops.
+    wall = step(length[4], length[6] + 0.6, q)[:, None]
     apron = np.zeros_like(o)
     for right, ahead, high, reach, wide in APRONS:
         at = s[np.argmin(np.hypot(lip[:, 0] - right, lip[:, 1] - ahead))]
         down = np.clip((FLOOR + high - y) / high, 0, 1.2)
-        # They lean, their feet to the left of their tops.
         side = (S - at - 0.22 * high * (down - 0.5) + 0.35 * noise(6, y / 1.9, S * 0 + at)) / (wide * (0.65 + 0.4 * down))
         apron = np.maximum(apron, (reach * down**0.75 + 0.55 * hollow * step(0, 0.35, down)) * np.exp(-(np.abs(side) ** 2.4)))
     o = o + apron * wall
     base = np.stack([lip[:, 0] + out[:, 0] * o, y, -(lip[:, 1] + out[:, 1] * o)], -1).astype(F)
     normal = grid_normals(base)
-    # Curtains: ribs down the face, in tiers that swell towards their lower edge and are cut back under it.
     X, Y, Z = base[..., 0], base[..., 1], base[..., 2]
     wander = 0.9 * noise(10, S / 2.7, Y / 3.4)
     curtain = 0.62 * ribs(noise(11, S / 1.25 + wander, Y / 11)) + 0.24 * ribs(noise(12, S / 0.42 + 1.6 * wander, Y / 4.2)) + 0.07 * ribs(noise(13, S / 0.15 + 3 * wander, Y / 1.7))
     fall = Y / 2.9 + 1.5 * noise(14, S / 1.5, Y * 0) + 0.8 * noise(15, S / 0.5, Y * 0)
-    rest = 1 - (fall - np.floor(fall))  # 0 at a tier's top, 1 at its lower edge
+    rest = 1 - (fall - np.floor(fall))
     hung = step(-0.25, 0.35, noise(16, S / 2.2, np.floor(fall) * 7.3))
     tiers = 0.62 * hung * rest**1.4 * step(1.0, 0.93, rest)
     lumps = 0.34 * fbm(17, 4, X / 1.5, Y / 1.1, Z / 1.5) + 0.10 * fbm(21, 3, X / 0.33, Y / 0.28, Z / 0.33)
     holes = -0.7 * step(6.5, 9, Y) * step(0.3, 0.62, fbm(24, 3, X / 1.25, Y / 0.9, Z / 1.25)) * (1 - step(0.3, 1.2, apron))
     relief = wall * (curtain - 0.6 + tiers + lumps + holes) + (1 - wall) * 0.10 * fbm(27, 3, X / 1.1, Y / 1.1, Z / 1.1)
-    # Nothing may reach back to the ground's own step, 3.6 m behind the lip.
     p = base + normal * relief[..., None]
     behind = -((p[..., 0] - lip[:, 0]) * out[:, 0] + (-p[..., 2] - lip[:, 1]) * out[:, 1])
     over = np.maximum(behind - 3.0, 0) * wall
@@ -290,7 +266,6 @@ def cliff(names):
         name = f"rock_cliff_{piece}"
         if names and name not in names:
             continue
-        # They overlap by a few columns: each is simplified alone, so edges that only met would come apart.
         c = slice(piece * per, piece * per + per + 1 + LAP)
         side = 2048
         big = lambda a: enlarge(a[:, c], side, side)
@@ -298,7 +273,6 @@ def cliff(names):
         N /= np.linalg.norm(N, axis=-1, keepdims=True)
         stone, h = stone_look(P, N, 0.03, ROCK)
         ss, yy = big(S), P[..., 1]
-        # Threads of tufa and moss running down the face.
         thread = noise(30, ss * 17 + 2 * noise(31, ss * 1.3, yy / 1.1), yy * 1.1) + 0.7 * noise(32, ss * 39 + 3 * noise(33, ss * 2, yy / 0.7), yy * 2.3)
         W = big(np.broadcast_to(wall, o.shape))
         h = h + 0.012 * W * thread
@@ -326,7 +300,6 @@ def cliff(names):
 
 
 def tubes(lines, sides=5):
-    """(points, radii) each, as one mesh of open tubes."""
     ps, ns, ts, count = [], [], [], 0
     a = np.arange(sides + 1) / sides * 2 * np.pi
     for line, radius in lines:
@@ -344,7 +317,6 @@ def tubes(lines, sides=5):
 
 
 def roots(random, p, normal, rim, rows):
-    """Roots let down from under the mat, some against the rock and some free."""
     lines = []
     for _ in range(46):
         row, column = rim + random.integers(2, 26), random.integers(2, p.shape[1] - 2)
@@ -358,13 +330,10 @@ def roots(random, p, normal, rim, rows):
     return v, n, None, t, (0.055, 0.036, 0.022)
 
 
-# Single stones: a rounded many-sided solid on a cube's six grids, two rows of three in the image.
 FACES = [((1, 0, 0), (0, 0, -1)), ((-1, 0, 0), (0, 0, 1)), ((0, 1, 0), (1, 0, 0)), ((0, -1, 0), (1, 0, 0)), ((0, 0, 1), (1, 0, 0)), ((0, 0, -1), (-1, 0, 0))]
 
 
 def stone(name, size, seed, planes, sharp, rough, beds, colour, cells=110, side=1024, moss=0.0, wet=0.0, pebbles=0.0, scan="rock_face_03"):
-    """`size` half extents; `planes` cut it, `sharp` their edges; `beds` metres between the beds it splits along, or 0;
-    `rough` metres of lumps; `colour` its mean, linear."""
     random = np.random.default_rng(seed)
     cut = random.normal(size=(planes, 3))
     cut /= np.linalg.norm(cut, axis=1, keepdims=True)
@@ -376,7 +345,6 @@ def stone(name, size, seed, planes, sharp, rough, beds, colour, cells=110, side=
     for face, across in FACES:
         face, across = np.array(face), np.array(across)
         down = np.cross(face, across) * -1
-        # Even steps of angle, or the grid bunches at the cube's corners.
         d = face + np.tan(c * np.pi / 4)[..., None] * across + np.tan(r * np.pi / 4)[..., None] * down
         d = d / np.linalg.norm(d, axis=-1, keepdims=True)
         reach = np.sum(np.clip(d @ cut.T / away, 0, None) ** sharp, -1) ** (-1 / sharp)
@@ -393,7 +361,6 @@ def stone(name, size, seed, planes, sharp, rough, beds, colour, cells=110, side=
             push = push + pebbles * step(0.25, 0.8, noise(seed * 50 + 30, p[..., 0] / 0.16, p[..., 1] / 0.16, p[..., 2] / 0.16))
         ps.append(np.round(p + d * push[..., None], 5))
     p = np.stack(ps).astype(F)
-    # Shared normals across the cube's edges.
     tri = np.concatenate([grid_triangles(cells + 1, cells + 1, k * (cells + 1) ** 2) for k in range(6)])
     v = p.reshape(-1, 3)
     _, same = np.unique(v, axis=0, return_inverse=True)
@@ -418,7 +385,7 @@ def stone(name, size, seed, planes, sharp, rough, beds, colour, cells=110, side=
         N /= np.linalg.norm(N, axis=-1, keepdims=True)
         look_, height = stone_look(P, N, 0.022, grain, 1.5 if pebbles else 3.1)
         if pebbles:
-            look_ = look_**0.45  # pebbles worn down with the rock that holds them
+            look_ = look_**0.45
         level = look_.mean(-1, keepdims=True)
         c_ = np.array(colour) * lerp(level, look_, 0.35) ** 1.15 * (1 + 0.22 * fbm(seed * 50 + 35, 3, P[..., 0] / 0.9, P[..., 1] / 0.9, P[..., 2] / 0.9))[..., None]
         up = N[..., 1]
@@ -436,26 +403,21 @@ def stone(name, size, seed, planes, sharp, rough, beds, colour, cells=110, side=
         for image, made in zip(sheet, (srgb(c_), normal_map(height, P), grey(rough_))):
             image[y0 : y0 + h, x0:x1] = made
         uv[k] = np.stack(np.meshgrid((x0 + np.linspace(0, w, cells + 1)) / side, (y0 + np.linspace(0, h, cells + 1)) / side), -1)
-    # A face's grid runs along the image and down it whichever way round the solid's faces are.
     write(f"{PLACES}/{name}.glb", [(v, n, uv.reshape(-1, 2), tri, sheet)])
 
 
 def scanned(name, image="_[dc][io][fl]*", linear=False):
-    """One of Poly Haven's surfaces, from wherever in the folder it was put."""
     found = [f for d in (f"polyhaven/textures/{name}", f"dl3d/sources/polyhaven/{name}/files") for f in glob.glob(os.path.join(ASSETS, d, name + image))]
     return picture(found[0], linear)
 
 
 GREY, BROWN = (0.20, 0.19, 0.175), (0.200, 0.155, 0.090)
 STONES = {
-    # The beach's quarried stones, 2 m across at scale 1.
     "rock_quarry_a": lambda n: stone(n, (1.0, 0.75, 0.8), 1, 9, 22, 0.06, 0, (0.14, 0.125, 0.105), scan="rock_boulder_dry"),
     "rock_quarry_b": lambda n: stone(n, (1.0, 0.55, 0.7), 2, 8, 26, 0.06, 0, (0.17, 0.15, 0.125), scan="rock_boulder_dry"),
     "rock_quarry_c": lambda n: stone(n, (0.8, 0.9, 0.7), 3, 10, 20, 0.07, 0, (0.11, 0.10, 0.085), scan="rock_boulder_dry"),
-    # The falls' wet boulders.
     "rock_wet_a": lambda n: stone(n, (1.0, 0.7, 0.85), 4, 5, 5, 0.12, 0, (0.10, 0.075, 0.052), moss=0.2, wet=0.55),
     "rock_wet_b": lambda n: stone(n, (1.0, 0.8, 0.9), 5, 6, 6, 0.16, 0, (0.10, 0.075, 0.052), moss=0.35, wet=0.5),
-    # The headland's outcrops, at natural size, and the split blocks at its foot.
     "rock_slab_a": lambda n: stone(n, (8.0, 2.0, 4.0), 6, 9, 9, 0.30, 1.5, BROWN, cells=220, side=2048, pebbles=0.05, scan="rocks_ground_02"),
     "rock_slab_b": lambda n: stone(n, (5.0, 1.5, 3.2), 7, 8, 10, 0.24, 1.0, BROWN, cells=180, side=2048, pebbles=0.05, scan="rocks_ground_02"),
     "rock_block_a": lambda n: stone(n, (1.9, 0.62, 1.4), 8, 7, 18, 0.10, 0.45, BROWN, cells=140, pebbles=0.02, scan="rocks_ground_02"),

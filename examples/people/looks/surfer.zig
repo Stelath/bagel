@@ -1,6 +1,5 @@
 const person = @import("person");
 
-/// Low on a surfboard that is not there, as he sees himself: his left hand trails in the wave beside him. `-Dlook=surfer`, views 14 to 17.
 pub const look: person.Look = .{
     .seed = 41,
     .sex = 1,

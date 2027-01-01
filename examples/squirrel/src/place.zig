@@ -1,5 +1,3 @@
-//! Turning and placing what stands, lies and is held.
-
 const bagel = @import("bagel");
 const layout = @import("layout.zig");
 const V = layout.V;
@@ -7,10 +5,8 @@ const splat = layout.splat;
 const unit = layout.unit;
 const cross = layout.cross;
 
-/// Where its file has it.
 pub const still: bagel.Instance = .{ .position = .{ 0, 0, 0 }, .scale = 1, .rotation = .{ 0, 0, 0, 1 } };
 
-/// Its y along `n`, then turned `turn` about it.
 pub fn stand(p: V, n: V, turn: f32, scale: f32) bagel.Instance {
     const side = unit(cross(if (@abs(n[1]) < 0.9) V{ 0, 1, 0 } else V{ 1, 0, 0 }, n));
     const front = cross(side, n);
@@ -18,7 +14,6 @@ pub fn stand(p: V, n: V, turn: f32, scale: f32) bagel.Instance {
     return frame(p, x, n, cross(x, n), scale);
 }
 
-/// The turn that brings the axes to `x`, `y` and `z`, as Shepperd's quaternion.
 pub fn frame(p: V, x: V, y: V, z: V, scale: f32) bagel.Instance {
     const t = x[0] + y[1] + z[2];
     var q: [4]f32 = undefined;

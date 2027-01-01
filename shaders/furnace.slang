@@ -1,12 +1,6 @@
-// Self-test of the specular term: a white furnace. For 16 roughnesses and 16 view angles, integrates the GGX
-// lobe of shaders/lighting.slang, with Fresnel 1, over the hemisphere by importance sampling the half vector.
-// No light is lost to a surface that absorbs nothing, so each integral must stay at or under 1.
-// The same for the lobe of a brushed surface, and how far that is from the first where it is not brushed.
 import shared;
 import lighting;
 
-/// [roughness * 16 + view angle], then BRUSHED [roughness * 32 + seen along v * 16 + view angle], then what differs at both
-/// of those roughnesses.
 RWStructuredBuffer<float> albedo;
 
 static const uint SAMPLES = 4096;
@@ -24,7 +18,6 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     float3 v = float3(sqrt(1 - n_dot_v * n_dot_v), 0, n_dot_v);
     float sum = 0;
     for (uint i = 0; i < SAMPLES; i++) {
-        // Hammersley points, mapped to half vectors distributed as D(h) (h.n).
         float u = (float(i) + 0.5) / SAMPLES;
         float phi = float(reversebits(i)) * 2.3283064365386963e-10 * 2 * PI;
         float cos_theta = sqrt((1 - u) / (1 + (alpha * alpha - 1) * u));
@@ -33,7 +26,6 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
         float3 l = 2 * dot(v, h) * h - v;
         if (l.z <= 0) continue;
         float v_dot_h = dot(v, h);
-        // The sampled light direction's density, written out apart from distributionGGX on purpose.
         float a2 = alpha * alpha;
         float d = cos_theta * cos_theta * (a2 - 1) + 1;
         float pdf = a2 / (PI * d * d) * cos_theta / (4 * v_dot_h);
@@ -42,7 +34,7 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     albedo[id.x] = sum / SAMPLES;
 }
 
-static const float2 BRUSHED = float2(0.2, 0.6); // the roughnesses
+static const float2 BRUSHED = float2(0.2, 0.6);
 
 float brushedAlbedo(uint k) {
     float roughness = BRUSHED[k / 32];
@@ -54,7 +46,6 @@ float brushedAlbedo(uint k) {
     for (uint i = 0; i < SAMPLES; i++) {
         float u = (float(i) + 0.5) / SAMPLES;
         float phi = float(reversebits(i)) * 2.3283064365386963e-10 * 2 * PI;
-        // Slopes of the round lobe, drawn out by the two widths.
         float slope = sqrt(u / (1 - u));
         float2 at = slope * float2(cos(phi), sin(phi));
         float3 h = normalize(float3(at * alpha, 1));
@@ -67,7 +58,6 @@ float brushedAlbedo(uint k) {
     return sum / SAMPLES;
 }
 
-/// The most that distribution and visibility with two widths are off the round ones where those are one, as a share.
 float unbrushed(uint k) {
     float a = BRUSHED[k] * BRUSHED[k];
     float2 alpha = brushedAlpha(a, 0);

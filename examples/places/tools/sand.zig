@@ -1,7 +1,3 @@
-//! The beach's ground sets: `sand <output folder>` writes, for each of `sets`, four tiling 2048x2048 PNGs (base colour,
-//! normal, roughness, height) as the forest's ground.zig does. Six metres a tile, so that a repeat holds a stretch of
-//! beach and a texel is still about a coarse grain; the engine blends in a second repeat, larger and turned.
-
 const std = @import("std");
 const ground = @import("ground");
 
@@ -10,15 +6,11 @@ pub const metres = 6.0;
 
 pub const Set = struct {
     name: []const u8,
-    /// Linear, of the sand as it lies and of what is dug up or blown dry.
     colour: [3]f32,
     dry: [3]f32,
     roughness: f32,
-    /// Metres high.
     ripples: f32,
-    /// Scraps of weed and shell in the tile.
     scraps: u32,
-    /// How much of the surface is a thin dry crust, pitted and broken at its edges.
     crust: f32,
 };
 
@@ -46,7 +38,6 @@ pub fn main(init: std.process.Init) !void {
     }
 }
 
-/// Adds `mark` around (x, y) metres, over `reach` metres either way and round the tile's edges.
 fn stamp(field: []Texel, x: f32, y: f32, reach: f32, mark: anytype) void {
     const texel = metres / @as(f32, side);
     const r: i32 = @intFromFloat(@ceil(reach / texel));
@@ -62,7 +53,6 @@ fn stamp(field: []Texel, x: f32, y: f32, reach: f32, mark: anytype) void {
     }
 }
 
-/// A scrap of weed, wood or shell.
 const Scrap = struct {
     cos: f32,
     sin: f32,
@@ -80,7 +70,6 @@ const Scrap = struct {
     }
 };
 
-/// The set's four images, RGBA, `side` square, in ground.maps' order.
 pub fn generate(gpa: std.mem.Allocator, set: Set, seed: u32) ![4][]u8 {
     const field = try gpa.alloc(Texel, side * side);
     defer gpa.free(field);
@@ -94,16 +83,13 @@ pub fn generate(gpa: std.mem.Allocator, set: Set, seed: u32) ![4][]u8 {
         const grain = fbm(u, v, 512, 1, 2, seed + 10);
         const lumps = fbm(u, v, 60, 1, 3, seed + 12);
         const patch = ground.smooth(0.42, 0.62, fbm(u, v, 6, 1, 4, seed + 20));
-        // Low ridges a hand apart, bent by a slow noise that repeats with the tile, dying out in patches.
         const bend = 2.1 * fbm(u, v, 4, 1, 3, seed + 30) + 0.22 * fbm(u, v, 19, 1, 2, seed + 33);
         const wave = @sin(2 * std.math.pi * (@as(f32, 58) * v + 11 * u + bend * 4));
         const ripple = 0.5 + 0.5 * wave - 0.18 * wave * wave;
         const pits = ground.smooth(0.56, 0.72, fbm(u, v, 100, 1, 2, seed + 40)) * set.crust;
         const plates = ground.smooth(0.44, 0.50, fbm(u, v, 15, 1, 4, seed + 42)) * set.crust;
-        // Each texel a grain of its own: one in twenty dark, one in twenty pale.
         const pick = random.float(f32);
         const tone: f32 = if (pick < 0.05) 0.6 else if (pick > 0.95) -0.6 else 0.5 * (random.float(f32) - 0.5);
-        // Clumps of a few, which last a little further off.
         const clump = fbm(u, v, 1024, 1, 1, seed + 50) - 0.5;
         field[y * side + x] = .{
             .height = 0.016 * swell + set.ripples * ripple * (0.25 + 0.75 * patch) + 0.0018 * lumps + 0.0009 * grain + 0.0004 * random.float(f32) + 0.0012 * clump + 0.002 * plates - 0.0016 * pits,

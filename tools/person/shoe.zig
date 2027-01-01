@@ -1,6 +1,3 @@
-//! Laced shoes round the feet as they stand: rings about the foot from the sole's edge to the collar, each a little further back at
-//! the toes, with a cup sole beneath and laces over the tongue.
-
 const std = @import("std");
 const vec = @import("material").space;
 const surface = @import("surface.zig");
@@ -11,10 +8,8 @@ const smooth = vec.smooth;
 const lerp = vec.lerp;
 const Surface = surface.Surface;
 
-/// Metres of sole under the foot, which whoever wears them stands higher by.
 pub const sole = 0.020;
 
-/// A foot of the ground plane: its heel, the way to its toes, its length, and which way is out from the other foot.
 const Foot = struct {
     heel: V,
     ahead: V,
@@ -26,26 +21,21 @@ const Foot = struct {
     }
 };
 
-/// `table`'s value at `x` of 0 to 1, evenly spread.
 fn read(table: []const f32, x: f32) f32 {
     const at = std.math.clamp(x, 0, 1) * @as(f32, @floatFromInt(table.len - 1));
     const i: usize = @min(@as(usize, @intFromFloat(at)), table.len - 2);
     return lerp(table[i], table[i + 1], at - @as(f32, @floatFromInt(i)));
 }
 
-/// Half as wide as the shoe is at its sole, from heel to toe, in metres.
 const widths = [_]f32{ 0.033, 0.036, 0.036, 0.037, 0.041, 0.046, 0.050, 0.052, 0.051, 0.047, 0.041 };
-/// From the sole's edge up to the collar: how far along the foot a ring starts at the heel and ends at the toes, and how high.
 const heel_at = [_]f32{ 0.000, -0.004, -0.006, -0.002, 0.010, 0.018, 0.012 };
 const heel_up = [_]f32{ 0.000, 0.016, 0.034, 0.052, 0.066, 0.080, 0.094 };
 const toes_at = [_]f32{ 1.000, 1.000, 0.930, 0.780, 0.640, 0.530, 0.460 };
 const toes_up = [_]f32{ 0.000, 0.026, 0.046, 0.058, 0.076, 0.098, 0.126 };
-/// The toes lift off the ground.
 fn spring(along: f32) f32 {
     return 0.012 * smooth(0.70, 1.05, along) + 0.003 * smooth(0.12, -0.02, along);
 }
 
-/// Round the ring `up` of the way to the collar, `turn` of the way about from the heel by the left; `in` metres inside it.
 fn upper(f: Foot, turn: f32, up: f32, in: f32) V {
     const angle = std.math.tau * turn;
     const ahead = 0.5 - 0.5 * @cos(angle);
@@ -54,7 +44,6 @@ fn upper(f: Foot, turn: f32, up: f32, in: f32) V {
     const along = lerp(from, to, ahead);
     const round = std.math.copysign(std.math.pow(f32, @abs(@sin(angle)), 0.72), @sin(angle));
     const wide = lerp(read(&widths, along), 0.037, smooth(0.45, 1, up)) - in;
-    // The big toe's side is the straighter one.
     const curve = -f.out * 0.009 * smooth(0.45, 1, along);
     const high = lerp(read(&heel_up, up), read(&toes_up, up), ahead * ahead) - 0.012 * up * @sin(angle) * @sin(angle);
     return f.place(along, wide * round + curve, sole + high + spring(along));
@@ -62,7 +51,6 @@ fn upper(f: Foot, turn: f32, up: f32, in: f32) V {
 
 const around = 44;
 
-/// Quads between rings of `around` points, of `at(context, ring, turn)`.
 fn rings(gpa: std.mem.Allocator, count: usize, context: anytype, at: fn (@TypeOf(context), usize, f32) V) !Surface {
     const points = try gpa.alloc(V, count * around);
     for (points, 0..) |*p, i| p.* = at(context, i / around, @as(f32, @floatFromInt(i % around)) / around);
@@ -81,7 +69,6 @@ fn rings(gpa: std.mem.Allocator, count: usize, context: anytype, at: fn (@TypeOf
     return .{ .points = points, .regions = &.{}, .quads = quads, .uvs = uvs };
 }
 
-/// `s` with its image in metres: about 0.7 round a shoe, and `up` from its first ring to its last.
 fn measured(gpa: std.mem.Allocator, s: Surface, up: f32) !Surface {
     const uvs = try gpa.dupe([4][2]f32, s.uvs);
     for (uvs) |*uv| for (uv) |*t| {
@@ -107,10 +94,8 @@ pub fn joined(gpa: std.mem.Allocator, parts: []const Surface) !Surface {
     return .{ .points = points.items, .regions = &.{}, .follows = follows.items, .quads = quads.items, .uvs = uvs.items };
 }
 
-/// The rings of the upper up to its collar, and those that turn in there.
 const steps = 20;
 const inside = [_][2]f32{ .{ 0.0045, 0.0035 }, .{ 0.0090, 0.0010 }, .{ 0.0100, -0.030 } };
-/// How far either side of the tongue the laces' holes are, as a turn, and where up the shoe they start.
 const holes = 0.085;
 const laced = 0.46;
 
@@ -124,7 +109,6 @@ fn uppers(gpa: std.mem.Allocator, f: Foot) !Surface {
     }.at);
     s = try (try s.finer(gpa)).finer(gpa);
     try s.findNormals(gpa);
-    // What is sewn on: a cap at the toes, a counter at the heel, the stays the laces go through, and a seam along each.
     const share = @as(f32, steps) / @as(f32, steps + inside.len);
     const where = try gpa.alloc([2]f32, s.points.len);
     for (s.quads, s.uvs) |q, uv| for (q, uv) |i, t| {
@@ -146,7 +130,6 @@ fn uppers(gpa: std.mem.Allocator, f: Foot) !Surface {
     return measured(gpa, s, 0.19);
 }
 
-/// A lace pressed flat from hole to hole over the tongue.
 fn lace(gpa: std.mem.Allocator, f: Foot, from: f32, to: f32) !Surface {
     const long = 14;
     const sides = 8;
@@ -163,7 +146,6 @@ fn lace(gpa: std.mem.Allocator, f: Foot, from: f32, to: f32) !Surface {
         const up = lerp(from, to, t);
         const n = vec.unit(vec.cross(upper(f, 0.5 + holes * (2 * t - 1), up + 0.02, 0) - upper(f, 0.5 + holes * (2 * t - 1), up - 0.02, 0), way) * splat(-1));
         const aside = vec.unit(vec.cross(way, n));
-        // Out of one hole and into the other.
         const off = 0.0030 * smooth(0, 0.10, @min(t, 1 - t)) - 0.0005;
         for (ring, 0..) |*o, k| {
             const angle = std.math.tau * @as(f32, @floatFromInt(k)) / sides;
@@ -183,13 +165,11 @@ fn lace(gpa: std.mem.Allocator, f: Foot, from: f32, to: f32) !Surface {
     return .{ .points = try gpa.dupe(V, @ptrCast(&points)), .regions = &.{}, .quads = quads, .uvs = uvs };
 }
 
-/// Out from the upper's edge and up from the ground, from the lip that holds it down to the tread, and then in to the middle.
 const cup = [_][2]f32{ .{ -0.0010, 0.024 }, .{ 0.0026, 0.025 }, .{ 0.0044, 0.021 }, .{ 0.0046, 0.014 }, .{ 0.0036, 0.012 }, .{ 0.0056, 0.009 }, .{ 0.0060, 0.003 }, .{ 0.0030, 0 }, .{ -0.012, 0 }, .{ -0.024, 0 }, .{ -0.0335, 0 } };
 
 fn soles(gpa: std.mem.Allocator, f: Foot) !Surface {
     const s = try rings(gpa, cup.len, f, struct {
         fn at(foot: Foot, ring: usize, turn: f32) V {
-            // From the ground up, as the upper goes.
             const c = cup[cup.len - 1 - ring];
             var p = upper(foot, turn, 0, -c[0]);
             p[1] += c[1] - sole;
@@ -199,14 +179,11 @@ fn soles(gpa: std.mem.Allocator, f: Foot) !Surface {
     return measured(gpa, try (try s.finer(gpa)).finer(gpa), 0.09);
 }
 
-/// `outside` is the uppers without laces or what is within them, for cloth to lie on.
 pub const Pair = struct { uppers: Surface, soles: Surface, outside: Surface };
 
-/// For the feet of `all`, which stands on `sole`.
 pub fn pair(gpa: std.mem.Allocator, all: Surface, garment: wear.Garment) !Pair {
     var made: [2]Pair = undefined;
     for (&made, [_]f32{ 1, -1 }) |*to, out| {
-        // The heel's back and the longest toe.
         var ends = [2]V{ @splat(9), @splat(-9) };
         for (all.points) |p| if (p[1] < sole + 0.05 and p[0] * out > 0) {
             if (p[2] < ends[0][2]) ends[0] = p;
@@ -231,7 +208,6 @@ pub fn pair(gpa: std.mem.Allocator, all: Surface, garment: wear.Garment) !Pair {
             }
         }.at);
         to.* = .{ .uppers = try joined(gpa, parts.items), .soles = try soles(gpa, foot), .outside = try outside.finer(gpa) };
-        // A shoe goes as the middle of the foot in it does.
         if (all.moves.len == 0 and all.follows.len == 0) continue;
         const middle = foot.place(0.4, 0, sole + 0.04);
         var near: usize = 0;
@@ -272,7 +248,6 @@ test "shoes stand on the ground, face out, and hold the foot" {
     }
     try std.testing.expectApproxEqAbs(0, low, 0.001);
     try std.testing.expect(most > 0.18 and most < 0.21);
-    // Of the outer half of each upper, the sides look out.
     for (worn.uppers.points[0 .. worn.uppers.points.len / 2], worn.uppers.normals[0 .. worn.uppers.points.len / 2]) |p, n| {
         if (p[0] > 0.155 and p[1] < 0.05) try std.testing.expect(n[0] > 0);
     }

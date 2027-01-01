@@ -1,31 +1,19 @@
-// The sun's shadows as shading reads them (src/render/shadow.zig draws them; the globals are sky.slang's): the
-// first cascade whose square holds the point, filtered by 8 compare lookups on a disc turned per pixel, then the
-// terrain's shadow heights. Biases: the point moves along its geometric normal turned to the sun, one texel where it
-// faces the sun and three where it is edge-on (slope-scaled: at one texel everywhere, a wall at 68 degrees to the
-// noon sun lost 3% of its light to its own depth across the disc), and one texel nearer the sun in depth.
 import shared;
 import extras;
 import sky;
 import air;
 
-/// Mirrored by `shadow.cascade_count`; the terrain's layer follows the cascades'.
 static const uint CASCADES = 4;
 static const uint TAPS = 8;
-/// The disc's radius, in texels.
 static const float RADIUS = 1.5;
-/// Texels from a point within which soft shadows look for what casts one, and the most their edges blur by.
 static const float SOFT_REACH = 8;
-/// Texels a point keeps from its cascade's edge, for the disc, the lookups' own texel and the offsets; mirrored
-/// by `shadow.edge_texels`.
 static const float EDGE = 7;
 
-/// Interleaved gradient noise (Jimenez 2014): a value in [0, 1) per pixel, which neighbours spread evenly.
+/// Interleaved gradient noise (Jimenez 2014).
 float gradientNoise(float2 pixel) {
     return frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715))));
 }
 
-/// Precomputed Vogel spiral offsets for 8 taps (`sqrt((i + 0.5) / 8) * RADIUS * (cos, sin)(i * 2.39996323)`), rotated
-/// per pixel by one `sincos(angle)` instead of 8 `sin`/`cos`/`sqrt` calls.
 static const float2 VOGEL[TAPS] = {
     float2(0.37500000, 0.00000000),
     float2(-0.47926384, 0.43885016),
@@ -37,38 +25,28 @@ static const float2 VOGEL[TAPS] = {
     float2(-0.77939326, -1.22449720),
 };
 
-/// Set once rays have found the shadows of what stands still at this pixel (`nearShadow`): the maps then only tell those of what
-/// gives way to the wind, and of the ground.
 static bool still_traced = false;
 
-/// How far from its middle cascade `k` answers for what it holds.
 float within(uint k) {
     return 1 - 2 * (shadow.soft != 0 ? EDGE + SOFT_REACH : EDGE) * shadow.cascade[k].z;
 }
 
-/// The wind that the casters stood in when the cascade that shades `p` was last drawn: what sways itself looks its shadow up
-/// where it stood then, for a map is some frames old.
 Wind windThen(float3 p) {
     for (uint k = 0; k < shadow.count; k++) if (all(abs(mul(shadow.proj[k], float4(p, 1)).xy) <= within(k))) return shadow.winds[k];
     return (Wind)0;
 }
 
-/// Cleared by what lights the cloud itself.
 static bool veils = true;
 
-/// The share of the sun that a thick cloud near by lets through to `p`, in it or behind it (shaders/plumeveil.slang).
 float throughVeil(float3 p) {
     if (shadow.veiled == 0 || !veils) return 1;
     float3 at = float3(dot(shadow.veil[0], float4(p, 1)), dot(shadow.veil[1], float4(p, 1)), dot(shadow.veil[2], float4(p, 1)));
     if (any(at.xy < 0) || any(at.xy > 1)) return 1;
     float4 t = sky_tables.SampleLevel(sky_sampler, (float2(0, VEIL_ROW) + clamp(at.xy * float2(VEIL_MAP), 0.5, float2(VEIL_MAP) - 0.5)) / float2(SKY_SIZE), 0);
     if (t.x < 0.002) return 1;
-    // As if it were spread evenly about its middle, as wide as it is.
     return exp(-t.x * saturate(0.5 + (t.y / t.x - at.z) / max(3.46 * t.z / t.x, 0.002)));
 }
 
-/// The light a thick cloud near by sends on level ground at `p`, and in w how much of the sky's it leaves.
-/// shortcut: the same for a face turned any way; keep where it comes from once a wall beside one shows it.
 float4 fromVeil(float3 p) {
     if (shadow.veiled == 0) return float4(0, 0, 0, 1);
     float2 at = (p.xz - shadow.glow.xy) * shadow.glow.zw;
@@ -77,7 +55,6 @@ float4 fromVeil(float3 p) {
     return lerp(float4(0, 0, 0, 1), float4(t.rgb, 1 - t.a), rim.x * rim.y);
 }
 
-/// `sunVisibility` when the caller already projected `position` through `sky.view_proj` to `screen_uv`.
 float sunVisibilityUv(float3 position, float3 geo, float2 screen_uv, out uint cascade) {
     cascade = CASCADES;
     float3 l = sky.sun_direction.xyz;
@@ -96,7 +73,6 @@ float sunVisibilityUv(float3 position, float3 geo, float2 screen_uv, out uint ca
         float reference = p.z + c.x / c.y;
         cascade = k;
         float wide = 1;
-        // How much nearer the sun the surface is a texel on: a wide disc would find it in its own shadow.
         float2 slope = 0;
         if (shadow.soft != 0) {
             slope = c.x / (c.y * max(abs(n_dot_l), 0.2)) * float2(-dot(n, normalize(shadow.proj[k][0].xyz)), dot(n, normalize(shadow.proj[k][1].xyz)));
@@ -135,16 +111,12 @@ float sunVisibilityUv(float3 position, float3 geo, float2 screen_uv, out uint ca
     return visible;
 }
 
-/// The sun's visibility at `position`, 0 to 1, and the cascade read (CASCADES for none); `geo` is the unit
-/// geometric normal, either way round.
 float sunVisibility(float3 position, float3 geo, out uint cascade) {
     float4 s = projected(sky.view_proj, sky.eye.xyz, position);
     float2 screen_uv = s.xy / s.w * float2(0.5, -0.5) + 0.5;
     return sunVisibilityUv(position, geo, screen_uv, cascade);
 }
 
-/// The share of the sun (x) and of the bounced light (y) that what stands close by leaves pixel `px`, seen in the depth
-/// buffer (shaders/nearshadow.slang), or as rays found it (`fs_sun` in shaders/gi.slang): ask before `sunVisibility`.
 float2 nearShadow(float2 px) {
     if (shadow.near == 0) return 1;
     float v = shadow_maps.Load(int4(int2(px) / int(shadow.near), CASCADES + 1, 0));
@@ -160,7 +132,6 @@ float2 nearShadow(float2 px) {
     return float2(shadow.contact != 0 ? both >> 8 : 255, both & 255) / 255;
 }
 
-// Values of `Show` in src/render/shadow.zig. From SHOW_COLOUR on it is a part of the picture, without the air.
 static const uint SHOW_CASCADES = 1;
 static const uint SHOW_COLOUR = 3;
 static const uint SHOW_NORMALS = 4;
@@ -170,13 +141,11 @@ static const uint SHOW_CLAY = 7;
 static const uint SHOW_DIRECT = 8;
 static const uint SHOW_INDIRECT = 9;
 
-/// A colour per cascade, white for none, for the debugging tint.
 float3 cascadeTint(uint k) {
     static const float3 tints[CASCADES + 1] = { float3(1, 0.35, 0.35), float3(0.35, 1, 0.35), float3(0.4, 0.55, 1), float3(1, 1, 0.3), float3(1, 1, 1) };
     return shadow.show == SHOW_CASCADES ? tints[min(k, CASCADES)] : 1;
 }
 
-/// 1 where the sun reaches `p` in the air, past the first cascade that holds it.
 float sunInAir(float3 p) {
     for (uint k = 0; k < shadow.count; ++k) {
         float3 q = mul(shadow.proj[k], float4(p,1)).xyz;
@@ -188,7 +157,6 @@ float sunInAir(float3 p) {
     return PLUMES ? throughVeil(p) : 1;
 }
 
-// Fraction of the sightline in shadow, stratified along the ray.
 float shadowedAir(float3 dir, float reach, float jitter, int taps) {
     float occluded = 0;
     [loop] for (int i = 0; i < taps; ++i) occluded += 1 - sunInAir(sky.eye.xyz + dir * ((i + jitter) * reach / taps));

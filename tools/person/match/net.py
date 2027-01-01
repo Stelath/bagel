@@ -1,12 +1,9 @@
-"""The head's net as the tool has it, for scripts that look at people or fit them: the same steps as model.zig and surface.zig, in numpy."""
 import numpy as np
 from scipy import sparse
 from scipy.spatial import cKDTree
 
 
 class Head:
-    """`file` is the model's gnm_head.npz. `numbers` are who somebody is and how he holds his face, 253 and 383."""
-
     def __init__(s, file):
         z = np.load(file, allow_pickle=False)
         s.rest = z["template_vertex_positions"].astype(float)
@@ -22,19 +19,15 @@ class Head:
         return s.rest + np.tensordot(numbers, s.basis, 1)
 
     def eyes(s, numbers):
-        """The middles of the left and the right eye."""
         j = s.joint_rest + np.tensordot(numbers[:253], s.joint_basis, 1)
         return j[[s.joints["left_eye"], s.joints["right_eye"]]]
 
     def part(s, *groups):
-        """The quads that lie wholly in one of the groups."""
         inside = np.max([s.groups[g] > 0.5 for g in groups], 0)
         return s.quads[inside[s.quads].all(1)]
 
 
 def ducts(head):
-    """The quads between the eyeballs and the inner corners of the lids, where the flesh is bare: all from one point there up to the
-    rims of the lids and to the eye."""
     rims = {566, 568, 572, 575, 633, 630, 4899, 4900, 4901, 4902, 4889, 621, 619, 618, 617, 1044}
     skin, stop = head.part("skin"), np.zeros(len(head.rest), bool)
     stop[head.part("eye_sockets")] = True
@@ -53,7 +46,6 @@ def ducts(head):
 
 
 def finer(count, quads):
-    """Surface.finer: every quad cut into four and the whole rounded. The matrix that makes the new points out of the old, and the new quads."""
     f = len(quads)
     sides = np.stack([quads, np.roll(quads, -1, 1)], 2).reshape(-1, 2)
     edges, which = np.unique(np.sort(sides, 1), axis=0, return_inverse=True)
@@ -86,7 +78,6 @@ def triangles(quads):
 
 
 if __name__ == "__main__":
-    # A cube grows round and stays about its middle; an open sheet keeps its straight edges.
     p = np.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)], float)
     q = np.array([[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]])
     m, q2 = finer(8, q)

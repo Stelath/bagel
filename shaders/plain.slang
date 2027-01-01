@@ -1,4 +1,3 @@
-// A material's textures where the mesh says, the part `textures` when a game picks no other.
 import shared;
 import lighting;
 

@@ -1,4 +1,3 @@
-// Lagrangian parcels. Exchange momentum with the local grid and return small drops to the suspended phase.
 import shared;
 import cascade;
 ConstantBuffer<View> view;
@@ -10,7 +9,6 @@ RWStructuredBuffer<Parcel> drops;
 RWStructuredBuffer<Atomic<uint>> deposit;
 Texture3D<float4> liquid;
 
-/// Metres along the lip, to each side of the viewer, within which half of the drops by the viewer fall.
 static const float NEAR=14;
 
 [shader("compute")]
@@ -21,8 +19,6 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
     bool start=b.sun.w>0;
     Parcel p = drops[i];
     uint2 seed = uint2(i,uint(b.pool.z*127));
-    // Spread evenly along a lip some hundred metres long, few would fall where one can see them. So every other one falls near
-    // the viewer, and the water and the air know nothing of it; the rest count double for them.
     bool shown=(i&1)==0;
     if(start || p.velocity.w<=0) {
         float u=hash01(seed,1);
@@ -30,7 +26,6 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
             float2 off=view.eye.xz-b.rim.xy;
             float along=frac((b.arc.x-atan2(off.y,off.x))/6.283185)*6.283185, way=2*u-1;
             u=(along+NEAR*way/max(0.04,1-abs(way))/b.rim.z)/b.arc.y;
-            // Past the lip's ends: anywhere.
             if(u<=0 || u>=1) u=hash01(seed,8);
         }
         float f=sqrt(hash01(seed,2));
@@ -68,7 +63,6 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
         float rise=0.22+1.35*sqrt(diameter);
         v=lerp(v,flow+float3(0,rise,0),1-exp(-dt*5));
         if(pos.y+v.y*dt>b.pool.x) {
-            // At the surface, bubbles drain and move with the surrounding foam until they burst.
             pos.y=b.pool.x-0.01;
             v.y=0;
             p.at.w*=(1-0.42*dt);
@@ -93,7 +87,7 @@ void cs_main(uint3 id:SV_DispatchThreadID) {
                 p.at.w*=0.65;
             } else {
                 p.at.w=-diameter;
-                p.velocity.w=shown ? 0 : 2.6; // a bubble, which no one sees
+                p.velocity.w=shown ? 0 : 2.6;
             }
         }
     }

@@ -1,5 +1,3 @@
-// Moves the net that a person's mesh goes with (src/render/rigged.zig): by the shapes of the face, then by the joints. Out come
-// the moves shaders/bend.slang bends the mesh by, one for each of the net's points, after them the two eyes', and then those of hairs.
 import shared;
 
 static const uint JOINTS = 64;
@@ -7,20 +5,20 @@ static const uint LEFT_EYE = 6;
 
 struct Point {
     float3 rest;
-    uint first; // of its deltas, which end where the next point's begin; of those past the net's last, the point a hair stands on
-    uint2 beside; // points across it, 16 bits each: two one way and two the other
+    uint first;
+    uint2 beside;
     uint bones;
     uint shares;
 };
 struct Delta {
-    uint shape_x; // the shape, and a half
+    uint shape_x;
     uint yz;
 };
 struct Stance {
     Move joints[JOINTS];
-    float4 shapes[18]; // four to each
-    float4 eyes[2]; // the middle, then how far the white is from there
-    uint4 count; // x the net's points, y those hairs stand on
+    float4 shapes[18];
+    float4 eyes[2];
+    uint4 count;
 };
 
 ConstantBuffer<Stance> stance;
@@ -53,12 +51,9 @@ void cs_shape(uint3 id : SV_DispatchThreadID) {
         at += much * by;
         far += much * (distance(rest + by, eye.xyz) - before);
     }
-    // A lid slides round the eye, where the straight way would go through it.
-    // Nor does it ever go into the white.
     far = max(far, min(before, 1.10 * eye.w));
     float slides = 1 - smoothstep(1.15, 1.4, before / eye.w);
     float3 way = at - eye.xyz;
-    // The cornea stands out under a shut one, and looks a little down there. The red lining stays under the skin.
     float2 off = way.xy + float2(0, 0.0015);
     far += 0.0015 * smoothstep(1.10, 1.18, before / eye.w) * smoothstep(0.002, 0.006, distance(at, rest)) * exp(-dot(off, off) / 5e-5);
     float now = max(length(way), 1e-4);
@@ -94,7 +89,6 @@ void cs_move(uint3 id : SV_DispatchThreadID) {
         j.y += share * m.y;
         j.z += share * m.z;
     }
-    // How the skin about it is drawn out and turned: two ways along it, and out of it, where it stays as thick as it was.
     uint l = p.beside.x & 0xffff, r = p.beside.x >> 16, d = p.beside.y & 0xffff, u = p.beside.y >> 16;
     float3 a = points[r].rest - points[l].rest, b = points[u].rest - points[d].rest;
     float3 a_now = shaped[r].xyz - shaped[l].xyz, b_now = shaped[u].xyz - shaped[d].xyz;
@@ -102,7 +96,6 @@ void cs_move(uint3 id : SV_DispatchThreadID) {
     float3 now = shaped[which].xyz;
     float4 eye = nearer(p.rest);
     if (hair && distance(p.rest, eye.xyz) < 1.4 * eye.w) {
-        // Lashes go round the eye with the lid's edge, whose skin folds in under it, and as it tips over they point down.
         a = normalize(p.rest - eye.xyz);
         a_now = normalize(now - eye.xyz);
         a_now += 0.35 * (a_now - a);
@@ -113,7 +106,6 @@ void cs_move(uint3 id : SV_DispatchThreadID) {
     float3 x = float3(1, 0, 0), y = float3(0, 1, 0), z = float3(0, 0, 1);
     if (area > 1e-16) {
         if (hair) {
-            // It turns with the skin and is not drawn out with it.
             a = normalize(a);
             a_now = normalize(a_now);
             c = normalize(c);
@@ -122,11 +114,8 @@ void cs_move(uint3 id : SV_DispatchThreadID) {
             b_now = cross(c_now, a_now);
             area = 1;
         }
-        // A lid that shuts is drawn smooth over the eye.
         float shut = hair ? 0 : smoothstep(0.0005, 0.003, distance(now, p.rest)) * (1 - smoothstep(1.5, 1.8, distance(p.rest, eye.xyz) / eye.w));
         c_now *= sqrt(area / max(dot(c_now, c_now), 1e-20)) * (1 - 0.9 * shut);
-        // Points that lay folded on each other come far apart, as in a lid that shuts: their own places say so, and more here
-        // would throw what lies between them out.
         a_now *= min(1, 2 * length(a) / max(length(a_now), 1e-9));
         b_now *= min(1, 2 * length(b) / max(length(b_now), 1e-9));
         float3 to_a = cross(b, c) / area, to_b = cross(c, a) / area, to_c = c / area;

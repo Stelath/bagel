@@ -1,11 +1,3 @@
-//! The stream's water (milestone 13): a ribbon along each of the world's stream lines (`World.stream`), flat across
-//! at the water's level and reaching to each side as far as the world's bake says, drawn by shaders/water.slang after
-//! the opaque scene is shaded. Banks hide what of it is behind them by depth. The CPU drops the ribbon's chunks that
-//! are outside the frustum, past `range` or hidden by the height field, and the pass is skipped when none is left.
-//! The pass copies the scene into a target of its own (shaders/watercopy.slang) and draws the ribbon over the copy,
-//! reading the scene's colour and depth; what reads the scene afterwards reads that target in its place.
-//! A sea (src/render/sea.zig) is drawn in the same pass, before the ribbon; it adds a depth of its own.
-
 const std = @import("std");
 const gpu = @import("../gpu.zig");
 const math = @import("../math/math.zig");
@@ -17,10 +9,8 @@ const Detail = @import("live.zig").Detail;
 const Terrain = @import("terrain.zig").Terrain;
 const View = @import("renderer.zig").View;
 
-/// What a game names for its water, per metre, by colour.
 pub const Medium = struct { absorption: [3]f32, scattering: [3]f32 };
 
-/// shaders/watermedium.slang's `Water`.
 pub const Uniform = extern struct {
     absorption: [4]f32,
     scattering: [4]f32,
@@ -40,35 +30,23 @@ pub const Uniform = extern struct {
     }
 };
 
-/// A section of the ribbon every this many points of a line, which lie about 0.44 m apart: about a metre.
 const point_step = 2;
 pub const chunk_sections = 64;
-/// Metres from the eye past which a chunk is dropped: the stream is under a pixel wide there.
 pub const range = 1500;
-/// A chunk is tested against the height field at points on its centre line this far over the water, every
-/// `probe_every` sections and at its end; the ground is sampled every `hill_step` metres from the eye to a point,
-/// and hides it where it stands more than `hill_margin` over the line between them.
 const probe_every = 16;
 const probe_height = 0.3;
 const hill_step = 4;
 const hill_margin = 0.5;
-/// The flow's speed from the level's fall s, in metres a metre over `fall_span` points each side: `speed_scale`
-/// sqrt(s) m/s, as Manning's formula grows with the slope, within `speed_range`.
 const fall_span = 16;
 const speed_scale = 6;
 const speed_range = .{ 0.2, 1.5 };
-/// The share of the current frame the anti-aliasing takes at least where the water moves (Unreal's responsive flag).
 const responsive = 0.55;
-/// Seconds the water's clock steps each rendered frame, whatever the frame's real time, so runs repeat.
 pub const clock_step = 1.0 / 60.0;
 const ripple_side = 256;
 const ripple_waves = 48;
 
-/// Of shaders/water.slang: 10 sampled textures and 1 storage buffer with the sky's.
 pub const own_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .texture, .texture, .texture, .sampler, .texture, .texture, .uniform, .texture, .texture };
 
-/// A run of up to `chunk_sections` sections of one line: its bounds, its indices and the points the height field is
-/// tested at.
 pub const Chunk = struct {
     min: math.Vec3,
     max: math.Vec3,
@@ -78,8 +56,6 @@ pub const Chunk = struct {
     probe_count: u32 = 0,
 };
 
-/// The ribbon on the CPU: per section four vertices (edge, centre twice, edge), each two float4s as
-/// shaders/water.slang reads them; two quads a pair of sections, as triangles.
 pub const Ribbon = struct {
     vertices: [][2][4]f32,
     indices: []u32,
@@ -93,9 +69,6 @@ pub const Ribbon = struct {
     }
 };
 
-/// The ribbon of `lines`: a section at every `point_step`th point and at each line's last, and one at the reach
-/// upstream of its source; each section flat across at its point's level, from `left` to `right` across it. The
-/// flow runs down the line.
 pub fn ribbon(allocator: std.mem.Allocator, lines: []const format.StreamLine) !Ribbon {
     var vertices: std.ArrayList([2][4]f32) = .empty;
     defer vertices.deinit(allocator);
@@ -108,7 +81,6 @@ pub fn ribbon(allocator: std.mem.Allocator, lines: []const format.StreamLine) !R
         const points = line.points;
         if (points.len < 2) continue;
         const a0 = format.across(points, 0);
-        // Upstream of the source, then down the line.
         const ahead: [2]f32 = .{ a0[1], -a0[0] };
         var chunk: ?Chunk = null;
         var in_chunk: u32 = 0;
@@ -131,8 +103,6 @@ pub fn ribbon(allocator: std.mem.Allocator, lines: []const format.StreamLine) !R
             const flow: [2]f32 = .{ c[1] * speed, -c[0] * speed };
             const left: math.Vec3 = .{ x - c[0] * p.left, p.level, z - c[1] * p.left };
             const right: math.Vec3 = .{ x + c[0] * p.right, p.level, z + c[1] * p.right };
-            // The last word is metres to the ribbon's edge, so the centre is there twice, once for each side.
-            // Fade reflection and wetness at the artificial upstream extension.
             const flow4: [4]f32 = .{ flow[0], flow[1], if (n == 0 and line.source_reach > 0) 0 else 1, 0 };
             try vertices.appendSlice(allocator, &.{
                 .{ .{ left[0], p.level, left[2], 0 }, flow4 },
@@ -160,14 +130,12 @@ pub fn ribbon(allocator: std.mem.Allocator, lines: []const format.StreamLine) !R
             if (in_chunk == chunk_sections or last) {
                 ch.count = @as(u32, @intCast(indices.items.len)) - ch.first;
                 try chunks.append(allocator, ch.*);
-                // The next chunk starts at this section.
                 ch.* = .{ .min = @min(left, right), .max = @max(left, right), .first = @intCast(indices.items.len), .count = 0 };
                 ch.probes[0] = probe;
                 ch.probe_count = 1;
                 in_chunk = 0;
             }
             sections += 1;
-            // The upstream section stands before the first point's own.
             if (n == 0 and line.source_reach > 0) continue;
             k = if (k + point_step < points.len or last) k + point_step else points.len - 1;
         }
@@ -175,10 +143,6 @@ pub fn ribbon(allocator: std.mem.Allocator, lines: []const format.StreamLine) !R
     return .{ .vertices = try vertices.toOwnedSlice(allocator), .indices = try indices.toOwnedSlice(allocator), .chunks = try chunks.toOwnedSlice(allocator), .sections = sections };
 }
 
-/// Whether `ground` hides `q` from `eye`: it stands over the segment between them by `hill_margin` somewhere,
-/// sampled every `hill_step` metres.
-/// shortcut: only the height field hides, not trees or rocks; test against the depth pyramid if stream views in a
-/// forest pay for chunks they do not show.
 fn hidden(ground: format.Ground, eye: math.Vec3, q: math.Vec3) bool {
     const d = q - eye;
     const steps: u32 = @intFromFloat(@min(math.length(d) / hill_step, range / hill_step));
@@ -190,7 +154,6 @@ fn hidden(ground: format.Ground, eye: math.Vec3, q: math.Vec3) bool {
     return false;
 }
 
-/// Whether the box is on the inner side of every plane, by its corner furthest along each plane's normal.
 pub fn inFrustum(min: math.Vec3, max: math.Vec3, planes: [6]math.Vec4) bool {
     for (planes) |p| {
         const corner: math.Vec3 = .{ if (p[0] >= 0) max[0] else min[0], if (p[1] >= 0) max[1] else min[1], if (p[2] >= 0) max[2] else min[2] };
@@ -199,8 +162,6 @@ pub fn inFrustum(min: math.Vec3, max: math.Vec3, planes: [6]math.Vec4) bool {
     return true;
 }
 
-/// The chunks of `chunks` the view may see: in the frustum, within `range` and not hidden by `ground` (when not
-/// null) at all their probes. Writes their indices into `out` and returns how many.
 pub fn visibleChunks(chunks: []const Chunk, ground: ?format.Ground, v: lod.View, out: []u32) usize {
     var count: usize = 0;
     for (chunks, 0..) |c, i| {
@@ -217,9 +178,6 @@ pub fn visibleChunks(chunks: []const Chunk, ground: ?format.Ground, v: lod.View,
     return count;
 }
 
-/// Conservative upper surface per 4 m ground-cover tile. The actual ribbon includes
-/// a cap at each source and extends beyond the bed the placement maps describe.
-/// Use the highest corner of any overlapping triangle, including at confluences.
 pub const Levels = std.AutoHashMapUnmanaged([2]i32, f32);
 pub const level_side = 4;
 
@@ -254,14 +212,10 @@ fn indexLevels(allocator: std.mem.Allocator, r: Ribbon) !Levels {
 
 pub const Water = struct {
     levels: Levels,
-    /// Off, the pass is never drawn.
     on: bool = true,
-    /// Off, the water lies flat.
     ripples: bool = true,
-    /// Fixed time step for captures. The interactive loop supplies elapsed time.
     step: f32 = clock_step,
     time: f32 = 0,
-    /// Off, chunks the height field hides are drawn too.
     hills: bool = true,
     medium: Medium,
     lines: []const format.StreamLine,
@@ -269,40 +223,31 @@ pub const Water = struct {
     chunks: []Chunk,
     sections: u32,
     triangles: u32,
-    /// The chunks the last `prepare` kept, the first `visible_count` of them.
     visible: []u32,
     visible_count: usize = 0,
     vertices: gpu.Buffer,
     indices: gpu.Buffer,
-    /// One `shared.DrawArgs` per chunk.
     args: gpu.Buffer,
     ripple_map: gpu.Texture,
     ripple_sampler: gpu.Sampler,
     uniform: gpu.Buffer,
     pipeline: gpu.RenderPipeline,
-    /// `pipeline` under weather (shaders/water.slang built with WEATHER), with the same group.
     weather_pipeline: gpu.RenderPipeline,
     copy_pipeline: gpu.RenderPipeline,
     sea: ?Sea,
-    /// The water near the eye, which moves by itself.
     live: Live,
 
-    /// The water's target at the scene's size and the groups that read it, rebuilt with the renderer's targets.
     pub const Target = struct {
         texture: gpu.Texture,
         copy_group: gpu.BindGroup,
         group: gpu.BindGroup,
-        /// The tone pass's and the exposure meter's, reading `texture` in the scene's place.
         tone_group: gpu.BindGroup,
         meter_group: gpu.BindGroup,
         sea: ?Sea.Target,
     };
 
-    /// What reads the scene after the water: the tone pass and the exposure meter, with what else they bind.
     pub const Readers = struct { tone: gpu.RenderPipeline, meter: gpu.ComputePipeline, tone_uniform: gpu.Buffer, adapted: gpu.Buffer };
 
-    /// The water along `lines` over `ground`, both of which must outlive it, and `terrain`, which draws that ground; `sky` is the sky's bindings, last in
-    /// the water's pipeline. `sea` goes with it; its pass has a depth, which the ribbon neither tests nor writes.
     pub fn init(d: *gpu.Device, allocator: std.mem.Allocator, lines: []const format.StreamLine, ground: format.Ground, terrain: *const Terrain, medium: Medium, sea: ?Sea, detail: Detail, comptime sky: anytype) !Water {
         const r = try ribbon(allocator, lines);
         defer allocator.free(r.vertices);
@@ -364,7 +309,6 @@ pub const Water = struct {
         allocator.free(self.visible);
     }
 
-    /// The water's target for a scene target `scene` of `size` with its `depth`, and the groups reading it.
     pub fn target(self: *const Water, d: *gpu.Device, size: [2]u32, scene: gpu.Texture, depth: gpu.Texture, view: gpu.Buffer, canopy: ?@import("canopy.zig").Canopy, sky: anytype, readers: Readers) !Target {
         const texture = try d.createTexture(.{ .width = size[0], .height = size[1], .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true, .copy_src = true } });
         return .{
@@ -382,7 +326,6 @@ pub const Water = struct {
         };
     }
 
-    /// Steps the clock, and the sea to `seconds` of the environment's, and keeps the chunks `view` may see; true when the pass is to be drawn.
     pub fn prepare(self: *Water, d: *gpu.Device, view: View, seconds: f64) bool {
         const v = view.lod;
         self.time += self.step;
@@ -395,8 +338,6 @@ pub const Water = struct {
         return true;
     }
 
-    /// The copy of the scene and the ribbon's kept chunks over it, into `t.texture`, in one pass; with the weather
-    /// variant if `weather`.
     pub fn draw(self: *const Water, frame: *gpu.Frame, t: Target, weather: bool) void {
         var pass = frame.beginRenderPass(.{ .color = .{ .texture = t.texture }, .depth = if (t.sea) |s| .{ .texture = s.depth } else null });
         if (self.sea) |*s| s.draw(&pass, t.sea.?, weather) else {
@@ -419,14 +360,11 @@ fn upload(d: *gpu.Device, bytes: []const u8, usage: gpu.BufferUsage) !gpu.Buffer
     return b;
 }
 
-/// The tiling slope map: rg the slopes along x and z (0.5 flat) of a height field summed from `ripple_waves` sines
-/// whose whole numbers of waves a tile make it tile, with amplitudes falling as the wavelength squared, scaled so the
-/// steepest is 1; b a smooth noise that tiles, for the flow's phase. Mip levels average the level above.
 fn rippleMap(d: *gpu.Device, allocator: std.mem.Allocator) !gpu.Texture {
     const n = ripple_side;
     const levels = std.math.log2_int(u32, n) + 1;
     const texture = try d.createTexture(.{ .width = n, .height = n, .mip_levels = levels, .format = .rgba8_unorm, .usage = .{ .sampled = true, .copy_dst = true } });
-    var waves: [ripple_waves][4]f32 = undefined; // wave numbers along x and z, amplitude, phase
+    var waves: [ripple_waves][4]f32 = undefined;
     var rng = std.Random.DefaultPrng.init(13);
     const random = rng.random();
     for (&waves) |*w| {
@@ -491,16 +429,13 @@ test "the ribbon: a section every other point and at the ends, chunks of 64 with
     const lines = [_]format.StreamLine{testLine(&points, 4)};
     const r = try ribbon(testing.allocator, &lines);
     defer r.deinit(testing.allocator);
-    // The upstream end, points 0, 2, ..., 300.
     try testing.expectEqual(@as(u32, 1 + 151), r.sections);
     try testing.expectEqual(@as(usize, 4 * 152), r.vertices.len);
     try testing.expectEqual(@as(usize, 12 * 151), r.indices.len);
     try testing.expectEqual(@as(usize, 3), r.chunks.len);
-    // The upstream section: 4 m before the first point, edges `left` and `right` across it, at its level.
     try testing.expectEqual([4]f32{ -4, 0.3, -2, 0 }, r.vertices[0][0]);
     try testing.expectEqual([4]f32{ -4, 0.3, 0, 2 }, r.vertices[1][0]);
     try testing.expectEqual([4]f32{ -4, 0.3, 3, 0 }, r.vertices[3][0]);
-    // The flow runs down the line.
     try testing.expect(r.vertices[0][1][0] > 0 and r.vertices[0][1][1] == 0);
     var indices: usize = 0;
     for (r.chunks, 0..) |c, i| {
@@ -515,7 +450,6 @@ test "the ribbon: a section every other point and at the ends, chunks of 64 with
         if (i + 1 < r.chunks.len) try testing.expectEqual(@as(u32, 12 * chunk_sections), c.count);
     }
     try testing.expectEqual(r.indices.len, indices);
-    // The last section is the last point's.
     try testing.expectEqual(@as(f32, 150), r.vertices[r.vertices.len - 1][0][0]);
 }
 
@@ -532,7 +466,6 @@ test "chunks: dropped outside the frustum, past the range and behind the hills" 
     try testing.expectEqual(@as(usize, 0), visibleChunks(r.chunks, null, away.lod, &out));
     const far: View = .init(size, .{ -2000, 1.7, 0 }, .{ 0, 1.7, 0 }, std.math.pi / 3.0, 0.1);
     try testing.expectEqual(@as(usize, 0), visibleChunks(r.chunks, null, far.lod, &out));
-    // A ridge 8 m high across x = 100 to 110 m hides what lies wholly past it: chunks 0 and 1 (x 0 to 128) are seen.
     var h: [257 * 257]f32 = undefined;
     for (&h, 0..) |*y, i| {
         const x = @as(f32, @floatFromInt(i % 257)) - 128;

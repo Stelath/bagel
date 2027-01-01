@@ -1,9 +1,3 @@
-//! The sea: still water at one level to the horizon, drawn in the streams' water pass (src/render/water.zig) over the
-//! scene and its depth. Its surface is a sum of waves drawn from a wind sea's spectrum (shaders/sea.slang); near the
-//! shore they flatten and waves that run in take over (shaders/seawaves.slang), whose crests follow the time a wave
-//! takes from each place to the shore, solved once over the world's ground; the sand they wet is shaded with the copy of
-//! the scene. The pass is skipped where the height field hides all of it.
-
 const std = @import("std");
 const gpu = @import("../gpu.zig");
 const math = @import("../math/math.zig");
@@ -15,41 +9,26 @@ const Live = live_water.Live;
 const plunge = @import("plunge.zig");
 const View = @import("renderer.zig").View;
 
-/// What a game names for its sea.
 pub const Settings = struct {
     pub const Plunge = plunge.Settings;
 
-    /// World height of the still water.
     level: f32 = 0,
-    /// A horseshoe waterfall and its plunge pool in place of the open ocean.
     cascade: ?@import("cascade.zig").Settings = null,
-    /// A wave that turns over and breaks along its crest, to look into and out of.
     plunge: ?plunge.Settings = null,
-    /// The wind over it: metres a second, and the direction it blows towards in radians from +x towards +z.
     wind_speed: f32 = 5,
     wind_direction: f32 = 0,
-    /// Metres of open water the wind has crossed: the more, the longer and higher its waves.
     fetch: f32 = 4000,
-    /// The waves that run in to the shore: metres high two metres deep, and seconds apart. 0 for none.
     swell: f32 = 0.2,
     period: f32 = 5,
-    /// How many parcels the white water of its breakers is made of, each flying by itself: 16 million for waves seen close to.
-    /// 0 for foam on their faces and clumps of drops.
     parcels: u32 = 0,
-    /// How far the tide has fallen, metres: the ground is damp up to there.
     tide: f32 = 0.2,
-    /// Per metre, by colour: clear sea water by default.
     medium: water.Medium = .{ .absorption = .{ 0.35, 0.07, 0.05 }, .scattering = .{ 0.02, 0.03, 0.035 } },
-    /// What the ground adds to that where breaking waves with white water (`parcels`) have it whirled up in full: pale sand by
-    /// default, a cloud that hides the ground half a metre down.
     silt: water.Medium = .{ .absorption = .{ 0.1, 0.25, 0.65 }, .scattering = .{ 2.6, 2.1, 1.4 } },
 
-    /// Metres a second along x and z.
     pub fn wind(s: Settings) [2]f32 {
         return .{ s.wind_speed * @cos(s.wind_direction), s.wind_speed * @sin(s.wind_direction) };
     }
 
-    /// The world height under which ground is too deep to tell how it is lit: half of the light that sets out comes back up.
     pub fn hides(s: Settings) f32 {
         const lost = @reduce(.Min, @as(@Vector(3, f32), s.medium.absorption) + @as(@Vector(3, f32), s.medium.scattering));
         return s.level - @log(2.0) / (2 * @max(lost, 1e-6));
@@ -65,19 +44,15 @@ test "murky water hides the ground sooner than clear" {
 
 pub const wave_count = 84;
 const gravity = 9.81;
-/// Surface tension over density, m^3/s^2, which speeds up the shortest waves.
 const tension = 7.4e-5;
 const shortest = 0.031;
 const earth_radius = 6.36e6;
-/// Waves `tiled` to `tiled + 4 * band` repeat every `tile` metres, the shorter ones every `fine_tile`. Mirrored in
-/// shaders/seawaves.slang.
 const tiled = 14;
 const band = 9;
 const tile = 32;
 const fine_tile = 4;
 const tile_texels = 512;
 
-/// Mirrors `Sea` in shaders/seawaves.slang.
 pub const Uniform = extern struct {
     waves: [wave_count][4]f32,
     variance: [4]f32,
@@ -91,46 +66,31 @@ pub const Uniform = extern struct {
     silt_scattering: [4]f32,
 };
 
-/// Cells a side of the lots the grid is drawn in, few enough that a row's vertices are still at hand for the next. As
-/// many lots as the picture's pixels ask for: `cell_px` of them across a cell for each pixel of error allowed
-/// (`App.error_px`, which the quality sets). Mirrored in shaders/seawaves.slang.
 const lot = 16;
 const rings = [3]f32{ 90, 600, 110 };
 const cell_px = 6;
 const most_lots = 128;
-/// Texels a side of the shore map at most.
-/// shortcut: one map over the whole world, 1 m a texel for 1024 m; tile it when larger worlds need finer shores.
 const map_side = 1024;
 
-/// How fine the grid is over `span` radians of a view.
 const Mesh = struct {
-    /// Radians a column; a whole circle is a whole number of lots, so they stand still as the camera turns.
     step: f32,
-    /// Side by side, and out to the horizon.
     lots: [2]u32,
-    /// How many times `rings` it has, whose cells are as long as wide.
     finer: f32,
-    /// Whether it goes all the way round and has no sides.
     closed: bool,
 
     fn of(view: @FieldType(View, "lod"), span: f32) Mesh {
         const wanted = std.math.tau * view.proj_px / (cell_px * view.threshold_px * lot);
-        // No coarser than the waves need for their shape, no finer than `most_lots` can hold.
         const turn = @ceil(std.math.clamp(wanted, 64, (most_lots - 4) * std.math.tau / @max(span, 0.01)));
         const step = std.math.tau / (turn * lot);
         const finer = @log(160.0 / 6.0) / (rings[1] * step);
-        // One more since the first starts at a whole column, and one past each side of the view: waves lean in from there.
         const across = @min(@ceil(span / (step * lot)) + 3, turn);
         return .{ .step = step, .lots = .{ @trunc(across), @ceil(finer * (rings[0] + rings[1] + rings[2]) / lot) }, .finer = finer, .closed = across == turn };
     }
 };
 
-/// A wave of the open sea: its number along x and z, amplitude, radians a second and phase at the world's origin.
 pub const Wave = struct { k: [2]f64, amplitude: f64, speed: f64, phase: f64 };
 
-/// Waves of a wind sea after `s.wind_speed` over `s.fetch` (JONSWAP, Hasselmann et al. 1973), longest first and evenly
-/// spaced in the logarithm of their length, each carrying the energy of its share of the spectrum in a direction drawn
-/// around the wind's, the shorter the wider.
+/// JONSWAP (Hasselmann et al. 1973).
 pub fn waves(s: Settings) [wave_count]Wave {
     var out: [wave_count]Wave = undefined;
     var rng = std.Random.DefaultPrng.init(29);
@@ -151,14 +111,12 @@ pub fn waves(s: Settings) [wave_count]Wave {
             n.* = @round(n.* * side / std.math.tau) * std.math.tau / side;
         };
         const speed = @sqrt(gravity * k + tension * k * k * k);
-        // The spectrum over angular frequency, by that of gravity waves, and its density over k.
         const f = @sqrt(gravity * k);
         const width: f64 = if (f < peak) 0.07 else 0.09;
         const near = @exp(-0.5 * std.math.pow(f64, (f - peak) / (width * peak), 2));
         const density = alpha * gravity * gravity / std.math.pow(f64, f, 5) * @exp(-1.25 * std.math.pow(f64, peak / f, 4)) * std.math.pow(f64, 3.3, near) * 0.5 * @sqrt(gravity / k);
         w.* = .{ .k = number, .amplitude = @sqrt(2 * density * k * step), .speed = speed, .phase = std.math.tau * random.float(f64) };
     }
-    // Rounding to a tile can swap neighbours, and the shader stops at the first wave too short to draw.
     std.mem.sort(Wave, out[tiled..][0 .. 4 * band], {}, longer);
     std.mem.sort(Wave, out[tiled + 4 * band ..], {}, longer);
     return out;
@@ -168,8 +126,6 @@ fn longer(_: void, a: Wave, b: Wave) bool {
     return std.math.hypot(a.k[0], a.k[1]) < std.math.hypot(b.k[0], b.k[1]);
 }
 
-/// The variance of all slopes along x, along z and between them: the waves', and ripples shorter than they are, up to
-/// what is seen of the sun's glitter under that wind (Cox and Munk 1954).
 fn variance(all: [wave_count]Wave, wind: f64) [3]f64 {
     var v: [3]f64 = @splat(0);
     for (all) |w| {
@@ -182,13 +138,11 @@ fn variance(all: [wave_count]Wave, wind: f64) [3]f64 {
     return .{ v[0] + rest / 2, v[1] + rest / 2, v[2] };
 }
 
-/// Seconds a wave takes from each cell of a `side` square of `cell` metres to the nearest shore by the quickest way, at
-/// `shore.speed` over `depth` metres of water: the eikonal equation by fast sweeping (Zhao 2005). 0 on land.
+/// The eikonal equation by fast sweeping (Zhao 2005).
 pub fn arrivals(allocator: std.mem.Allocator, depth: []const f32, side: usize, cell: f32) ![]f32 {
     const none = 1000;
     const t = try allocator.alloc(f32, depth.len);
     for (t, depth) |*v, d| v.* = if (d <= 0) 0 else none;
-    // Two rounds of the four diagonal orders settle a shore's few bends.
     for (0..8) |sweep| for (0..side) |j| for (0..side) |i| {
         const x = if (sweep & 1 == 0) i else side - 1 - i;
         const z = if (sweep & 2 == 0) j else side - 1 - j;
@@ -203,8 +157,6 @@ pub fn arrivals(allocator: std.mem.Allocator, depth: []const f32, side: usize, c
     return t;
 }
 
-/// Whether `eye` may see the still sea at `level` somewhere between the angles `from` and `to` about it, over `ground`.
-/// shortcut: only the height field hides it, as the streams.
 fn seen(ground: format.Ground, level: f32, eye: math.Vec3, from: f32, to: f32) bool {
     const end = ground.origin + ground.spacing * @as(f32, @floatFromInt(ground.n - 1));
     const directions = 48;
@@ -215,12 +167,10 @@ fn seen(ground: format.Ground, level: f32, eye: math.Vec3, from: f32, to: f32) b
         while (true) : (r += 2 + 0.01 * r) {
             const x = eye[0] + r * @cos(a);
             const z = eye[2] + r * @sin(a);
-            // Past the world's end there is only the sea.
             const in = x > ground.origin and x < end and z > ground.origin and z < end;
             const h = if (in) ground.height(x, z) else level - 1;
             if (h < level and (level - eye[1]) / r >= highest) return true;
             if (!in) {
-                // Its horizon may still show over what hides it here.
                 if (0 >= highest) return true;
                 break;
             }
@@ -235,9 +185,7 @@ pub const Sea = struct {
     waves: [wave_count]Wave,
     variance: [3]f64,
     ground: format.Ground,
-    /// Where its plunging wave is this frame.
     plunge: plunge.Uniform = .{},
-    /// Cleared for a place without the sea: neither it nor the sand it wets is drawn.
     on: bool = true,
     visible: bool = false,
     uniform: gpu.Buffer,
@@ -245,16 +193,11 @@ pub const Sea = struct {
     shore_map: gpu.Texture,
     speckle: gpu.Texture,
     indices: gpu.Buffer,
-    /// One `shared.DrawArgs`.
     args: gpu.Buffer,
-    /// The copy of the scene with the sea and the wet sand, without and with weather.
     pipelines: [2]gpu.RenderPipeline,
-    /// The live water's spray, likewise.
     spray_pipelines: [2]gpu.RenderPipeline,
-    /// Without white water, and with it, where the lip of a wave is longer.
     grid_pipelines: [2]gpu.RenderPipeline,
     grid_sampler: gpu.Sampler,
-    /// The shorter waves' heights over a tile, drawn every frame.
     bands: gpu.Texture,
     fine_bands: gpu.Texture,
     bands_sampler: gpu.Sampler,
@@ -264,20 +207,15 @@ pub const Sea = struct {
 
     const own_bindings = [_]gpu.Binding{ .uniform, .uniform, .uniform, .texture, .texture, .texture, .texture, .texture, .texture, .sampler, .uniform, .texture, .texture, .texture, .texture, .texture, .texture, .texture };
 
-    /// What the renderer keeps for it at the scene's size.
     pub const Target = struct {
-        /// The grid's depth alone.
         grid: gpu.Texture,
-        /// Where the live water has what the grid shows there.
         moved: gpu.Texture,
-        /// The scene's with the sea in it, for whatever follows.
         depth: gpu.Texture,
         grid_group: gpu.BindGroup,
         group: gpu.BindGroup,
         spray_group: gpu.BindGroup,
     };
 
-    /// `ground` must outlive it; `sky` is the sky's bindings, last in its pipelines.
     pub fn init(d: *gpu.Device, allocator: std.mem.Allocator, ground: format.Ground, settings: Settings, comptime sky: anytype) !Sea {
         if (settings.cascade) |c| _ = try c.flight(settings.level);
         var index: [lot * lot][6]u32 = undefined;
@@ -367,7 +305,6 @@ pub const Sea = struct {
         };
     }
 
-    /// Another sea from the next frame on, null for none. Another level solves the shore anew, which takes a while.
     pub fn set(self: *Sea, d: *gpu.Device, allocator: std.mem.Allocator, new: ?Settings) !void {
         if (new) |s| if (s.cascade) |c| {
             _ = try c.flight(s.level);
@@ -380,7 +317,6 @@ pub const Sea = struct {
         self.variance = variance(self.waves, settings.wind_speed);
     }
 
-    /// Its targets for a scene of `size`, and the groups that read them.
     pub fn target(self: *const Sea, d: *gpu.Device, size: [2]u32, view: gpu.Buffer, scene: gpu.Texture, depth: gpu.Texture, live: *const Live, sky: anytype) !Target {
         const desc: gpu.TextureDesc = .{ .width = size[0], .height = size[1], .format = .depth32_float, .usage = .{ .render_target = true, .sampled = true } };
         const grid = try d.createTexture(desc);
@@ -401,7 +337,6 @@ pub const Sea = struct {
         };
     }
 
-    /// This frame's waves at `time`, which src/audio/shore.zig hears them by too, or a flat sea; false when the ground hides all of it from `view`.
     pub fn prepare(self: *Sea, d: *gpu.Device, view: View, time: f64, moving: bool) bool {
         const s = self.settings;
         const eye = view.lod.eye;
@@ -433,11 +368,9 @@ pub const Sea = struct {
         };
         d.writeBuffer(self.uniform, 0, std.mem.asBytes(&u));
         d.writeBuffer(self.medium, 0, std.mem.asBytes(&water.Uniform.of(s.medium, @floatCast(time), moving)));
-        // Written even when hidden: the pass still copies the scene with them when a stream is in view.
         return self.visible;
     }
 
-    /// What the live water knows of it at `time`.
     pub fn state(self: *const Sea, time: f64) live_water.SeaState {
         const s = self.settings;
         return .{
@@ -449,7 +382,6 @@ pub const Sea = struct {
         };
     }
 
-    /// The angle about the eye where the view starts, and how far it reaches: all round when it looks down on itself.
     fn sweep(view: View) [2]f32 {
         const down: math.Vec3 = .{ 0, -1, 0 };
         for (view.lod.planes) |p| {
@@ -466,7 +398,6 @@ pub const Sea = struct {
         return .{ ahead - most, 2 * most };
     }
 
-    /// The shorter waves' tiles and the grid, in passes of their own.
     pub fn drawWaves(self: *const Sea, frame: *gpu.Frame, t: Target) void {
         if (self.visible) for ([_]gpu.Texture{ self.bands, self.fine_bands }, [_]gpu.RenderPipeline{ self.bands_pipeline, self.fine_pipeline }) |to, pipeline| {
             var pass = frame.beginRenderPass(.{ .color = .{ .texture = to } });
@@ -485,14 +416,12 @@ pub const Sea = struct {
         pass.end();
     }
 
-    /// The copy of the scene with the sea in it, into a pass with `t.depth`.
     pub fn draw(self: *const Sea, pass: *gpu.RenderPass, t: Target, weather: bool) void {
         pass.setPipeline(self.pipelines[@intFromBool(weather)]);
         pass.setBindGroup(t.group);
         pass.draw(3, 1);
     }
 
-    /// What the live water throws up, over `scene`, which the sea is in.
     pub fn drawSpray(self: *const Sea, frame: *gpu.Frame, scene: gpu.Texture, t: Target, weather: bool, clumps: u32) void {
         var pass = frame.beginRenderPass(.{ .color = .{ .texture = scene, .load = .load } });
         pass.setPipeline(self.spray_pipelines[@intFromBool(weather)]);
@@ -506,10 +435,8 @@ fn mapSide(ground: format.Ground) usize {
     return @min(ground.n, map_side);
 }
 
-/// Texels a side of shaders/sea.slang's `speckle`, its NOISE_SIDE.
 const speckle_side = 256;
 
-/// What shaders/sea.slang's `shore_map` holds, over the whole of `ground`.
 fn writeShoreMap(d: *gpu.Device, allocator: std.mem.Allocator, map: gpu.Texture, ground: format.Ground, level: f32) !void {
     const side = mapSide(ground);
     const cell = ground.spacing * @as(f32, @floatFromInt(ground.n - 1)) / @as(f32, @floatFromInt(side));
@@ -551,13 +478,11 @@ test "the waves: as high as the wind and fetch say, longest first, along the win
         var last: f64 = 0;
         for (waves(.{ .wind_speed = wind, .wind_direction = 1, .fetch = 4000 }), 0..) |w, i| {
             const k = std.math.hypot(w.k[0], w.k[1]);
-            // A tile's first and last may round past the neighbour outside it, by half a step's diagonal at most.
             const slack: f64 = if (i == tiled) std.math.pi / @as(f64, tile) * @sqrt(2.0) else if (i == tiled + 4 * band) std.math.pi / @as(f64, fine_tile) * @sqrt(2.0) else 0;
             try testing.expect(k >= last - slack);
             last = k;
         }
     }
-    // JONSWAP's significant height: 0.0016 sqrt(g F) U / g.
     const height = 0.0016 * @sqrt(gravity * s.fetch) * s.wind_speed / gravity;
     try testing.expectApproxEqRel(height, 4 * @sqrt(energy), 0.25);
     try testing.expect(along > 0.7 * energy);

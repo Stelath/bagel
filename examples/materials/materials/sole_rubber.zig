@@ -1,5 +1,3 @@
-//! Rubber of a shoe's sole: off-white, fine grained, scuffed grey.
-
 const material = @import("material");
 const smooth = material.smooth;
 

@@ -1,5 +1,3 @@
-//! The same, bead-blasted: a soft pale sheen from all sides.
-
 const material = @import("material");
 const bare = @import("bare_metal.zig");
 

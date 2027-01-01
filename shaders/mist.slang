@@ -1,4 +1,3 @@
-// Below filtered GI in the same target, keeping the resolve at 16 textures.
 import shared;
 import sky;
 import shadow;
@@ -7,10 +6,8 @@ import cones;
 ConstantBuffer<View> view;
 Texture2D<float> depth;
 ConstantBuffer<Gi> volume;
-StructuredBuffer<float4> probes; // shaders/irradiance.slang, or cs_air in shaders/gi.slang
+StructuredBuffer<float4> probes;
 
-/// Of the open sky's light, the share in each colour that the air at `p` gets between what stands about it: the bounced light's volume
-/// up and down, at one probe near by as `turn` has it. Past the volume's sides as at them; all of it without one.
 float3 skyIn(float3 p, float turn) {
     if (volume.probe_origin.w == 0) return 1;
     float3 at = 0.5 * (p * volume.cell.y - 1) - float3(volume.probe_origin.xyz) + frac(turn * float3(1, 1.61803, 2.61803));
@@ -36,8 +33,6 @@ float4 fs_main(float4 pos : SV_Position) : SV_Target {
     float d = depth.Load(int3(pixel,0));
     float3 dir = viewRay(view,float2(pixel)+0.5);
     float reach = min(sky.fog_shadow_range, (wideOf(view.view_proj) != 0 ? length(viewWay(view, (float2(pixel)+0.5) / view.size * float2(2,-2) + float2(-1,1))) * view.near/max(1e-8,d) : view.near/max(1e-8,d*dot(dir,normalize(view.ray_z.xyz)))));
-    // Its frames in bit-reversed order: by a step that is always the same, a walk or a turn can carry each surface along with the
-    // pattern, which then never averages out and stripes dark haze.
     float jitter = gradientNoise(floor(at) + 5.588238 * float(reversebits(shadow.frame << 26)));
     float obscured = shadowedAir(dir,reach,jitter,shadow.frame==0 ? 12 : 6);
     float cloud = cloudShadow(sky.eye.xyz + dir*(0.5*reach));

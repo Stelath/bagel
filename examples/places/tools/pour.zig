@@ -1,7 +1,3 @@
-//! Traces the falls' water (src/falls.zig) against the rock standing there, whatever it is, and the ground, and writes
-//! what the game embeds as `water`: each strand's `falling.Paths`, then the veils where water runs down the rock and the
-//! wet hollow it gathers in, as `Sheet`s.
-
 const std = @import("std");
 const format = @import("world_format");
 const falling = format.falling;
@@ -12,14 +8,12 @@ const site = @import("site.zig");
 
 const Vec3 = @Vector(3, f32);
 
-/// The rock's triangles by the cells of a grid they touch, over the ground.
 const Rock = struct {
     ground: format.Ground,
     triangles: std.ArrayList([3]Vec3) = .empty,
     cells: std.AutoHashMapUnmanaged([3]i32, std.ArrayList(u32)) = .empty,
 
     const cell = 0.5;
-    /// Metres of the mesh's own simplification that water does not notice.
     const coarse = 0.03;
 
     fn cellOf(p: Vec3) [3]i32 {
@@ -65,7 +59,6 @@ const Rock = struct {
         return best;
     }
 
-    /// For lines of a metre or so: it looks through every cell their box touches.
     fn hitRock(r: *const Rock, from: Vec3, to: Vec3) ?falling.Hit {
         const d = to - from;
         const lo = cellOf(@min(from, to));
@@ -83,7 +76,6 @@ const Rock = struct {
                         const share = cross3(from, d, t) orelse continue;
                         if (best != null and best.?.share <= share) continue;
                         const n = cross(t[1] - t[0], t[2] - t[0]);
-                        // Water that wells up inside the lip comes out through its back.
                         if (dot(n, d) >= 0) continue;
                         best = .{ .share = share, .normal = n / splat(@max(length(n), 1e-9)) };
                     }
@@ -94,7 +86,6 @@ const Rock = struct {
     }
 };
 
-/// The share of the way along `d` from `p` at which it meets the triangle (Moller and Trumbore 1997).
 fn cross3(p: Vec3, d: Vec3, t: [3]Vec3) ?f32 {
     const a = t[1] - t[0];
     const b = t[2] - t[0];
@@ -111,7 +102,6 @@ fn cross3(p: Vec3, d: Vec3, t: [3]Vec3) ?f32 {
 
 const Sheet = extern struct { from: [3]f32, to: [3]f32, outward: [3]f32, width: f32, foam: f32 };
 
-/// `files` are the baked meshes of `scene.kinds`, null for kinds water does not notice.
 pub fn write(gpa: std.mem.Allocator, io: std.Io, scene: *const world.Scene, files: []const ?[]const u8, frame: site.Frame, path: []const u8) !void {
     var rock: Rock = .{ .ground = scene.ground };
     for (files, 0..) |file, kind| {
@@ -151,9 +141,6 @@ pub fn write(gpa: std.mem.Allocator, io: std.Io, scene: *const world.Scene, file
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = out.items });
 }
 
-/// Where the water at `at` leaves the rock: the furthest out the lip bulges within a metre or so under it, looked for from
-/// the camera's side so that it stays in its column of the picture. Water with some speed runs on over what stands out
-/// further down until it can fall a few metres; a trickle keeps to the face.
 fn spring(rock: *const Rock, at: Vec3, velocity: Vec3, frame: site.Frame) Vec3 {
     var toward: Vec3 = .{ frame.x - at[0], 0, frame.z - at[2] };
     toward /= splat(length(toward));
@@ -189,14 +176,12 @@ fn clear(rock: *const Rock, from: Vec3, velocity: Vec3) bool {
     return true;
 }
 
-/// One stretch of a path down the rock.
 const Run = struct { from: Vec3, to: Vec3, normal: Vec3, drops: f32 };
 
 fn gather(gpa: std.mem.Allocator, runs: *std.ArrayList(Run), p: *const falling.Path, drops: f32) !void {
     var open: ?Run = null;
     for (p.steps, 0..) |s, i| {
         if (s.start >= p.life) break;
-        // What slips over the lip itself is a thread, not yet a veil.
         if (s.kind != .rock or s.start < 0.3) {
             if (open) |r| try runs.append(gpa, r);
             open = null;
@@ -211,7 +196,6 @@ fn gather(gpa: std.mem.Allocator, runs: *std.ArrayList(Run), p: *const falling.P
     if (open) |r| try runs.append(gpa, r);
 }
 
-/// One sheet for the runs that begin near each other.
 fn veils(gpa: std.mem.Allocator, runs: []const Run) ![]Sheet {
     var sheets: std.ArrayList(Sheet) = .empty;
     const taken = try gpa.alloc(bool, runs.len);
@@ -245,7 +229,6 @@ fn veils(gpa: std.mem.Allocator, runs: []const Run) ![]Sheet {
             wide = @max(wide, @abs(dot(r.from - from, across)), @abs(dot(r.to - from, across)));
         };
         const width = 2 * wide + 0.9;
-        // A sheet fades in at its head and out from three quarters of its way.
         try sheets.append(gpa, .{
             .from = from - line * splat(0.1),
             .to = to + line * splat(0.2),
@@ -257,7 +240,6 @@ fn veils(gpa: std.mem.Allocator, runs: []const Run) ![]Sheet {
     return sheets.toOwnedSlice(gpa);
 }
 
-/// The wet ground under what landed: a strip along the longest line through it, as wide as nearly all of it.
 fn hollow(landed: []const Vec3) Sheet {
     const count = splat(@floatFromInt(landed.len));
     var mean: Vec3 = @splat(0);

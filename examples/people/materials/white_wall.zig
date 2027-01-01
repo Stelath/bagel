@@ -1,4 +1,3 @@
-//! A photographer's white wall: it sends the light back into the shade.
 const material = @import("material");
 
 pub const size = .{ 1, 1 };

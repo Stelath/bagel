@@ -1,5 +1,3 @@
-// The air a frame on (src/render/flow.zig): it carries itself, takes up what flying matter gave it, and stops at the ground
-// and at solids. Then what hangs in it, with what flies, as one thickness for the light.
 import shared;
 import fromdepth;
 import grain;
@@ -9,11 +7,11 @@ ConstantBuffer<Flow> flow;
 ConstantBuffer<View> before;
 Texture2D<float> depth;
 StructuredBuffer<GrainSolid> solids;
-Texture3D<float4> air; // xyz metres a second, w how thick what hangs is, a metre
-SamplerState air_sampler; // linear, clamped
+Texture3D<float4> air;
+SamplerState air_sampler;
 RWStructuredBuffer<uint> handed;
-[format("rgba16f")] WTexture3D<float4> next; // w below 0 where nothing blows
-[format("rgba16f")] WTexture3D<float4> thick; // x of what flies, y of what hangs
+[format("rgba16f")] WTexture3D<float4> next;
+[format("rgba16f")] WTexture3D<float4> thick;
 
 float4 airAt(float3 p) {
     float3 uv = (p - flow.was.xyz) / (FLOW_CELL * float3(FLOW_SIZE));
@@ -41,7 +39,6 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     }
     for (uint k = 0; k < FLOW_WORDS; k++) handed[id.x * FLOW_WORDS + k] = 0;
 
-    // The box is let into the wind.
     float3 rim = min(float3(c), float3(FLOW_SIZE - 1 - c)) / 4;
     float in_wind = saturate(min(rim.x, min(rim.y, rim.z)));
     v.xyz = lerp(flow.wind.xyz, v.xyz, in_wind);

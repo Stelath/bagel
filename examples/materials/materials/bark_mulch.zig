@@ -1,5 +1,3 @@
-//! Shredded bark on a flower bed, dark with wet: strips of every size over each other, frayed at their ends, with fines between.
-
 const material = @import("material");
 const smooth = material.smooth;
 const mix = material.mix;
@@ -18,7 +16,6 @@ pub fn make(m: material.Maker) !material.Surface {
         c.* = shade(mix(.{ 0.005, 0.004, 0.0035 }, .{ 0.015, 0.010, 0.007 }, 0.4 + 0.25 * l), 1 + 0.2 * g);
         r.* = 0.75;
     }
-    // Fines first, the long strips last.
     for ([_]f32{ 26000, 5200, 1300, 420 }, [_][2]f32{ .{ 0.009, 0.004 }, .{ 0.022, 0.0075 }, .{ 0.045, 0.013 }, .{ 0.075, 0.017 } }, 0..) |many, large, i|
         m.scatter(.{ .density = many, .size = large, .smallest = 0.35, .fine = 1.5, .seed = 20 + @as(u32, @intCast(i)) }, Strip{ .s = out, .bed = try m.blur(out.height, 0.006), .grain = grain });
 
@@ -27,7 +24,6 @@ pub fn make(m: material.Maker) !material.Surface {
     return out;
 }
 
-/// A strip torn along its fibres.
 const Strip = struct {
     s: material.Surface,
     bed: material.Field,
@@ -36,7 +32,6 @@ const Strip = struct {
     pub fn draw(t: Strip, at: material.Spot) void {
         const q = at.random;
         const g = t.grain[at.texel];
-        // Bowed, narrower towards one end, and frayed there fibre by fibre.
         const off = (at.y + 0.35 * (at.x * at.x - 0.4) * (2 * q[0] - 1) + 0.05 * g) / (0.72 * (1 - 0.35 * at.x * (q[1] - 0.5)));
         const fibre = @sin(9 * off + 40 * q[2]) + 0.6 * @sin(23 * off + 6 * q[3] + 2 * at.x) + 0.5 * g;
         if (@abs(off) >= 1 or @abs(at.x) > 0.93 + 0.05 * fibre) return;

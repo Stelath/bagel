@@ -1,4 +1,3 @@
-// The one translation unit that compiles meshoptimizer's clusterlod.h; tools/bake/meshopt.zig declares what it exports.
 #include "meshoptimizer.h"
 
 #include <algorithm>
@@ -11,15 +10,10 @@ struct Point
 {
 	float x[3];
 };
-// Vertices of leaves that grow, and where to, once clodBuild has told of the group they grow from.
 static thread_local std::vector<std::pair<unsigned int, Point> > grown;
 static thread_local bool foliage = false;
 
-// Leaves too small for fewer triangles each: every so many of them whole, evenly over the group, and larger, for the area
-// they had together (Cook et al. 2007, "Stochastic Simplification of Aggregate Detail"). Collapsing edges takes the smallest
-// first and joining vertices by place lets them drift, so that a fir is bare at the top from afar. A long one, a needle's
-// shoot, widens before it lengthens, and none leaves the box the group filled, or the tree's outline would bristle. The error
-// is half a leaf's new width. 0 while the target leaves each leaf two triangles, and for a group of a few large pieces.
+// Cook et al. 2007, "Stochastic Simplification of Aggregate Detail".
 static size_t thinLeaves(unsigned int* destination, const unsigned int* indices, size_t index_count, const float* positions, size_t stride, const unsigned char* locks, size_t target_index_count, float* error)
 {
 	std::vector<Point> points(index_count);
@@ -38,10 +32,10 @@ static size_t thinLeaves(unsigned int* destination, const unsigned int* indices,
 
 	struct Leaf
 	{
-		Point middle, way, low, high; // `way` is to the vertex farthest from its middle; from `low` to `high` once grown
-		unsigned int size; // in indices
-		float area, along, across, longer, wider; // half its length and width, and by how much each grows
-		bool locked; // where it meets its part in another group
+		Point middle, way, low, high;
+		unsigned int size;
+		float area, along, across, longer, wider;
+		bool locked;
 	};
 	std::vector<Leaf> leaves;
 	std::vector<unsigned int> leaf(index_count, ~0u), number(index_count);
@@ -72,7 +66,6 @@ static size_t thinLeaves(unsigned int* destination, const unsigned int* indices,
 			a /= float(l.size);
 
 	Point low = points[0], high = points[0];
-	// How far point `i` is along its leaf, and across it.
 	auto along = [&](unsigned int i) {
 		const Leaf& l = leaves[number[i]];
 		return (points[i].x[0] - l.middle.x[0]) * l.way.x[0] + (points[i].x[1] - l.middle.x[1]) * l.way.x[1] + (points[i].x[2] - l.middle.x[2]) * l.way.x[2];
@@ -167,7 +160,7 @@ static size_t simplifyWithAttributes(unsigned int* destination, const unsigned i
 }
 
 // clodBuild's last resort joins vertices by place alone, so what is left of a textured group shows parts of the texture
-// from anywhere in it, and a flat one is still said to have no error. A texture's error then is the size of the group.
+// from anywhere in it.
 static thread_local bool textured = false;
 static size_t simplifySloppy(unsigned int* destination, const unsigned int* indices, size_t index_count, const float* positions, size_t vertex_count, size_t stride, const unsigned char* locks, size_t target_index_count, float target_error, float* error)
 {
@@ -181,7 +174,6 @@ static size_t simplifySloppy(unsigned int* destination, const unsigned int* indi
 #define CLUSTERLOD_IMPLEMENTATION
 #include "clusterlod.h"
 
-// clodBuild for a mesh whose texture must stay in place as it simplifies.
 extern "C" void clodBuildTextured(clodConfig config, clodMesh mesh, void* context, clodOutput output)
 {
 	textured = true;
@@ -189,8 +181,8 @@ extern "C" void clodBuildTextured(clodConfig config, clodMesh mesh, void* contex
 	textured = false;
 }
 
-// clodBuild for foliage (`thinLeaves`). Without its border dilation, which grows small leaves by as much as large ones and
-// takes those that have grown already for lost area; `keepFoliageArea` sees to the rest.
+// clodBuild's border dilation grows small leaves by as much as large ones and takes those that have grown already for lost
+// area.
 extern "C" void clodBuildFoliage(clodConfig config, clodMesh mesh, void* context, clodOutput output)
 {
 	static thread_local clodOutput told;
@@ -209,10 +201,7 @@ extern "C" void clodBuildFoliage(clodConfig config, clodMesh mesh, void* context
 	foliage = false;
 }
 
-// The bake's triangle budget: one simplification of a whole mesh by clodBuild's own step, with its UV seam
-// protection and, when config.simplify_dilate_borders is set, its border dilation, which moves positions in
-// mesh.vertex_positions. Lives here because clod::simplify and clod::dilateBorders are private to this file.
-// Writes at most mesh.index_count indices to `destination` and returns how many; `error` is in mesh units.
+// Here because clod::simplify and clod::dilateBorders are private to this file.
 extern "C" size_t clodSimplify(clodConfig config, clodMesh mesh, size_t target_index_count, unsigned int* destination, float* error)
 {
 	using namespace clod;
@@ -220,7 +209,6 @@ extern "C" size_t clodSimplify(clodConfig config, clodMesh mesh, size_t target_i
 	std::vector<unsigned int> remap(mesh.vertex_count);
 	meshopt_generatePositionRemap(&remap[0], mesh.vertex_positions, mesh.vertex_count, mesh.vertex_positions_stride);
 
-	// As clodBuild sets them up, without its group boundaries: protect bits on UV seams, then the caller's locks.
 	std::vector<unsigned char> locks(mesh.vertex_count);
 	size_t max_attributes = mesh.vertex_attributes_stride / sizeof(float);
 	for (size_t i = 0; i < mesh.vertex_count; ++i)

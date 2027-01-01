@@ -1,5 +1,3 @@
-//! The earth of `lot_earth.zig` dug up: clods and crumbs of all sizes on each other, fine earth between them.
-
 const std = @import("std");
 const material = @import("material");
 const packed_earth = @import("lot_earth.zig");
@@ -13,7 +11,6 @@ pub const finish = packed_earth.finish;
 
 pub fn make(m: material.Maker) !material.Surface {
     const slow = try m.noise(.{ .size = .{ 0.5, 0.5 }, .seed = 1, .octaves = 4, .gain = 0.6 });
-    // Damp earth from below lies in dark patches among the dry.
     const damp = try m.noise(.{ .size = .{ 0.22, 0.30 }, .seed = 4, .octaves = 4, .gain = 0.65 });
     const uneven = try m.noise(.{ .size = .{ 0.05, 0.05 }, .seed = 2, .octaves = 5, .gain = 0.6 });
     const grain = try m.noise(.{ .size = .{ 0.006, 0.006 }, .seed = 3, .octaves = 3, .gain = 0.8 });
@@ -24,7 +21,6 @@ pub fn make(m: material.Maker) !material.Surface {
         r.* = 0.93;
     }
 
-    // Broken along planes and hardly worn; most are crumbs, and they lie thicker in some places than in others.
     var prng: std.Random.DefaultPrng = .init(1);
     const rand = prng.random();
     var pile: material.Pile = try .init(m, out.height);

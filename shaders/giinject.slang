@@ -1,14 +1,4 @@
-// The last passes of building one level of the indirect light's clipmap (src/render/gi.zig), over the level's new
-// cells after shaders/gibuild.slang's splat. cs_inject turns each cell's sums into its extinction, and the ground's
-// share of the cell, from the terrain's heights, into more; it lights what the sun's shadow cascades hold. cs_bounce
-// lights the rest by cones towards the sun through the clipmap, and adds the light gathered at the cell by six cones
-// through what was built before, so bounces build up over builds. cs_commit writes the light into the clipmap. Each
-// reads only what the one before wrote. Each entry point uses a prefix of the bindings below, as WebGPU's automatic
-// layouts need: cs_commit the first three, cs_bounce all but the sun's shadows, cs_inject all.
-//
-// A cell's sums in `accum`, GI_ACCUM words: after the splat, fixed point, its extinction and that times the share of
-// light scattered (rgb); after cs_inject, floats, the share scattered (rgb), the instances' extinction, and the sun's
-// visibility at the centre and on the ground, -1 where the cascades do not hold it; after cs_bounce, its light (rgb).
+// Each entry point uses a prefix of the bindings, as WebGPU's automatic layouts need.
 import shared;
 import cones;
 import heightfield;
@@ -27,14 +17,12 @@ struct Cells : IGrid {
     }
 };
 
-/// Half-width over distance of the cones towards the sun.
 static const float SUN_TANGENT = 0.3;
-/// Of the six cones gathering a cell's light: each a quarter of the sphere wide.
 static const float BOUNCE_TANGENT = 1;
 
 struct Cell {
-    uint index; // in the level's storage
-    int3 world; // world cell
+    uint index;
+    int3 world;
     float3 centre;
     float side;
 };
@@ -47,8 +35,6 @@ bool cellOf(uint id, out Cell c) {
     return id < GI_CELLS && isNew(params, c.world);
 }
 
-/// The ground's extinction per metre in the cell, as a medium filling the share of the cell below it, so that a cone
-/// across the cell keeps the share above; and the ground's height there.
 float groundIn(Cell c, out float height) {
     height = -FLT_MAX;
     if (params.ground == 0) return 0;
@@ -62,7 +48,6 @@ bool inView(float3 p, float radius) {
     return true;
 }
 
-/// The sun's visibility at `p` from the cascades; -1 where they do not hold it, outside the view whose casters they keep.
 float cascadeSun(float3 p, float3 geo, float radius) {
     if (!inView(p, radius)) return -1;
     uint cascade;
@@ -82,10 +67,9 @@ void cs_inject(uint3 id : SV_DispatchThreadID) {
     float ground = groundIn(c, height);
     float vis = sigma > 0 ? cascadeSun(c.centre, sky.sun_direction.xyz, c.side) : -1;
     float vis_ground = ground > 0 && height < c.centre.y + 0.5 * c.side ? cascadeSun(float3(c.centre.x, height, c.centre.z), float3(0, 1, 0), c.side) : -1;
-    // The sun's light alone where the cascades hold it, for cs_bounce's cones to read.
     float3 light = params.furnace.a == 1 ? params.furnace.rgb : scattered * sunLight(params) * max(vis, 0) / (4 * PI);
-    // WebGPU's automatic layouts drop what an entry point never reads: a read of the sky's tables no thread makes
-    // keeps their bindings, so this pass's group holds the seam's whole, as cs_bounce's does.
+    // WebGPU's automatic layouts drop what an entry point never reads: a read of the sky's tables no thread makes keeps
+    // their bindings.
     if (id.x == 0xffffffffu) light += skyIrradiance(float3(0, 1, 0));
     grid[params.level * GI_CELLS + c.index] = float4(sigma + ground > 0 ? light * sigma / (sigma + ground) : 0, sigma + ground);
     accum[at].store(asuint(scattered.r));
@@ -96,14 +80,11 @@ void cs_inject(uint3 id : SV_DispatchThreadID) {
     accum[at + 5].store(asuint(vis_ground));
 }
 
-/// The sun's visibility at `p` through the clipmap, from `t0` metres towards it.
 float clipmapSun(float3 p, float t0) {
     Cells cells;
     return march(cells, params, p, sky.sun_direction.xyz, SUN_TANGENT, t0, 0).kept;
 }
 
-/// Light gathered at `p` from the clipmap, cells one `side` out on, and the sky past it, kept in the shares the
-/// cones kept: the mean over the six cones of the radiance arriving.
 float3 meanRadiance(float3 p, float side) {
     Cells cells;
     float3 light = 0;
@@ -140,7 +121,6 @@ void cs_bounce(uint3 id : SV_DispatchThreadID) {
         light = params.furnace.rgb;
     } else {
         if (sigma > 0) {
-            // Within the cell, the mean of exp(-sigma x) over its depth: its own leaves shade the rest.
             float x = max(sigma * c.side, 1e-4);
             if (vis < 0) vis = clipmapSun(c.centre, c.side) * (1 - exp(-x)) / x;
             float3 mean = params.bounce != 0 ? meanRadiance(c.centre, c.side) : 0;

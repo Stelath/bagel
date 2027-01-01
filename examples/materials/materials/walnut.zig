@@ -1,5 +1,3 @@
-//! One leaf of dark walnut, its grain down the tile, under a clear lacquer: a ski's top, a table, a stock.
-
 const material = @import("material");
 const smooth = material.smooth;
 
@@ -7,7 +5,6 @@ pub const size = .{ 0.5, 0.5 };
 pub const finish: material.Finish = .{ .coat = 0.7, .coat_roughness = 0.2 };
 
 pub fn make(m: material.Maker) !material.Surface {
-    // The rings a saw cuts at a slant: long tongues that lie into one another.
     const flow = try m.noise(.{ .size = .{ 0.10, 0.5 }, .seed = 1, .octaves = 2 });
     const cloud = try m.noise(.{ .size = .{ 0.05, 0.25 }, .seed = 2, .octaves = 3 });
     const fibre = try m.noise(.{ .size = .{ 0.0012, 0.08 }, .seed = 3, .octaves = 3 });

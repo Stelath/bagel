@@ -1,18 +1,3 @@
-//! The self-test's checks of temporal anti-aliasing (src/render/taa.zig), on a scene of high contrast made here: 48
-//! white bars, 0.2 to 3 pixels wide and tilted a few degrees, against the sky. Differences are means over the bars'
-//! edge pixels, where the 4x4 supersampled reference and the frame drawn at pixel centres differ, of 255 per channel.
-//!
-//! (t1) The jitter is Halton (2, 3) samples 1 to 8 less their mean: within the pixel, of zero mean. (t2) A still
-//! camera after 16 frames is at most half as far from a 4x4 supersampled reference (16 frames without anti-aliasing,
-//! each moved to one point of a 4x4 grid in the pixel, averaged) as the frame drawn at pixel centres is; (t3) and
-//! its 17th frame moves by at most `max_still_change` of the centre-sampled frame's error. (t4) After 16 frames of another view and a camera cut,
-//! the first frame equals that frame drawn after a cut from itself: nothing of the old view remains. (t5) At render
-//! scale 2/3 the scene is drawn at two thirds of the surface, the history and the output stay at its size, and 16
-//! frames come within `max_scale_difference` of that error from scale 1's. (t6) After 16 frames of a camera moving
-//! sideways `motion_px` a frame, ending where the still camera stood, the frame is within `max_motion_difference` of
-//! that error from the reference: the history followed the bars and was clipped, with no trails. (Moving, the history
-//! is resampled every frame and clipped tighter, so it is softer than the still camera's.)
-
 const std = @import("std");
 const baked = @import("baked");
 const gpu = @import("../gpu.zig");
@@ -25,16 +10,11 @@ const bars = 48;
 const distance: f32 = 10;
 const eye_height = 1.7;
 const fov_y: f32 = std.math.pi / 3.0;
-/// Frames each accumulating step draws.
 const frames = 16;
-/// Pixels whose reference and centre-sampled frames differ by more than this in a channel, of 255, are the edges measured.
 const edge = 2;
-/// Bounds as shares of the centre-sampled frame's difference from the reference. The 17th frame still moves by about
-/// the blend weight (0.1) times a single sample's error.
 const max_still_change = 0.2;
 const max_scale_difference = 0.5;
 const max_motion_difference = 0.6;
-/// Pixels a frame the moving camera goes sideways, at the bars: not whole, so the history is resampled between texels.
 const motion_px = 1.37;
 
 const Step = enum { reference, single, still, next, away, cut, again, scale, motion, done };
@@ -44,23 +24,20 @@ pub const TaaTest = struct {
     device: *gpu.Device,
     renderer: render.Renderer,
     step: Step = .reference,
-    /// Frames drawn in this step.
     index: usize = 0,
     pending: bool = false,
     failed: bool = false,
-    /// The reference's channel sums, then the frames compared, display-encoded as read back.
     sums: []u32 = &.{},
     reference: []u8 = &.{},
     still: []u8 = &.{},
     cut_frame: []u8 = &.{},
-    /// The edge pixels, and the centre-sampled frame's difference from the reference over them.
     edges: []bool = &.{},
     single: f64 = 0,
 
     pub fn init(allocator: std.mem.Allocator, device: *gpu.Device) !TaaTest {
         var r = try render.Renderer.init(device);
         errdefer r.deinit(allocator);
-        r.shadows.enabled = false; // a cascade redrawn mid-sequence would count as a change between frames
+        r.shadows.enabled = false;
         r.gi.enabled = false;
         const m = barMesh(device.size());
         const id = try r.addBakedMesh(allocator, m.mesh());
@@ -77,7 +54,6 @@ pub const TaaTest = struct {
         self.renderer.deinit(self.allocator);
     }
 
-    /// One frame. Null while checks remain, then whether all passed.
     pub fn frame(self: *TaaTest) !?bool {
         const d = self.device;
         var f = try d.beginFrame() orelse return null;
@@ -135,12 +111,10 @@ pub const TaaTest = struct {
         }
         const v: render.View = .init(size, eye, target, fov_y, 0.1);
         if (self.step != .reference) return v;
-        // Sample `sums` counts of the 4x4 grid in the pixel.
         const k: f32 = @floatFromInt(self.sampleIndex());
         return taa.jittered(v, size, .{ (@mod(k, 4) + 0.5) / 4 - 0.5, (@floor(k / 4) + 0.5) / 4 - 0.5 });
     }
 
-    /// The reference's samples summed so far.
     fn sampleIndex(self: *const TaaTest) usize {
         return if (self.sums.len == 0) 0 else self.sums[self.sums.len - 1];
     }
@@ -150,7 +124,6 @@ pub const TaaTest = struct {
         self.index = 0;
         switch (self.step) {
             .reference => {
-                // The sums, then the samples counted in the last word.
                 if (self.sums.len == 0) {
                     self.sums = try a.alloc(u32, bytes.len + 1);
                     @memset(self.sums, 0);
@@ -212,11 +185,9 @@ pub const TaaTest = struct {
         }
     }
 
-    /// (t1), on the CPU.
     fn checkJitter(self: *TaaTest) void {
         var mean: [2]f64 = .{ 0, 0 };
         var inside = true;
-        // Each offset is its Halton sample less one constant per axis.
         var halton = true;
         for (taa.offsets, 1..) |o, i| {
             for (0..2) |k| {
@@ -234,7 +205,6 @@ pub const TaaTest = struct {
         return n;
     }
 
-    /// Mean absolute difference over the edge pixels, of 255 per channel.
     fn difference(self: *const TaaTest, x: []const u8, y: []const u8) f64 {
         var sum: u64 = 0;
         for (self.edges, 0..) |e, p| if (e) for (x[p * 4 ..][0..3], y[p * 4 ..][0..3]) |a, b| {
@@ -249,7 +219,6 @@ pub const TaaTest = struct {
     }
 };
 
-/// The size of a pixel at the bars, in metres.
 fn pixelMetres(size: [2]u32) f32 {
     return 2 * distance * @tan(fov_y / 2) / @as(f32, @floatFromInt(size[1]));
 }
@@ -265,7 +234,6 @@ const BarMesh = struct {
     }
 };
 
-/// The bars in the plane z = 0 facing +z, sized in pixels of a surface of `size` seen from `distance`, as one cluster.
 fn barMesh(size: [2]u32) BarMesh {
     var m: BarMesh = .{ .vertices = undefined, .indices = undefined, .clusters = undefined };
     const px = pixelMetres(size);
@@ -278,7 +246,6 @@ fn barMesh(size: [2]u32) BarMesh {
         const angle = (2 + @mod(t, 5) * 1.3) * std.math.rad_per_deg * (if (k % 2 == 0) @as(f32, 1) else -1);
         const c = @cos(angle);
         const s = @sin(angle);
-        // Top left, top right, bottom left, bottom right, as selftest.zig's grids.
         const corners = [4][2]f32{ .{ -half_width, half_height }, .{ half_width, half_height }, .{ -half_width, -half_height }, .{ half_width, -half_height } };
         for (corners, 0..) |p, j| m.vertices[k * 4 + j] = .{ .position = .{ x + c * p[0] - s * p[1], s * p[0] + c * p[1], 0 }, .normal = .{ 0, 0, 1 }, .u = @floatFromInt(j % 2), .v = @floatFromInt(j / 2) };
         const v: u32 = @intCast(k * 4);

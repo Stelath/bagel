@@ -1,5 +1,3 @@
-// The ground under the live water's window (src/render/live.zig), and the weight of the water that falls into it, a cell
-// at a time whenever the window has moved.
 import heightfield;
 import shared;
 import live;
@@ -7,7 +5,7 @@ import live;
 ConstantBuffer<Live> live;
 ConstantBuffer<Terrain> terrain;
 [format("r16ui")] Texture2D<uint> heights;
-Texture2D<float4> still; // shaders/livestep.slang's, as is
+Texture2D<float4> still;
 RWStructuredBuffer<float> bed;
 
 [shader("compute")]
@@ -17,7 +15,6 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     float4 stream = still.Load(int3(int(id.x % live.side), int(id.x / live.side), 0));
     float level = stream.w > 0 ? stream.x + live.level : live.map.z;
     float ground = heightAt(heights, terrain, xz);
-    // The sea's sand lies in bars and hollows that no map holds: a wave breaks here first and there later.
     if (stream.w <= 0) ground += 0.3 * smoothstep(0.15, 0.9, level - ground) * (valueNoise(xz / 5.5, 1024, 111) + 0.6 * valueNoise(xz / 2.3, 1024, 112) - 0.8);
     bed[id.x] = max(ground, level - LIVE_DEEPEST);
     for (uint p = 0; p < live.posts; p++) {

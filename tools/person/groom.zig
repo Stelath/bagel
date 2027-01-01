@@ -1,6 +1,3 @@
-//! The file of a head of hair that was grown elsewhere, strand by strand: "BHAR", then 1, how many strands and how many points each
-//! has, u32; for each strand its width at the root in metres and how pale it is among the others, 0 to 1, f32; and its points from
-//! the root out, three i16 of 1/50 mm from the middle between the eyes. All little-endian.
 const std = @import("std");
 const vec = @import("material").space;
 const hair = @import("hair.zig");
@@ -23,7 +20,6 @@ pub const Groom = struct {
         return g;
     }
 
-    /// shortcut: all of it turns with the head, what lies on the shoulders too, until the file says what each end goes with.
     pub fn grow(g: Groom, to: hair.Grower) !void {
         var room: [most]V = undefined;
         for (g.strands, 0..) |s, i| {

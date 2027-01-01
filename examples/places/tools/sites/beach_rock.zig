@@ -1,5 +1,3 @@
-//! The beach's stone: the quarried boulders heaped along the dune's foot, and a few dark slabs lying on the sand.
-
 const std = @import("std");
 const site = @import("../site.zig");
 const beach = @import("beach.zig");
@@ -8,7 +6,6 @@ const Scene = @import("../world.zig").Scene;
 const photo: site.Photo = .{ .eye = 1.65, .pitch = 2.1, .fov = 28.4 };
 
 pub fn place(s: *Scene) !void {
-    // Three deep and two high, closest at the front, each lying as it fell.
     for (beach.boulders[0 .. beach.boulders.len - 1], beach.boulders[1..]) |a, b| {
         const long = std.math.hypot(b[0] - a[0], b[1] - a[1]);
         const d = [2]f32{ (b[0] - a[0]) / long, (b[1] - a[1]) / long };
@@ -31,7 +28,6 @@ pub fn place(s: *Scene) !void {
     }
 }
 
-/// An even choice of all rotations (Shoemake 1992).
 fn anyWay(s: *Scene) [4]f32 {
     const tau = 2 * std.math.pi;
     const u = s.random.float(f32);

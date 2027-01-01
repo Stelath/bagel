@@ -1,8 +1,3 @@
-//! Panes of glass (shaders/panes.slang), drawn over the shaded scene in a pass that is skipped when none is in sight:
-//! seen through, mirroring what stands before them, with dirt that the sun lights. With light indoors (rooms.zig) rays
-//! through its cells find what they mirror; without it they mirror the sky. What the last picture shows of it is taken from
-//! there, sharp. They bend nothing; for what does, or is not flat, see glass.zig.
-
 const std = @import("std");
 const gpu = @import("../gpu.zig");
 const math = @import("../math/math.zig");
@@ -11,26 +6,16 @@ const canopy = @import("canopy.zig");
 const Rooms = @import("rooms.zig").Rooms;
 const inFrustum = @import("water.zig").inFrustum;
 
-/// A flat pane, seen from both sides.
 pub const Pane = struct {
-    /// One corner, and from it the pane's two edges.
     corner: math.Vec3,
     across: math.Vec3,
     up: math.Vec3,
-    /// One behind the other.
     sheets: f32 = 1,
-    /// Where the corner lies on the dirt map, and how far across and up reach on it.
     map: [4]f32 = .{ 0, 0, 1, 1 },
-    /// The share dirt covers where the map's alpha is 1.
     dirt: f32 = 0,
-    /// The share of light the wires of an insect screen over it stop, seen straight on.
     screen: f32 = 0,
 };
 
-/// What `paneLight` in shaders/rooms.slang reads: how many panes, then for each the plane it lies in, how far across and up
-/// it a place lies, its sheets and its screen.
-/// shortcut: only light by rays and through the cells loses to glass; have shadow.slang ask too once the sun's patches look
-/// too bright on cards without rays.
 pub const LightWords = [1 + max_panes * 14]u32;
 
 pub fn lightWords(panes: []const Pane) LightWords {
@@ -46,11 +31,9 @@ pub fn lightWords(panes: []const Pane) LightWords {
     return words;
 }
 
-/// shaders/panes.slang's `Pane`.
 const Row = extern struct { corner: [4]f32, across: [4]f32, up: [4]f32, map: [4]f32 };
 
 pub const max_panes = 64;
-/// Cells of a pane along each edge.
 const grid = 8;
 
 pub const Panes = struct {
@@ -58,15 +41,12 @@ pub const Panes = struct {
     count: u32 = 0,
     rows: gpu.Buffer,
     dirt: gpu.Texture,
-    /// Without and with light indoors, the second made when that is first on.
     pipelines: [2]?gpu.RenderPipeline = @splat(null),
     mirror: gpu.RenderPipeline,
 
-    /// `mirrored` is half as wide and high as the scene: what the panes show of the last picture.
     pub const Group = struct { rooms: bool, group: gpu.BindGroup, mirror: gpu.BindGroup, mirrored: gpu.Texture };
     const Sky = @import("sky.zig");
 
-    /// `dirt` is a square of RGBA texels, sRGB: its colour, and its cover in alpha.
     pub fn init(d: *gpu.Device, allocator: std.mem.Allocator, panes: []const Pane, dirt: []const u8) !Panes {
         if (panes.len > max_panes) return error.TooManyPanes;
         const side = std.math.sqrt(dirt.len / 4);
@@ -84,7 +64,6 @@ pub const Panes = struct {
         d.destroyTexture(self.dirt);
     }
 
-    /// For a scene of `size`; `air` is the sky's bindings, last in the pipelines. The group holds a texture of its own.
     pub fn bind(self: *Panes, d: *gpu.Device, view: gpu.Buffer, rooms: ?*const Rooms, scene: gpu.Texture, depth: gpu.Texture, size: [2]u32, air: [Sky.bindings.len]gpu.Resource) !Group {
         const sky = Sky.bindings;
         const own = [_]gpu.Binding{ .uniform, .storage, .texture, .texture };
@@ -109,7 +88,6 @@ pub const Panes = struct {
         };
     }
 
-    /// Sends the panes `v` may see, farthest first; true when there are any.
     pub fn prepare(self: *Panes, d: *gpu.Device, v: lod.View) bool {
         var seen: [max_panes]struct { far: f32, row: Row } = undefined;
         self.count = 0;
@@ -134,7 +112,6 @@ pub const Panes = struct {
         return self.count > 0;
     }
 
-    /// Finds what the panes mirror, while `scene` still holds the last picture and once `depth` is this one's.
     pub fn look(self: *const Panes, frame: *gpu.Frame, g: Group) void {
         var pass = frame.beginRenderPass(.{ .color = .{ .texture = g.mirrored } });
         pass.setPipeline(self.mirror);

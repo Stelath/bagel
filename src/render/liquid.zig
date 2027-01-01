@@ -1,5 +1,3 @@
-//! Narrow-band FLIP around the part of the waterfall seen from the camera. The pressure dispatches
-//! use a GPU-built list so empty cells in the bounding volume cost only a clear and a density test.
 const std = @import("std");
 const gpu = @import("../gpu.zig");
 const Renderer = @import("renderer.zig").Renderer;
@@ -9,8 +7,6 @@ const R = gpu.Resource;
 pub const extent = [3]u32{ 384, 112, 56 };
 const cells = extent[0] * extent[1] * extent[2];
 pub const parcels = 384 * 1024;
-/// Mirrored by shaders/cascade.slang's: in the jet's own coordinates, along the lip, down and inwards, and its weight; its
-/// velocity in them, and its age.
 pub const Parcel = extern struct { at: [4]f32, velocity: [4]f32 };
 
 pub const Liquid = struct {

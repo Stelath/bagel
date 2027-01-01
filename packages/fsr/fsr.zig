@@ -1,6 +1,3 @@
-//! FSR's upscaler through AMD's libraries on Windows (fsr.cpp) and built from its sources elsewhere (fsr_source.cpp), as steps
-//! of the picture (docs/packages.md).
-
 const std = @import("std");
 const windows = @import("builtin").os.tag == .windows;
 const vk = @import("vk");
@@ -8,7 +5,7 @@ const bagel = @import("bagel");
 const gpu = bagel.gpu;
 
 pub const fsr: bagel.Step = .{ .name = "fsr", .open = open, .draw = draw, .close = close };
-/// shortcut: not on Windows, where AMD's library for it is one of its own; load that beside the upscaler's once it can be tried there.
+/// Not on Windows, where AMD's library for it is one of its own.
 pub const fsr_frames: bagel.Step = .{ .name = "fsr_frames", .open = openFrames, .draw = if (windows) undefined else drawFrames, .close = if (windows) undefined else closeFrames };
 
 extern fn fsr_open(instance: vk.VkInstance, physical: vk.VkPhysicalDevice, device: vk.VkDevice, get: *const anyopaque, size: *const [2]u32, out: *const [2]u32) ?*anyopaque;
@@ -28,7 +25,6 @@ fn open(d: *gpu.Device, _: *gpu.Frame, p: bagel.Picture) !*anyopaque {
 fn draw(self: *anyopaque, frame: *gpu.Frame, p: bagel.Picture) !void {
     var pass = frame.beginRaw();
     defer pass.end();
-    // The exposure is for the way through the sources; the other has AMD measure it.
     const images = [_]vk.VkImage{ p.color.image, p.depth.image, p.motion.image, p.output.image, p.exposure.image };
     if (!fsr_draw(self, pass.commands, &images, &p.jitter, p.reset, p.near, p.fov_y, p.seconds * std.time.ms_per_s)) return error.Fsr;
 }

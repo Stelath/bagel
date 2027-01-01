@@ -1,5 +1,3 @@
-//! The forest's shrub, nearly 2 m high: several leaning stems from one root under a rounded crown.
-
 const plant = @import("plant");
 
 pub const materials = .{

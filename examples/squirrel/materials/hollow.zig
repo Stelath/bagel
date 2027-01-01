@@ -1,6 +1,4 @@
-//! The hollow's inside, after the film's `mats.hollow` (README.md): the oak's grey lip with moss on it, the pale wood that
-//! teeth have worn round the door, and the dark rot of the room, each passing into the next. The image goes once round
-//! the door and from its lip to the back wall; what grows up the trunk does so in the wood, however the image is wrapped.
+//! After the film's `mats.hollow` (README.md).
 
 const std = @import("std");
 const material = @import("material");
@@ -11,23 +9,18 @@ const V = @Vector(3, f32);
 pub const size = .{ 0.6, 0.6 };
 pub const finish: material.Finish = .{ .specular = 0.5 };
 
-/// The lip, the door and the room, as turned round the door's axis: metres out from the trunk's skin and from the axis.
 pub const profile = [_][2]f32{ .{ -0.012, 0.117 }, .{ 0.004, 0.100 }, .{ 0.014, 0.088 }, .{ 0.016, 0.078 }, .{ 0.006, 0.068 }, .{ -0.015, door }, .{ -0.045, 0.064 }, .{ -0.047, 0.085 }, .{ -0.082, 0.115 }, .{ -0.132, 0.135 }, .{ -0.182, 0.140 }, .{ -0.232, 0.130 }, .{ -0.282, 0.105 }, .{ -0.317, 0.06 }, .{ -0.337, 0.001 } };
 pub const door = 0.060;
 
-/// The point `turn` radians round the door and `at` points along the profile, from the door's middle.
 pub fn point(turn: f32, at: f32) V {
     const k: usize = @min(@as(usize, @intFromFloat(at)), profile.len - 2);
     const f = at - @as(f32, @floatFromInt(k));
-    // Catmull and Rom's curve through the profile.
     var p: [2]f32 = undefined;
     for (&p, profile[k -| 1], profile[k], profile[k + 1], profile[@min(k + 2, profile.len - 1)]) |*o, w, x, y, z| o.* = 0.5 * (2 * x + f * (y - w) + f * f * (2 * w - 5 * x + 4 * y - z) + f * f * f * (3 * x - w - 3 * y + z));
     const out = @max(p[1], 0.0005);
-    // The room reaches higher over the door than under it.
     return .{ p[0], out * @sin(turn) + 0.045 * smooth(6, 9, at), out * @cos(turn) };
 }
 
-/// Noise from -1 to 1 that changes `across` times a metre, and `up` times on the way up.
 pub fn noise(p: V, across: f32, up: f32) f32 {
     const splat = struct {
         fn splat(x: f32) V {
@@ -47,7 +40,6 @@ pub fn noise(p: V, across: f32, up: f32) f32 {
     return sum;
 }
 
-/// `octaves` of it, each twice as fine and `gain` as strong as the last, from 0 to 1 and mostly near a half.
 fn cloud(p: V, across: f32, up: f32, octaves: usize, gain: f32) f32 {
     var sum: f32 = 0;
     var all: f32 = 0;
@@ -72,7 +64,6 @@ pub fn make(m: material.Maker) !material.Surface {
         const split = smooth(0.36, 0.50, cloud(p, 74, 9, 3, 0.55));
         const grit = cloud(p, 420, 420, 4, 0.65);
         const blotch = cloud(p, 26, 26, 4, 0.6);
-        // How far in, give or take: past the lip at 0, in the rot at 1.
         const in = smooth(2.8, 7.4, at) + 0.5 * (blotch - 0.5) + 0.35 * (fibre - 0.5) * smooth(3, 5, at);
         const lip = mix(mix(.{ 0.060, 0.047, 0.034 }, .{ 0.225, 0.180, 0.125 }, fibre), mix(.{ 0.030, 0.045, 0.010 }, .{ 0.140, 0.165, 0.040 }, grit), smooth(0.46, 0.62, cloud(p, 38, 38, 5, 0.65)));
         const worn = mix(.{ 0.200, 0.115, 0.055 }, .{ 0.480, 0.330, 0.190 }, fibre);

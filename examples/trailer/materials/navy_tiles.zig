@@ -1,5 +1,3 @@
-//! The same in navy, between the blue ones and the black.
-
 const material = @import("material");
 const dark = @import("dark_tiles.zig");
 

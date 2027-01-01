@@ -1,13 +1,9 @@
-// The lens's glare (src/render/lens.zig): the light halved in size again and again, then added up again from the
-// smallest, each size laid over the next with the share that leaves every one of them the same weight. Each octave of
-// distance so holds as much of the light, which falls off with the square of the angle, as the glare of eyes and of
-// lenses does (Stiles and Holladay's law; Spencer et al. 1995, "Physically-Based Glare Effects for Digital Images").
-// The filters are Jimenez 2014's ("Next Generation Post Processing in Call of Duty"), wide enough that a small light
-// moving over the pixels does not shimmer.
+// Stiles and Holladay's law (Spencer et al. 1995, "Physically-Based Glare Effects for Digital Images"), with the filters of
+// Jimenez 2014, "Next Generation Post Processing in Call of Duty".
 import shared;
 
 Texture2D<float4> source;
-SamplerState source_sampler; // linear, clamped to the edges
+SamplerState source_sampler;
 
 struct Corner {
     float4 position : SV_Position;
@@ -23,12 +19,10 @@ Corner vs_main(uint vid : SV_VertexID) {
 }
 
 float3 tap(float2 uv) {
-    // Nothing invalid may spread, and a target's worth of light may not overflow.
     float3 c = source.SampleLevel(source_sampler, uv, 0).rgb;
     return any(isnan(c)) ? 0 : clamp(c, 0, 60000);
 }
 
-/// Half the source's size.
 [shader("fragment")]
 float4 fs_down(Corner corner) : SV_Target {
     float2 size;
@@ -45,7 +39,6 @@ float4 fs_down(Corner corner) : SV_Target {
     return float4(inner * 0.125 + edges * 0.0625 + corners * 0.03125 + tap(uv) * 0.125, 1);
 }
 
-/// Laid over the next size up, whose own weight is one of as many as there are sizes from it down.
 [shader("fragment")]
 float4 fs_up(Corner corner) : SV_Target {
     float2 size;
@@ -57,7 +50,6 @@ float4 fs_up(Corner corner) : SV_Target {
         float2 way = float2(k & 1, k >> 1) * 2 - 1;
         c += tap(uv + way * texel) + 2 * tap(uv + (k < 2 ? float2(way.x, 0) : float2(0, k == 2 ? -1 : 1)) * texel);
     }
-    // The sizes stop under 16 rows (`Lens.build`), so the source's height tells how many are left.
     float left = max(int(firstbithigh(uint(size.y))) - 2, 1);
     return float4(c / 16, left / (left + 1));
 }

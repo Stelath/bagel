@@ -1,5 +1,3 @@
-//! `ochre_way.zig` where a digger has just turned it over and packed it: darker and redder, for no sun has bleached it and no dust lies on it yet.
-
 const material = @import("material");
 const trail = @import("stony_trail.zig");
 

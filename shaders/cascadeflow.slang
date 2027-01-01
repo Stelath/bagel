@@ -1,5 +1,3 @@
-// The upper river, free flight in travel-time coordinates, then water spreading out from impact.
-// In flight xy are the depth and speed at release. Conservation of flux gives the thickness downstream.
 import cascade;
 ConstantBuffer<Basin> b;
 Texture2D<float4> old;
@@ -22,7 +20,6 @@ float4 evolve(int2 c) {
     float u = (c.x+0.5)/1024;
     float arc = u*b.arc.y*b.rim.z;
     bool start = b.sun.w>0;
-    // Coalescing drops on the front element. Gravity drains larger beads faster.
     if (c.y>=224) {
         if (c.x>=128) return 0;
         uint i = GLASS+(c.y-224)*128+c.x;
@@ -42,7 +39,6 @@ float4 evolve(int2 c) {
     float bed=channel.x;
     float t = b.pool.z;
     if(c.y<32) {
-        // Hydrostatic pressure gradient over the uneven bed, with semi-Lagrangian velocity advection.
         float2 cell = float2(b.arc.y*b.rim.z/1024,0.45);
         float2 p = float2(arc,c.y*cell.y-t*b.pool.y);
         float4 n = rough(noise,wrap,p*0.44) + 0.45*rough(noise,wrap,p*1.15);
@@ -70,7 +66,6 @@ float4 evolve(int2 c) {
             float4 incoming=float4(lip.x,max(1,lip.y+0.92*channel.y),lip.z*0.16+0.25*channel.x,0.035+0.11*abs(lip.z));
             p = age<=dt ? incoming : sampleRow(u,32+(age-dt)*127/b.grid.y);
         }
-        // Shear entrains bubbles. The speed ratio is also the longitudinal stretch.
         float stretch = length(float2(p.y,9.81*age))/max(p.y,1);
         float2 q=float2(arc,(age-t)*b.pool.y);
         float breaker=abs(waves.SampleLevel(wrap,q/5,0).z);
@@ -80,7 +75,6 @@ float4 evolve(int2 c) {
         p.z = clamp(p.z+step*n.z*0.32,-0.65,0.65);
         return p;
     }
-    // Surface height, radial speed, bubbles and wet foam. The return current is in the submerged grid.
     float dist = (c.y-160)*0.9;
     float4 jet = start ? float4(1-bed,b.pool.y,0,0.5) : sampleRow(u,159);
     float r = lipAt(b,u)-b.grid.y*jet.y-dist;

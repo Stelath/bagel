@@ -1,5 +1,3 @@
-//! Black plastic of a dirt bike: moulded with a fine grain, scuffed by boots and stones, and a day's dust on it.
-
 const material = @import("material");
 const smooth = material.smooth;
 
@@ -10,7 +8,6 @@ pub fn make(m: material.Maker) !material.Surface {
     return lay(m, .{ 0.012, 0.012, 0.0125 }, 0.34, 0.045);
 }
 
-/// `dust` is the share of it that lies under dust.
 pub fn lay(m: material.Maker, color: material.Color, rough: f32, dust: f32) !material.Surface {
     const slow = try m.noise(.{ .size = .{ 0.10, 0.10 }, .seed = 1, .octaves = 6, .gain = 0.65 });
     const grain = try m.noise(.{ .size = .{ 0.0011, 0.0011 }, .seed = 2, .octaves = 2 });

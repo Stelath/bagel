@@ -1,4 +1,3 @@
-//! A standalone game. No world, imported meshes or sample data.
 const bagel = @import("bagel");
 
 var cube: bagel.InstanceId = undefined;

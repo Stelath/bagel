@@ -1,8 +1,3 @@
-// Thin call bridge between the game's wasm and WebGPU. WebGPU objects live in a
-// handle table; the Zig backend (src/gpu/webgpu) makes every rendering decision.
-// With `?smoke` in the URL the page runs the engine self-test and records the outcome
-// in document.body.dataset: `bagel` is "ok" or "error: <message>", `log` holds the log lines.
-
 const canvas = document.getElementById("bagel");
 const smoke = new URLSearchParams(location.search).has("smoke");
 const handles = new Map();
@@ -14,7 +9,6 @@ const bindGroup = (device, pipeline, entries) =>
   device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: entries.filter((e) => pipeline.bound.has(e.binding)) });
 
 let memory;
-// The last pipeline set, in the one pass open: the one a bind group set next is for.
 let pipelineSet;
 const decoder = new TextDecoder();
 const str = (ptr, len) => decoder.decode(new Uint8Array(memory.buffer, ptr, len));
@@ -28,7 +22,6 @@ async function main() {
   if (!navigator.gpu) return fail("WebGPU is not available in this browser.");
   const adapter = await navigator.gpu.requestAdapter();
   if (!adapter) return fail("WebGPU is not available: no adapter.");
-  // The Zig backend checks for each feature: it times frames, and uploads BC textures, only if it is there.
   const requiredFeatures = ["timestamp-query", "texture-compression-bc"].filter((f) => adapter.features.has(f));
   const device = await adapter.requestDevice({ requiredFeatures });
   let gpuError = null;
@@ -61,7 +54,6 @@ async function main() {
       const t = get(texture);
       const width = Math.max(1, t.width >> level);
       const height = Math.max(1, t.height >> level);
-      // A BC level is copied in whole 4x4 blocks, a row of blocks at a time.
       const block = t.format.startsWith("bc") ? 4 : 1;
       const rows = Math.ceil(height / block);
       const size = [Math.ceil(width / block) * block, rows * block];
@@ -85,8 +77,7 @@ async function main() {
     createBindGroup(device, pipeline, resources, count) {
       const entries = [...new Uint32Array(memory.buffer, resources, count)].map(get).map((r, i) => ({ binding: i, resource: r instanceof GPUBuffer ? { buffer: r } : r }));
       const made = get(pipeline);
-      // An automatic layout fits only the pipeline that made it: for another with the same bindings (a shader's
-      // variant), setBindGroup makes the group again from the same entries, once.
+      // An automatic layout fits only the pipeline that made it.
       return add({ device: get(device), entries, groups: new Map([[made, bindGroup(get(device), made, entries)]]) });
     },
     currentTexture(context, width, height) {
@@ -135,7 +126,7 @@ async function main() {
     copyTextureToBuffer: (encoder, texture, buffer, bytesPerRow, width, height) =>
       get(encoder).copyTextureToBuffer({ texture: get(texture) }, { buffer: get(buffer), bytesPerRow }, [width, height]),
     submit: (device, encoder) => get(device).queue.submit([get(encoder).finish()]),
-    // A destroyed buffer rejects its mapping; Zig stops polling it.
+    // A destroyed buffer rejects its mapping.
     mapRead: (buffer) => get(buffer).mapAsync(GPUMapMode.READ).catch(() => {}),
     readMapped(buffer, dst, len) {
       const b = get(buffer);
@@ -162,7 +153,6 @@ async function main() {
   memory = instance.exports.memory;
   const { bagel_init, bagel_frame, bagel_smoke, bagel_resize } = instance.exports;
 
-  // In the self-test every WebGPU error lands in these scopes, popped once it finishes.
   const scopes = ["validation", "out-of-memory", "internal"];
   if (smoke) for (const scope of scopes) device.pushErrorScope(scope);
   if (!bagel_init(smoke)) return fail("bagel_init failed");
@@ -182,7 +172,6 @@ async function main() {
         const result = bagel_smoke();
         if (result) return finish(result === 1);
       } else {
-        // The surface follows the canvas's displayed size in device pixels, as the desktop drawable follows the window.
         const width = Math.max(1, Math.round(canvas.clientWidth * devicePixelRatio));
         const height = Math.max(1, Math.round(canvas.clientHeight * devicePixelRatio));
         if (width !== canvas.width || height !== canvas.height) bagel_resize(width, height);
@@ -218,8 +207,7 @@ function listenForInput({ bagel_key, bagel_mouse_button, bagel_mouse_move, bagel
   canvas.addEventListener("mousedown", (event) => bagel_mouse_button(event.button, true));
   addEventListener("mouseup", (event) => bagel_mouse_button(event.button, false));
   addEventListener("mousemove", (event) => bagel_mouse_move(event.movementX, event.movementY));
-  canvas.addEventListener("contextmenu", (event) => event.preventDefault()); // the right button looks around
-  // shortcut: a pixel-mode wheel notch taken as 100 pixels, a line-mode one as 3 lines; measure per browser if wheel input matters.
+  canvas.addEventListener("contextmenu", (event) => event.preventDefault());
   canvas.addEventListener("wheel", (event) => {
     bagel_wheel(-event.deltaY / (event.deltaMode === 0 ? 100 : 3));
     event.preventDefault();

@@ -1,6 +1,3 @@
-//! The floor of a spruce wood: needles in loose mats over damp black soil, with crumbled leaves, bark flakes and bits of
-//! twig among them.
-
 const material = @import("material");
 const litter = @import("litter_floor.zig");
 const smooth = material.smooth;
@@ -10,7 +7,6 @@ const shade = material.shade;
 pub const size = .{ 2, 2 };
 pub const finish: material.Finish = .{ .vary = 1.3, .specular = 0.15 };
 
-// Rain has taken the red out of them.
 const wet: [4]material.Color = .{ .{ 0.040, 0.029, 0.021 }, .{ 0.092, 0.066, 0.050 }, .{ 0.165, 0.122, 0.092 }, .{ 0.26, 0.21, 0.155 } };
 
 pub fn make(m: material.Maker) !material.Surface {
@@ -24,7 +20,6 @@ pub fn make(m: material.Maker) !material.Surface {
         c.* = shade(mix(.{ 0.009, 0.006, 0.004 }, .{ 0.026, 0.017, 0.010 }, 0.4 + 0.25 * l), 1 + 0.2 * g);
         r.* = 0.5;
     }
-    // Rain has washed them together, and off a sixth of the ground.
     const mats = try m.noise(.{ .size = .{ 0.16, 0.12 }, .seed = 5, .octaves = 4, .gain = 0.55 });
     for (mats, swell) |*v, s| v.* = 0.04 + 0.96 * smooth(-1.3, -0.3, v.* + 0.3 * s);
 

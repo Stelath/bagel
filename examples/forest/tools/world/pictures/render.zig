@@ -1,6 +1,3 @@
-//! A software view of the world for the trial: the height field ray marched per pixel, then every
-//! instance splatted as a lit ellipsoid or cone against the depth of the terrain.
-
 const std = @import("std");
 const image = @import("image.zig");
 const Image = image.Image;
@@ -20,7 +17,7 @@ pub const Input = struct {
 
 const W: usize = 1600;
 const H: usize = 900;
-const tan_half: f32 = 0.42; // vertical, about 46 degrees
+const tan_half: f32 = 0.42;
 const aspect: f32 = @as(f32, W) / H;
 const sun = norm(.{ -0.55, 0.6, -0.58 });
 const haze = [3]f32{ 0.68, 0.76, 0.86 };
@@ -67,7 +64,6 @@ pub fn views(gpa: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, in: Input) !vo
     const g = in.ground;
     const half = -g.origin;
     const main = in.stream.lines[0];
-    // Ground level: in the meadow beside the stream, looking across the valley.
     const p = main[main.len * 2 / 5];
     const q = main[main.len * 2 / 5 + 40];
     const along = norm(.{ q.x - p.x, 0, q.z - p.z });
@@ -81,7 +77,6 @@ pub fn views(gpa: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, in: Input) !vo
     const tz = ez - side[2] * 700 * best_side + along[2] * 300;
     try one(gpa, io, dir, in, Camera.look(eye, .{ tx, g.height(tx, tz) + 40, tz }), "view_ground.ppm");
 
-    // Hilltop: the highest ground within 1.5 km of the stream's middle, from just above the canopy.
     const mid = main[main.len / 2];
     var top: V = .{ 0, -1, 0 };
     var z: f32 = mid.z - 1500;
@@ -95,7 +90,6 @@ pub fn views(gpa: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, in: Input) !vo
     const look_at: V = .{ mid.x - half, g.height(mid.x - half, mid.z - half), mid.z - half };
     try one(gpa, io, dir, in, Camera.look(add(top, .{ 0, 28, 0 }), look_at), "view_hilltop.ppm");
 
-    // From the air, high above the hilltop, kept inside the world.
     const edge = half - 10;
     const air: V = .{ std.math.clamp(top[0] - 400, -edge, edge), top[1] + 600, std.math.clamp(top[2] - 400, -edge, edge) };
     try one(gpa, io, dir, in, Camera.look(air, look_at), "view_air.ppm");
@@ -198,10 +192,8 @@ fn splat(in: Input, cam: Camera, f: Frame, inst: placement.Instance, kind: place
     if (sx + rx < 0 or sx - rx >= W or sy + ry < 0 or sy - ry >= H) return;
     const vary = (noise.unit(noise.mix(@intCast(index))) - 0.5) * 0.12;
     const colour = add(shape.colour, .{ vary, vary * 1.3, vary * 0.4 });
-    // The sun in view space, z towards the camera.
     const l: V = .{ dot(sun, cam.right), dot(sun, cam.up), -dot(sun, cam.fwd) };
 
-    // Trunk below the crown.
     if (kind == .broadleaf or kind == .conifer) {
         const base_y = sy + shape.centre * px_per_m;
         const top_y = sy + (if (kind == .conifer) shape.ry * 0.85 else shape.ry * 0.5) * px_per_m;
@@ -220,7 +212,6 @@ fn splat(in: Input, cam: Camera, f: Frame, inst: placement.Instance, kind: place
             const ex = (x + 0.5 - sx) / rx;
             var n: V = undefined;
             if (shape.cone) {
-                // Width grows linearly from the tip at ey = -1 to the base at ey = 1.
                 const w = (ey + 1) / 2;
                 if (@abs(ex) > w or ey > 1) continue;
                 const a = ex / @max(w, 0.01);
@@ -230,7 +221,6 @@ fn splat(in: Input, cam: Camera, f: Frame, inst: placement.Instance, kind: place
                 if (r2 > 1) continue;
                 n = .{ ex, -ey, @sqrt(1 - r2) };
             }
-            // Leaf clumps: a little noise on the normal's light.
             const clump = if (kind == .broadleaf or kind == .conifer) (noise.unit(noise.hash3(@intFromFloat(x), @intFromFloat(y), @intCast(index))) - 0.5) * 0.25 else 0;
             const lit = 0.35 + 0.75 * @max(0, dot(n, l)) + clump;
             put(f, x, y, zc - n[2] * shape.rx, hazed(image.scale(colour, lit), zc));

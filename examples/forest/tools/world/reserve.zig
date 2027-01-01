@@ -1,5 +1,3 @@
-//! The kilometre study area includes a 500 m clearing around a bend in the main
-//! channel. All distances below are metres in the centred coordinates of the game.
 const std = @import("std");
 const noise = @import("noise.zig");
 
@@ -8,8 +6,6 @@ pub fn mask(x: f32, z: f32) f32 {
     return 1 - noise.smoothstep(450, 500, @max(@abs(x - study[0]), @abs(z - study[1])));
 }
 
-// A short runout from a weathered face, stopping on gentle slopes
-// and outside the strip that the channel carve owns.
 fn deposit(h: []f32, original: []const f32, bank: []const f32, n: usize, start: usize, spacing: f32, load: f32) void {
     var i = start;
     var remaining = load;
@@ -29,7 +25,6 @@ fn deposit(h: []f32, original: []const f32, bank: []const f32, n: usize, start: 
     }
 }
 
-// Short downhill samples stretch the incision along drainage rather than across it.
 pub fn weather(h: []f32, bank: []const f32, n: usize, spacing: f32, original: []const f32) void {
     const half_extent = @as(f32, @floatFromInt(n)) * spacing * 0.5;
     const x0: usize = @intFromFloat((study[0] + half_extent - 500) / spacing);
@@ -73,8 +68,6 @@ fn hill(x: f32, z: f32, rx: f32, rz: f32) f32 {
     return w * w;
 }
 
-/// Raise a shoulder to the east of the path and fold the opposite bank into
-/// a wooded rim. The original channel and its floodplain stay at grade.
 pub fn relief(x: f32, z: f32) f32 {
     const fade = weight(x, z);
     if (fade == 0) return 0;
@@ -85,8 +78,6 @@ pub fn relief(x: f32, z: f32) f32 {
     return fade * (rise + (shoulder + ridge + turf) * (1.75 * noise.fbm(x / 41, z / 41, 14, 3, 0.5) + 0.4 * noise.gradient(x / 8, z / 8, 42)));
 }
 
-/// Layer the far bank, a broken limestone ledge, and the high watershed.
-/// The distance field is from the eroded world's actual drainage network.
 pub fn highlands(x: f32, z: f32, bank: f32) f32 {
     const dx = x - centre[0];
     const dz = z - centre[1];
@@ -97,19 +88,16 @@ pub fn highlands(x: f32, z: f32, bank: f32) f32 {
     const east = hill(dx - 62, dz - 542 + warp, 383, 354);
     const back = hill(dx + 910, dz - 712 + warp, 704, 732);
     const saddle = hill(dx - 485 + warp, dz + 430, 450, 500);
-    // Leave a low pass looking across the stream to the layered watershed.
     const pass = hill(dx + 320, dz - 348, 448, 425);
     const shoulder = hill(dx + 1030 + warp, dz - 195, 335, 350);
     const skyline = 44 * hill(dx - 160 + warp, dz + 716, 455, 380) + 25 * hill(dx + 144, dz + 632 + warp, 340, 275);
     const ridge = (119 * west + 59 * east) * (1 - 0.89 * pass) + 249 * back + 88 * saddle + 126 * shoulder;
-    // A longer watershed behind the notch. The near bank stays low under the skyline.
     const divide = 178 * hill(dx + 335 + warp, dz - 1150, 602, 413) +
         133 * hill(dx - 312, dz - 912 + warp, 542, 481);
     const cleft = @abs(noise.fbm(dx / 96, dz / 130, 177, 4, 0.42));
     const band = noise.smoothstep(71, 104, ridge + 14 * cleft);
     const rock = noise.fbm(x / 32, z / 41, 139, 4, 0.55);
     const rise = ridge * (1 + 0.085 * cleft) + band * (11 + 5 * rock) + divide * (0.82 + 0.16 * cleft);
-    // Widen the valley floor, with wooded benches and a broken steeper lip.
     const terrace = noise.smoothstep(47, 75, bank + 9 * rock + 22 * cleft);
     const shelf = noise.smoothstep(-0.35, 0.25, noise.fbm(dx / 140, dz / 100, 247, 3, 0.5));
     const bluff = hill(dx + 458 + warp * 0.38, dz - 163, 202, 169);
@@ -119,18 +107,13 @@ pub fn highlands(x: f32, z: f32, bank: f32) f32 {
     return rim * edge * @min(rise + skyline, slope) * noise.smoothstep(12, 42, bank);
 }
 
-/// A broken rim of closed woodland alternating with pasture on the
-/// lower slopes. Leave the original biome beyond the watershed.
 pub fn rimWeight(x: f32, z: f32) f32 {
     const dx = x - centre[0];
     const dz = z - centre[1];
     return 1 - noise.smoothstep(730, 1220, @sqrt(dx * dx + dz * dz));
 }
 
-/// An old terrace below the ridge supports the woodland. Keep its
-/// fine undulations and rejoin the drainage network before the bank.
 pub fn shape(terrain: f32, x: f32, z: f32, bank: f32) f32 {
-    // The pasture rolls down to the stream before the second wooded slope.
     const turf_weight = hill(x + 2790, z + 2775, 212, 166) * noise.smoothstep(18, 66, bank);
     const roll = 5.6 * hill(x + 2834, z + 2745, 92, 93) + 4.7 * hill(x + 2640, z + 2775, 135, 85) +
         8 * hill(x + 2744, z + 2650, 89, 87) - 4 * hill(x + 2830, z + 2612, 55, 109);
@@ -167,14 +150,11 @@ pub fn reserved(x: f32, z: f32, tree: bool) bool {
         const dz = z - oak.z;
         if (dx * dx + dz * dz < r * r) return true;
     }
-    // A break in the woodland looks out over the meadow.
     const a = x + 2973;
     const b = z + 2624;
     return a * a + b * b < (if (tree) @as(f32, 9) else 3);
 }
 
-/// A clearing extending out of the southern edge, with smaller breaks
-/// on its sunward slopes. All three layers follow the same field edge.
 pub fn pasture(x: f32, z: f32) f32 {
     if (z > -2630 or z < -3490 or x < -3270 or x > -2280) return 0;
     const field = hill(x + 2770, z + 2770, 221, 161);

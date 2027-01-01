@@ -1,6 +1,5 @@
 const person = @import("person");
 
-/// Astride a bicycle that is not there: `-Dlook=cyclist`, view 8.
 pub const look: person.Look = .{
     .seed = 11,
     .sex = 1,

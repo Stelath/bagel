@@ -1,5 +1,3 @@
-// Lays what stands still, drawn once into a depth texture of its own, into a cascade before what moves is drawn over it
-// (src/render/shadow.zig).
 import shared;
 
 Texture2D<float> still;

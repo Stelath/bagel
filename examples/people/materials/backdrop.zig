@@ -1,4 +1,3 @@
-//! A wall painted grey for portraits: the roller's grain over a hand's unevenness.
 const material = @import("material");
 
 pub const size = .{ 1, 1 };

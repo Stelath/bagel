@@ -1,7 +1,3 @@
-"""alps.py HEIGHTS.npy METRES FOLDER [NAME:HEIGHTS.npy:METRES:X:Z ...]: a snowed-in mountain range as alps.glb, and closer
-pieces of it as NAME.glb, each in a hole of its own in the range. Heights are square arrays, row 0 north, METRES a side; the
-range is centred on the origin, x east, y up, z south, and a piece on X, Z of it. The blue of each roughness texture is
-how much snow lies there (snow.slang)."""
 import sys
 import cv2
 import numpy as np
@@ -13,7 +9,6 @@ def smooth(a, b, x): t = np.clip((x - a) / (b - a), 0, 1); return t * t * (3 - 2
 
 
 def noise(n, cells, seed, octaves=5, gain=0.5):
-    """Smooth noise about 0 over an n by n square, `cells` lumps across."""
     rng = np.random.default_rng(seed); out = np.zeros((n, n), np.float32); size = 1.0
     for _ in range(octaves):
         c = int(np.ceil(cells)) + 3
@@ -26,24 +21,20 @@ def noise(n, cells, seed, octaves=5, gain=0.5):
 
 
 def snowed(h, d, seed):
-    """Snow laid on heights `h`, `d` metres apart: the new heights, and how much snow shows, 0 to 1."""
     n = len(h); m = lambda metres: max(metres / d, 0.3)
     wide = blur(h, m(5))
     gy, gx = np.gradient(blur(h, m(2.5)), d); steep = np.hypot(gx, gy)
-    hollow = blur(wide, m(9)) - wide  # above 0 in gullies
+    hollow = blur(wide, m(9)) - wide
     small = blur(h, m(1.2)) - blur(h, m(6))
     n1 = noise(n, n * d / 60, seed); n2 = noise(n, n * d / 9, seed + 1)
-    # It clings to what is not too steep, longer in gullies, and the wind takes it off knobs.
     lies = 1.42 - steep + 0.35 * np.clip(hollow, -2, 3) - 0.45 * np.clip(small, -1, 2) + 0.16 * n1 + 0.13 * n2
     cover = smooth(-0.22, 0.22, lies)
     deep = smooth(0.0, 0.7, lies)
-    # Deep snow drowns what is small, and drifts.
     drift = noise(n, n * d / 14, seed + 2, 4) * 0.35 + noise(n, n * d / 3, seed + 3, 3) * 0.07
     return h + deep * (blur(h, m(3.5)) - h + 0.5 + drift), cover
 
 
 def woods(h, d, seed, line=0):
-    """Where conifers stand, 0 to 1: below the tree line, about `line`, in patches, off the cliffs."""
     n = len(h); gy, gx = np.gradient(blur(h, max(8 / d, 0.5)), d); steep = np.hypot(gx, gy)
     thick = smooth(90, -260, h - line + 170 * noise(n, n * d / 900, seed, 5)) * smooth(1.15, 0.6, steep) * smooth(-0.9, 0.5, noise(n, n * d / 700, seed + 1, 6, 0.5) + 0.35)
     crowns = blur(np.random.default_rng(seed + 2).normal(size=(n, n)).astype(np.float32), max(2.2 / d, 0.6)); crowns /= crowns.std()
@@ -51,7 +42,6 @@ def woods(h, d, seed, line=0):
 
 
 def rock(n, d, h, seed):
-    """Its colour: warm grey gneiss, streaked down the face and layered across, darker in its cracks."""
     a = noise(n, n * d / 220, seed); b = noise(n, n * d / 25, seed + 1); c = noise(n, n * d / 4, seed + 2)
     bands = np.sin(h / 7 + 3 * a + 1.2 * b); cracks = np.clip(blur(h, max(1.5 / d, 0.5)) - h, -1, 1.5)
     v = 0.19 * np.exp(0.35 * a + 0.28 * b + 0.22 * c + 0.12 * bands - 0.45 * cracks)
@@ -60,14 +50,12 @@ def rock(n, d, h, seed):
 
 
 def snowed(colour, cover):
-    """`colour` with the snow itself where it lies thick: snow.slang lays it there anyway, but bounced light sees textures alone, and took open snow for brown earth."""
-    if not cover.any(): return colour  # which may be drawn finer than its heights
+    if not cover.any(): return colour
     thick = smooth(0.75, 1.0, cover)[..., None]
     return colour * (1 - thick) + np.float32([0.86, 0.885, 0.91]) * thick
 
 
 def maps(h, d, shape, cover, colour):
-    """The textures of ground `h` drawn on the plainer `shape`."""
     fy, fx = np.gradient(h, d); cy, cx = np.gradient(shape, d)
     n = np.stack([-cx, np.ones_like(cx), -cy], -1); n /= np.linalg.norm(n, axis=-1, keepdims=True)
     t = np.stack([np.ones_like(cx), cx, 0 * cx], -1); t -= n * (n * t).sum(-1, keepdims=True); t /= np.linalg.norm(t, axis=-1, keepdims=True)
@@ -75,13 +63,11 @@ def maps(h, d, shape, cover, colour):
     f = np.stack([-fx, np.ones_like(fx), -fy], -1); f /= np.linalg.norm(f, axis=-1, keepdims=True)
     ts = np.stack([(f * t).sum(-1), (f * b).sum(-1), np.maximum((f * n).sum(-1), 0.05)], -1); ts /= np.linalg.norm(ts, axis=-1, keepdims=True)
     rough = np.zeros((*h.shape, 3), np.uint8); rough[..., 1] = 215; rough[..., 2] = cover * 255 + 0.5
-    # The engine takes only sides that are a power of two.
     even = lambda a: a if len(a) & (len(a) - 1) == 0 else cv2.resize(a, (2 ** len(a).bit_length(),) * 2, interpolation=cv2.INTER_LINEAR)
     return {'color': glb.png(even(glb.srgb(snowed(colour, cover)))), 'normal': glb.png(even((ts * 127.5 + 128).astype(np.uint8))), 'rough': glb.png(even(rough))}
 
 
 def grid(at, h, d, keep=None):
-    """A mesh over heights `h` with `at` the sample each row and column stands on."""
     n = len(h); k = len(at); ix = np.float32(at)
     xx, zz = np.meshgrid(ix, ix)
     y = cv2.remap(h.astype(np.float32), xx, zz, cv2.INTER_LINEAR)
@@ -98,7 +84,6 @@ def grid(at, h, d, keep=None):
 
 
 def sampled(h, at):
-    """What a mesh on samples `at` of `h` makes of it, at every sample."""
     n = len(h); ix = np.float32(at); xx, zz = np.meshgrid(ix, ix); k = len(at)
     low = cv2.remap(h.astype(np.float32), xx, zz, cv2.INTER_LINEAR)
     back = np.interp(np.arange(n), ix, np.arange(k)).astype(np.float32)
@@ -106,7 +91,6 @@ def sampled(h, at):
 
 
 def facets(n, cells, seed, stretch=1.0, turn=0.0):
-    """Broken rock: blocks about `cells` to a side of the square, each a plane of its own height and lean, -1 to 1 or so."""
     rng = np.random.default_rng(seed); k = 256
     jx, jy, lean_x, lean_y, up = (rng.uniform(-1, 1, (k, k)).astype(np.float32) for _ in range(5))
     at = (np.arange(n, dtype=np.float32) + 0.5) / n * cells
@@ -123,14 +107,12 @@ def facets(n, cells, seed, stretch=1.0, turn=0.0):
 
 
 def tiled(path, n, repeats, turn):
-    """A tiling displacement image over the square, about 0."""
     im = cv2.imread(path, cv2.IMREAD_GRAYSCALE).astype(np.float32) / 255; im -= im.mean(); m = len(im)
     at = (np.arange(n, dtype=np.float32) + 0.5) / n * repeats * m; x, y = np.meshgrid(at, at); c, s = np.float32(np.cos(turn)), np.float32(np.sin(turn))
     return cv2.remap(im, np.mod(c * x - s * y, m).astype(np.float32), np.mod(s * x + c * y, m).astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_WRAP)
 
 
 def carve(path, n, size, across, deep):
-    """A groove `across` metres wide and `deep` deep along the points `path`, metres from the square's middle, with what was in it heaped beside."""
     line = np.zeros((n, n), np.uint8); q = ((np.float32(path) / size + 0.5) * n * 16).astype(np.int32)
     cv2.polylines(line, [q.reshape(-1, 1, 2)], False, 255, 1, cv2.LINE_8, 4)
     r = cv2.distanceTransform(255 - line, cv2.DIST_L2, 5) * size / n / (0.5 * across)
@@ -138,7 +120,6 @@ def carve(path, n, size, across, deep):
 
 
 def fall_line(h, size, x, z, long, sway=0.0, step=0.25):
-    """The way down from x, z on heights `h`, `long` metres of it, in turns `sway` metres wide."""
     n = len(h); d = size / n; s = blur(h, 4 / d); gy, gx = np.gradient(s, d); out = []; x0, z0 = x, z
     for i in range(int(long / step)):
         c, r = int((x0 / size + 0.5) * n), int((z0 / size + 0.5) * n)
@@ -149,7 +130,6 @@ def fall_line(h, size, x, z, long, sway=0.0, step=0.25):
 
 
 def lip(path, n, size, tall, seed):
-    """Snow the wind has thrown over a ridge along `path`: heaped towards its edge from the left, gone past it."""
     at = ((np.arange(n, dtype=np.float32) + 0.5) / n - 0.5) * size; x, z = np.meshgrid(at, at); best = np.full((n, n), 1e9, np.float32); side = best.copy(); along = np.zeros((n, n), np.float32); gone = 0.0
     for (ax, az), (bx, bz) in zip(path[:-1], path[1:]):
         dx, dz = bx - ax, bz - az; long = np.hypot(dx, dz); t = ((x - ax) * dx + (z - az) * dz) / long; off = ((x - ax) * -dz + (z - az) * dx) / long
@@ -157,23 +137,19 @@ def lip(path, n, size, tall, seed):
         best = np.where(near, away, best); side = np.where(near, off, side); along = np.where(near, gone + np.clip(t, 0, long), along); gone += long
     r = np.random.default_rng(seed); wave = lambda w, a: a * np.interp(along, np.arange(0, gone + 2 * w, w), r.uniform(-1, 1, len(np.arange(0, gone + 2 * w, w)))).astype(np.float32)
     side = side + wave(4.5, 0.9) + wave(1.6, 0.45) + wave(0.5, 0.08); high = tall * np.clip(0.75 + wave(6, 0.45) + wave(2.1, 0.25), 0.15, 1.4)
-    # Its layers show where the wind has cut it.
     layers = 0.03 * np.sin(17 * side + 2.5 * noise(n, size / 3, seed, 3)) + 0.05 * np.sin(6.1 * side + 0.8 * along)
     ends = smooth(0, 6, along) * smooth(gone, gone - 6, along)
     return np.where(side < 0, (high * np.exp(side / 2.6) + layers * smooth(-7, -1, side)), 0) * ends
 
 
 def ridge_line(h, size, z0, z1):
-    """The top of a ridge that runs from row z0 to row z1, every two metres."""
     n = len(h); s = blur(h, 1.5 * n / size); zs = np.arange(z0, z1, -2 if z1 < z0 else 2); xs = [(np.argmax(s[int((z / size + 0.5) * n)]) + 0.5) / n * size - size / 2 for z in zs]
     return list(zip(cv2.GaussianBlur(np.float32(xs).reshape(-1, 1), (1, 5), 1.2).ravel().tolist(), zs.tolist()))
 
 
 def piece(name, h1, size, x, z, far, far_metres, snow_images, extras):
-    """The range again from nearer, over `size` metres: rock in blocks that stands out of drifted, wind-cut snow."""
     n = extras.get('texels', 4096); d = size / n; seed = sum(map(ord, name))
     h = cv2.resize(h1, (n, n), interpolation=cv2.INTER_CUBIC)
-    # The range's own ground there, for the rim.
     at = ((np.arange(n, dtype=np.float32) + 0.5) * d - size / 2); fd = far_metres / len(far); fx, fz = np.meshgrid((x + at) / fd + len(far) / 2 - 0.5, (z + at) / fd + len(far) / 2 - 0.5)
     rim = cv2.remap(far, fx.astype(np.float32), fz.astype(np.float32), cv2.INTER_CUBIC)
     low = cv2.resize(h1, (512, 512), interpolation=cv2.INTER_AREA); ld = size / 512
@@ -195,10 +171,8 @@ def piece(name, h1, size, x, z, far, far_metres, snow_images, extras):
     top = np.where(deep > 0, laid, bare)
     edge = np.minimum.reduce([at + size / 2, size / 2 - at]); edge = smooth(4, 20, np.minimum(edge[None], edge[:, None]))
     top = rim + (top - rim) * edge
-    # Points crowd towards the middle of it, or wherever the eye goes.
     k = extras.get('points', 1200); u = np.linspace(-1, 1, k); focus = extras.get('focus', 0.35)
     where = (0.5 + 0.5 * (focus * u + (1 - focus) * u ** 3)) * (n - 1)
-    # No detail finer than the mesh, which would show as teeth.
     out = np.abs(at) / size * 2; out = smooth(focus, 1, np.maximum(out[None], out[:, None])); fine = blur(top, 0.07 / d); fine += (blur(top, 0.16 / d) - fine) * out
     p, nn, uv, index, _ = grid(where, fine, d)
     p += np.float32([x, 0, z])
@@ -208,20 +182,17 @@ def piece(name, h1, size, x, z, far, far_metres, snow_images, extras):
     return np.concatenate([np.float32([x, z, size, 0]), small.ravel()]).astype('<f4')
 
 
-# What is particular to each closer piece.
 def down(x, z, long, sway=0.0, apart=0.0):
-    """Two ski tracks down from x, z."""
     def grooves(h):
         line = np.float32(fall_line(h, 160, x, z, long, sway)); side = np.gradient(line, axis=0); side = np.stack([-side[:, 1], side[:, 0]], -1) / (np.linalg.norm(side, axis=1, keepdims=True) + 1e-6)
         return [(line + side * q, 0.11, 0.07) for q in (-0.13 - apart, 0.13 + apart)]
     return grooves
 
 
-WOOD = np.radians(40)  # the way its slope falls
+WOOD = np.radians(40)
 
 
 def pillows(x, z, n, size):
-    """Boulders and stumps under deep snow, 38 m to the right of the piece's middle as one skis down it, and below them a step."""
     x, z = x * np.cos(WOOD) + z * np.sin(WOOD), z * np.cos(WOOD) - x * np.sin(WOOD); rng = np.random.default_rng(5); top = np.zeros_like(x)
     for _ in range(38):
         px, pz, r, high = 38 + rng.uniform(-11, 11), 11 + rng.uniform(-13, 13), rng.uniform(1.6, 3.6), rng.uniform(0.7, 1.7)
@@ -231,13 +202,11 @@ def pillows(x, z, n, size):
 
 
 def churned(x, z, n, size):
-    """Snow thrown up between tracks."""
     clods = np.maximum(noise(n, size / 0.45, 71, 3, 0.5) + 0.1, 0) * 0.10; ruts = 0.09 * np.sin(5.2 * x + 1.6 * np.sin(z / 9)) * smooth(-0.4, 0.8, noise(n, size / 14, 72, 2))
     return (clods + ruts) * smooth(11, 6, np.abs(x + 1.5 + 0.06 * z)) * smooth(16, 8, z)
 
 
 def climbed(x, z, n, size):
-    """Boot prints up the snow north from (2, 17), and what the rope has rubbed smooth beside them."""
     a, b = x - 2, 17 - z; a = a - 0.55 - 0.06 * b - 0.12 * np.sin(b / 1.7)
     out = np.zeros_like(x)
     for party, shift in ((0, 0.0), (1, 0.17)):
@@ -263,7 +232,6 @@ def main():
     pieces = []
     for s in sys.argv[5:]:
         name, file, size, x, z = s.split(':'); pieces.append((name, file, float(size), float(x), float(z)))
-    # What lies beyond, to the horizon; and pieces with a dash before their names are there already, as is then the range.
     beyond = [p for p in pieces if p[0] == 'far']; pieces = [p for p in pieces if p[0] != 'far']
     PINE = np.float32([0.016, 0.022, 0.011])
     for _, file, size, _, _ in beyond:
@@ -275,7 +243,6 @@ def main():
         glb.write(f'{folder}/alps_far.glb', [(plain, np.float32([[0, 1, 0]] * 4), np.zeros((4, 2)), np.array([[0, 2, 1], [0, 3, 2]]), {'factor': (0.32, 0.33, 0.33), 'roughness': 1}), (p, nn, uv, index, maps(up, e, blur(sampled(up, to), 1.5), white * smooth(0.55, 0.35, trees), rock(m, e, f, 41) * (1 - smooth(0.2, 0.5, trees)[..., None]) + (0.05 + PINE + 0.28 * (1 - trees[..., None]) ** 2) * smooth(0.2, 0.5, trees)[..., None]))]); print('far', len(index), 'triangles')
     laid, cover = snowed(h, d, 1); trees = woods(h, d, 51); laid += 1.5 * blur(trees, 1.5); cover *= 1 - trees
     at = np.linspace(0, n - 1, n // 4)
-    # The range stops short of a piece's rim, so that the two overlap.
     outside = lambda p: ~np.any([(np.abs(p[..., 0] + 4 * d / 2 - x) < 0.5 * size - 5 * d) & (np.abs(p[..., 2] + 4 * d / 2 - z) < 0.5 * size - 5 * d) for _, _, size, x, z in pieces] or [np.zeros(p.shape[:2], bool)], 0)
     kept = [p[0].startswith('-') for p in pieces]
     if not any(kept):

@@ -1,6 +1,3 @@
-//! A young spruce as a load of snow bends it, bare of the snow: its shoots are the material `shoot`, for a tool that lays
-//! snow on it. `-Dage=2` is twice as high and slim.
-
 const plant = @import("plant");
 const spruce = @import("spruce.zig");
 

@@ -1,5 +1,3 @@
-//! What grows and lies where: every mesh of the wood, strewn by the numbers here.
-
 const std = @import("std");
 const bagel = @import("bagel");
 const layout = @import("layout.zig");
@@ -10,7 +8,6 @@ const splat = layout.splat;
 const unit = layout.unit;
 const cross = layout.cross;
 
-/// The wood itself keeps still, or it would move under the squirrel's feet.
 const leaves_sway: bagel.WindResponse = .{ .flutter = 0.8 };
 
 const Strewer = struct {
@@ -21,7 +18,6 @@ const Strewer = struct {
     fn put(w: *Strewer, i: bagel.Instance) !void {
         try w.list.append(w.app.allocator, i);
     }
-    /// Gives `mesh` all that has been put since the last time.
     fn done(w: *Strewer, mesh: bagel.MeshId) !void {
         try w.app.addInstances(mesh, w.list.items);
         w.list.clearRetainingCapacity();
@@ -35,16 +31,13 @@ const Strewer = struct {
     fn gauss(w: Strewer, spread: f32) f32 {
         return spread * w.random.floatNorm(f32);
     }
-    /// A place on the ground near where the squirrel runs.
     fn spot(w: Strewer) V {
         return onGround(w.between(-0.6, 4.7), w.between(-3.7, 1.0));
     }
-    /// A place on the ground `along` the run and `left` of it, give or take `spread`.
     fn near(w: Strewer, along: f32, left: f32, spread: f32) V {
         const p = layout.beside(along, left);
         return onGround(p[0] + w.gauss(spread), p[2] + w.gauss(spread));
     }
-    /// Up, give or take `lean`.
     fn up(w: Strewer, lean: f32) V {
         return unit(V{ w.gauss(lean), 1, w.gauss(lean) });
     }
@@ -54,7 +47,6 @@ fn onGround(x: f32, z: f32) V {
     return .{ x, layout.ground(x, z), z };
 }
 
-/// A place on the floor of the hollow, within `reach` of its middle.
 fn inHollow(w: *Strewer, reach: f32) V {
     const a = w.turn();
     const d = reach * @sqrt(w.random.float(f32));
@@ -63,18 +55,15 @@ fn inHollow(w: *Strewer, reach: f32) V {
     return p;
 }
 
-/// `p` brought down, or up, onto the wood.
 fn onto(p0: V) V {
     var p = p0;
     for (0..6) |_| p -= layout.normal(p) * splat(layout.distance(p));
     return p;
 }
 
-/// Metres from `p` to the acorn's first place, and to the oak's middle, along the ground.
 fn toAcorn(p: V) f32 {
     return std.math.hypot(p[0] - layout.acorn[0], p[2] - layout.acorn[2]);
 }
-/// Metres from `p` to the run between `from` and `to` along it.
 fn toPath(p: V, from: f32, to: f32) f32 {
     const a = p - layout.path_start;
     const q = layout.beside(std.math.clamp(layout.dot(a * V{ 1, 0, 1 }, layout.path_way), from, to), 0);
@@ -85,7 +74,6 @@ fn toOak(p: V) f32 {
 }
 const run = layout.acorn_run;
 
-/// The meshes that there is more of than what grows here: the acorn to carry and leaves to fall.
 pub const Loose = struct { acorn: bagel.MeshId, leaves: [2]bagel.MeshId };
 
 pub fn grow(app: *bagel.App) !Loose {
@@ -100,7 +88,6 @@ pub fn grow(app: *bagel.App) !Loose {
         try w.done(mesh);
     }
     try trees(&w);
-    // Each its own numbers, so that more moss does not move the ferns.
     seed = .init(12);
     try mosses(&w);
     seed = .init(13);
@@ -116,7 +103,6 @@ fn tree(t: layout.Tree) bagel.Instance {
 }
 
 fn trees(w: *Strewer) !void {
-    // Oaks out to where the hills hide the rest, no two in each other's way.
     var far: [1500]layout.Tree = undefined;
     var n: usize = 0;
     while (n < far.len) {
@@ -152,7 +138,6 @@ fn trees(w: *Strewer) !void {
         w.app.renderer.setWind(mesh, 1, leaves_sway);
         try w.done(mesh);
     }
-    // Leafy shoots along both limbs: how far along, the way they point round and up, and their size.
     const On = struct { s: f32, round: f32, up: f32, scale: f32 };
     const home = [_]On{ .{ .s = 1.62, .round = 1.9, .up = -0.1, .scale = 0.9 }, .{ .s = 2.12, .round = -1.75, .up = 0.15, .scale = 1 }, .{ .s = 2.60, .round = 1.5, .up = 0.05, .scale = 1.05 }, .{ .s = 3.02, .round = -1.35, .up = 0.25, .scale = 1 }, .{ .s = 3.38, .round = 1.15, .up = 0.2, .scale = 1.1 }, .{ .s = 3.72, .round = -1.05, .up = 0.1, .scale = 1.05 }, .{ .s = 4.02, .round = 0.95, .up = 0.3, .scale = 1 }, .{ .s = 4.28, .round = -0.85, .up = 0.35, .scale = 1 }, .{ .s = 4.50, .round = 0.7, .up = 0.05, .scale = 1 }, .{ .s = 4.62, .round = -0.55, .up = 0.28, .scale = 0.95 }, .{ .s = 4.72, .round = 0.25, .up = 0.15, .scale = 0.95 }, .{ .s = 4.74, .round = -0.1, .up = -0.25, .scale = 0.9 } };
     const away = [_]On{ .{ .s = 0, .round = -2.7, .up = 0.2, .scale = 0.9 }, .{ .s = 0.05, .round = 2.4, .up = 0.1, .scale = 0.95 }, .{ .s = 0.35, .round = -2.2, .up = 0.4, .scale = 1 }, .{ .s = 0.6, .round = 2, .up = 0.3, .scale = 1.05 }, .{ .s = 0.9, .round = -1.7, .up = 0.2, .scale = 1 }, .{ .s = 1.3, .round = 1.6, .up = 0.3, .scale = 1 }, .{ .s = 1.8, .round = -1.4, .up = 0.3, .scale = 1 }, .{ .s = 2.3, .round = 1.3, .up = 0.2, .scale = 1 } };
@@ -163,7 +148,6 @@ fn trees(w: *Strewer) !void {
         w.app.renderer.setWind(mesh, 0, leaves_sway);
         try w.done(mesh);
     }
-    // Branches off both trunks and off the limb, that frame what the eye sees.
     const Off = struct { at: V, round: f32, up: f32, scale: f32, kind: u8 };
     const branches = [_]Off{ .{ .at = .{ 0.15, 7.35, -0.22 }, .round = -1.05, .up = 0.25, .scale = 0.95, .kind = 0 }, .{ .at = .{ 0.15, 7.55, 0.20 }, .round = 0.95, .up = 0.30, .scale = 1, .kind = 1 }, .{ .at = .{ -0.05, 5.6, -0.25 }, .round = -1.75, .up = 0.1, .scale = 1, .kind = 2 }, .{ .at = .{ 0.05, 5.2, 0.25 }, .round = 1.35, .up = 0.05, .scale = 1.1, .kind = 0 }, .{ .at = .{ 9.95, 7.3, -0.1 }, .round = -2.55, .up = 0.15, .scale = 1.15, .kind = 1 }, .{ .at = .{ 9.95, 7.1, 0.2 }, .round = 2.5, .up = 0.15, .scale = 1.15, .kind = 0 }, .{ .at = .{ 9.9, 8.1, 0.1 }, .round = -3.1, .up = 0.2, .scale = 1.1, .kind = 2 }, .{ .at = .{ 9.98, 5.4, -0.15 }, .round = -2.7, .up = 0, .scale = 1.1, .kind = 0 }, .{ .at = .{ 9.95, 5.2, 0.35 }, .round = 2.7, .up = 0.05, .scale = 1.1, .kind = 1 } };
     for ([_][]const u8{ "branch_0", "branch_1", "branch_2" }, 0..) |name, kind| {
@@ -174,19 +158,16 @@ fn trees(w: *Strewer) !void {
     }
 }
 
-/// Unit, `round` radians from x towards z and `up` over the level.
 fn toward(round: f32, up: f32) V {
     return .{ @cos(round) * @cos(up), @sin(up), @sin(round) * @cos(up) };
 }
 
-/// Something that lies along its x, from `off` metres beside `p` out along `toward`.
 fn pointing(p: V, off: f32, round: f32, up: f32, scale: f32) bagel.Instance {
     const x = toward(round, up);
     const z = unit(cross(x, .{ 0, 1, 0 }));
     return place.frame(p + x * splat(off), x, cross(z, x), z, scale);
 }
 
-/// On the tops of the limbs and the log, round the roots and in patches on the ground.
 fn mosses(w: *Strewer) !void {
     for ([_][]const u8{ "moss_0", "moss_1", "moss_2", "moss_3" }) |name| {
         for (0..9000) |i| {
@@ -195,7 +176,6 @@ fn mosses(w: *Strewer) !void {
             const across = w.random.float(f32) + w.random.float(f32) - 1;
             switch (i % 20) {
                 0...10 => p = w.spot(),
-                // Thicker where the acorn lies, which is seen from a hand's breadth.
                 11 => p = layout.acorn + V{ 0.34 * w.between(-1, 1), 0, 0.34 * w.between(-1, 1) },
                 12...15 => {
                     const s = w.between(0.36, 4.7);
@@ -215,7 +195,6 @@ fn mosses(w: *Strewer) !void {
             }
             if (ground) {
                 if (w.random.float(f32) > layout.mossy(p[0], p[2]) or toOak(p) < 0.37) continue;
-                // It would hide the acorn.
                 if (toAcorn(p) < 0.055 or layout.distance(p + V{ 0, 0.03, 0 }) < 0.015) continue;
                 try w.put(stand(p + V{ 0, 0.0015, 0 }, w.up(0.16), w.turn(), w.between(0.8, 1.55)));
                 continue;
@@ -230,7 +209,6 @@ fn mosses(w: *Strewer) !void {
     }
 }
 
-/// Leaves about the acorn: metres past it along the run and left of it, which shape, and how it lies.
 const Laid = struct { along: f32, left: f32, kind: u8, up: f32 = 0.008, turn: f32, lean: [2]f32 = .{ 0, 0 }, scale: f32 = 1 };
 const laid = [_]Laid{
     .{ .along = 0.020, .left = -0.030, .kind = 19, .up = 0.004, .turn = 0.9, .scale = 0.80 },
@@ -243,9 +221,7 @@ const laid = [_]Laid{
     .{ .along = 0.005, .left = 0.150, .kind = 14, .up = 0.012, .turn = 5.0, .lean = .{ 0.1, 0.3 } },
 };
 
-/// Gives back two of its leaves, a yellow one and an orange one.
 fn litter(w: *Strewer) ![2]bagel.MeshId {
-    // The old brown ones are the most. By age, as materials/oak_leaves.zig counts.
     const often = [_]f32{ 0, 0, 0.35, 0.5, 1.3, 1.5, 1.0, 0.9 };
     var all: f32 = 0;
     for (layout.fallen) |age| all += often[age];
@@ -256,24 +232,20 @@ fn litter(w: *Strewer) ![2]bagel.MeshId {
             var p = w.spot();
             if (toOak(p) < 0.36 or toAcorn(p) < 0.062 or w.random.float(f32) < 0.82 * layout.mossy(p[0], p[2])) continue;
             if (layout.distance(p + V{ 0, 0.03, 0 }) < 0.01) continue;
-            // Not up against its eye where it stops to look.
             if (toPath(p, 0.80, 1.12) < 0.06 or toPath(p, run - 0.20, run - 0.03) < 0.045) continue;
             p[1] += w.between(0.001, 0.016);
             try w.put(stand(p, w.up(0.2), w.turn(), w.between(0.68, 1.25)));
         }
-        // The run is strewn as thick as the rest.
         for (0..@intFromFloat(520 * often[age] / all)) |_| {
             var p = w.near(w.between(0.1, run - 0.22), 0, 0.13);
             if (toPath(p, 0.80, 1.12) < 0.06 or layout.distance(p + V{ 0, 0.03, 0 }) < 0.01) continue;
             p[1] += w.between(0.004, 0.022);
             try w.put(stand(p, w.up(0.35), w.turn(), w.between(0.75, 1.3)));
         }
-        // Some have blown into the hollow, or been carried.
         if (i > 4) {
             const p = inHollow(w, 0.10);
             try w.put(stand(p + V{ 0, 0.004, 0 }, unit(layout.normal(p) + V{ w.gauss(0.3), 0, w.gauss(0.3) }), w.turn(), w.between(0.35, 0.6)));
         }
-        // By the acorn, as the film has them.
         for (laid) |l| if (l.kind == i) {
             const p = layout.beside(run + l.along, l.left);
             try w.put(stand(onGround(p[0], p[2]) + V{ 0, l.up, 0 }, unit(V{ l.lean[0], 1, l.lean[1] }), l.turn, l.scale));
@@ -284,7 +256,6 @@ fn litter(w: *Strewer) ![2]bagel.MeshId {
         if (i == 3) some[0] = mesh;
         if (i == 6) some[1] = mesh;
     }
-    // The rest of the wood is carpeted.
     for ([_][]const u8{ "carpet_0", "carpet_1", "carpet_2" }, 0..) |name, kind| {
         const reach = 37;
         const step = 1.18;
@@ -299,7 +270,6 @@ fn litter(w: *Strewer) ![2]bagel.MeshId {
         };
         try w.done(try w.app.addBakedMesh(name));
     }
-    // Bare soil shows along the run and where the acorn is dug for.
     for ([_][]const u8{ "crumbs_0", "crumbs_1", "crumbs_2" }, 0..) |name, kind| {
         for (0..7) |j| for (0..7) |i| {
             if ((i + 2 * j) % 3 != kind) continue;
@@ -323,7 +293,6 @@ fn litter(w: *Strewer) ![2]bagel.MeshId {
 }
 
 fn plants(w: *Strewer) !void {
-    // Ferns either side of the run and behind the acorn, where they frame it: along, left, size, fronds. Then anywhere.
     const by_the_run = [_][4]f32{ .{ 0.98, 0.30, 0.46, 9 }, .{ 1.75, 0.50, 0.50, 9 }, .{ run + 0.52, 0.16, 0.44, 10 }, .{ run + 0.75, -0.40, 0.50, 9 }, .{ 1.55, -0.55, 0.50, 9 }, .{ 0.30, 0.62, 0.52, 9 }, .{ 0.25, -0.62, 0.44, 8 }, .{ 2.45, -0.62, 0.50, 9 }, .{ 2.35, 0.72, 0.5, 8 }, .{ run + 1.0, 0.35, 0.55, 10 }, .{ -0.55, 0.55, 0.45, 8 }, .{ 0.95, -0.95, 0.55, 9 } };
     var fronds: [4]std.ArrayList(bagel.Instance) = @splat(.empty);
     defer for (&fronds) |*f| f.deinit(w.app.allocator);
@@ -378,7 +347,6 @@ fn plants(w: *Strewer) !void {
         }
         try w.done(try w.app.addDetailMesh(name, .{ .minimum_px = 2 }));
     }
-    // Troops of bonnets, and a few stout ones.
     for ([_][]const u8{ "bonnet_0", "bonnet_1" }) |name| {
         for ([_][4]f32{ .{ 0.56, -0.135, 0.038, 7 }, .{ 1.40, 0.20, 0.03, 4 }, .{ run + 0.20, 0.17, 0.032, 5 } }) |troop| {
             for (0..@intFromFloat(troop[3])) |_| {
@@ -395,7 +363,6 @@ fn plants(w: *Strewer) !void {
     try w.done(try w.app.addDetailMesh("agaric", .{}));
 }
 
-/// Acorns on the ground, and the hoard on the floor of the hollow.
 fn hoard(w: *Strewer) !bagel.MeshId {
     for (0..60) |_| {
         const p = w.spot();

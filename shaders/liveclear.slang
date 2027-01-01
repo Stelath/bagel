@@ -1,4 +1,3 @@
-// Empties what shaders/livefoam.slang laid.
 import live;
 
 RWStructuredBuffer<uint2> laid;

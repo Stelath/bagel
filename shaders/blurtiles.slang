@@ -1,4 +1,3 @@
-// The largest disc nearer than the sharp distance in each tile of the half-size scene, for shaders/blurgather.slang.
 import shared;
 
 ConstantBuffer<Lens> lens;

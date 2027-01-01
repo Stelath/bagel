@@ -1,12 +1,10 @@
-// The self-test's probe of the indirect light (src/render/gitest.zig): the irradiance the gather's cones find at
-// given points and normals, both sides' for foliage, as shaders/gi.slang gathers it.
 import shared;
 import cones;
 import sky;
 
 ConstantBuffer<Gi> params;
 StructuredBuffer<float4> grid;
-StructuredBuffer<float4> points; // per probe: xyz the point, then xyz the normal, w 1 for both sides
+StructuredBuffer<float4> points;
 RWStructuredBuffer<float4> results;
 
 struct Cells : IGrid {

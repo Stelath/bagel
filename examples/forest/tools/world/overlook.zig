@@ -1,7 +1,3 @@
-//! Two authored places in the reference world. `vista` is a hilltop meadow above a wooded valley, with a long
-//! cliff a kilometre away and layered hills behind it. `bank` is a steep flowering hillside over a gully.
-//! Each is laid out in polar coordinates about its viewpoint: heights in metres above the ground at the
-//! viewpoint, by azimuth (clockwise in degrees, 0 at `heading`) and by range in metres.
 const std = @import("std");
 const noise = @import("noise.zig");
 const pool = @import("pool.zig");
@@ -12,9 +8,7 @@ const Polar = struct { a: f32, r: f32 };
 
 pub const Site = struct {
     eye: [2]f32,
-    /// World direction of azimuth 0, degrees clockwise from north (-z).
     heading: f32,
-    /// Height of the ground at the viewpoint.
     base: f32,
 
     fn polar(s: Site, x: f32, z: f32) Polar {
@@ -127,7 +121,6 @@ const slope = [_][15]f32{
     .{ 0, 0.5, 1.8, 3.2, 4.9, 7.4, 11.4, 18.9, 35.4, 61, 95.3, 118.5, 133.8, 141.9, 141.9 },
 };
 
-/// `[azimuth, value]` pairs in rising order, joined smoothly around the circle.
 fn around(comptime points: []const [2]f32, a: f32) f32 {
     var i: usize = points.len - 1;
     for (points, 0..) |p, k| {
@@ -142,7 +135,6 @@ fn around(comptime points: []const [2]f32, a: f32) f32 {
     return std.math.lerp(p[1], q[1], t * t * (3 - 2 * t));
 }
 
-/// Monotone cubic between a row's knots, level beyond them.
 fn along(knots: []const f32, row: []const f32, r: f32) f32 {
     const last = knots.len - 1;
     if (r <= knots[0]) return row[0];
@@ -172,17 +164,13 @@ fn surface(knots: []const f32, rows: anytype, p: Polar) f32 {
     const t = f - @floor(f);
     var v: [4]f32 = undefined;
     for (&v, 0..) |*o, k| o.* = along(knots, &rows[(i + n + k - 1) % n], p.r);
-    // Catmull-Rom around the circle.
     return v[1] + 0.5 * t * (v[2] - v[0] + t * (2 * v[0] - 5 * v[1] + 4 * v[2] - v[3] + t * (3 * (v[1] - v[2]) + v[3] - v[0])));
 }
 
-/// Range of the foot of the upland, and how many metres it takes to climb onto it: a cliff ahead, slopes elsewhere.
 const edge_range = [_][2]f32{ .{ 0, 950 }, .{ 5, 1010 }, .{ 10, 1090 }, .{ 15, 1190 }, .{ 19, 1290 }, .{ 26, 1390 }, .{ 30, 1450 }, .{ 45, 1600 }, .{ 70, 1500 }, .{ 100, 800 }, .{ 260, 800 }, .{ 300, 900 }, .{ 320, 700 }, .{ 333, 600 }, .{ 340, 640 }, .{ 347, 700 }, .{ 352, 790 }, .{ 357, 900 } };
 const edge_width = [_][2]f32{ .{ 0, 26 }, .{ 36, 26 }, .{ 60, 500 }, .{ 312, 500 }, .{ 326, 26 } };
 
-/// Chutes worn into the face: azimuth, degrees across, and metres they cut back.
 const chutes = [_][3]f32{ .{ 17.8, 0.8, 42 }, .{ 25.2, 1.1, 52 }, .{ 27.9, 0.8, 46 }, .{ 9.5, 0.5, 20 }, .{ 34.5, 0.9, 34 }, .{ 358, 1.0, 40 } };
-/// How far the face is cut back at azimuth `a`, metres.
 fn chute(a: f32) f32 {
     var cut: f32 = 0;
     for (chutes) |c| {
@@ -192,7 +180,6 @@ fn chute(a: f32) f32 {
     return cut;
 }
 
-/// Metres past the cliff's lip, which buttresses and flutes break up.
 fn beyondCliff(p: Polar) f32 {
     const foot = around(&edge_range, p.a);
     const run = p.a * std.math.rad_per_deg * foot;
@@ -204,14 +191,11 @@ fn beyondCliff(p: Polar) f32 {
 
 fn vistaHeight(p: Polar, x: f32, z: f32) f32 {
     const past = beyondCliff(p);
-    // A chute leans back as far as it cuts, over its foot, which stays in line.
     const width = around(&edge_width, p.a) + chute(p.a);
     const low = surface(&vale_range, vale, p);
-    // The brow rounds off over a dozen metres: the height samples draw a sharp one as a saw.
     const brow = if (width < 100) std.math.clamp(21 + chute(p.a) - past, 0, 12) else 0;
     const high = surface(&upland_range, upland, p) - 0.07 * brow * brow;
     const talus = 34 * noise.smoothstep(-150, 0, past) * noise.smoothstep(200, 40, width);
-    // The face leans back a little below its lip.
     const t = std.math.clamp((past - 0.5 * chute(p.a)) / width + 0.5, 0, 1);
     const face = std.math.lerp(low + talus, high, if (width < 100) 0.86 * t + 0.14 * noise.smoothstep(0, 1, t) else noise.smoothstep(0, 1, t));
     const far = noise.smoothstep(230, 700, p.r);
@@ -226,9 +210,7 @@ fn bankHeight(p: Polar, x: f32, z: f32) f32 {
     return surface(&slope_range, slope, p) + far * hills + 0.34 * noise.fbm(x / 13, z / 13, 633, 3, 0.5) * noise.smoothstep(2, 8, p.r);
 }
 
-// How far each place reaches before the world's own terrain returns, clear of the main stream to the north.
 const vista_reach = [_][2]f32{ .{ 0, 4000 }, .{ 60, 3000 }, .{ 80, 1500 }, .{ 100, 900 }, .{ 200, 900 }, .{ 225, 1500 }, .{ 240, 1700 }, .{ 250, 1850 }, .{ 256, 2150 }, .{ 262, 2700 }, .{ 270, 3700 }, .{ 280, 4900 }, .{ 330, 4900 } };
-/// The share of the reach that is all authored. Out of sight it gives way early, to run gently into the old hills.
 const vista_core = [_][2]f32{ .{ 0, 0.8 }, .{ 60, 0.7 }, .{ 85, 0.35 }, .{ 200, 0.35 }, .{ 225, 0.75 }, .{ 330, 0.8 } };
 
 const Shape = struct { weight: f32, height: f32 };
@@ -243,8 +225,6 @@ fn shape(x: f32, z: f32) Shape {
     return .{ .weight = 0, .height = 0 };
 }
 
-/// Lays both places over `h` (n by n samples), then lets water cut the authored hills on `coarse` cells, so that
-/// their slopes carry gullies and spurs. The meadows and the cliff keep their drawn shape.
 pub fn terrain(gpa: std.mem.Allocator, h: []f32, n: usize, spacing: f32) !void {
     const half = @as(f32, @floatFromInt(n)) * spacing / 2;
     const factor = 8;
@@ -267,7 +247,6 @@ pub fn terrain(gpa: std.mem.Allocator, h: []f32, n: usize, spacing: f32) !void {
     defer gpa.free(flat);
     @memset(flat, 0);
     try erosion.erode(gpa, cut, flat, flat, m, cell, .{ .iterations = 60, .k_dt = 0.009, .uplift_dt = 0, .d_dt = 16, .diffusion_steps = 1 });
-    // Only the cutting: what settles in hollows would flatten the valley floors.
     for (cut, drawn) |*c, d| c.* = @min(0, c.* - d);
     const Fine = struct { h: []f32, cut: []const f32, n: usize, m: usize, spacing: f32, half: f32 };
     pool.forRows(n, Fine{ .h = h, .cut = cut, .n = n, .m = m, .spacing = spacing, .half = half }, struct {
@@ -293,7 +272,6 @@ pub fn terrain(gpa: std.mem.Allocator, h: []f32, n: usize, spacing: f32) !void {
     }.row);
 }
 
-/// Where erosion may cut: not in the near meadows, nor within a stone's throw of the cliff.
 fn wild(x: f32, z: f32) f32 {
     const v = vista.polar(x, z);
     if (v.r < around(&vista_reach, v.a)) return noise.smoothstep(260, 520, v.r) * @max(noise.smoothstep(30, 160, @abs(beyondCliff(v))), noise.smoothstep(40, 200, around(&edge_width, v.a)));
@@ -302,13 +280,10 @@ fn wild(x: f32, z: f32) f32 {
 
 pub const Cover = struct { weight: f32 = 0, wood: f32 = 0, shrub: f32 = 0, rock: f32 = 0, grass: f32 = 0, flowers: f32 = 0, tangle: f32 = 0 };
 
-/// Range at which the open meadow around each viewpoint gives way to trees.
 const vista_field = [_][2]f32{ .{ 0, 152 }, .{ 15, 158 }, .{ 30, 154 }, .{ 33, 48 }, .{ 36, 27 }, .{ 45, 22 }, .{ 57, 18 }, .{ 66, 19 }, .{ 75, 25 }, .{ 90, 28 }, .{ 110, 32 }, .{ 122, 38 }, .{ 135, 47 }, .{ 146, 74 }, .{ 158, 92 }, .{ 170, 108 }, .{ 180, 150 }, .{ 240, 300 }, .{ 255, 340 }, .{ 270, 390 }, .{ 300, 420 }, .{ 315, 400 }, .{ 330, 350 }, .{ 345, 335 }, .{ 352, 190 } };
 const bank_field = [_][2]f32{ .{ 0, 45 }, .{ 30, 48 }, .{ 90, 60 }, .{ 120, 120 }, .{ 210, 190 }, .{ 225, 178 }, .{ 240, 172 }, .{ 255, 112 }, .{ 268, 74 }, .{ 285, 72 }, .{ 300, 58 }, .{ 312, 40 }, .{ 330, 36 }, .{ 345, 40 } };
 
 const Glade = struct { a: f32, r: f32, across: f32, deep: f32, rough: f32 = 0.3 };
-/// Fields in the far woods: azimuth and range of the middle, half width across and in depth in metres, and how far the
-/// wood's edge wanders: little about a mown field, enough about the openings on the hill to break them up.
 const vista_glades = [_]Glade{
     .{ .a = 337.5, .r = 880, .across = 62, .deep = 48 },
     .{ .a = 341, .r = 915, .across = 70, .deep = 66 },
@@ -336,10 +311,8 @@ const vista_glades = [_]Glade{
 };
 const bank_glades = [_]Glade{ .{ .a = 216, .r = 262, .across = 48, .deep = 26 }, .{ .a = 226, .r = 300, .across = 26, .deep = 14 } };
 
-/// Metres the turf runs in under a wood's outer crowns, so that no bare soil shows below them.
 const under = 9;
 
-/// How open the glades of `list` leave the wood at `p`, and how far their turf does.
 fn glade(list: []const Glade, p: Polar, ragged: f32, wander: f32) [2]f32 {
     var open = [2]f32{ 0, 0 };
     for (list) |g| {
@@ -347,7 +320,6 @@ fn glade(list: []const Glade, p: Polar, ragged: f32, wander: f32) [2]f32 {
         const u = turn * std.math.rad_per_deg * p.r / g.across;
         const v = (p.r - g.r) / g.deep;
         const size = @min(g.across, g.deep);
-        // Metres outside the edge, about.
         const out = (@sqrt(u * u + v * v) - 1) * size + g.rough * (10 * ragged + 70 * wander);
         open[0] = @max(open[0], noise.smoothstep(4, -4, out));
         open[1] = @max(open[1], noise.smoothstep(under + 4, under - 4, out));
@@ -355,7 +327,6 @@ fn glade(list: []const Glade, p: Polar, ragged: f32, wander: f32) [2]f32 {
     return open;
 }
 
-/// The gravel floor of the gully, `[azimuth, range]` along it from the viewpoint of `bank`.
 const gully = [_][2]f32{ .{ 306, 15 }, .{ 285, 16 }, .{ 265, 17 }, .{ 248, 19 }, .{ 232, 24 }, .{ 222, 33 }, .{ 217, 47 }, .{ 214, 70 }, .{ 212, 104 } };
 pub fn gravel(x: f32, z: f32) f32 {
     if (@abs(x - bank.eye[0]) > 130 or @abs(z - bank.eye[1]) > 130) return 0;
@@ -377,8 +348,6 @@ pub fn gravel(x: f32, z: f32) f32 {
     return noise.smoothstep(width + 0.9, width - 0.5, nearest + 0.8 * noise.gradient(x / 3.1, z / 3.1, 641));
 }
 
-/// How much of the turf of the flowering bank gives way to a leafy tangle: from a few steps out, over the gully and
-/// up to the foot of the trees, in patches, thickest beside the gravel.
 fn tangle(p: Polar, x: f32, z: f32) f32 {
     if (p.r > 60) return 0;
     const patch = 7 * noise.fbm(x / 9, z / 9, 655, 3, 0.55);
@@ -403,7 +372,6 @@ pub fn cover(x: f32, z: f32) Cover {
         const past = beyondCliff(v);
         const wall = noise.smoothstep(200, 40, around(&edge_width, v.a));
         const cliff = noise.smoothstep(-30, -18, past) * noise.smoothstep(25, 21, past - chute(v.a)) * wall;
-        // Turf holds the lip, where trees would hang over the drop. It starts clear of the face, which a texel would smear it down.
         const lip = noise.smoothstep(16, 19, past - chute(v.a)) * wall * @as(f32, if (past - chute(v.a) < 25) 1 else 0);
         const margin = 4 * open * (1 - open);
         return .{
@@ -437,11 +405,8 @@ pub fn cover(x: f32, z: f32) Cover {
 }
 
 pub const Tree = struct { site: Site, a: f32, r: f32, kind: Kind, scale: f32 };
-/// The trees and bushes that stand alone or frame the view.
-/// A tree's place in the list sets its turn: the broad one stands where its open side faces the overlook.
 pub const trees = [_]Tree{
     .{ .site = vista, .a = 199, .r = 74, .kind = .bush_tree, .scale = 1.75 },
-    // The group right of the overlook: a dense round tree, a broad one with its fork showing, an open one on the rise behind, and bushes at their feet.
     .{ .site = vista, .a = 50.7, .r = 25, .kind = .layered_tree, .scale = 0.90 },
     .{ .site = vista, .a = 32, .r = 28.5, .kind = .bush_tree, .scale = 0.85 },
     .{ .site = vista, .a = 36.3, .r = 27.6, .kind = .dome_tree, .scale = 0.93 },
@@ -458,8 +423,6 @@ pub const trees = [_]Tree{
     .{ .site = bank, .a = 214, .r = 49, .kind = .bush_tree, .scale = 1.30 },
 };
 
-/// The share of its full size a wood's tree has: the woods around the vista are young and those on its far hills old, and
-/// the one over the bank grows taller up the slope, so its heads stack.
 pub fn growth(x: f32, z: f32) f32 {
     const from_vista = vista.polar(x, z).r;
     const from_bank = bank.polar(x, z).r;
@@ -469,7 +432,6 @@ pub fn growth(x: f32, z: f32) f32 {
     return 1 - 0.38 * v + 0.2 * old * (1 - b) + b * std.math.lerp(0.08, 0.6, noise.smoothstep(35, 85, from_bank));
 }
 
-/// Room kept free around the listed trees.
 pub fn reserved(x: f32, z: f32) bool {
     for (trees) |t| {
         const p = t.site.at(t.a, t.r);

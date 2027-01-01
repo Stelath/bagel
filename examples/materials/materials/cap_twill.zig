@@ -1,5 +1,3 @@
-//! Black cotton twill of a cap, its ribs steep, bleached by the sun where they stand up.
-
 const material = @import("material");
 const smooth = material.smooth;
 
@@ -7,7 +5,6 @@ pub const size = .{ 0.086, 0.086 };
 pub const finish: material.Finish = .{ .specular = 0.3, .cloth = .{ 0.03, 0.03, 0.03 }, .cloth_roughness = 0.7 };
 
 pub fn make(m: material.Maker) !material.Surface {
-    // Threads down twice as close as those across, over three and under one: ribs 0.6 mm apart, 63 degrees up.
     const threads = try m.weave(.{ .size = .{ size[0] / 512.0, size[1] / 256.0 }, .over = 3, .under = 1, .seed = 1 });
     const slub = try m.noise(.{ .size = .{ 0.0004, 0.012 }, .seed = 2, .octaves = 3 });
     const faded = try m.noise(.{ .size = .{ 0.05, 0.05 }, .seed = 3, .octaves = 4 });

@@ -1,7 +1,3 @@
-//! Glass (shaders/glass.slang), drawn over the finished scene and its water: panes, bottles, lenses, ice. A game without
-//! any makes and runs none of this. Pieces are drawn far to near in groups that do not cover each other on screen, each
-//! group into a copy of the picture with the ones behind it, so a bottle shows through another. Two targets take turns.
-
 const std = @import("std");
 const gpu = @import("../gpu.zig");
 const math = @import("../math/math.zig");
@@ -10,22 +6,15 @@ const shared = @import("shared.zig");
 const mesh = @import("mesh.zig");
 
 pub const Glass = struct {
-    /// The share of light that gets through, looking straight on.
     colour: [3]f32 = .{ 0.93, 0.96, 0.94 },
-    /// 0 for clear; 0.5 is frosted.
     roughness: f32 = 0,
-    /// Metres of it that light goes through, which move what is behind sideways: 0.004 for a window, a ball's width for a
-    /// ball.
     thickness: f32 = 0.004,
-    /// How much it bends light: 1.5 for glass, 1.31 for ice, 2.4 for diamond.
     refraction: f32 = 1.5,
-    /// For a ball, a lens or a drop, solid and round: light turns again on its way out, so the world behind is upside down.
     round: bool = false,
 };
 
 pub const GlassId = u32;
 
-/// shaders/glass.slang's `Piece`.
 pub const Uniform = extern struct {
     place: [4]f32,
     rotation: [4]f32,
@@ -33,7 +22,6 @@ pub const Uniform = extern struct {
     body: [4]f32,
 };
 
-/// Copies of the picture a frame makes at most; what covers more pieces than that lets fewer show through.
 pub const max_groups = 6;
 const own_bindings = [_]gpu.Binding{ .uniform, .uniform, .texture, .texture };
 
@@ -43,13 +31,11 @@ const Piece = struct {
     args: gpu.Buffer,
     uniform: gpu.Buffer,
     glass: Glass,
-    /// Its mesh's box, and that where it stands.
     box: Box,
     placed: Box,
     groups: [2][3]gpu.BindGroup = undefined,
 };
 
-/// A box turned any way: its middle, and half of each side as a vector.
 pub const Box = struct {
     middle: math.Vec3,
     half: [3]math.Vec3,
@@ -76,8 +62,6 @@ pub const Box = struct {
         return @sqrt(math.dot(b.half[0], b.half[0]) + math.dot(b.half[1], b.half[1]) + math.dot(b.half[2], b.half[2]));
     }
 
-    /// Whether `a` hides some of `b` from `eye`: true or false where a side of either has all of the other beyond it, by
-    /// which of the two the eye is with; null where none has.
     fn before(a: Box, b: Box, eye: math.Vec3) ?bool {
         for ([_][2]Box{ .{ a, b }, .{ b, a } }, [_]bool{ true, false }) |two, first| for (two[0].half) |side| for ([_]f32{ 1, -1 }) |way| {
             const out = side * @as(math.Vec3, @splat(way));
@@ -91,7 +75,6 @@ pub const Box = struct {
     }
 };
 
-/// A piece's circle on screen, in pixels from the middle; its distance orders them.
 pub const Seen = struct {
     piece: u32,
     at: [2]f32,
@@ -109,13 +92,10 @@ pub const Seen = struct {
 pub const Layer = struct {
     pieces: std.ArrayList(Piece) = .empty,
     seen: std.ArrayList(Seen) = .empty,
-    /// Without and with weather.
     pipelines: [2]gpu.RenderPipeline,
     copy: gpu.RenderPipeline,
     on: bool = true,
 
-    /// At the scene's size, rebuilt with the renderer's targets. `under` is the picture without glass: the scene, and the
-    /// water's target over it if the world has any, each with its depth.
     pub const Target = struct {
         colour: [2]gpu.Texture,
         depth: gpu.Texture,
@@ -183,7 +163,6 @@ pub const Layer = struct {
         p.placed = p.box.at(to);
     }
 
-    /// `under[0]` without water, `under[1]` with. `readers` as `Water.Readers`.
     pub fn target(self: *Layer, d: *gpu.Device, size: [2]u32, view: gpu.Buffer, under: [2]Under, sky: anytype, readers: anytype) !Target {
         var t: Target = undefined;
         for (&t.colour) |*c| c.* = try d.createTexture(.{ .width = size[0], .height = size[1], .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true, .copy_src = true } });
@@ -201,7 +180,6 @@ pub const Layer = struct {
         return t;
     }
 
-    /// Finds what `v` may see, far to near; true when there is any.
     pub fn prepare(self: *Layer, v: lod.View, right: math.Vec3, up: math.Vec3, forward: math.Vec3) bool {
         self.seen.clearRetainingCapacity();
         if (!self.on) return false;
@@ -215,21 +193,18 @@ pub const Layer = struct {
             self.seen.appendAssumeCapacity(.{
                 .piece = @intCast(i),
                 .at = .{ math.dot(to, right) * px, math.dot(to, up) * px },
-                // Near the eye a circle says little: it covers all.
                 .radius = if (ahead < 2 * radius) std.math.inf(f32) else 1.2 * radius * px,
                 .distance = math.length(to),
             });
         }
         std.mem.sort(Seen, self.seen.items, {}, Seen.farther);
-        // By its middle a large window can be nearer than the bottle before it: what another hides goes first.
-        // shortcut: looks at every two that remain for each piece drawn; sort by region past a few hundred in view.
         const all = self.seen.items;
         for (0..all.len) |done| {
             const next = for (all[done..], done..) |a, i| {
                 for (all[done..]) |b| {
                     if (a.piece != b.piece and a.covers(b) and self.pieces.items[a.piece].placed.before(self.pieces.items[b.piece].placed, v.eye) orelse false) break;
                 } else break i;
-            } else done; // each hides another
+            } else done;
             const first = all[next];
             std.mem.copyBackwards(Seen, all[done + 1 .. next + 1], all[done..next]);
             all[done] = first;
@@ -237,7 +212,6 @@ pub const Layer = struct {
         return all.len > 0;
     }
 
-    /// Draws them over the picture and returns which of `t.colour` has it.
     pub fn draw(self: *const Layer, frame: *gpu.Frame, t: Target, wet: bool, weather: bool) usize {
         var rest = self.seen.items;
         var source: usize = 0;
@@ -264,7 +238,6 @@ pub const Layer = struct {
         return source - 1;
     }
 
-    /// Passes the last `prepare` asks `draw` for.
     pub fn passes(self: *const Layer) usize {
         var rest = self.seen.items;
         var count: usize = 0;
@@ -276,7 +249,6 @@ pub const Layer = struct {
     }
 };
 
-/// How many from the start of `seen` cover none of each other.
 pub fn apart(seen: []const Seen) usize {
     for (seen[1..], 1..) |s, i| for (seen[0..i]) |before| if (s.covers(before)) return i;
     return seen.len;
@@ -295,7 +267,6 @@ test "a window is behind the bottle before it, however far to the side" {
         const bottle: Box = .{ .middle = .{ x, 0, 0.3 }, .half = .{ .{ 0.05, 0, 0.05 }, .{ 0, 0.15, 0 }, .{ -0.05, 0, 0.05 } } };
         try std.testing.expectEqual(false, window.before(bottle, eye));
         try std.testing.expectEqual(true, bottle.before(window, eye));
-        // From the other side it is the other way round.
         try std.testing.expectEqual(true, window.before(bottle, -eye));
     }
     try std.testing.expectEqual(null, window.before(window, eye));

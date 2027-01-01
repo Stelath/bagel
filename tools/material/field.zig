@@ -1,21 +1,16 @@
-//! The steps that look beyond one texel of a field; anything else is a loop over fields in the material itself.
-
 const std = @import("std");
 
 const Maker = @import("maker.zig").Maker;
 const Field = @import("maker.zig").Field;
 
-/// How far to move each texel's pattern, in metres.
 pub const Bend = struct { x: Field, y: Field };
 
-/// `f` times a number, such as a noise as so many metres of height or of bend.
 pub fn scale(m: Maker, f: Field, by: f32) !Field {
     const out = try m.field();
     for (out, f) |*o, v| o.* = v * by;
     return out;
 }
 
-/// `f` at `at`, in tiles from the image's left and top as a mesh's texture coordinates are, blended between texels.
 pub fn sample(m: Maker, f: Field, at: [2]f32) f32 {
     const side: f32 = @floatFromInt(m.side);
     const x = at[0] * side - 0.5;
@@ -29,12 +24,9 @@ pub fn sample(m: Maker, f: Field, at: [2]f32) f32 {
     return (f[y0 + x0] * (1 - tx) + f[y0 + x1] * tx) * (1 - ty) + (f[y1 + x0] * (1 - tx) + f[y1 + x1] * tx) * ty;
 }
 
-/// `f` averaged around each texel, about as far as `reach` metres. `f` less its blur is what stands out or lies deep:
-/// where dirt gathers and edges wear.
 pub fn blur(m: Maker, f: Field, reach: f32) !Field {
     const out = try m.gpa.dupe(f32, f);
     const line = try m.gpa.alloc(f32, m.side);
-    // Three box averages one after the other are close to a Gaussian whose deviation is `reach`.
     for (m.texel(), [2]usize{ 1, m.side }, [2]usize{ m.side, 1 }) |texel, step, next| {
         const half: usize = @intFromFloat(@min(@round(reach / texel), @as(f32, @floatFromInt(m.side / 2 - 1))));
         if (half == 0) continue;
@@ -51,7 +43,6 @@ pub fn blur(m: Maker, f: Field, reach: f32) !Field {
     return out;
 }
 
-/// `f` with each texel read from `by` metres away, so that straight lines wander.
 pub fn bend(m: Maker, f: Field, by: Bend) !Field {
     const out = try m.field();
     for (out, 0..) |*o, i| {
@@ -61,14 +52,11 @@ pub fn bend(m: Maker, f: Field, by: Bend) !Field {
     return out;
 }
 
-/// The share of the open sky each texel sees past its surroundings, looking about `reach` metres around: near 1 on a
-/// crest, less in a crack. For dirt, moss and a colour that is darker in the depths.
 pub fn openness(m: Maker, height: Field, reach: f32) !Field {
     const out = try m.field();
     const texel = m.texel();
     const ways = 8;
     const steps = 6;
-    // Each step in texels, and one over its length; farther apart the farther out.
     var step: [ways][steps][2]i32 = undefined;
     var per_metre: [ways][steps]f32 = undefined;
     for (&step, &per_metre, 0..) |*line, *lengths, w| {
@@ -93,7 +81,6 @@ pub fn openness(m: Maker, height: Field, reach: f32) !Field {
                 const at_y: usize = @intCast(@mod(@as(i32, @intCast(y)) + s[1], side));
                 rise = @max(rise, (height[at_y * m.side + at_x] - h) * l);
             }
-            // One less the sine squared of the horizon's angle: what a flat surface gets from the sky above it.
             sum += 1 / (1 + rise * rise);
         }
         out[y * m.side + x] = sum / ways;
@@ -101,12 +88,9 @@ pub fn openness(m: Maker, height: Field, reach: f32) !Field {
     return out;
 }
 
-/// Metres to the nearest texel where `mask` is over a half; 0 on those. For wear that spreads from an edge, or an outline.
 pub fn distance(m: Maker, mask: Field) !Field {
     const out = try m.field();
     for (out, mask) |*o, on| o.* = if (on > 0.5) 0 else std.math.inf(f32);
-    // Felzenszwalb and Huttenlocher 2012: squared distances, along the rows and then the columns, each as the lowest of
-    // parabolas. Every line is laid out three times over, since the tile repeats.
     const n = m.side * 3;
     const line = try m.gpa.alloc(f32, n);
     const from = try m.gpa.alloc(usize, n);
@@ -142,13 +126,10 @@ pub fn distance(m: Maker, mask: Field) !Field {
     return out;
 }
 
-/// What of `f` is above 0, run down the tile and fading to a third over `length` metres: rust, soot and water under what
-/// they come from.
 pub fn drip(m: Maker, f: Field, length: f32) !Field {
     const out = try m.field();
     for (out, f) |*o, v| o.* = @max(v, 0);
     const keep = @exp(-m.texel()[1] / length);
-    // Twice, so that what leaves at the bottom comes in at the top.
     for (0..2) |_| for (0..m.side) |y| {
         const above = (y + m.side - 1) % m.side * m.side;
         for (out[y * m.side ..][0..m.side], 0..) |*o, x| o.* = @max(o.*, out[above + x] * keep);
@@ -156,8 +137,6 @@ pub fn drip(m: Maker, f: Field, length: f32) !Field {
     return out;
 }
 
-/// The share of the tile that lies lower than each texel of `f`, 0 to 1. `ranked > 0.7` is just three tenths of the tile,
-/// whatever `f` is, so rust can cover the share one asks for.
 pub fn ranked(m: Maker, f: Field) !Field {
     const order = try m.gpa.alloc(u32, f.len);
     defer m.gpa.free(order);

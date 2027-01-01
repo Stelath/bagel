@@ -1,5 +1,3 @@
-//! A river, falling sheet and plunge pool in one strip. Water and suspended spray exchange momentum through
-//! a 3D grid around the impact. Only the grid of sightlines through the mist depends on the display size.
 const std = @import("std");
 const gpu = @import("../gpu.zig");
 const render = @import("renderer.zig");
@@ -10,28 +8,17 @@ const weave = @import("weave.zig");
 const compute = flow.compute;
 
 pub const Settings = struct {
-    /// Centre (x,z), lip radius and elevation in metres.
     centre: [2]f32,
     radius: f32,
     crest: f32,
-    /// Where the lip starts, in degrees from +x towards +z, and how far it goes round from there the other way.
     from: f32 = 105,
     sweep: f32 = 285,
-    /// How far the lip stands out beyond `radius`, metres, at even steps from its start to its end: it goes round smoothly.
     bends: [64]f32 = @splat(0),
-    /// River velocity in metres per second.
     speed: f32,
-    /// What light keeps of itself each time the falling water throws it on: full of air, and before the fall has beaten any
-    /// into it.
     foam: [3]f32 = .{ 0.6, 0.74, 0.76 },
     clear: [3]f32 = .{ 0.05, 0.22, 0.24 },
-    /// Cubic metres that go over a metre of the lip each second.
     flow: f32 = 3,
-    /// How many parcels the falling water is made of, each falling by itself: 32 million for a great fall seen close to.
-    /// 0 for lumps of noise on a sheet, which cost far less.
     parcels: u32 = 0,
-    /// Whether the air carries the spray by itself, so that it stands before the foot in heads and drifts off as haze. Without it
-    /// the spray hangs there as an even bank.
     heads: bool = false,
 
     pub fn flight(c: Settings, level: f32) !f32 {
@@ -43,7 +30,6 @@ pub const Settings = struct {
         return seconds;
     }
 
-    /// How far from the centre the lip is `u` of its way round, as `lipAt` of shaders/cascade.slang has it.
     pub fn lip(c: Settings, u: f32) f32 {
         const at = std.math.clamp(u, 0, 1) * 63;
         const i: usize = @min(62, @as(usize, @intFromFloat(at)));
@@ -52,13 +38,12 @@ pub const Settings = struct {
         return c.radius + b + 0.5 * f * (d - a + f * (2 * a - 5 * b + 4 * d - e + f * (3 * (b - d) + e - a)));
     }
 
-    /// The angle at which the simulated water starts, for a viewer at (x,z): a little before them, and all of it on the rim.
     fn begins(c: Settings, eye: [2]f32, level: f32, seconds: f32) f32 {
         const from = std.math.degreesToRadians(c.from);
         const sweep = std.math.degreesToRadians(c.sweep);
         const across = @as(f32, @floatFromInt(@import("liquid.zig").extent[0])) * @max(0.16, (c.crest - level) / 96, c.speed * seconds / 34) / c.radius;
         var along = @mod(from - std.math.atan2(eye[1] - c.centre[1], eye[0] - c.centre[0]), std.math.tau);
-        if (along > (sweep + std.math.tau) / 2) along -= std.math.tau; // nearer the start than the end
+        if (along > (sweep + std.math.tau) / 2) along -= std.math.tau;
         return from - std.math.clamp(along - 0.18, 0, @max(0, sweep - across));
     }
 };
@@ -93,8 +78,8 @@ test "the simulated water starts before the viewer and stays on the rim" {
         }
     }.at;
     try std.testing.expectApproxEqAbs(@as(f32, 20 + 0.18 * std.math.deg_per_rad), at(c, seconds, 20), 0.01);
-    try std.testing.expectApproxEqAbs(@as(f32, 90), at(c, seconds, 100), 0.01); // off its start
-    try std.testing.expect(at(c, seconds, -100) < 10 and at(c, seconds, -100) > -90); // off its end: all of it still fits
+    try std.testing.expectApproxEqAbs(@as(f32, 90), at(c, seconds, 100), 0.01);
+    try std.testing.expect(at(c, seconds, -100) < 10 and at(c, seconds, -100) > -90);
 }
 
 pub const Uniform = extern struct {
@@ -111,11 +96,8 @@ pub const Uniform = extern struct {
     turn: [4]f32,
     was: [4][4]f32,
 };
-/// Which of every four pixels the falling water is marched through, frame by frame.
 const turns = [4][2]f32{ .{ 0, 0 }, .{ 1, 1 }, .{ 1, 0 }, .{ 0, 1 } };
-/// After a cut the light in the spray is handed on this many times at once: an odd number, as `side` turns once a frame.
 const bounces = 25;
-/// Every other one falls near the eye, for the eye alone (shaders/cascadedrops.slang).
 const particles = 65536;
 const cells = 128 * 40 * 128;
 const strip = 1024 * 288;
@@ -127,10 +109,8 @@ pub const Cascade = struct {
     weave: ?weave.Weave = null,
     weft: [2]f32 = undefined,
     body: gpu.ComputePipeline,
-    /// At half the picture's size: the falling water's light, and how far off it is.
     bodies: ?[2]gpu.Texture = null,
     whole: [2]u32 = undefined,
-    /// That light at the picture's own size, put together over some frames; the last's and this one's by turns.
     kept: ?[2]gpu.Texture = null,
     settle: gpu.ComputePipeline,
     count: u32 = 0,
@@ -143,9 +123,7 @@ pub const Cascade = struct {
     air: [2]gpu.Texture,
     projection: flow.Projection,
     river: [2]gpu.Texture,
-    /// The spray: how much, what dims the sun on its way there, how high, and what the wind tears off the falling water.
     light: gpu.Texture,
-    /// The light that the spray has thrown on often, by turns.
     glow: [2]gpu.Texture,
     bounce: gpu.ComputePipeline,
     clamp: gpu.Sampler,
@@ -156,7 +134,6 @@ pub const Cascade = struct {
     mist: gpu.ComputePipeline,
     view: gpu.RenderPipeline,
     spray: gpu.RenderPipeline,
-    /// The spray's light at half the picture's size, and how far off it is.
     fog: ?[2]gpu.Texture = null,
     groups: [2]Groups = undefined,
     side: u1 = 0,
@@ -304,7 +281,6 @@ pub const Cascade = struct {
         const dt: f32 = if (reset) 0.05 else @floatCast(std.math.clamp(seconds - self.last, 0, 0.05));
         const flight = try c.flight(level);
         if (reset) self.origin = c.begins(.{ eye[0], eye[2] }, level, flight);
-        // Where the rim is nearest the eye, as the jet's metres have it, and whether it looks along it.
         const from = [2]f32{ eye[0] - c.centre[0], eye[2] - c.centre[1] };
         const aside = self.origin - std.math.atan2(from[1], from[0]);
         const weft = weave.spread((aside - std.math.tau * @round(aside / std.math.tau)) * c.radius, (look[0] * from[1] - look[2] * from[0]) / @max(1e-3, std.math.hypot(from[0], from[1])));

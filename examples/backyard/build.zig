@@ -8,18 +8,14 @@ pub fn build(b: *std.Build) void {
     var film = none;
     var placed = none;
     var panes = none;
-    // Every model tools/import.py has made.
     if (assets) |root| {
         const folder = b.pathJoin(&.{ root, "converted/backyard" });
-        // Models added since are found by the next build.
         b.dependOnDirectoryContents(.{ .cwd_relative = folder });
         const io = b.graph.io;
         if (std.Io.Dir.cwd().openDir(io, folder, .{ .iterate = true })) |dir| {
             var files = dir.iterate();
             while (files.next(io) catch null) |file| if (std.mem.endsWith(u8, file.name, ".glb")) {
                 const name = b.dupe(file.name[0 .. file.name.len - 4]);
-                // Blades, petals and the leaves of the trees over the roof are a pixel or two wide: an error of the usual size
-                // would make straps and rags of them.
                 const fine: ?f32 = for ([_][]const u8{ "lawn_p_", "horizon_tree_", "plants_", "props_coir" }, [_]f32{ 0.8, 0.8, 0.8, 0.2 }) |start, pixels| {
                     if (std.mem.startsWith(u8, name, start)) break pixels;
                 } else null;
@@ -47,7 +43,6 @@ pub fn build(b: *std.Build) void {
     reel.addAnonymousImport("film", .{ .root_source_file = none });
     tests.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "film-test", .root_module = reel })).step);
 
-    // The forest's generated grounds.
     const ground = b.createModule(.{ .root_source_file = b.path("../forest/tools/ground.zig"), .target = b.graph.host, .optimize = .ReleaseFast });
     const images = b.addRunArtifact(b.addExecutable(.{ .name = "ground", .root_module = ground })).addOutputDirectoryArg("ground");
     var sets: [2]bagel.GroundSource = undefined;

@@ -1,11 +1,7 @@
-//! Tiles under a dark film, laid in long strips a little off one another in tone, nearly black: the shaded side of a hull.
-//! Joints hardly show; every other row of tiles has a line of small pale stitches.
-
 const std = @import("std");
 const material = @import("material");
 const smooth = material.smooth;
 
-/// Along the strips and across them.
 pub const size = .{ 2.4, 2.4 };
 const side = 0.2;
 
@@ -13,7 +9,6 @@ pub fn make(m: material.Maker) !material.Surface {
     return tiled(m, &.{ .{ 0, .{ 0.007, 0.018, 0.024 } }, .{ 0.5, .{ 0.014, 0.034, 0.05 } }, .{ 1, .{ 0.02, 0.052, 0.082 } } }, 0.35);
 }
 
-/// `film`: its colour from the darkest strip to the brightest; `stitched`: how clear the stitches are.
 pub fn tiled(m: material.Maker, film: []const material.Stop, stitched: f32) !material.Surface {
     const tiles = try m.tiles(.{ .size = .{ side, side }, .seed = 1 });
     const wide = try m.tiles(.{ .size = .{ 2.4, 0.3 }, .seed = 2, .shift = 0.37 });

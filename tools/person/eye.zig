@@ -1,7 +1,3 @@
-//! An eyeball and its iris. The cornea bends light so that the iris seems to lie flat at the cornea's foot, wherever one
-//! looks from. So it lies there, and its normals are the cornea's: the clear coat over it shines where a wet eye does.
-//! shortcut: from the side the cornea does not stand out, until it is a glass of its own.
-
 const std = @import("std");
 const vec = @import("material").space;
 const model = @import("model.zig");
@@ -13,14 +9,12 @@ const splat = vec.splat;
 
 const deg = std.math.rad_per_deg;
 
-/// How far the outside is from the middle at `angle` from the way the eye looks, degrees.
 fn reach(e: model.Eye, angle: f32) f32 {
     const a = std.math.clamp(angle, 0, 89.99);
     const i: usize = @intFromFloat(a);
     return std.math.lerp(e.outside[i], e.outside[i + 1], a - @floor(a));
 }
 
-/// The outside's normal there, as its share away from the axis and along it.
 fn normal(e: model.Eye, angle: f32) [2]f32 {
     const h = 1.5;
     const lo = @max(angle - h, 0);
@@ -30,25 +24,21 @@ fn normal(e: model.Eye, angle: f32) [2]f32 {
     return .{ if (angle < h) (a[1] - b[1]) / l * angle / h else (a[1] - b[1]) / l, (b[0] - a[0]) / l };
 }
 
-/// The angle at which the iris ends.
 fn rim(e: model.Eye) f32 {
     return std.math.asin(@min(e.iris * 1.03 / e.outside[40], 1)) / deg;
 }
 
-/// Adds one to `m`, turned by `turn` radians to its left; `side` is 1 for the left eye, whose image it is, -1 for the other.
 pub fn build(m: anytype, material: []const u8, e: model.Eye, turn: f32, side: f32) !void {
     const sides = 64;
     const rings = 48;
     const edge = rim(e);
     const first: u32 = @intCast(m.positions.items.len);
     for (0..rings + 1) |r| {
-        // Half the rings on the iris and its rim, the rest behind.
         const share = @as(f32, @floatFromInt(r)) / rings;
         const angle = if (r <= rings / 2) share * 2 * edge * 1.15 else std.math.lerp(edge * 1.15, 120, (share - 0.5) * 2);
         const n = normal(e, @min(angle, 88));
         const far = reach(e, angle);
         const out = far * @sin(angle * deg);
-        // Slightly hollow, down to the pupil; it meets the white at the rim.
         const flat = far * @cos(edge * deg) * reach(e, edge) / far - 0.0004 * (1 - out / (reach(e, edge) * @sin(edge * deg)));
         const along = if (angle < edge) flat else far * @cos(angle * deg);
         for (0..sides + 1) |k| {
@@ -66,7 +56,6 @@ pub fn build(m: anytype, material: []const u8, e: model.Eye, turn: f32, side: f3
     };
 }
 
-/// The small lump of flesh in the pocket between an eye and the corner by the nose, about `at`, coloured as the image is at `uv`.
 pub fn corner(m: anytype, material: []const u8, at: V, uv: [2]f32) !void {
     const sides = 16;
     const rings = 10;
@@ -85,8 +74,6 @@ pub fn corner(m: anytype, material: []const u8, at: V, uv: [2]f32) !void {
     };
 }
 
-/// The tears that stand along the lower lid, where it meets the eye: a wet thread, which mirrors the sky from wherever one looks.
-/// `rim` is the lids' in order round the eye.
 pub fn tears(gpa: std.mem.Allocator, m: anytype, material: []const u8, rim_of_lids: []const V, side: f32) !void {
     const sides = 8;
     const n = rim_of_lids.len;
@@ -123,7 +110,6 @@ pub fn tears(gpa: std.mem.Allocator, m: anytype, material: []const u8, rim_of_li
         if (before) |b| for (0..sides) |k| {
             const x = b + @as(u32, @intCast(k));
             const y = first + @as(u32, @intCast(k));
-            // Whichever way round the rim goes, they face out.
             const q = [3]V{ m.positions.items[x], m.positions.items[y], m.positions.items[x + 1] };
             const faces = vec.dot(vec.cross(q[1] - q[0], q[2] - q[0]), q[0] - at[(i + n - 1) % n]) > 0;
             for ([_][3]u32{ .{ x, y, x + 1 }, .{ y, y + 1, x + 1 } }) |t| try m.triangle(material, if (faces) t else .{ t[0], t[2], t[1] });
@@ -136,8 +122,6 @@ fn turned(p: V, by: f32) V {
     return .{ p[0] * @cos(by) + p[2] * @sin(by), p[1], p[2] * @cos(by) - p[0] * @sin(by) };
 }
 
-/// Its images. `rim` is the lids' about it, in whose shade it lies.
-/// shortcut: the shade stays where it is painted, so an eye that looks about needs it drawn from the lids instead.
 pub fn paint(gpa: std.mem.Allocator, e: model.Eye, rim_of_lids: []const V, look: Look, side: u32) !surface.Images {
     const n = @as(usize, side) * side;
     const out = try surface.blank(gpa, side);
@@ -156,7 +140,6 @@ pub fn paint(gpa: std.mem.Allocator, e: model.Eye, rim_of_lids: []const V, look:
         const at = V{ x / 0.49 * radius, y / 0.49 * radius, 0 };
         const t = r / edge;
         const round = V{ @cos(a), @sin(a), 0 };
-        // Threads from the pupil out, splitting and wandering, over a ground that shows between them.
         const wander = 0.10 * vec.noise(round * splat(5) + V{ 0, 0, t * 4 }, seed);
         const swirl = V{ @cos(a + wander), @sin(a + wander), 0 };
         const thick = vec.noise(swirl * splat(17) + V{ 0, 0, t * 1.6 }, seed + 1);
@@ -169,15 +152,11 @@ pub fn paint(gpa: std.mem.Allocator, e: model.Eye, rim_of_lids: []const V, look:
         const outer: V = look.eyes.outer;
         var iris = vec.mix(inner, outer, smooth(collar - 0.05, collar + 0.13, t + 0.10 * threads));
         iris *= splat(@max(0.68 + 0.62 * threads, 0.12) * (1 - 0.55 * pits));
-        // Light comes from above, and the cornea bends it to the iris's far side.
         iris *= splat(1.15 - 0.45 * at[1] / edge);
-        // A dark border, out of focus as the clear tissue over it is.
         iris *= splat(1 - 0.72 * smooth(0.80, 0.99, t + 0.03 * thick));
         iris = vec.mix(splat(0.0015), iris, smooth(pupil * 0.96, pupil * 1.06, t));
-        // The white is none: yellow, pink to the corners, its veins from there in.
         const away = smooth(1.0, 2.6, t);
         var white = vec.mix(.{ 0.40, 0.37, 0.345 }, .{ 0.34, 0.25, 0.215 }, smooth(0.55, 1.0, @abs(at[0]) / radius) * 0.75 + 0.12 * away);
-        // What `corner` and `tears` take their colour from: flesh.
         white = vec.mix(white, .{ 0.42, 0.22, 0.18 }, smooth(0.80, 0.85, @abs(at[0]) / radius));
         white *= splat(1 + 0.05 * vec.layers(at * splat(500), seed + 6, 3));
         const line = V{ at[0] * 260, at[1] * 900, 1 } + splat(1.1) * V{ 0, vec.noise(at * splat(420), seed + 7), 0 };
@@ -185,7 +164,6 @@ pub fn paint(gpa: std.mem.Allocator, e: model.Eye, rim_of_lids: []const V, look:
         const fine = smooth(0.09, 0.0, @abs(vec.noise(line * splat(2.3), seed + 10))) * smooth(0.0, 0.5, vec.noise(at * splat(500), seed + 11));
         white = vec.mix(white, .{ 0.38, 0.09, 0.06 }, @min(1.0 * vein + 0.65 * fine, 1) * smooth(1.1, 1.8, t) * (0.40 + 0.60 * smooth(0.3, 0.8, @abs(at[0]) / radius)));
         var color = vec.mix(iris, white, smooth(0.955, 1.075, t));
-        // The upper lid and its lashes shade the most, a few millimetres down; what the brow takes the engine finds.
         var shade: f32 = 1;
         for (rim_of_lids) |p| {
             const from = p - e.middle;
@@ -194,7 +172,6 @@ pub fn paint(gpa: std.mem.Allocator, e: model.Eye, rim_of_lids: []const V, look:
             shade = @min(shade, vec.length(d) / std.math.lerp(0.0018, 0.0060, upper));
         }
         color *= splat(0.30 + 0.70 * smooth(-0.1, 1, shade));
-        // To its corners the ball turns away under the lids.
         color *= splat(1 - 0.35 * smooth(0.50, 0.90, @abs(at[0]) / radius));
         heights[i] = if (t < 1) 0.00007 * threads - 0.00016 * pits - 0.0003 * smooth(collar, collar + 0.4, t) - 0.0002 * smooth(pupil * 1.15, pupil, t) else 0;
         inline for (0..3) |c| out.color[i * 4 + c] = surface.byte(surface.srgb(color[c]));
@@ -208,7 +185,6 @@ pub fn paint(gpa: std.mem.Allocator, e: model.Eye, rim_of_lids: []const V, look:
         var n_out: V = .{ 0, 0, 1 };
         const angle = std.math.asin(@min(s, 1)) / deg;
         if (angle < rim(e) and xi > 0 and yi > 0 and xi + 1 < side and yi + 1 < side) {
-            // The iris's own normal, seen from the cornea's the mesh has.
             const lies = vec.unit(.{ (heights[i - 1] - heights[i + 1]) / (2 * step), (heights[i + side] - heights[i - side]) / (2 * step), 1 });
             const c = normal(e, angle);
             const over: V = if (s < 1e-5) .{ 0, 0, 1 } else .{ c[0] * x / 0.49 / s, c[0] * y / 0.49 / s, c[1] };

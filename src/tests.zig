@@ -1,5 +1,3 @@
-//! The engine's CPU-only tests, run by `zig build test` at the engine root.
-
 test {
     _ = @import("audio/air.zig");
     _ = @import("audio/birds.zig");

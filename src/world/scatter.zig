@@ -1,5 +1,3 @@
-//! Deterministic surface detail. Each layer reuses a square ring of fixed-size
-//! instance slots. Translating by one tile replaces only the entering strip.
 const std = @import("std");
 const Ground = @import("world_format").Ground;
 const water = @import("../render/water.zig");
@@ -8,7 +6,6 @@ const Instance = @import("../render/shared.zig").Instance;
 const side = 9;
 const metres = 8;
 pub const Rule = struct {
-    /// Candidate groups per 8 m square at full density.
     groups: u16,
     copies: u8 = 1,
     radius: f32 = 0.75,
@@ -75,8 +72,6 @@ pub const Layer = struct {
                 if (threshold >= @as(f32, @floatFromInt(layer.mask[j * n + i])) or ground.slope(x, z) > rule.max_slope) continue;
                 const scale = rule.scale * (0.62 + rng.float(f32) * 0.83);
                 batch[used] = placed(ground, x, z, scale, rng.float(f32) * std.math.tau, rule.sink * scale, rule.align_normal);
-                // Test the final root against the ribbon after scattering. Use the
-                // same conservative level as grass, including shallow side channels.
                 if (levels) |map| {
                     const key = [2]i32{ @intFromFloat(@floor(x / water.level_side)), @intFromFloat(@floor(z / water.level_side)) };
                     if (map.get(key)) |level| if (batch[used].position[1] <= level) {
@@ -103,44 +98,29 @@ fn standing(at: [3]f32, n: [3]f32, scale: f32, angle: f32) Instance {
     return .{ .position = at, .scale = scale, .rotation = .{ c * tx - s * tz, s * norm / 2, c * tz + s * tx, c * norm / 2 } };
 }
 
-/// A place, as something that might grow there finds it.
 pub const Site = struct {
     x: f32,
     y: f32,
     z: f32,
-    /// Rise over run.
     slope: f32,
-    /// From -1 on a hump to 1 in a hollow, where leaves and water gather; 0 on any even slope.
     hollow: f32,
-    /// The share of the sky's light that the kinds before leave it.
     light: f32,
-    /// Metres to the foot of the nearest of the kinds before, `far` at the most.
     clear: f32,
-    /// -1 to 1, much the same a little way off: things grow in clumps.
     patch: f32,
 
     pub const far = 4;
 };
 
-/// A kind of thing that grows or lies about, for `settle`.
 pub const Settler = struct {
-    /// Tries on each square metre, and how likely one is to grow at a place, 0 to 1.
     tries: f32 = 0,
     grows: *const fn (Site) f32 = anywhere,
-    /// Those put there by hand, which grow whatever the place is like.
     by_hand: []const Instance = &.{},
-    /// Metres from one to the next of its kind, at least.
     apart: f32 = 0,
-    /// Metres round its middle that it fills, where none of the kinds after it grows.
     foot: f32 = 0,
-    /// Metres round its middle that it shades, and how much of the light it takes in the midst of that.
     crown: f32 = 0,
     shade: f32 = 0,
-    /// Metres across a clump.
     clump: f32 = 3,
-    /// The smallest and the largest. Its foot and its crown grow with it.
     scale: [2]f32 = .{ 0.75, 1.25 },
-    /// Metres it sinks into the ground at scale 1, and whether it leans as the ground does.
     sink: f32 = 0,
     lies: bool = false,
 
@@ -149,9 +129,6 @@ pub const Settler = struct {
     }
 };
 
-/// Where each of `kinds` grows between the corners `low` and `high` (x and z) on ground of this `height`. They come in
-/// turn: the large ones first, then those that live in their shade, at their feet or in the gaps, as `grows` says of a place.
-/// The same seed puts them in the same places. All of its memory is `arena`'s.
 pub fn settle(arena: std.mem.Allocator, low: [2]f32, high: [2]f32, context: anytype, comptime height: fn (@TypeOf(context), f32, f32) f32, kinds: []const Settler, seed: u64) ![]const []const Instance {
     const Stood = struct { x: f32, z: f32, foot: f32, crown: f32, kind: usize };
     const Near = struct {
@@ -169,7 +146,6 @@ pub fn settle(arena: std.mem.Allocator, low: [2]f32, high: [2]f32, context: anyt
     };
     var near: Near = .{};
     const out = try arena.alloc([]const Instance, kinds.len);
-    // How far off anything can still matter.
     var reach: f32 = Site.far;
     for (kinds) |k| {
         var largest = k.scale[1];
@@ -265,7 +241,6 @@ test "each kind settles where it finds what it wants, and leaves room to the one
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     const ground = struct {
-        // A ditch along z in a plain that rises to one side.
         fn height(depth: f32, x: f32, z: f32) f32 {
             return 0.1 * z - depth * @exp(-x * x);
         }

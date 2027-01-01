@@ -1,12 +1,7 @@
-//! The file of a face that is known, as match/solve.py writes it: "BFAC", 1 as a u32, the model's `model.face_numbers` f32 of who
-//! somebody is and how the face is held, for each point of the head's net how far it lies from where these put it, three i16 of
-//! 1/256 mm, and for each `Fold`, left and right, eight places in the model's image that it goes through, two f32 each, or none of
-//! them a number where it was not seen. All little-endian.
 const std = @import("std");
 const model = @import("model.zig");
 const V = @import("material").space.V;
 
-/// Folds finer than the net, whose way over the face is this one's own, and the lower and upper edge of a brow.
 pub const Fold = enum { crease, wing, lip_up, lip_low, corner, groove, ridge, brow_low, brow_up };
 const Way = [8][2]f32;
 const folds = std.enums.values(Fold).len;
@@ -27,13 +22,11 @@ pub const Face = struct {
         return f;
     }
 
-    /// Metres.
     pub fn shift(f: Face, vertex: usize) V {
         const s = f.shifts[vertex];
         return V{ @floatFromInt(s[0]), @floatFromInt(s[1]), @floatFromInt(s[2]) } / @as(V, @splat(256_000));
     }
 
-    /// `side` is 0 for the left.
     pub fn way(f: *const Face, fold: Fold, side: usize) ?*const Way {
         const w = &f.ways[@backingInt(fold)][side];
         for (w) |spot| for (spot) |x| if (!(x >= 0 and x <= 1)) return null;

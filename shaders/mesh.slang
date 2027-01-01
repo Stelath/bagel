@@ -1,5 +1,3 @@
-// The forward pass: plain meshes, drawn after the resolve into the same colour and depth targets and lit by
-// the same code.
 import shared;
 import lighting;
 import shading;

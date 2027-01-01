@@ -1,4 +1,3 @@
-//! What more than one shot needs, in plain shapes until its models are made: people, bikes, skis, arms, trees.
 const std = @import("std");
 const bagel = @import("bagel");
 const stage = @import("stage.zig");
@@ -16,7 +15,6 @@ pub const rock: Colour = .{ 0.17, 0.14, 0.11 };
 pub const steel: Colour = .{ 0.3, 0.31, 0.33 };
 pub const pine: Colour = .{ 0.025, 0.045, 0.02 };
 
-/// Joints of someone who faces +z, metres from the ground between the feet; left and right are his own.
 pub const Pose = struct {
     hip: V = .{ 0, 0.95, 0 },
     neck: V = .{ 0, 1.5, 0 },
@@ -27,19 +25,15 @@ pub const Pose = struct {
 
     pub const standing: Pose = .{};
     pub const crouched: Pose = .{ .hip = .{ 0, 0.62, -0.25 }, .neck = .{ 0, 1.1, 0.05 }, .elbow = .{ .{ 0.42, 0.95, 0.15 }, .{ -0.42, 0.95, 0.1 } }, .hand = .{ .{ 0.6, 0.85, 0.35 }, .{ -0.65, 0.95, 0.15 } }, .knee = .{ .{ 0.2, 0.48, 0.2 }, .{ -0.2, 0.48, 0.15 } }, .foot = .{ .{ 0.18, 0.05, -0.05 }, .{ -0.18, 0.05, -0.1 } } };
-    /// On a bike's saddle, a hand's breadth over it, holding bars 0.62 ahead.
     pub const riding: Pose = .{ .hip = .{ 0, 1.0, -0.35 }, .neck = .{ 0, 1.45, 0.02 }, .elbow = .{ .{ 0.36, 1.2, 0.2 }, .{ -0.36, 1.2, 0.2 } }, .hand = .{ .{ 0.34, 1.03, 0.45 }, .{ -0.34, 1.03, 0.45 } }, .knee = .{ .{ 0.14, 0.72, 0.08 }, .{ -0.14, 0.66, 0.02 } }, .foot = .{ .{ 0.12, 0.3, 0.05 }, .{ -0.12, 0.26, -0.1 } } };
     pub const seated: Pose = .{ .hip = .{ 0, 0.5, 0 }, .neck = .{ 0, 1.05, -0.05 }, .elbow = .{ .{ 0.3, 0.75, 0.1 }, .{ -0.3, 0.75, 0.1 } }, .hand = .{ .{ 0.15, 0.62, 0.38 }, .{ -0.15, 0.62, 0.38 } }, .knee = .{ .{ 0.18, 0.55, 0.45 }, .{ -0.18, 0.55, 0.45 } }, .foot = .{ .{ 0.18, 0.1, 0.5 }, .{ -0.18, 0.1, 0.5 } } };
-    /// Arms and legs out, as one falls through the air.
     pub const spread: Pose = .{ .elbow = .{ .{ 0.45, 1.42, 0.1 }, .{ -0.45, 1.42, 0.1 } }, .hand = .{ .{ 0.68, 1.7, 0.15 }, .{ -0.68, 1.7, 0.15 } }, .knee = .{ .{ 0.25, 0.55, 0.05 }, .{ -0.25, 0.55, 0.05 } }, .foot = .{ .{ 0.4, 0.15, -0.25 }, .{ -0.4, 0.15, -0.25 } } };
     pub const folded: Pose = .{ .elbow = .{ .{ 0.33, 1.15, 0.05 }, .{ -0.33, 1.15, 0.05 } }, .hand = .{ .{ -0.1, 1.2, 0.25 }, .{ 0.1, 1.15, 0.25 } } };
-    /// Arms along the sides and out, as in a suit with wings.
     pub const winged: Pose = .{ .elbow = .{ .{ 0.42, 1.25, 0 }, .{ -0.42, 1.25, 0 } }, .hand = .{ .{ 0.75, 1.0, 0 }, .{ -0.75, 1.0, 0 } }, .knee = .{ .{ 0.2, 0.5, 0 }, .{ -0.2, 0.5, 0 } }, .foot = .{ .{ 0.36, 0.06, 0 }, .{ -0.36, 0.06, 0 } } };
 };
 
 pub const Look = struct { top: Colour, legs: Colour = black, head: Colour = black, bare: bool = false };
 
-/// The three parts of a person: `put` moves them together.
 pub const Person = struct {
     parts: [4]usize,
     pub fn put(p: Person, s: *Stage, at: bagel.Instance) !void {
@@ -70,7 +64,6 @@ fn onward(v: V, length: f32) V {
     return bagel.math.normalize(v) * splat(length);
 }
 
-/// A bike that faces +z over the middle between its wheels, `fat` for one with an engine.
 pub fn bike(s: *Stage, colour: Colour, fat: bool) !Person {
     const r: f32 = if (fat) 0.34 else 0.36;
     var wheels = s.shape();
@@ -92,7 +85,6 @@ fn nothing(s: *Stage) !Shape {
     return it;
 }
 
-/// The bars, front wheel and both arms of a bike's rider as he sees them, `drop` below and `ahead` of his eye.
 pub fn bars(s: *Stage, sleeve: Colour, glove: Colour, colour: Colour, drop: f32, ahead: f32, wide: f32) !void {
     var dark = s.shape();
     try dark.tube(&.{ .{ -wide, -drop, -ahead + 0.07 }, .{ -0.2, -drop - 0.01, -ahead }, .{ 0.2, -drop - 0.01, -ahead }, .{ wide, -drop, -ahead + 0.07 } }, &.{0.017});
@@ -106,7 +98,6 @@ pub fn bars(s: *Stage, sleeve: Colour, glove: Colour, colour: Colour, drop: f32,
     try arms(s, sleeve, glove, .{ .{ -wide + 0.07, -drop + 0.02, -ahead + 0.07 }, .{ wide - 0.07, -drop + 0.02, -ahead + 0.07 } });
 }
 
-/// Arms from beside the eye to both `hands`.
 pub fn arms(s: *Stage, sleeve: Colour, glove: Colour, hands: [2]V) !void {
     var cloth = s.shape();
     var fists = s.shape();
@@ -123,7 +114,6 @@ pub fn arms(s: *Stage, sleeve: Colour, glove: Colour, hands: [2]V) !void {
     try s.hold(glove, fists);
 }
 
-/// Skis with tips `up` metres off the ground they lie on, side by side along -z from the feet.
 pub fn skis(s: *Stage, colour: Colour, apart: f32) ![2]usize {
     var out: [2]usize = undefined;
     for (&out, [_]f32{ -1, 1 }) |*part, side| {
@@ -139,7 +129,6 @@ pub fn skis(s: *Stage, colour: Colour, apart: f32) ![2]usize {
     return out;
 }
 
-/// Knees and boots of one who skis as he sees them, and his poles' hands.
 pub fn skier(s: *Stage, trousers: Colour, jacket: Colour, glove: Colour, ski: Colour, hands: [2]V) !void {
     var legs = s.shape();
     var boots = s.shape();
@@ -161,7 +150,6 @@ pub fn skier(s: *Stage, trousers: Colour, jacket: Colour, glove: Colour, ski: Co
     try s.hold(steel, poles);
 }
 
-/// A conifer 1 m tall.
 fn conifer(s: *Stage) !Shape {
     var it = s.shape();
     for (0..7) |i| {
@@ -186,7 +174,6 @@ fn crown(s: *Stage) !Shape {
     return it;
 }
 
-/// `count` trees about (x, z) within `reach`, where `height` has the ground and `grows` allows one; `tall` metres, give or take.
 pub fn trees(s: *Stage, kind: enum { conifer, broad }, colour: Colour, count: i32, x: f32, z: f32, reach: f32, tall: f32, comptime height: fn (f32, f32) f32, comptime grows: fn (f32, f32) bool) !void {
     const one = if (kind == .conifer) try conifer(s) else try crown(s);
     var all = s.shape();

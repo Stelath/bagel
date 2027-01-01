@@ -1,5 +1,3 @@
-//! Yellow-brown earth that a digger has heaped into a jump, and wheels have half trodden smooth.
-
 const material = @import("material");
 const trail = @import("stony_trail.zig");
 

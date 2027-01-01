@@ -1,5 +1,3 @@
-//! Oak parquet in a herringbone, the amber depth of whose varnish is a tinted clear coat over it.
-
 const material = @import("material");
 const smooth = material.smooth;
 
@@ -8,13 +6,11 @@ pub const finish: material.Finish = .{ .coat = 1, .coat_roughness = 0.12, .coat_
 
 pub fn make(m: material.Maker) !material.Surface {
     const blocks = try m.tiles(.{ .size = .{ 0.45, 0.075 }, .lay = .herringbone, .seed = 1 });
-    // One grain for the blocks across and one for those down.
     const across = try grain(m, 0);
     const down = try grain(m, 1);
     const out = try m.surface();
     for (out.height, out.color, out.roughness, blocks.edge, blocks.id, blocks.tilt, blocks.down, 0..) |*h, *c, *r, edge, id, tilt, turned, i| {
         const g = if (turned > 0.5) down else across;
-        // Year rings cut along the block: bands that bend with the grain, dense on their late side.
         const at = 3 * g.flow[i] + 4 * tilt + 40 * id;
         const ring = at - @floor(at);
         const late = smooth(0.35, 0.95, ring) * smooth(1, 0.96, ring);

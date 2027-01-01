@@ -1,43 +1,27 @@
-//! Marks pressed into the ground: footprints, paws, treads. Each is a stamp, a small picture of how deep it goes and of
-//! what it throws up loose, laid on the ground with a place, a turn and a depth in metres. Those about the eye are drawn
-//! from above into two squares (shaders/marks.slang), a fine one and a coarse one further out, again only when the eye has
-//! gone some way, and shaders/terrain.slang shades the ground with them: dents that hide their own floor, that the sun
-//! throws shadows across, with loose ground along their edges. Without marks the ground costs what it did.
-
 const std = @import("std");
 const gpu = @import("../gpu.zig");
 const math = @import("../math/math.zig");
 
 pub const Mark = struct {
-    /// World metres of its middle.
     x: f32,
     z: f32,
-    /// Of the stamp's length, radians from +x towards +z.
     turn: f32 = 0,
-    /// Metres the stamp covers; a negative width mirrors it, as a left foot does a right one.
     long: f32,
     wide: f32,
-    /// Metres down that black in the stamp stands for, and white up.
     depth: f32,
     stamp: u32 = 0,
 };
 
-/// Mirrors `Mark` in shaders/marks.slang.
 pub const Row = extern struct { place: [4]f32, shape: [4]f32 };
-/// Mirrors `Square` in shaders/marks.slang.
 pub const Square = extern struct { corner: [2]f32, side: f32, pad: f32 = 0 };
 
 const texels = 2048;
-/// Metres a side.
 const sides = [2]f32{ 16, 64 };
-/// The squares move with the eye by this part of their side at a time.
 const step = 1.0 / 32.0;
 
 pub const Marks = struct {
     count: u32,
-    /// How many times as light as what lies there the loose ground is.
     lighter: f32,
-    /// rg16_float, a layer per square: metres over the ground, and how much of it lies loose.
     squares: gpu.Texture,
     rows: gpu.Buffer,
     pictures: gpu.Texture,
@@ -46,8 +30,6 @@ pub const Marks = struct {
     pipeline: gpu.RenderPipeline,
     corners: [2][2]f32 = @splat(@splat(std.math.inf(f32))),
 
-    /// `stamps` are pictures `side` texels square, RGBA, one after the other: in red the height, 128 level with the ground,
-    /// and in green how much lies loose. Their length runs along x. Each must be level and bare at its edges.
     pub fn init(d: *gpu.Device, allocator: std.mem.Allocator, marks: []const Mark, stamps: []const u8, side: u32, lighter: f32) !Marks {
         const each = @as(usize, side) * side * 4;
         if (marks.len == 0 or side == 0 or stamps.len == 0 or stamps.len % each != 0 or !std.math.isPowerOfTwo(side)) return error.StampSize;
@@ -70,7 +52,6 @@ pub const Marks = struct {
             var s: usize = side;
             for (0..levels) |level| {
                 d.writeTexture(pictures, @intCast(level), @intCast(layer), std.mem.sliceAsBytes(work[0 .. s * s]));
-                // Halved in place: each texel of the next level only reads texels at or after its own index.
                 const half = s / 2;
                 for (0..half) |y| for (0..half) |x| {
                     const i = 2 * y * s + 2 * x;
@@ -113,7 +94,6 @@ pub const Marks = struct {
         for (self.uniforms) |u| d.destroyBuffer(u);
     }
 
-    /// Draws the squares the eye has left the middle of; what `GroundUniform.marks` takes when any was, else null.
     pub fn follow(self: *Marks, d: *gpu.Device, frame: *gpu.Frame, eye: math.Vec3) ?[2][4]f32 {
         var moved = false;
         for (&self.corners, sides, 0..) |*corner, side, k| {

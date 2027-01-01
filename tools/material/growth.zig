@@ -1,6 +1,3 @@
-//! What grows on stone, bark and soil: crusts of lichen and cushions of moss, over any surface and in place. Rock, roofs,
-//! logs and trunks all wear them.
-
 const std = @import("std");
 const kit = @import("material.zig");
 const Maker = kit.Maker;
@@ -11,33 +8,24 @@ const smooth = kit.smooth;
 const mix = kit.mix;
 const shade = kit.shade;
 
-/// One kind of lichen. A rock has several: call `crust` once for each, the oldest first.
 pub const Crust = struct {
-    /// Patches on each square metre, and how many metres the largest is across.
     density: f32,
     size: f32,
-    /// As in `PatchShape`.
     smallest: f32 = 0.15,
     fine: f32 = 2,
     where: ?Field = null,
-    /// From the darkest patch to the lightest, and at their rims.
     colors: [2]Color,
     rim: Color,
-    /// Metres: how wide the rim is, how far the crust stands up, and how large the grains are it splits into.
     edge: f32 = 0.0015,
     rise: f32 = 0.001,
     grain: f32 = 0.002,
-    /// 0 for a smooth skin, 1 for grains with deep cracks between them.
     split: f32 = 0.2,
-    /// How far its outline strays from round.
     wander: f32 = 1,
-    /// The share of it that has fallen off again, in flakes.
     gone: f32 = 0,
     seed: u32,
 };
 
 pub fn crust(made: Maker, on: Surface, c: Crust) !void {
-    // A recipe grows many, and what one is worked out from is of no use to the next.
     var scratch: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
     defer scratch.deinit();
     var m = made;
@@ -52,7 +40,6 @@ pub fn crust(made: Maker, on: Surface, c: Crust) !void {
     const lump = try m.noise(.{ .size = .{ 3 * c.grain, 3 * c.grain }, .seed = c.seed +% 4, .octaves = 3, .gain = 0.6 });
     const other = try m.noise(.{ .size = .{ 3 * c.grain, 3 * c.grain }, .seed = c.seed +% 5, .octaves = 3, .gain = 0.6 });
     const grains = try m.cells(.{ .size = .{ c.grain, c.grain }, .seed = c.seed +% 6, .bend = .{ .x = try m.scale(lump, 0.5 * c.grain), .y = try m.scale(other, 0.5 * c.grain) } });
-    // Flakes fall in patches of their own, with ragged edges.
     const kept = try m.field();
     @memset(kept, 1);
     if (c.gone > 0) {
@@ -64,15 +51,12 @@ pub fn crust(made: Maker, on: Surface, c: Crust) !void {
     for (patch.inside, patch.id, patch.half, kept, across, fine, lump, grains.inside, grains.id, 0..) |inside, id, half, left, a, f, l, in, own, i| {
         const cover = smooth(-0.0004, 0.0006, inside) * smooth(-0.04, 0.04, left);
         if (cover == 0) continue;
-        // Not every one is growing at its rim, nor all round it: here a hair's breadth, there a broad pale seam.
         const grows = @mod(id * 17, 1) + 0.35 * a + 0.12 * l;
         const wide = c.edge * (0.35 + 2.1 * smooth(0.1, 1.3, grows));
         const rim = @max(smooth(wide, 0.2 * wide, inside) * smooth(0.05, 1.1, grows), 0.6 * smooth(0.16, 0.07, left));
-        // The old middle is thick and has dried into pieces.
         const old = smooth(0.12, 0.8, inside / half);
         const split = c.split * (0.55 + 1.3 * old);
         const piece = smooth(0, 0.35, in);
-        // It grows outwards year by year, which leaves faint rings.
         const ring = 0.10 * @sin(std.math.tau * inside / (0.0045 + 0.004 * id)) * smooth(0.02, 0.004, inside);
         var color = shade(mix(c.colors[0], c.colors[1], 0.15 + 0.7 * id + 0.12 * a + 0.10 * f), 1 + ring);
         color = mix(color, c.rim, 0.85 * rim);
@@ -85,17 +69,12 @@ pub fn crust(made: Maker, on: Surface, c: Crust) !void {
     }
 }
 
-/// Lichen that never closes to a skin: round crumbs of it of all sizes, single at its edges, run together and heaped where it
-/// thrives.
 pub const Crumbs = struct {
-    /// The share of each place it covers, 0 to 1.
     where: Field,
-    /// Metres across its heaps, the largest crumb and the smallest, and how far the heaps stand up.
     heap: f32 = 0.05,
     large: f32 = 0.012,
     small: f32 = 0.0016,
     rise: f32 = 0.002,
-    /// From the darkest to the lightest.
     colors: [2]Color,
     seed: u32,
 };
@@ -107,7 +86,6 @@ pub fn crumbs(made: Maker, on: Surface, c: Crumbs) !void {
     m.gpa = scratch.allocator();
 
     const thrives = try m.ranked(try m.noise(.{ .size = .{ c.heap, 0.8 * c.heap }, .seed = c.seed +% 1, .octaves = 5, .gain = 0.72 }));
-    // How far within a heap a place is, below 0 outside.
     for (thrives, c.where) |*t, w| t.* += w - 1;
     const lump = try m.noise(.{ .size = .{ 0.4 * c.large, 0.4 * c.large }, .seed = c.seed +% 2, .octaves = 4, .gain = 0.7 });
     const tone = try m.noise(.{ .size = .{ 2 * c.heap, 2 * c.heap }, .seed = c.seed +% 3, .octaves = 5, .gain = 0.6 });
@@ -116,7 +94,6 @@ pub fn crumbs(made: Maker, on: Surface, c: Crumbs) !void {
     var size = c.small;
     var seed = c.seed +% 10;
     while (size <= c.large) : (size *= 1.8) {
-        // The small ones stand farther out, and here and there alone.
         const part = @log(size / c.small) / @log(c.large / c.small);
         for (chance, thrives, c.where) |*o, t, w| o.* = @max(smooth(-0.06 + 0.12 * part, 0.10 + 0.16 * part, t), 0.05 * (1 - part) * smooth(0, 0.2, w));
         m.scatter(.{ .density = 3.2 / (size * size), .size = .{ size, 0.9 * size }, .smallest = 0.5, .fine = 1.4, .where = chance, .seed = seed }, Crumb{ .on = on, .c = c, .bed = bed, .within = thrives, .lump = lump, .tone = tone });
@@ -146,11 +123,8 @@ const Crumb = struct {
     }
 };
 
-/// Cushions of moss.
 pub const Moss = struct {
-    /// The chance, 0 to 1, that a cushion settles there.
     where: Field,
-    /// Metres the largest cushion is across, and how far it stands up.
     size: f32 = 0.22,
     rise: f32 = 0.018,
     seed: u32,
@@ -178,7 +152,6 @@ pub fn moss(made: Maker, on: Surface, c: Moss) !void {
         const shoot = smooth(0, 0.55, si);
         const swell = 1 - @exp(-inside / (0.1 * c.size));
         const top = under + c.rise * swell * (0.75 + 0.5 * id) + 0.0030 * tuft * smooth(0, 0.01, inside) + 0.0013 * shoot * (0.4 + sid) + 0.0018 * l - 0.004;
-        // Leaves and stones that stand above a cushion stick out of it.
         const cover = smooth(-0.0008, 0.0012, top - on.height[i]);
         const light = 0.15 + 0.40 * tuft + 0.30 * shoot * sid + 0.10 * l + 0.05 * f;
         var color = mix(.{ 0.012, 0.016, 0.005 }, mix(.{ 0.085, 0.098, 0.016 }, .{ 0.165, 0.160, 0.034 }, id), light);

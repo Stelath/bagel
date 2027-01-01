@@ -1,16 +1,12 @@
-// The self-test's check of light in a thick cloud (src/render/volumelighttest.zig): a wide flat layer of droplets, a metre thick and
-// 17 optical depths, under a sun of strength one straight above. The first build fills its cells, cs_read what comes of it.
 import shared;
 import volume;
 
 static const uint3 LAYER = uint3(4, 20, 4);
 static const float DEPTH = 17;
-/// Cells of nothing above and below, and cells a metre.
 static const float OPEN = 2, FINE = float(LAYER.y) - 2 * OPEN;
 
 #ifdef READ
-RWStructuredBuffer<float> found; // what the lobes add up to over all ways, the light out of its top and its foot, that in its middle,
-// and what the ground's ways gather
+RWStructuredBuffer<float> found;
 Texture3D<float4> many;
 SamplerState clamped;
 

@@ -1,5 +1,3 @@
-//! A pane with nothing lit behind it.
-
 const material = @import("material");
 
 pub const size = .{ 0.2, 0.2 };

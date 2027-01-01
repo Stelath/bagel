@@ -1,12 +1,8 @@
-//! The flesh of the wood's mushrooms side by side, each from the middle of its cap at the bottom to its rim at the top:
-//! `Flesh` says which is where.
-
 const material = @import("material");
 const mix = material.mix;
 const smooth = material.smooth;
 
 pub const size = .{ 0.07, 0.02 };
-/// The light soaks into the thinnest the most; `lets` says how much of this each has.
 pub const finish: material.Finish = .{ .skin = .{ 0.75, 0.66, 0.52 }, .skin_depth = 0.02, .coat_roughness = 0.4 };
 
 pub const Flesh = enum {
@@ -18,7 +14,6 @@ pub const Flesh = enum {
     fly,
     pale,
 
-    /// The middle of its column on the image.
     pub fn column(f: Flesh) f32 {
         return (@as(f32, @floatFromInt(@backingInt(f))) + 0.5) / 7;
     }

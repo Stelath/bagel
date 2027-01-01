@@ -1,5 +1,3 @@
-//! Denim: blue threads down over three white ones across, faded where it has rubbed.
-
 const material = @import("material");
 const smooth = material.smooth;
 
@@ -13,7 +11,6 @@ pub fn make(m: material.Maker) !material.Surface {
     const out = try m.surface();
     for (out.height, out.color, out.roughness, cloth.crest, cloth.id, cloth.down, slub, worn) |*h, *c, *r, up, id, down, s, w| {
         h.* = 0.0003 * up + 0.00003 * s;
-        // The dye never reached the thread's heart, which rubbing brings out on its crest.
         const fade = 0.16 * smooth(0.6, 1, up) * smooth(0.3, 1, w) + 0.12 * id;
         const blue = material.mix(.{ 0.030, 0.055, 0.135 }, .{ 0.35, 0.42, 0.52 }, fade);
         const thread = material.mix(.{ 0.42, 0.42, 0.40 }, blue, down);

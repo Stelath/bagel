@@ -1,5 +1,3 @@
-//! White paint on large metal panels, hardly uneven: smudges, faint runs, hairline scratches.
-
 const material = @import("material");
 const smooth = material.smooth;
 

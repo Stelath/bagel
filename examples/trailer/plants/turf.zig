@@ -1,5 +1,3 @@
-//! A sod of mountain turf half a metre across: short grass laid over by wind and snow, olive and straw, thick enough to hide the ground.
-
 const plant = @import("plant");
 
 pub const materials = .{ .blade = blade(&.{

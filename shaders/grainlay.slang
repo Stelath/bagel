@@ -1,5 +1,3 @@
-// Lays loose matter over the picture: its shadow on what the scene shows, what hangs in the air before that, and the grains
-// that shaders/graindraw.slang summed.
 import shared;
 import fromdepth;
 import sky;
@@ -25,7 +23,6 @@ float4 vs_main(uint vid : SV_VertexID) : SV_Position {
     return fullScreen(vid);
 }
 
-/// What grains and the air leave of the sun `local` from the eye.
 float sunThrough(float3 local, float3 n) {
     float deep = 0;
     float2 p = veilAt(local, sky.sun_direction.xyz) - 0.5;
@@ -53,10 +50,8 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
         float3 local = relativeAt(seen, q, d);
         float3 n = surfaceNormal(depth, seen, q, local);
         float through = sunThrough(local, n);
-        // On a thick cloud there falls no shadow of what flies before it.
         if (PLUMES && c.a < 0) through = lerp(1, through, c.a + 2);
         if (through < 0.995) {
-            // Of what the pixel shows only the sun's share goes: as much as a pale face there would have of it.
             float3 sun = sky.sun_illuminance.rgb * saturate(dot(n, sky.sun_direction.xyz)) * sunInAir(view.eye.xyz + local + n * 0.03);
             float3 around = max(giAt(view.eye.xyz + local), 1e-4);
             c.rgb *= (around + sun * through) / (around + sun);

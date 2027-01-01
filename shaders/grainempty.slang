@@ -1,4 +1,3 @@
-// Counts from nothing again: births asked for have been born (shaders/grainborn.slang), and landings are this frame's.
 import shared;
 import grain;
 

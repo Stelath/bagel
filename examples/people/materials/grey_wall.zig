@@ -1,4 +1,3 @@
-//! A wall painted a light, even grey, to judge faces before.
 const material = @import("material");
 
 pub const size = .{ 1, 1 };

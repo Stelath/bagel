@@ -1,5 +1,3 @@
-//! What the plants stand on: short dry turf.
-
 const plant = @import("plant");
 const material = @import("material");
 const mix = material.mix;
@@ -7,8 +5,6 @@ const shade = material.shade;
 
 pub const materials = .{ .turf = Turf };
 
-/// A sod of four tiles a side, for the game to lay one beside another: the indirect light sees any mesh as 16 blocks along
-/// its longest side, so a whole field would be blocks taller than what stands on it, and a flat sheet's lie half above it.
 pub fn make(p: *plant.Plant) !void {
     const half = 2 * Turf.size[0];
     for ([_]f32{ 0.5, -0.5 }) |z| for ([_]f32{ -0.5, 0.5 }) |x| {
@@ -40,7 +36,6 @@ const Turf = struct {
 
 const Blade = struct {
     s: material.Surface,
-    /// 0 for the thatch at the bottom, 1 for the blades on top.
     over: f32,
 
     pub fn draw(b: Blade, at: material.Spot) void {

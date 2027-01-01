@@ -1,6 +1,5 @@
 const person = @import("person");
 
-/// Astride a motorbike that is not there, one hand near whoever looks at him, inked to the wrists: `-Dlook=rider`, view 8.
 pub const look: person.Look = .{
     .seed = 29,
     .sex = 0.95,

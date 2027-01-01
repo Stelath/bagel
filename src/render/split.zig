@@ -1,7 +1,3 @@
-//! `--split`, a diagnostic of the benchmark: where the last frame's cluster triangles went, from its pair lists
-//! and visibility buffer read back. By mesh (foliage or not), level of detail, distance and size on screen, and how
-//! many cover no pixel of the visibility buffer.
-
 const std = @import("std");
 const gpu = @import("../gpu.zig");
 const math = @import("../math/math.zig");
@@ -9,21 +5,17 @@ const shared = @import("shared.zig");
 const render = @import("renderer.zig");
 
 const distance_bands = [_]f32{ 4, 8, 16, 32, 64, 128, 256, std.math.inf(f32) };
-/// Pixels of a triangle's area on screen, upper bounds.
 const area_bands = [_]f32{ 0.25, 1, 4, 16, std.math.inf(f32) };
 const max_levels = 24;
 const max_materials = 8;
 
-/// As the bake's `dilates`: two-sided and alpha-tested in the file, the test kept or not.
 fn foliageOf(m: anytype) bool {
     return m.two_sided != 0 and m.alpha_cutoff != 0;
 }
 
 const Tally = struct {
     triangles: u64 = 0,
-    /// Covering no pixel of the visibility buffer.
     hidden: u64 = 0,
-    /// Of at least a pixel's area and still covering none: behind something nearer.
     occluded: u64 = 0,
     pixels: u64 = 0,
     by_area: [area_bands.len]u64 = @splat(0),
@@ -53,14 +45,12 @@ fn pct(x: u64, n: f64) f64 {
     return @as(f64, @floatFromInt(x)) * 100 / n;
 }
 
-/// Reads the last frame's lists and ids back over a few frozen frames and prints the split.
 pub fn print(app: anytype, device: *gpu.Device) !void {
     const r = &app.renderer;
     const gpa = app.allocator;
     const st = r.stream.?;
     r.freeze = true;
     defer r.freeze = false;
-    // Every frozen frame the same, so the ids and the colour read back from two of them agree pixel for pixel.
     r.taa.fixed = .{ 0, 0 };
     defer r.taa.fixed = null;
     const counts = std.mem.bytesToValue(shared.Counts, try readBack(app, device, .{ .buffer = .{ st.args, @sizeOf(shared.Counts) } }));
@@ -72,7 +62,6 @@ pub fn print(app: anytype, device: *gpu.Device) !void {
     defer gpa.free(scene);
     const pairs: []align(1) const shared.Pair = std.mem.bytesAsSlice(shared.Pair, draws);
 
-    // Pixels won by each triangle of each pair, counted at the pair's index.
     var won: std.AutoHashMapUnmanaged(u32, [128]u16) = .empty;
     defer won.deinit(gpa);
     for (std.mem.bytesAsSlice(u32, ids)) |id| if (id < render.voxel_base) {
@@ -81,7 +70,6 @@ pub fn print(app: anytype, device: *gpu.Device) !void {
         e.value_ptr[id & 127] +|= 1;
     };
 
-    // Where each mesh's clusters start in the stream, and each cluster's level.
     const meshes = r.baked.items;
     const starts = try gpa.alloc(u32, meshes.len + 1);
     defer gpa.free(starts);
@@ -91,8 +79,6 @@ pub fn print(app: anytype, device: *gpu.Device) !void {
     defer gpa.free(levels);
     for (meshes, 0..) |m, i| try levelsOf(gpa, m, levels[starts[i]..starts[i + 1]]);
 
-    // Pixels and their mean luminance (linear, before exposure) by what won them: sky, terrain, voxels, clusters
-    // of other materials, of foliage.
     const kinds = [_][]const u8{ "sky", "terrain", "voxels", "clusters not foliage", "foliage clusters" };
     var kind_pixels: [kinds.len]u64 = @splat(0);
     var kind_light: [kinds.len]f64 = @splat(0);
@@ -112,7 +98,6 @@ pub fn print(app: anytype, device: *gpu.Device) !void {
     const aspect = @as(f32, @floatFromInt(size[0])) / @as(f32, @floatFromInt(size[1]));
     const vp = math.mul(math.perspective(c.fov_y, aspect, c.near), math.lookAt(c.position, c.target, c.up));
 
-    // By mesh and material; by mesh, foliage or not, and level; by foliage or not and distance.
     const per_material = try gpa.alloc([max_materials]Tally, meshes.len);
     defer gpa.free(per_material);
     @memset(per_material, @splat(.{}));
@@ -122,7 +107,6 @@ pub fn print(app: anytype, device: *gpu.Device) !void {
     var by_distance: [2][distance_bands.len]Tally = @splat(@splat(.{}));
     var passes: [2]Tally = @splat(.{});
     var pair_count: [2]u64 = @splat(0);
-    // Pairs none of whose triangles won a pixel, and their triangles: all that culling whole clusters could save.
     var empty_pairs: [2]u64 = @splat(0);
     var empty_triangles: [2]u64 = @splat(0);
     for (0..2) |pass| for (0..render.list_count) |l| {
@@ -186,7 +170,6 @@ pub fn print(app: anytype, device: *gpu.Device) !void {
     for (passes, 0..) |t, i| t.print(try std.fmt.bufPrint(&name, "pass {d}", .{i + 1}));
 }
 
-/// The mesh whose clusters `global` of the stream is among.
 fn meshOf(starts: []const u32, global: u32) usize {
     return std.sort.upperBound(u32, starts, global, struct {
         fn order(a: u32, b: u32) std.math.Order {
@@ -202,8 +185,6 @@ fn instanceOf(r: *const render.Renderer, i: u32) ?shared.Instance {
     return (s.drawn(i - own) orelse return null)[0];
 }
 
-/// Each cluster's depth in its material's hierarchy: 0 for original geometry, else one more than the clusters of
-/// the group it was simplified from, groups known by their sphere and error.
 fn levelsOf(gpa: std.mem.Allocator, m: anytype, levels: []u8) !void {
     const Key = struct { material: u32, sphere: [4]u32, err: u32 };
     var of: std.AutoHashMapUnmanaged(Key, u8) = .empty;

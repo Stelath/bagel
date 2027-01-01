@@ -1,5 +1,3 @@
-//! The same, greener and not quite as dark.
-
 const material = @import("material");
 const dark = @import("dark_tiles.zig");
 

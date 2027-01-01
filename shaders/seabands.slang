@@ -1,5 +1,3 @@
-// The heights of the sea's shorter waves (src/render/sea.zig) over a tile, once a frame, for shaders/sea.slang to march
-// its view rays through. The fine tile holds analytic slopes of two shorter bands.
 import shared;
 import seawaves;
 
@@ -15,8 +13,6 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
 #ifdef FINE
     float2 p = position.xy * (FINE_TILE / TILE_TEXELS);
     float4 slopes = 0;
-    // Split each spectral sample between three directions at the same frequency. Snap to the
-    // reciprocal lattice so phase agrees on opposite edges, including when the eye crosses a tile.
     [loop] for (uint i = TILED + 4 * BAND; i < WAVES; i++) {
         float4 w = sea.waves[i];
         float phase = w.w - dot(w.xy, sea.tile.xy);

@@ -1,5 +1,3 @@
-//! The water of the falls, after a photo: each strand on the cliff's lip (tools/sites/falls.zig). Places and speeds are in
-//! the site's frame, metres right of its camera and ahead, heights over the ground the camera stands on.
 const bagel = @import("bagel");
 
 const Strand = struct { at: [3]f32, speed: [2]f32, width: f32, spread: f32, drops: u32, threads: u32, mist: f32 = 0.05 };
@@ -26,7 +24,6 @@ pub const strands = [_]Strand{
     .{ .at = .{ 10.64, 29.2, 7.7 }, .speed = .{ 0.2, -0.3 }, .width = 0.5, .spread = 0.3, .drops = 11900, .threads = 5, .mist = 0 },
 };
 
-/// What tools/pour.zig traced: the strands' paths against the rock, then the veils and the wet hollow.
 const Traced = extern struct {
     paths: [strands.len]bagel.falling.Paths,
     sheets: [(water.len - @sizeOf([strands.len]bagel.falling.Paths)) / @sizeOf(Sheet)]Sheet,
@@ -35,7 +32,6 @@ const Sheet = extern struct { from: [3]f32, to: [3]f32, outward: [3]f32, width: 
 const water = @embedFile("water");
 var traced: Traced = undefined;
 
-/// `yaw` is the site's, as its camera's.
 pub fn pour(app: *bagel.App, yaw: f32) !void {
     @memcpy(@as([*]u8, @ptrCast(&traced)), water);
     const c = @cos(yaw);

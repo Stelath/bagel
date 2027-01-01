@@ -1,5 +1,3 @@
-//! A scrub oak: an evergreen thicket of crooked grey stems a little over a man's height, with small, hard, prickly leaves.
-
 const plant = @import("plant");
 
 pub const materials = .{

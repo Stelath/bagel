@@ -1,6 +1,3 @@
-//! An old brick wall: hand-made bricks, each fired to its own red, worn round at the corners, in crumbling lime mortar,
-//! with lime run out of the joints and soot in the hollows.
-
 const material = @import("material");
 const smooth = material.smooth;
 const mix = material.mix;
@@ -29,7 +26,6 @@ pub fn make(m: material.Maker) !material.Surface {
     const color = try m.colors();
     const roughness = try m.field();
     const open = try m.openness(height, 0.03);
-    // Lime washed out of the joints runs down over the bricks.
     const lime = try m.field();
     for (lime, brick, patches, chips) |*l, b, p, c| l.* = (1 - b) * smooth(0.6, 1.8, p + 0.5 * c);
     const run = try m.drip(lime, 0.05);

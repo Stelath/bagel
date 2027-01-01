@@ -1,5 +1,3 @@
-//! White leather of a sports shoe: a fine even grain, a little grey where it creases and where dust stays.
-
 const material = @import("material");
 const smooth = material.smooth;
 

@@ -1,19 +1,13 @@
-// The depth pyramid that selection's occlusion tests read (shaders/select.slang): up to four levels per compute
-// pass using 8x8 workgroup tiles in shared memory, each texel the farthest of the two by two texels below it
-// (smallest depth, since depth is reversed). Out-of-bounds lanes store 1.0 (the identity of min for reversed depth),
-// so odd edges repeat identically to clamping without extra passes or global barriers between intermediate levels.
 import shared;
 
 ConstantBuffer<PyramidLevel> level;
 RWStructuredBuffer<float> pyramid;
-// Last, because only cs_first reads it: cs_down's pipeline binds the ones above alone.
 Texture2D<float> depth;
 
 groupshared float s0[64];
 groupshared float s1[16];
 groupshared float s2[4];
 
-/// Reduces the 8x8 tile in `s0` down through up to three more pyramid levels inside the same workgroup.
 void reduceTile(uint lane, uint gx, uint gy, float d0) {
     if (level.count <= 1u) return;
     s0[lane] = d0;
@@ -90,7 +84,6 @@ void cs_down(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     reduceTile(lane, gx, gy, d);
 }
 
-/// The depth as it is, texel for pixel, for the self-test's CPU reference of the occlusion tests.
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void cs_copy(uint3 id : SV_DispatchThreadID) {

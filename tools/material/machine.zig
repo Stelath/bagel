@@ -1,6 +1,3 @@
-//! Parts of machines for `Mesh`: bodies turned on a lathe with rounded corners, plates that lie on them or on a plane,
-//! and bolts. Metres throughout, and images at their own size on whatever they are on.
-
 const std = @import("std");
 const space = @import("space.zig");
 const Mesh = @import("mesh.zig").Mesh;
@@ -9,14 +6,12 @@ const splat = space.splat;
 const cross = space.cross;
 const unit = space.unit;
 
-/// Where a part stands and how it is turned: `x`, `y` and `z` are unit and square to each other, x across y being z.
 pub const Place = struct {
     at: V = .{ 0, 0, 0 },
     x: V = .{ 1, 0, 0 },
     y: V = .{ 0, 1, 0 },
     z: V = .{ 0, 0, 1 },
 
-    /// At `at` with its x along `way`, and its y as near `up` as that allows.
     pub fn along(at: V, way: V, up: V) Place {
         const x = unit(way);
         const side = cross(x, up);
@@ -33,26 +28,19 @@ pub const Place = struct {
     }
 };
 
-/// A corner of a turned body's outline, metres along its axis and out from it, and the radius that rounds it off.
 pub const Corner = struct { x: f32, r: f32, round: f32 = 0 };
 
 pub const Turned = struct {
     sides: u32 = 48,
-    /// Metres one tile of the image covers, round and along. Round it, whole tiles are laid.
     tile: [2]f32 = .{ 1, 1 },
-    /// The image is laid flat over it from the front instead, as on the end of a drum or a shallow dome.
     face: bool = false,
-    /// Flat sides, as a nut has.
     flats: bool = false,
-    /// How far a point is raised off the smooth shape, by where it lies in the place's own axes; and the most metres
-    /// between two such points along the outline.
     relief: ?*const fn (V) f32 = null,
     cell: f32 = std.math.inf(f32),
 };
 
 const Station = struct { x: f32, r: f32, n: [2]f32, along: f32 };
 
-/// Turned about x of `place`. The outside is on the left of the way along `outline`.
 pub fn turned(m: *Mesh, material: []const u8, place: Place, outline: []const Corner, how: Turned) !void {
     var line: std.ArrayList(Station) = .empty;
     defer line.deinit(m.gpa);
@@ -62,7 +50,6 @@ pub fn turned(m: *Mesh, material: []const u8, place: Place, outline: []const Cor
         const way = [2]f32{ c.x - outline[i - 1].x, c.r - outline[i - 1].r };
         const long = std.math.hypot(way[0], way[1]);
         const d = [2]f32{ way[0] / long, way[1] / long };
-        // How much of both edges the rounding takes, and by how much the way turns there.
         var cut: f32 = 0;
         var bend: f32 = 0;
         if (i + 1 < outline.len and c.round > 0) {
@@ -80,16 +67,13 @@ pub fn turned(m: *Mesh, material: []const u8, place: Place, outline: []const Cor
         along += straight;
         from = to;
         if (cut == 0) continue;
-        // Round the middle of the arc, which lies on the side it bends to.
         const side = std.math.sign(bend);
         const middle = [2]f32{ to[0] - d[1] * side * c.round, to[1] + d[0] * side * c.round };
-        // No more than a fifth of a millimetre off the arc.
         const arcs: usize = @intFromFloat(@ceil(@abs(bend) / @min(0.4, @sqrt(1.6e-3 / c.round))));
         const next = [2]f32{ outline[i + 1].x - c.x, outline[i + 1].r - c.r };
         const far = std.math.hypot(next[0], next[1]);
         for (1..arcs + 1) |k| {
             const a = bend * @as(f32, @floatFromInt(k)) / @as(f32, @floatFromInt(arcs));
-            // The last to the bit as the next edge has it, or relief would tear them apart.
             const n = if (k == arcs) [2]f32{ -next[1] / far, next[0] / far } else [2]f32{ -d[1] * @cos(a) - d[0] * @sin(a), d[0] * @cos(a) - d[1] * @sin(a) };
             from = .{ middle[0] - n[0] * side * c.round, middle[1] - n[1] * side * c.round };
             along += c.round * @abs(bend) / @as(f32, @floatFromInt(arcs));
@@ -102,7 +86,6 @@ pub fn turned(m: *Mesh, material: []const u8, place: Place, outline: []const Cor
     const across: u32 = if (how.flats) 2 * how.sides - 1 else how.sides;
     const first: u32 = @intCast(m.positions.items.len);
     for (line.items) |s| for (0..across + 1) |k| {
-        // Clockwise from the axis' end, so that the triangles face out.
         const corner = if (how.flats) (k + 1) / 2 else k;
         const a = -Mesh.around(corner, how.sides);
         const facing = if (how.flats) -std.math.tau * (@as(f32, @floatFromInt(k / 2)) + 0.5) / @as(f32, @floatFromInt(how.sides)) else a;
@@ -128,7 +111,6 @@ pub fn turned(m: *Mesh, material: []const u8, place: Place, outline: []const Cor
     }
 }
 
-/// The normal `n` at `p` once `f` has raised what is about it.
 fn raised(f: *const fn (V) f32, p: V, n: V) V {
     const side = unit(cross(n, if (@abs(n[0]) < 0.9) V{ 1, 0, 0 } else V{ 0, 1, 0 }));
     const up = cross(n, side);
@@ -138,17 +120,12 @@ fn raised(f: *const fn (V) f32, p: V, n: V) V {
     return unit(n - side * splat(a) - up * splat(b));
 }
 
-/// What parts lie on.
 pub const Skin = union(enum) {
-    /// The plane of a place's x and y, seen from its z.
     flat: Place,
-    /// The straight part of a turned body from one corner of its outline to the next.
     round: struct { place: Place = .{}, from: Corner, to: Corner },
 
     pub const On = struct { p: V, n: V };
 
-    /// At `centre`, and `off` metres along and across from there, `high` over it. On a plane both are metres along x and y;
-    /// on a turned body `centre` is metres along from its first corner and radians round, from z towards y.
     pub fn at(s: Skin, centre: [2]f32, off: [2]f32, high: f32) On {
         switch (s) {
             .flat => |p| return .{ .p = p.point(.{ centre[0] + off[0], centre[1] + off[1], high }), .n = p.z },
@@ -165,7 +142,6 @@ pub const Skin = union(enum) {
         }
     }
 
-    /// The place of something that stands on it, its x straight out and its y along.
     pub fn stand(s: Skin, centre: [2]f32, high: f32) Place {
         const on = s.at(centre, .{ 0, 0 }, high);
         return .along(on.p, on.n, s.at(centre, .{ 0.01, 0 }, high).p - on.p);
@@ -173,22 +149,16 @@ pub const Skin = union(enum) {
 };
 
 pub const Plate = struct {
-    /// Along and across.
     size: [2]f32,
     thick: f32,
-    /// The radii of its four corners and of the edge round its top.
     corner: f32 = 0.003,
     bevel: f32 = 0.001,
-    /// Radians it is turned about its middle.
     turn: f32 = 0,
-    /// The most metres between two points of it: it has to follow what it lies on.
     cell: f32 = 0.1,
-    /// How far its top is raised at so many metres along and across from its middle, none at its edge: padding, dents.
     relief: ?*const fn ([2]f32) f32 = null,
     tile: [2]f32 = .{ 1, 1 },
 };
 
-/// A plate on `on`, its middle at `centre` there, open below.
 pub fn plate(m: *Mesh, material: []const u8, on: Skin, centre: [2]f32, how: Plate) !void {
     const half = [2]f32{ 0.5 * how.size[0], 0.5 * how.size[1] };
     const least = @min(half[0], half[1]);
@@ -197,7 +167,6 @@ pub fn plate(m: *Mesh, material: []const u8, on: Skin, centre: [2]f32, how: Plat
     const Edge = struct { p: [2]f32, n: [2]f32 };
     var edge: std.ArrayList(Edge) = .empty;
     defer edge.deinit(m.gpa);
-    // Counter-clockwise from the corner at the end of both axes.
     for ([4][2]f32{ .{ 1, 1 }, .{ -1, 1 }, .{ -1, -1 }, .{ 1, -1 } }, 0..) |sign, i| {
         const middle = [2]f32{ sign[0] * (half[0] - corner), sign[1] * (half[1] - corner) };
         for (0..5) |k| {
@@ -216,7 +185,6 @@ pub fn plate(m: *Mesh, material: []const u8, on: Skin, centre: [2]f32, how: Plat
     const count: u32 = @intCast(edge.items.len);
     const inner: usize = @intFromFloat(@max(1, @ceil((least - bevel) / how.cell)));
     const first: u32 = @intCast(m.positions.items.len);
-    // Up the side, over the edge, then in to the line its middle shrinks to.
     const over = 3;
     const rows = 2 + over + inner;
     for (0..rows) |row| for (0..count + 1) |k| {
@@ -256,21 +224,16 @@ pub fn plate(m: *Mesh, material: []const u8, on: Skin, centre: [2]f32, how: Plat
 }
 
 pub const Lever = struct {
-    /// Half its width and half its thickness at its root and at its tip.
     root: [2]f32,
     tip: [2]f32,
-    /// The radius of the ball at its end, 0 for none.
     ball: f32 = 0,
-    /// Its section: 2 an ellipse, above it a bar with ever harder corners.
     square: f32 = 3,
     sides: u32 = 20,
-    /// Rings along it.
     rows: u32 = 48,
     tile: [2]f32 = .{ 1, 1 },
 
     const Section = struct { half: [2]f32, square: f32 };
 
-    /// Its section `along` metres of `long`: the ends are rounded off over their own thickness, and the ball swells out of the blade.
     fn section(how: Lever, along: f32, long: f32) Section {
         const from_end = @min(along, long - along) / @min(how.root[0], how.root[1]);
         const closed = @sqrt(@max(1 - std.math.pow(f32, 1 - std.math.clamp(from_end, 0, 1), 2), 0.05));
@@ -282,8 +245,6 @@ pub const Lever = struct {
     }
 };
 
-/// A blade along a smooth curve through `points`, its flat side towards `up`, closed at both ends: a brake's or a clutch's
-/// lever, a pedal, a crank. What it turns on is a `bolt`.
 pub fn lever(m: *Mesh, material: []const u8, points: []const V, up: V, how: Lever) !void {
     const line = try m.gpa.alloc(V, how.rows);
     defer m.gpa.free(line);
@@ -292,7 +253,6 @@ pub fn lever(m: *Mesh, material: []const u8, points: []const V, up: V, how: Leve
     for (line[0 .. line.len - 1], line[1..]) |a, b| long += space.length(b - a);
     const first: u32 = @intCast(m.positions.items.len);
     var along: f32 = 0;
-    // A ring at each point, and before the first and after the last one that closes it.
     for (0..how.rows + 2) |row| {
         const i = std.math.clamp(row, 1, how.rows) - 1;
         if (row > 1 and row <= how.rows) along += space.length(line[i] - line[i - 1]);
@@ -303,7 +263,6 @@ pub fn lever(m: *Mesh, material: []const u8, points: []const V, up: V, how: Leve
         const here = how.section(along, long);
         const p = here.square;
         const half = if (closes) @as([2]f32, @splat(0)) else here.half;
-        // How it widens along its way, which its faces lean by.
         const before = @max(along - 0.01 * long, 0);
         const after = @min(along + 0.01 * long, long);
         const thin = how.section(before, long).half;
@@ -329,7 +288,6 @@ pub fn lever(m: *Mesh, material: []const u8, points: []const V, up: V, how: Leve
     };
 }
 
-/// Fills `out` with places along a smooth curve through all of `points` (Catmull and Rom): for hoses, cables and levers.
 pub fn curve(points: []const V, out: []V) void {
     for (out, 0..) |*o, k| {
         const s = @as(f32, @floatFromInt(k * (points.len - 1))) / @as(f32, @floatFromInt(out.len - 1));
@@ -350,7 +308,6 @@ pub const Bolt = struct {
     sides: u32 = 16,
 };
 
-/// The head of a bolt or a rivet on `on`.
 pub fn bolt(m: *Mesh, material: []const u8, on: Skin, at: [2]f32, b: Bolt) !void {
     const soft = if (b.kind == .round) 0.8 * @min(b.high, b.radius) else 0.2 * b.high;
     try turned(m, material, on.stand(at, 0), &.{ .{ .x = 0, .r = b.radius }, .{ .x = b.high, .r = b.radius, .round = soft }, .{ .x = b.high, .r = 0 } }, .{
@@ -360,7 +317,6 @@ pub fn bolt(m: *Mesh, material: []const u8, on: Skin, at: [2]f32, b: Bolt) !void
     });
 }
 
-/// `count` of them in a line, the first and the last at its ends.
 pub fn bolts(m: *Mesh, material: []const u8, on: Skin, from: [2]f32, to: [2]f32, count: u32, b: Bolt) !void {
     for (0..count) |i| {
         const t = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(@max(count, 2) - 1));
@@ -388,7 +344,6 @@ test "what is turned or laid on it faces out, closed where it should be" {
         var m: Mesh = .{ .gpa = arena.allocator() };
         try plate(&m, "a", skin, .{ 0.9, 0.4 }, .{ .size = .{ 0.6, 0.3 }, .thick = 0.02, .corner = 0.05, .bevel = 0.004, .turn = 0.3 });
         try facesOut(m);
-        // Open below: all round it, and nowhere else.
         try std.testing.expectApproxEqAbs(2 * (0.5 + 0.2) + std.math.tau * 0.05, try openEdge(arena.allocator(), m), 0.02);
         try bolts(&m, "b", skin, .{ 0.7, 0 }, .{ 1.1, 0 }, 3, .{ .radius = 0.01, .high = 0.01, .kind = .hex });
         try facesOut(m);
@@ -408,7 +363,6 @@ fn facesOut(m: Mesh) !void {
     };
 }
 
-/// Metres of edges that only one triangle has.
 fn openEdge(gpa: std.mem.Allocator, m: Mesh) !f32 {
     const Key = [2][3]i32;
     var edges: std.AutoHashMapUnmanaged(Key, i32) = .empty;

@@ -1,15 +1,9 @@
-//! Lookouts, part of the light indoors (rooms.zig): the faces of the cells know a wall's light, not a door frame's or a
-//! sleeve's. Lookouts stand on what the picture shows, a few to each tile of it, for as long as it does, look all ways through
-//! the cells, and keep what they found from frame to frame (shaders/lookouts.slang); the gather takes each pixel's light from those about
-//! it, for the pixel's own facing, and the shading turns that by the normal map. What none of them knows the faces do.
-
 const std = @import("std");
 const gpu = @import("../gpu.zig");
 const render = @import("renderer.zig");
 const rooms = @import("rooms.zig");
 const sky = @import("sky.zig");
 
-/// Mirrored by shaders/rooms.slang, and `tileOf` by shaders/shared.slang.
 const slots = 2;
 const most = 160 * 90 * slots;
 const ways = 64;
@@ -20,12 +14,9 @@ fn tileOf(scene: [2]u32, least: u32) u32 {
 }
 
 pub const Lookouts = struct {
-    /// This frame's and the last one's, by turns, as is `ways`.
     places: gpu.Buffer,
     ways: gpu.Buffer,
-    /// Which of the last frame's lookouts a tile takes over; all zero between frames.
     claims: gpu.Buffer,
-    /// What the gather reads.
     looks: gpu.Buffer,
     pipelines: struct { keep: gpu.ComputePipeline, place: gpu.ComputePipeline, look: gpu.ComputePipeline, share: gpu.ComputePipeline, show: gpu.RenderPipeline },
     groups: ?struct { keep: gpu.BindGroup, place: gpu.BindGroup, look: gpu.BindGroup, share: gpu.BindGroup, show: gpu.BindGroup } = null,
@@ -33,7 +24,6 @@ pub const Lookouts = struct {
     const place_bindings = [_]gpu.Binding{ .uniform, .uniform, .texture, .storage, .storage, .texture, .storage, .storage, .storage };
     const look_bindings = [_]gpu.Binding{ .uniform, .uniform, .texture, .texture } ++ rooms.Rooms.bindings ++ [_]gpu.Binding{ .storage, .storage, .storage } ++ sky.own_bindings;
     const share_bindings = [_]gpu.Binding{.uniform} ++ rooms.Rooms.bindings ++ [_]gpu.Binding{ .storage, .storage, .uniform, .storage };
-    /// What the gather takes, after its own and the cells'.
     pub const bindings = [_]gpu.Binding{.storage};
 
     pub fn init(d: *gpu.Device) !Lookouts {
@@ -57,12 +47,10 @@ pub const Lookouts = struct {
         };
     }
 
-    /// For `bindings`.
     pub fn resources(self: *const Lookouts) [bindings.len]gpu.Resource {
         return .{.{ .buffer = self.looks }};
     }
 
-    /// Makes the groups, again when what they hold is new.
     pub fn bind(self: *Lookouts, r: *render.Renderer, near: *const rooms.Rooms, grid: gpu.Buffer) !void {
         const d = r.device;
         const st = r.stream.?;
@@ -80,7 +68,6 @@ pub const Lookouts = struct {
         };
     }
 
-    /// Finds the frame's light, once the cells have theirs and the indirect light's uniform is written.
     pub fn draw(self: *const Lookouts, r: *render.Renderer, frame: *gpu.Frame, scene: [2]u32, tile: u32) void {
         const side = tileOf(scene, tile);
         const count = (std.math.divCeil(u32, scene[0], side) catch unreachable) * (std.math.divCeil(u32, scene[1], side) catch unreachable);
@@ -97,7 +84,6 @@ pub const Lookouts = struct {
         }
     }
 
-    /// Lays what the shading reads of them beside the gathered light.
     pub fn show(self: *const Lookouts, pass: *gpu.RenderPass) void {
         pass.setPipeline(self.pipelines.show);
         pass.setBindGroup(self.groups.?.show);

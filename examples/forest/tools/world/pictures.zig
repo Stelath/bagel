@@ -1,8 +1,3 @@
-//! `world-pictures <output folder> [--seed N] [--size metres]`: generates a world like `world` does
-//! and draws trial pictures of it as PPM files (relief, slope, flow, every density map, the placement, a
-//! close crop and software-rendered views from the ground, a hilltop and the air). For judging the
-//! generator by eye; nothing the engine reads. Built only by `zig build world-pictures`.
-
 const std = @import("std");
 const world = @import("world.zig");
 const check = @import("check.zig");

@@ -1,5 +1,3 @@
-//! Paving for a cartoon: fat rounded stones in clear flat colours, a light rim, a few bold cracks and no grain at all.
-
 const material = @import("material");
 const smooth = material.smooth;
 const mix = material.mix;

@@ -1,25 +1,13 @@
-//! Block compression for the bake: BC7 in mode 6 for colour and metallic-roughness, BC5 for normal maps. Each
-//! 4x4 block is encoded on its own in integer arithmetic only, so the bytes are the same on every machine and
-//! whichever thread encodes it. The decoders, which the engine also uses, are in src/render/baked.zig.
-
 const std = @import("std");
 const baked = @import("baked");
 
-/// What the texels are read for, which the encoder spends its precision on.
 pub const Use = struct {
-    /// BC7: the channels a shader reads; the others may come back as anything. BC5 keeps red and green.
     channels: [4]bool = .{ true, true, true, true },
-    /// BC7: the alpha an alpha test compares with; the encoder avoids moving a texel's alpha across it, so the
-    /// test keeps its coverage.
     alpha_threshold: ?u8 = null,
 };
 
-/// Threads one level is encoded on at most.
 const max_threads = 16;
 
-/// Encodes one level of `w` x `h` RGBA texels into `out`, `format`'s blocks row by row; a level smaller than
-/// a block repeats its last row and column to fill one. Rows of blocks are shared out among threads. Returns the
-/// squared error per channel read, over the level's own texels.
 pub fn encodeLevel(format: baked.Format, pixels: []const u8, w: u32, h: u32, out: []u8, use: Use) [4]u64 {
     const rows = (h + 3) / 4;
     const threads: u32 = @intCast(@min(rows, max_threads, std.Thread.getCpuCount() catch 1));
@@ -45,7 +33,6 @@ const Rows = struct {
     h: u32,
     out: []u8,
     use: Use,
-    /// The rows of blocks to encode.
     first: u32,
     end: u32,
 
@@ -70,7 +57,6 @@ const Rows = struct {
     }
 };
 
-/// An endpoint of BC7 mode 6: 7 bits a channel and the low bit shared by all four.
 const Endpoint = struct { high: [4]u8, low: u1 };
 
 fn expand(e: Endpoint) [4]i32 {
@@ -81,9 +67,6 @@ fn expand(e: Endpoint) [4]i32 {
 
 const Fit = struct { ends: [2]Endpoint, indices: [16]u4, err: u64 };
 
-/// One block in mode 6: endpoints first at the two texels farthest apart along the principal axis of the
-/// channels read, then refitted by least squares to the indices twice; each candidate tried with all four
-/// choices of shared bits.
 fn bc7(texels: [16][4]u8, use: Use) [16]u8 {
     var mask: [4]i64 = undefined;
     for (&mask, use.channels) |*m, c| m.* = @intFromBool(c);
@@ -91,7 +74,6 @@ fn bc7(texels: [16][4]u8, use: Use) [16]u8 {
     for (texels) |t| for (&sum, t) |*s, c| {
         s.* += c;
     };
-    // 16 times each texel's offset from the mean, and their covariance.
     var offsets: [16][4]i64 = undefined;
     var cov: [4][4]i64 = @splat(@splat(0));
     for (texels, &offsets) |t, *o| {
@@ -100,7 +82,6 @@ fn bc7(texels: [16][4]u8, use: Use) [16]u8 {
             cov[a][b] += o[a] * o[b];
         };
     }
-    // Power iteration from the channel that varies most, rescaled each step to stay within 13 bits.
     var axis: [4]i64 = @splat(0);
     var widest: usize = 0;
     for (0..4) |c| if (cov[c][c] > cov[widest][widest]) {
@@ -142,20 +123,14 @@ fn toI32(t: [4]u8) [4]i32 {
     return .{ t[0], t[1], t[2], t[3] };
 }
 
-/// The endpoint with shared bit `low` nearest `v`.
 fn quantize(v: [4]i32, low: u1) Endpoint {
     var e: Endpoint = .{ .high = undefined, .low = low };
     for (&e.high, v) |*h, x| h.* = @intCast(std.math.clamp(@divFloor(x - low + 1, 2), 0, 127));
     return e;
 }
 
-/// What crossing the alpha threshold costs a texel, as an error of 64 in one channel would.
 const crossing_penalty = 64 * 64;
 
-/// The indices that best fit the channels `mask` keeps of `texels` to the palette of `ends`, and the squared
-/// error they leave, plus `crossing_penalty` for each texel whose alpha lands on the other side of
-/// `alpha_threshold`. Each texel's index is estimated from its projection on the line between the endpoints,
-/// then it and its two neighbours are tried.
 fn evaluate(texels: [16][4]u8, ends: [2]Endpoint, mask: [4]i64, alpha_threshold: ?u8) Fit {
     const e0 = expand(ends[0]);
     const e1 = expand(ends[1]);
@@ -198,8 +173,6 @@ fn evaluate(texels: [16][4]u8, ends: [2]Endpoint, mask: [4]i64, alpha_threshold:
     return fit;
 }
 
-/// Endpoints that minimise the squared error for `indices`, by least squares per channel, rounded and clamped;
-/// null when every texel has the same weight.
 fn refit(texels: [16][4]u8, indices: [16]u4) ?[2][4]i32 {
     var aa: i64 = 0;
     var ab: i64 = 0;
@@ -227,13 +200,10 @@ fn refit(texels: [16][4]u8, indices: [16]u4) ?[2][4]i32 {
     return ends;
 }
 
-/// n / d to the nearest integer, d > 0.
 fn divRound(n: i64, d: i64) i64 {
     return @divFloor(2 * n + d, 2 * d);
 }
 
-/// The mode 6 block of `fit`. The first texel's index is stored without its top bit, so when that bit is set the
-/// endpoints are swapped and every index flipped, which gives the same palette in reverse.
 fn pack(fit: Fit) [16]u8 {
     var ends = fit.ends;
     var indices = fit.indices;
@@ -253,7 +223,6 @@ fn pack(fit: Fit) [16]u8 {
     return block;
 }
 
-/// Red and green, each as BC4.
 fn bc5(texels: [16][4]u8) [16]u8 {
     var r: [16]u8 = undefined;
     var g: [16]u8 = undefined;
@@ -264,8 +233,6 @@ fn bc5(texels: [16][4]u8) [16]u8 {
     return bc4(r) ++ bc4(g);
 }
 
-/// One channel's block: the best of the eight-value palette between the extremes moved inwards by up to 3 each,
-/// and the six-value palette with 0 and 255 between the extremes of the other values.
 fn bc4(v: [16]u8) [8]u8 {
     const lo = std.mem.min(u8, &v);
     const hi = std.mem.max(u8, &v);
@@ -273,7 +240,6 @@ fn bc4(v: [16]u8) [8]u8 {
     for (0..4) |a| for (0..4) |b| {
         const r0 = @as(i32, hi) - @as(i32, @intCast(a));
         const r1 = @as(i32, lo) + @as(i32, @intCast(b));
-        // Within 0 to 255 whenever r0 > r1, since lo <= r1 < r0 <= hi.
         if (r0 <= r1) continue;
         const fit = bc4Fit(v, @intCast(r0), @intCast(r1));
         if (fit.err < best.err) best = fit;
@@ -315,7 +281,6 @@ fn bc4Fit(v: [16]u8, r0: u8, r1: u8) struct { block: [8]u8, err: u32 } {
 
 const testing = std.testing;
 
-/// The largest difference in any channel between `texels` and their block after a round trip through `format`.
 fn roundTrip(format: baked.Format, texels: [16][4]u8) u8 {
     var block: [16]u8 = undefined;
     _ = encodeLevel(format, std.mem.sliceAsBytes(&texels), 4, 4, &block, .{});
@@ -340,14 +305,11 @@ test "known blocks survive a round trip within a stated error" {
         two_colour[i] = if ((i % 4 + i / 4) % 2 == 0) .{ 201, 31, 61, 255 } else .{ 21, 181, 91, 255 };
         alpha_ramp[i] = .{ 60, 120, 30, s };
     }
-    // BC7 mode 6: a flat colour comes within 1 (the shared low bit), two colours whose channels are all odd
-    // exactly, ramps across the whole range within 3 (the weights are not evenly spaced). Measured: 1, 0, 3, 3, 3.
     try testing.expect(roundTrip(.bc7_unorm, flat) <= 1);
     try testing.expectEqual(@as(u8, 0), roundTrip(.bc7_unorm, two_colour));
     try testing.expect(roundTrip(.bc7_unorm, gradient) <= 3);
     try testing.expect(roundTrip(.bc7_unorm, reversed) <= 3);
     try testing.expect(roundTrip(.bc7_unorm, alpha_ramp) <= 3);
-    // BC5: flat and two values exactly, a ramp over 0 to 255 within half a step of 8 values. Measured: 0, 0, 14.
     flat[0] = flat[1];
     try testing.expectEqual(@as(u8, 0), roundTrip(.bc5_unorm, flat));
     try testing.expectEqual(@as(u8, 0), roundTrip(.bc5_unorm, two_colour));
@@ -356,7 +318,6 @@ test "known blocks survive a round trip within a stated error" {
 
 test "encoding is deterministic: a fixed hash" {
     const gpa = testing.allocator;
-    // 64 x 36 texels of integer noise over smooth ramps, so no float rounding enters the input.
     const w = 64;
     const h = 36;
     var pixels: [w * h * 4]u8 = undefined;

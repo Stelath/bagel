@@ -1,6 +1,3 @@
-//! What feet and frost leave of fallen leaves on a path: torn bits, most of them bleached, and small stones among them. A
-//! metre of it.
-
 const std = @import("std");
 const plant = @import("plant");
 const material = @import("material");
@@ -23,7 +20,6 @@ pub fn make(p: *plant.Plant) !void {
         const turn = p.between(0, std.math.tau);
         const out = plant.V{ @cos(turn), 0, @sin(turn) } * plant.splat(0.55 * @sqrt(p.random.float(f32)));
         const first = p.mesh.positions.items.len;
-        // Many small and few large, as with all that breaks.
         const size = std.math.pow(f32, p.random.float(f32), 2.2);
         const stone = i % 6 == 0;
         if (stone) {
@@ -35,7 +31,6 @@ pub fn make(p: *plant.Plant) !void {
         }
         var low: f32 = 1;
         for (p.mesh.positions.items[first..]) |q| low = @min(low, q[1]);
-        // Stones are trodden in.
         const lift = if (stone) 0.6 * low else 0.0008 - low;
         for (p.mesh.positions.items[first..]) |*q| q.* = @as(plant.V, q.*) + out + plant.V{ 0, lift, 0 };
     }
