@@ -661,5 +661,5 @@ test "per-region counts agree with the kind totals" {
 }
 
 test {
-    _ = falling;
+    _ = waterfall_paths;
 }
