@@ -23,6 +23,7 @@ To plant a clearing of your own, start from three files: `clearing_ground.zig` s
 | `scrub_oak` | grow a thicket with the same crown |
 | `oak_thicket` | grow a clump of crooked stems, with dead twigs inside and leaves in tufts |
 | `heath` | make a low carpet of needled shoots, green or gone to rust by `-Dwilt` |
+| `mesquite` | make another thicket of the same file by its colours and leaves |
 | `scrub`, `sumac` | build bushes of the dry coast from their stems |
 | `ivy` | let one plant climb another, here a dead tree |
 | `fern` | cut leaflets deep and set them in two ranks |

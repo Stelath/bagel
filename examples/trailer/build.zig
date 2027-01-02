@@ -44,13 +44,15 @@ pub fn build(b: *std.Build) void {
                     mesh.materials = ours(b, "../materials/materials", made[1], if (std.mem.eql(u8, mesh.name, "crack")) 4096 else 2048);
                 };
                 if (std.mem.eql(u8, mesh.name, "spruce_snow")) mesh.materials = ours(b, "../materials/materials", &.{"settled_snow"}, 4096);
-                if (std.mem.eql(u8, mesh.name, "ramps")) {
-                    mesh.materials = ours(b, "materials", &.{ "ramp_mat", "ramp_mat_raised" }, 4096);
+                const yard = std.mem.startsWith(u8, mesh.name, "yard_ramps");
+                if (yard or std.mem.eql(u8, mesh.name, "ramps")) {
+                    mesh.materials = ours(b, "materials", if (yard) &.{"ramp_mat"} else &.{ "ramp_mat", "ramp_mat_raised" }, 4096);
                     mesh.wood_error = 0.25;
                 }
-                for ([_][]const u8{ "lot", "heap", "horizon", "takeoff" }) |name| if (std.mem.eql(u8, mesh.name, name)) {
+                for ([_][]const u8{ "lot", "heap", "horizon", "takeoff", "yard_lot", "yard_bank" }) |name| if (std.mem.eql(u8, mesh.name, name)) {
                     mesh.materials = soil;
                 };
+                if (std.mem.eql(u8, mesh.name, "yard_town")) mesh.materials = soil[0..1];
                 if (std.mem.eql(u8, mesh.name, "night_moto_steer")) continue;
                 if (std.mem.eql(u8, mesh.name, "cockpit_deck")) mesh.materials = ours(b, "../materials/materials", &.{"cloud_deck"}, 4096);
                 meshes.append(b.allocator, mesh) catch @panic("OOM");
@@ -70,7 +72,7 @@ pub fn build(b: *std.Build) void {
         }) })).addOutputDirectoryArg("bike");
         meshes.append(b.allocator, .{ .name = "night_moto_steer", .source = bike.path(b, "bars.gltf"), .materials = ours(b, "materials", &.{ "moto_plastic", "moto_rubber", "moto_lcd", "dark_metal", "bare_metal", "old_brass" }, 1024) }) catch @panic("OOM");
         meshes.append(b.allocator, bagel.makePlant(b, "lot_tree", b.path("../plants/plants/oak_young.zig"), .{ .seed = 3 })) catch @panic("OOM");
-        meshes.append(b.allocator, bagel.makePlant(b, "lot_scrub", b.path("../plants/plants/scrub_oak.zig"), .{ .seed = 4 })) catch @panic("OOM");
+        meshes.append(b.allocator, bagel.makePlant(b, "lot_scrub", b.path("../plants/plants/mesquite.zig"), .{ .seed = 4 })) catch @panic("OOM");
         std.mem.sort(bagel.MeshSource, meshes.items, {}, struct {
             fn less(_: void, x: bagel.MeshSource, y: bagel.MeshSource) bool {
                 return std.mem.lessThan(u8, x.name, y.name);

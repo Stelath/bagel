@@ -44,7 +44,7 @@ pub fn lay(m: material.Maker, strands: bool) !material.Surface {
         const middle = smooth(0.34, 0.05, @abs(x - (line[0] + line[1]) / 2));
         const stain = smooth(0.4, 3.2, 0.5 * spots[i] + 0.9 * ridden[i] + 1.2 * middle);
         const foot = smooth(5.2, 2.2, y);
-        const ridden_in: material.Color = if (strands) .{ 1, 1, 1 } else mix(.{ 0.36, 0.53, 0.79 }, .{ 0.64, 0.92, 1.20 }, foot);
+        const ridden_in: material.Color = if (strands) .{ 1, 1, 1 } else mix(.{ 0.29, 0.57, 1.22 }, .{ 0.58, 0.94, 1.38 }, foot);
         bare = mix(bare, .{ 0.46, 0.456, 0.42 }, painted);
         dust = lerp(dust, 0.04 + 0.45 * stain + 0.02 * grain[i], painted);
         c.* = mix(bare, .{ 0.094, 0.076, 0.082 }, smooth(0, 1, dust) * 0.62);
@@ -64,7 +64,7 @@ pub fn lay(m: material.Maker, strands: bool) !material.Surface {
         const joint = smooth(0.005, 0.002, @abs(x - (line[0] + line[1]) / 2 + 0.02));
         c.* = shade(c.*, 1 - 0.35 * joint);
     }
-    m.scatter(.{ .density = 6, .size = .{ 0.034, 0.020 }, .smallest = 0.25, .fine = 2.5, .seed = 9 }, Chip{ .s = out });
+    m.scatter(.{ .density = 16, .size = .{ 0.018, 0.012 }, .smallest = 0.25, .fine = 2.5, .seed = 9 }, Chip{ .s = out });
     return out;
 }
 

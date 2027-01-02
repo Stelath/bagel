@@ -333,13 +333,16 @@ pub fn dryTrail(s: *Stage) !void {
     if (try bicycle.add(s, "road_bike", "road_ride", 0)) s.move = W.move;
 }
 
-fn ramps(s: *Stage, right: f32, up: f32) !void {
+const at_foot = [_][]const u8{ "lot", "heap", "ramps", "crane", "horizon" };
+const yard = [_][]const u8{ "yard_lot", "yard_bank", "yard_ramps", "yard_crane", "yard_town" };
+
+fn ramps(s: *Stage, right: f32, up: f32, models: []const []const u8) !void {
     s.sun(right, up, .clear);
     s.environment.exposure -= 0.5;
     s.app.renderer.steps.bounce.settings.ray_detail = 0.0002;
     s.app.renderer.steps.shadows.settings.contact = true;
     s.environment.lens.sharpen = 1;
-    for ([_][]const u8{ "lot", "heap", "ramps", "crane", "horizon" }) |name| if (!try s.use(name, .ground, place.still)) return;
+    for (models) |name| if (!try s.use(name, .ground, place.still)) return;
     for (0..150) |k| {
         const i: i32 = @intCast(k);
         const a = std.math.tau * @as(f32, @floatFromInt(i)) / 150 + 0.04 * stage.hash(i, 1);
@@ -410,10 +413,11 @@ pub fn rampRider(s: *Stage) !void {
 
 const dusk = [2]f32{ 155, 5.1 };
 
-fn evening(s: *Stage) !void {
-    try ramps(s, dusk[0], dusk[1]);
+fn evening(s: *Stage, models: []const []const u8) !void {
+    try ramps(s, dusk[0], dusk[1], models);
     s.environment.exposure -= 0.054;
     s.environment.atmosphere.mie_scattering = 18.4e-6;
+    s.environment.atmosphere.rayleigh_scattering[0] *= 0.7;
     s.environment.sky_light = 2.9;
     s.environment.grade = .{ .white = .{ 0.687, 1, 0.691 }, .mix = .{ .{ 1.663, -0.083, -0.580 }, .{ 0.103, 1.009, -0.112 }, .{ -0.249, 0.294, 0.956 } }, .slope = .{ 0.884, 1.095, 1.191 }, .offset = .{ 0.0150, 0.0396, 0.1756 }, .power = .{ 0.916, 1.547, 2.479 }, .saturation = 0.809 };
 }
@@ -449,12 +453,13 @@ fn himself(s: *Stage) !bool {
     if (!try moto.add(s, "night_moto", null, 0)) return false;
     s.movers[4] = try s.addAt(try s.model("night_shade") orelse return false, place.still);
     for (s.movers[5..7], [_][]const u8{ "night_arms_left", "night_arms_right" }) |*m, name| m.* = try s.addAt(try worn(s, name) orelse return false, place.still);
+    s.movers[7] = try s.addAt(try s.model("night_lid") orelse return false, place.still);
     return true;
 }
 
 fn rides(s: *Stage, bike: bagel.Instance, rolled: f32, steer: f32) !void {
     try moto.put(s, 0, bike, rolled, steer);
-    try shadowed(s, s.movers[4], bike);
+    for ([_]usize{ s.movers[4], s.movers[7] }) |m| try shadowed(s, m, bike);
     for (s.movers[5..7]) |m| try s.put(m, on(s.parts.items[s.movers[1]].at, .{ 0, 0.029, -0.018 }, stage.no_turn));
 }
 
@@ -465,7 +470,7 @@ fn climbing(x: f32, up: f32, roll: f32) bagel.Instance {
 }
 
 pub fn rampFoot(s: *Stage) !void {
-    try evening(s);
+    try evening(s, &at_foot);
     s.turns = &.{};
     s.keys = &.{ .{ .frame = 0, .at = .{ 1.217, 1.699, 1.932 }, .yaw = -22.83, .pitch = -4.28, .roll = -5.22 }, .{ .frame = 4, .at = .{ 1.008, 1.699, 1.666 }, .yaw = -22.10, .pitch = -2.51, .roll = -5.02 }, .{ .frame = 8, .at = .{ 0.826, 1.693, 1.411 }, .yaw = -21.53, .pitch = -0.78, .roll = -4.78 }, .{ .frame = 12, .at = .{ 0.662, 1.690, 1.183 }, .yaw = -20.98, .pitch = 1.06, .roll = -4.60 }, .{ .frame = 16, .at = .{ 0.523, 1.698, 0.979 }, .yaw = -20.54, .pitch = 2.92, .roll = -4.35 }, .{ .frame = 20, .at = .{ 0.401, 1.700, 0.786 }, .yaw = -20.14, .pitch = 4.79, .roll = -4.11 }, .{ .frame = 24, .at = .{ 0.304, 1.700, 0.606 }, .yaw = -19.99, .pitch = 6.27, .roll = -3.89 }, .{ .frame = 28, .at = .{ 0.230, 1.697, 0.440 }, .yaw = -20.04, .pitch = 7.45, .roll = -3.71 }, .{ .frame = 32, .at = .{ 0.182, 1.697, 0.298 }, .yaw = -20.24, .pitch = 8.53, .roll = -3.48 }, .{ .frame = 33, .at = .{ 0.174, 1.699, 0.265 }, .yaw = -20.32, .pitch = 8.79, .roll = -3.42 } };
     if (!try himself(s)) return;
@@ -482,20 +487,47 @@ pub fn rampFoot(s: *Stage) !void {
 }
 
 pub fn rampWide(s: *Stage) !void {
-    try ramps(s, 100, 47);
-    s.environment.exposure -= 0.31;
+    s.sun(118, 36.5, .clear);
+    s.environment.atmosphere.rayleigh_scattering *= V{ 0.4, 0.72, 0.95 };
+    s.environment.lens.glare = 0.06;
+    s.environment.exposure -= 0.81;
+    s.app.renderer.steps.shadows.settings.contact = true;
+    s.environment.lens.sharpen = 1;
     s.environment.grade = .{ .white = .{ 0.88, 1, 1.05 }, .mix = .{ .{ 0.994, 0.120, -0.148 }, .{ -0.077, 1.061, -0.020 }, .{ -0.209, 0.026, 1.124 } }, .saturation = 1.05, .power = @splat(1.12) };
-    try crowd(s);
-    s.keys = &.{ .{ .at = .{ -34, 3.48, 17.1 }, .yaw = 45.6, .pitch = 7.4, .roll = -2.2 }, .{ .frame = 52, .at = .{ -31.45, 3.5, 14.6 }, .yaw = 45.6, .pitch = 7.4, .roll = -2.2 } };
+    for (yard) |name| if (!try s.use(name, .ground, place.still)) return;
+    for (0..260) |k| {
+        const i: i32 = @intCast(k);
+        const belt = k < 200;
+        const at: V = if (belt) .{ -30 - 50 * @abs(stage.hash(i, 1)) - 1.5 * stage.hash(i, 5), -0.3, -64 - 34 * @abs(stage.hash(i, 2)) } else .{ 220 * stage.hash(i, 1) + 60, -0.4, -190 - 60 * @abs(stage.hash(i, 2)) };
+        _ = try s.use("lot_scrub", .ground, .{ .position = at, .scale = (if (belt) @as(f32, 1.25) else 1.6) + 0.45 * stage.hash(i, 3), .rotation = turned(180 * stage.hash(i, 4), 0, 0) });
+    }
+    for ([_][3]f32{ .{ -26.6, -9.9, 0.16 }, .{ -36.5, -28.4, 0.2 }, .{ -34, -11, 0.12 }, .{ -33, -58, 0.3 }, .{ -28, -62, 0.25 }, .{ 40, 20, 0.35 }, .{ 48, 28, 0.4 }, .{ 53, 34, 0.4 } }, 0..) |b, k|
+        _ = try s.use("lot_scrub", .ground, .{ .position = .{ b[0], -0.05, b[1] }, .scale = b[2], .rotation = turned(77 * @as(f32, @floatFromInt(k)), 0, 0) });
+    for ([_]struct { []const u8, f32, f32, f32 }{ .{ "car_white", -17.3, -61.1, 80 }, .{ "car_white", -15.2, -66, 70 }, .{ "car_dark", -11.8, -57.3, 95 }, .{ "car_dark", -20.4, -65, 60 }, .{ "car_white", -9.4, -68, 20 }, .{ "car_dark", -7.2, -64, 15 }, .{ "car_white", -4.4, -70, 10 }, .{ "car_red", -22.6, -66.5, 85 }, .{ "car_white", 34.5, 5.4, 80 }, .{ "car_dark", 36.5, 1.2, 85 }, .{ "car_dark", 62, 24, 20 }, .{ "car_dark", 66, 31, 20 } }) |v|
+        _ = try s.use(v[0], .ground, .{ .position = .{ v[1], 0, v[2] }, .scale = 1, .rotation = turned(v[3], 0, 0) });
+    const kinds = [_][]const u8{ "car_white", "car_dark", "car_red", "car_white", "car_dark", "van", "car_white", "car_dark", "truck" };
+    for (0..190) |k| {
+        const i: i32 = @intCast(k);
+        if (stage.hash(i, 9) > 0.5) continue;
+        const row: f32 = @floatFromInt(k % 4);
+        _ = try s.use(kinds[@intFromFloat(@abs(stage.hash(i, 3)) * 8.99)], .ground, .{ .position = .{ 118 + 7.5 * row, -0.25, -95 + 2.7 * @as(f32, @floatFromInt(k / 4)) }, .scale = 1, .rotation = turned(90 + 5 * stage.hash(i, 6), 0, 0) });
+    }
+    for (0..26) |k| {
+        const i: i32 = @intCast(k);
+        const at: V = if (k == 0) .{ 2.7, 0, 1.6 } else if (k == 1) .{ 3.3, 0.84, -2.83 } else .{ 41.5 + 0.43 * 0.9 * @as(f32, @floatFromInt(k)) + 1.2 * stage.hash(i, 31), 0, 10 + 0.9 * @as(f32, @floatFromInt(k)) + stage.hash(i, 32) };
+        _ = try s.use(([_][]const u8{ "watcher_a", "watcher_b", "watcher_c", "watcher_d" })[k % 4], .ground, .{ .position = at, .scale = 1 + 0.06 * stage.hash(i, 33), .rotation = turned(180 * stage.hash(i, 34), 0, 0) });
+    }
+    s.turns = &.{};
+    s.keys = &.{ .{ .at = .{ -28.31, 4.70, 8.63 }, .yaw = 51.63, .pitch = 6.70, .roll = 0.91 }, .{ .frame = 52, .at = .{ -25.00, 6.84, 7.25 }, .yaw = 50.16, .pitch = 5.66, .roll = 1.82 } };
 }
 
 pub fn rampLeap(s: *Stage) !void {
-    try evening(s);
+    try evening(s, &at_foot);
     try crowd(s);
     s.turns = &.{};
-    s.keys = &.{ .{ .at = .{ -0.51, 2.38, 19.7 }, .yaw = -1.2, .pitch = -12, .roll = -4 }, .{ .frame = 4, .at = .{ -0.51, 2.38, 15.4 }, .yaw = -1.2, .pitch = -11, .roll = -4 }, .{ .frame = 9, .at = .{ -0.51, 2.38, 10.0 }, .yaw = -1.2, .pitch = -9, .roll = -5 }, .{ .frame = 16, .at = .{ -0.51, 2.38, 2.47 }, .yaw = -1.2, .pitch = -4.4, .roll = -10.5 }, .{ .frame = 26, .at = .{ -0.92, 5.46, -5.97 }, .yaw = -14, .pitch = 13.1, .roll = -17.4 }, .{ .frame = 34, .at = .{ -2.0, 9.8, -8.8 }, .yaw = -31.7, .pitch = 1.1, .roll = -27.9 }, .{ .frame = 40, .at = .{ -2.7, 12.8, -9.7 }, .yaw = -36.7, .pitch = 3.9, .roll = -38.7 }, .{ .frame = 48, .at = .{ -3.4, 15.4, -10.2 }, .yaw = -49.3, .pitch = 1.2, .roll = -60.8 }, .{ .frame = 64, .at = .{ -4.6, 21.2, -11.3 }, .yaw = -60.4, .pitch = -13, .roll = -99.7 }, .{ .frame = 78, .at = .{ -6.2, 25.2, -11 }, .yaw = -68, .pitch = -23.5, .roll = -131.2 } };
+    s.keys = &.{ .{ .frame = -12, .at = .{ -0.51, 2.38, 32.6 }, .yaw = -1.2, .pitch = -12, .roll = -4 }, .{ .frame = -8, .at = .{ -0.51, 2.38, 28.3 }, .yaw = -1.2, .pitch = -12, .roll = -4 }, .{ .frame = -4, .at = .{ -0.51, 2.38, 24.0 }, .yaw = -1.2, .pitch = -12, .roll = -4 }, .{ .at = .{ -0.51, 2.38, 19.7 }, .yaw = -1.2, .pitch = -12, .roll = -4 }, .{ .frame = 4, .at = .{ -0.51, 2.38, 15.4 }, .yaw = -1.2, .pitch = -11, .roll = -4 }, .{ .frame = 9, .at = .{ -0.51, 2.38, 10.0 }, .yaw = -1.2, .pitch = -9, .roll = -5 }, .{ .frame = 16, .at = .{ -0.51, 2.38, 2.47 }, .yaw = -1.2, .pitch = -4.4, .roll = -10.5 }, .{ .frame = 26, .at = .{ -0.92, 5.46, -5.97 }, .yaw = -14, .pitch = 13.1, .roll = -17.4 }, .{ .frame = 34, .at = .{ -2.0, 9.8, -8.8 }, .yaw = -31.7, .pitch = 1.1, .roll = -27.9 }, .{ .frame = 40, .at = .{ -2.7, 12.8, -9.7 }, .yaw = -36.7, .pitch = 3.9, .roll = -38.7 }, .{ .frame = 48, .at = .{ -3.4, 15.4, -10.2 }, .yaw = -49.3, .pitch = 1.2, .roll = -60.8 }, .{ .frame = 64, .at = .{ -4.6, 21.2, -11.3 }, .yaw = -60.4, .pitch = -13, .roll = -99.7 }, .{ .frame = 78, .at = .{ -6.2, 25.2, -11 }, .yaw = -68, .pitch = -23.5, .roll = -131.2 } };
     if (!try himself(s)) return;
-    s.movers[7] = try s.addAt(try s.model("night_arms_rest") orelse return, place.still);
+    s.movers[8] = try s.addAt(try s.model("night_arms_rest") orelse return, place.still);
     s.move = struct {
         fn move(st: *Stage, t: f32) !void {
             const under_him = [_]camera.Key{ .{ .frame = 26, .at = .{ -0.24, -1.77, -0.92 }, .yaw = 23.1, .pitch = 32.8, .roll = 19.4 }, .{ .frame = 34, .at = .{ 0.95, -1.05, -1.2 }, .yaw = 35, .pitch = 58 }, .{ .frame = 40, .at = .{ 1, -1.1, -1 }, .yaw = 48, .pitch = 53 }, .{ .frame = 48, .at = .{ 0.59, -1.36, -0.91 }, .yaw = 62, .pitch = 33.5, .roll = 20.8 }, .{ .frame = 64, .at = .{ 0.4, -1.39, -0.86 }, .yaw = 59.3, .pitch = 25.4, .roll = 39.2 }, .{ .frame = 78, .at = .{ 0.33, -1.52, -0.84 }, .yaw = 59.3, .pitch = 25.4, .roll = 39.2 } };
@@ -504,27 +536,58 @@ pub fn rampLeap(s: *Stage) !void {
             const b = camera.eye(&under_him, &.{}, t);
             const bike: bagel.Instance = if (t < 26) climbing(-0.17 - 0.078 * std.math.clamp(t - 16, 0, 10), up, std.math.clamp(3 + 0.8 * (t - 26), -5, 3)) else .{ .position = e.at + math.rotate(e.turn, b.at), .scale = 1, .rotation = stage.times(e.turn, b.turn) };
             try rides(st, bike, up, 0);
-            try st.put(st.movers[7], bike);
+            try st.put(st.movers[8], bike);
         }
     }.move;
 }
 
+fn heaped(x: f32, z: f32, wide: f32, high: f32) f32 {
+    const r = @sqrt(x * x + z * z) / (0.5 * wide) + 0.25 * stage.noise(0.35 * x, 0.35 * z);
+    return high * stage.smooth(1.1, 0.1, r) * (1 + 0.12 * stage.noise(1.7 * x, 1.7 * z)) - 0.1;
+}
+
 pub fn rampSide(s: *Stage) !void {
-    try evening(s);
-    try crowd(s);
+    try ramps(s, dusk[0], 16, &.{ "yard_lot", "yard_bank", "yard_ramps_dim", "yard_crane", "yard_town" });
+    s.environment.exposure += 0.23;
+    s.environment.grade = .{ .white = .{ 1.07, 1, 1.178 }, .mix = .{ .{ 1.004, 0.002, -0.005 }, .{ 0.003, 0.994, 0.034 }, .{ -0.087, -0.032, 1.01 } }, .slope = .{ 1.148, 1.133, 1.173 }, .offset = .{ 0.0131, 0.008, 0.0205 }, .power = .{ 1.153, 1.152, 1.219 }, .saturation = 1.27 };
     s.turns = &.{};
-    s.keys = &.{.{ .at = .{ -8.39, 0.885, 5.96 }, .yaw = 6.17, .pitch = 33.08, .roll = 4.05 }};
+    s.keys = &.{.{ .at = .{ -10.22, 0.35, 5.33 }, .yaw = 16.81, .pitch = 36.68, .roll = 9.86 }};
+    var heaps = s.shape();
+    try heaps.ground(14.5, -33.5, 50, 90, struct {
+        fn at(x: f32, z: f32) f32 {
+            return heaped(x - 14.5, z + 33.5, 26, 8.4);
+        }
+    }.at);
+    try heaps.ground(37, -12, 40, 90, struct {
+        fn at(x: f32, z: f32) f32 {
+            return heaped(x - 37, z + 12, 15, 1.3);
+        }
+    }.at);
+    _ = try s.add(.{ 0.30, 0.125, 0.05 }, heaps);
+    var lifter = s.shape();
+    try lifter.box(.{ 11, 1.5, -21 }, .{ 2.6, 0.9, 1.6 }, turned(20, 0, 0));
+    try lifter.box(.{ 9.6, 2.7, -21 }, .{ 0.35, 2.8, 0.35 }, turned(20, 0, -20));
+    _ = try s.add(.{ 0.45, 0.012, 0.012 }, lifter);
+    var tyre = s.shape();
+    try tyre.ball(.{ 11.2, 0.62, -20 }, .{ 0.62, 0.62, 0.2 });
+    _ = try s.add(.{ 0.02, 0.02, 0.02 }, tyre);
+    var hub = s.shape();
+    try hub.ball(.{ 11.2, 0.62, -19.9 }, .{ 0.36, 0.36, 0.2 });
+    _ = try s.add(.{ 0.6, 0.55, 0.4 }, hub);
+    if (!try moto.add(s, "night_moto", "night_leap", 5)) return;
+    try moto.put(s, 5, .{ .position = .{ 31, heaped(-6, -2, 15, 1.3), -14 }, .scale = 1, .rotation = turned(-50, 0, 0) }, 0, 0);
     if (!try moto.add(s, "night_moto", "night_leap", 0)) return;
     s.move = struct {
         fn move(st: *Stage, t: f32) !void {
-            const u = t / 40;
-            try moto.put(st, 0, .{ .position = .{ -0.85 - 0.142 * t, 12.51 + 0.509 * t - 0.0049 * t * t, -12 }, .scale = 1, .rotation = stage.times(turned(-30 * u, 72 + 60 * u, 0), turned(0, 0, 25 * u)) }, 0.6 * t, 0);
+            const turn = stage.times(st.eye(t).turn, stage.times(stage.times(turned(0, 0, -33 - 1.4 * @max(t - 6, 0)), turned(0, 90, 0)), turned(0, 0, 25)));
+            const middle: V = .{ -1.71 - 0.121 * t + 0.0005 * t * t, 9.73 + 0.457 * t - 0.0053 * t * t, -7 };
+            try moto.put(st, 0, .{ .position = middle - math.rotate(turn, V{ 0, 0.75, 0 }), .scale = 1, .rotation = turn }, 0.6 * t, 0);
         }
     }.move;
 }
 
 pub fn rampFlip(s: *Stage) !void {
-    try evening(s);
+    try evening(s, &at_foot);
     try crowd(s);
     s.turns = &.{};
     s.keys = &.{ .{ .at = .{ -2, 30, -21 }, .pitch = -66, .yaw = 200, .roll = 14 }, .{ .frame = 57, .at = .{ -3, 28, -23 }, .pitch = -62, .yaw = 204, .roll = 8 } };
