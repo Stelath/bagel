@@ -387,7 +387,8 @@ pub const Tone = extern struct {
     rate: f32,
     most: f32,
     regain: f32 = 0,
-    _pad: [2]u32 = @splat(0),
+    least: f32,
+    middle: f32,
 };
 
 pub const Lens = extern struct {

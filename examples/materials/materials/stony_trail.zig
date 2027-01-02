@@ -13,6 +13,7 @@ pub const Soil = struct {
     dust: material.Color = .{ 0.268, 0.152, 0.080 },
     earth: material.Color = .{ 0.196, 0.110, 0.057 },
     rust: material.Color = .{ 1.25, 0.90, 0.60 },
+    coat: f32 = 0.22,
 };
 
 pub fn make(m: material.Maker) !material.Surface {
@@ -48,7 +49,7 @@ pub fn laid(m: material.Maker, soil: Soil, loose: f32, stones: []const gravel.Ra
     try gravel.stones(m, out, stones, 6);
     for (out.height, bare, out.color, grain, uneven) |h, b, *c, g, u| {
         const up = h - b;
-        if (up > 0) c.* = mix(c.* * soil.rust, shade(soil.dust, 0.95 + 0.08 * g), std.math.clamp(smooth(0.014, 0.001, up) * 0.65 + 0.22 + 0.08 * u, 0, 0.9));
+        if (up > 0) c.* = mix(c.* * soil.rust, shade(soil.dust, 0.95 + 0.08 * g), std.math.clamp(smooth(0.014, 0.001, up) * 0.65 + soil.coat + 0.08 * u, 0, 0.9));
     }
     const open = try m.openness(out.height, 0.015);
     for (out.color, open) |*c, o| c.* = shade(c.*, 0.4 + 0.6 * smooth(0.3, 0.9, o));

@@ -1108,7 +1108,8 @@ struct Tone {
     float rate;
     float most;
     float regain;
-    uint _pad0, _pad1;
+    float least;
+    float middle;
 };
 
 struct Lens {

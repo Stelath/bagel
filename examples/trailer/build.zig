@@ -56,7 +56,7 @@ pub fn build(b: *std.Build) void {
                 meshes.append(b.allocator, mesh) catch @panic("OOM");
             };
         } else |_| std.debug.print("-Dassets: no {s}, so every shot is plain shapes\n", .{folder});
-        for ([_][3][]const u8{ .{ "turf", "turf_other", "plants/turf.zig" }, .{ "turf_rusty", "turf_rusty_other", "plants/turf_rusty.zig" }, .{ "birch_shoot", "birch_shoot_other", "plants/birch_shoot.zig" }, .{ "heather", "heather_other", "plants/heather.zig" }, .{ "straw", "straw_other", "plants/straw.zig" } }) |two| for (two[0..2], 1..) |name, seed|
+        for ([_][3][]const u8{ .{ "turf", "turf_other", "plants/turf.zig" }, .{ "turf_rusty", "turf_rusty_other", "plants/turf_rusty.zig" }, .{ "birch_shoot", "birch_shoot_other", "plants/birch_shoot.zig" }, .{ "heather", "heather_other", "plants/heather.zig" }, .{ "straw", "straw_other", "plants/straw.zig" }, .{ "dry_brush", "dry_brush_other", "plants/dry_brush.zig" }, .{ "bunch_grass", "bunch_grass_other", "plants/bunch_grass.zig" } }) |two| for (two[0..2], 1..) |name, seed|
             meshes.append(b.allocator, bagel.makePlant(b, name, b.path(two[2]), .{ .seed = seed })) catch @panic("OOM");
         for (growth) |g| {
             meshes.append(b.allocator, bagel.makePlant(b, g[0], b.path(b.fmt("{s}{s}.zig", .{ grown, g[1] })), g[2])) catch @panic("OOM");
@@ -161,10 +161,10 @@ const of_ours = [_]struct { []const u8, []const []const u8 }{
     .{ "hump", &.{ "brown_heap", "brown_bank", "brown_way", "straw_sward" } },
     .{ "edge", &.{ "red_earth", "straw_sward" } },
     .{ "trail", &.{ "stony_trail", "stony_bank", "straw_sward" } },
-    .{ "ochre", &.{ "ochre_way", "ochre_bank", "ochre_ledge", "ochre_dug" } },
-    .{ "pebble_a", &.{"stony_trail"} },
-    .{ "pebble_b", &.{"stony_trail"} },
-    .{ "pebble_c", &.{"stony_trail"} },
+    .{ "ochre", &.{ "ochre_way", "ochre_bank", "ochre_ledge" } },
+    .{ "pebble_a", &.{"sandstone_chip"} },
+    .{ "pebble_b", &.{"sandstone_chip"} },
+    .{ "pebble_c", &.{"sandstone_chip"} },
     .{ "crag", &.{ "lichen_rock", "cliff_rock_mossy", "heath_green" } },
     .{ "summit", &.{ "lichen_rock", "cliff_rock_mossy", "heath_rust" } },
 };

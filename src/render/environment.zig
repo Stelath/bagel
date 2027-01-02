@@ -107,6 +107,15 @@ pub const ToneCurve = enum(u32) {
     plain,
 };
 
+pub const Aim = struct {
+    middle: f32,
+    darker: f32 = 0,
+
+    pub fn of(curve: ToneCurve) Aim {
+        return if (curve == .agx_detail) .{ .middle = -3.35, .darker = 0.8 } else .{ .middle = -4.5 };
+    }
+};
+
 pub const Lens = struct {
     glare: f32 = 0,
     aperture: f32 = 0,
@@ -350,6 +359,7 @@ pub const Environment = struct {
     exposure_compensation: f32 = 0,
     follow_scene: f32 = 0,
     follow_most: f32 = 3,
+    follow_aim: ?Aim = null,
     tone_curve: ToneCurve = .agx,
     lens: Lens = .{},
     grade: Grade = .{},

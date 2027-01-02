@@ -55,18 +55,20 @@ pub const bicycle: Machine = .{ .ends = .{ "_steer", "_wheel", "_wheel" }, .bars
 const Piece = enum { jump, hump, edge, trail, ochre };
 const relief align(4) = @embedFile("earth").*;
 const plants = [_]struct { []const u8, f32 }{
-    .{ "sumac", 1.1 },         .{ "scrub", 1.2 },           .{ "scrub_other", 0.6 },
-    .{ "scrub_oak", 1.2 },     .{ "scrub_oak_other", 1.3 }, .{ "scrub", 0.6 },
-    .{ "scrub_other", 0.5 },   .{ "meadow", 0.9 },          .{ "meadow_other", 0.7 },
-    .{ "hay", 0.9 },           .{ "hay_other", 0.8 },       .{ "granite", 0.35 },
-    .{ "granite_other", 0.4 }, .{ "granite", 0.12 },        .{ "mustard", 0.25 },
-    .{ "van", 1 },             .{ "truck", 1 },             .{ "car_white", 1 },
-    .{ "car_dark", 1 },        .{ "pebble_a", 1 },          .{ "pebble_b", 1 },
-    .{ "pebble_c", 1 },        .{ "sumac", 1.0 },           .{ "sumac_other", 0.8 },
-    .{ "scrub", 1.0 },         .{ "scrub_other", 0.7 },     .{ "mustard", 0.7 },
-    .{ "mustard_other", 0.7 }, .{ "oak_gambel", 1 },        .{ "oak_gambel_other", 1 },
-    .{ "sagebrush", 0.6 },     .{ "sagebrush_other", 0.5 }, .{ "straw", 1 },
-    .{ "straw_other", 0.8 },   .{ "oak_low", 1 },           .{ "oak_low_other", 1 },
+    .{ "sumac", 1.1 },           .{ "scrub", 1.2 },           .{ "scrub_other", 0.6 },
+    .{ "scrub_oak", 1.2 },       .{ "scrub_oak_other", 1.3 }, .{ "scrub", 0.6 },
+    .{ "scrub_other", 0.5 },     .{ "meadow", 0.9 },          .{ "meadow_other", 0.7 },
+    .{ "hay", 0.9 },             .{ "hay_other", 0.8 },       .{ "granite", 0.35 },
+    .{ "granite_other", 0.4 },   .{ "granite", 0.12 },        .{ "mustard", 0.25 },
+    .{ "van", 1 },               .{ "truck", 1 },             .{ "car_white", 1 },
+    .{ "car_dark", 1 },          .{ "pebble_a", 1 },          .{ "pebble_b", 1 },
+    .{ "pebble_c", 1 },          .{ "sumac", 1.0 },           .{ "sumac_other", 0.8 },
+    .{ "scrub", 1.0 },           .{ "scrub_other", 0.7 },     .{ "mustard", 0.7 },
+    .{ "mustard_other", 0.7 },   .{ "oak_gambel", 1 },        .{ "oak_gambel_other", 1 },
+    .{ "sagebrush", 0.6 },       .{ "sagebrush_other", 0.5 }, .{ "straw", 1 },
+    .{ "straw_other", 0.8 },     .{ "oak_low", 1 },           .{ "oak_low_other", 1 },
+    .{ "dry_brush", 1 },         .{ "dry_brush_other", 1 },   .{ "bunch_grass", 1 },
+    .{ "bunch_grass_other", 1 },
 };
 const samples = 384;
 var ground: []const f32 = &.{};
@@ -142,6 +144,8 @@ pub fn ochreRidge(s: *Stage) !void {
     s.environment.seconds = 29_000;
     s.environment.lens.shutter = 1.0 / 100.0;
     s.environment.exposure -= 0.9;
+    s.environment.follow_scene = 0.6;
+    s.environment.follow_aim = .{ .middle = -1.6, .darker = 1 };
     s.environment.grade.saturation = 1.12;
     s.environment.grade.power = @splat(1.15);
     if (!try earth(s, .ochre)) return;
@@ -161,27 +165,28 @@ pub fn ochreRidge(s: *Stage) !void {
             }
             b.rotation = turned(std.math.atan2(way[0], -way[2]) / std.math.rad_per_deg, std.math.atan2(way[1], @sqrt(way[0] * way[0] + way[2] * way[2])) / std.math.rad_per_deg, 0);
             const flown = (t - left) / 30;
-            if (flown <= 0) return b;
-            const up = rolling(aside, height, -pace * left).position[1] + 5.7 * flown - 4.905 * flown * flown;
-            if (up <= b.position[1]) return b;
-            b.position[1] = up;
-            b.rotation = turned(0, 36 - 34 * flown, -15 * @sin(std.math.pi * @min(flown / 1.3, 1)));
-            return b;
+            const up = rolling(aside, height, -pace * left).position[1] + 4.4 * flown - 4.905 * flown * flown;
+            if (flown > 0 and up > b.position[1]) {
+                b.position[1] = up;
+                b.rotation = turned(0, 29 - 27 * flown, -15 * @sin(std.math.pi * @min(flown / 1.3, 1)));
+            }
+            return on(b, V{ 0, 0.14, 0.02 }, turned(0, 14, 0));
         }
         fn move(st: *Stage, t: f32) !void {
             try cycle.put(st, 0, bike(t), pace * t, 0);
         }
     };
     s.turns = &.{};
-    const rolls = [_]f32{ 6, 8, 11, 19, 27, 33, 38, 42, 45, 41, 31, 19, 9, 3, 2, 7, 8, 8 };
+    const rolls = [_]f32{ 10, 12, 14, 20, 27, 33, 38, 42, 45, 41, 31, 19, 9, 3, 2, 7, 8, 8 };
     const pitches = [_]f32{ -10, -10, -11, -13, -16, -19, -22, -24, -25, -24, -21, -18, -15, -14, -15, -17, -17, -17 };
     const yaws = [_]f32{ 0, 0, 0, 0, 0, 2, 5, 8, 10, 7, 0, -8, -14, -17, -17, -17, -17, -17 };
     _ = try s.use("mesa", .ground, place.still);
+    _ = try s.use("windmill", .ground, .{ .position = .{ 3.4, height(3.4, -18), -18 }, .scale = 1.7, .rotation = turned(-75, 0, 0) });
     const keys = try s.a.alloc(stage.Key, rolls.len);
     for (keys, rolls, pitches, yaws, 0..) |*k, roll, pitch, yaw, i| {
         const t = 5 * @as(f32, @floatFromInt(i));
         const b = W.bike(t);
-        k.* = .{ .frame = t, .at = b.position + math.rotate(b.rotation, V{ 0, 1.66, 0.10 }), .roll = -roll, .pitch = pitch, .yaw = yaw };
+        k.* = .{ .frame = t, .at = b.position + math.rotate(b.rotation, V{ 0, 1.92, 0 }), .roll = -roll, .pitch = pitch, .yaw = yaw };
     }
     s.keys = keys;
     if (try cycle.add(s, "ochre_cycle", "ochre_first", 0)) s.move = W.move;
@@ -298,7 +303,7 @@ pub fn bikeRidge(s: *Stage) !void {
 }
 
 pub fn dryTrail(s: *Stage) !void {
-    s.sun(-6, 43, .clear);
+    s.sun(-6, 36, .clear);
     s.environment.exposure -= 2.25;
     s.environment.atmosphere.rayleigh_scattering *= @splat(0.36);
     s.environment.atmosphere.mie_scattering = 1e-5;
@@ -311,7 +316,7 @@ pub fn dryTrail(s: *Stage) !void {
     if (!try earth(s, .trail)) return;
     const W = struct {
         const pace = 0.19;
-        const ahead = 1.75;
+        const ahead = 2.1;
         fn aside(z: f32) f32 {
             return 0.7 * @sin(z / 7.5);
         }
@@ -319,18 +324,18 @@ pub fn dryTrail(s: *Stage) !void {
             const z = -4 + pace * t;
             var at = rolling(aside, height, z);
             at.rotation = stage.times(at.rotation, turned(180, 0, 4 * @sin(t / 9)));
-            try bicycle.put(st, 0, at, pace * t, 0);
+            try cycle.put(st, 0, at, pace * t, 0);
         }
     };
     const keys = try s.a.alloc(stage.Key, 13);
     for (keys, 0..) |*k, i| {
-        k.* = .{ .frame = 5 * @as(f32, @floatFromInt(i)), .pitch = 6 };
+        k.* = .{ .frame = 5 * @as(f32, @floatFromInt(i)) };
         const z = -4 + W.pace * k.frame + W.ahead;
-        k.at = .{ W.aside(z) + 0.05, height(W.aside(z), z) + 0.92, z };
+        k.at = .{ W.aside(z) + 0.05, height(W.aside(z), z) + 1.0, z };
         k.yaw = std.math.atan2(W.aside(z - W.ahead) - W.aside(z), W.ahead) / std.math.rad_per_deg;
     }
     s.keys = keys;
-    if (try bicycle.add(s, "road_bike", "road_ride", 0)) s.move = W.move;
+    if (try cycle.add(s, "coal_cycle", "sand_ride", 0)) s.move = W.move;
 }
 
 fn ramps(s: *Stage, right: f32, up: f32) !void {

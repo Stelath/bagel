@@ -6,7 +6,6 @@ RWStructuredBuffer<float> adapted;
 
 static const uint THREADS = 256;
 static const uint2 GRID = uint2(64, 32);
-static const float OPEN_LOG = -4.5;
 
 groupshared float sums[THREADS];
 
@@ -28,8 +27,7 @@ void cs_meter(uint3 id : SV_GroupThreadID) {
         GroupMemoryBarrierWithGroupSync();
     }
     if (id.x == 0) {
-        float target = tone.curve == 3 ? -3.35 : OPEN_LOG;
-        float under = clamp(sums[0] / (GRID.x * GRID.y) - target, -tone.most, tone.curve == 3 ? 0.8 : 0) * tone.follow;
+        float under = clamp(sums[0] / (GRID.x * GRID.y) - tone.middle, -tone.most, tone.least) * tone.follow;
         adapted[0] = lerp(adapted[0], under, tone.rate);
     }
 }

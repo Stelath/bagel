@@ -23,7 +23,7 @@ pub fn make(m: material.Maker) !material.Surface {
     for (out.height, hard, beds, thin, wide, rough, other, grain, blocks.edge, blocks.open, blocks.out) |*h, *k, b, t, w, r, o, g, edge, open, stands| {
         k.* = smooth(-0.35, 0.25, b + 0.12 * w + 0.10 * o);
         const gap = 1 - smooth(0.002, 0.010 + 0.05 * open, edge + 0.006 * r);
-        h.* = 0.075 * k.* + 0.018 * w + 0.10 * stands + (0.0022 + 0.0030 * (1 - k.*)) * t + 0.0050 * r + 0.0004 * g - (0.012 + 0.07 * open) * gap;
+        h.* = 0.075 * k.* + 0.018 * w + 0.10 * stands + (0.0014 + 0.0018 * (1 - k.*)) * t + 0.0050 * r + 0.0004 * g - (0.012 + 0.07 * open) * gap;
     }
     const open = try m.openness(out.height, 0.06);
     const deep = try m.openness(out.height, 0.015);
@@ -32,9 +32,9 @@ pub fn make(m: material.Maker) !material.Surface {
         const pale = mix(.{ 0.285, 0.163, 0.074 }, .{ 0.345, 0.212, 0.105 }, smooth(-0.8, 1.4, 0.6 * b + 0.5 * t));
         c.* = mix(.{ 0.225, 0.118, 0.050 }, pale, 0.25 + 0.75 * k);
         c.* = shade(c.*, (0.86 + 0.28 * id) * (1 + 0.03 * t + 0.07 * r + 0.08 * g));
-        c.* = mix(c.*, .{ 0.120, 0.066, 0.038 }, 0.55 * k * smooth(0.55, 1.9, down + 0.3 * w));
+        c.* = mix(c.*, .{ 0.150, 0.084, 0.046 }, 0.35 * k * smooth(0.55, 1.9, down + 0.3 * w));
         c.* = mix(c.*, .{ 0.300, 0.172, 0.078 }, 0.60 * smooth(0.98, 0.60, o) + 0.30 * smooth(-0.4, 1.2, w));
-        c.* = shade(c.*, (0.72 + 0.28 * smooth(0.15, 0.75, o)) * (0.55 + 0.45 * smooth(0.2, 0.85, d)));
+        c.* = shade(c.*, (0.84 + 0.16 * smooth(0.15, 0.75, o)) * (0.74 + 0.26 * smooth(0.2, 0.85, d)));
         q.* = 0.90;
     }
     return out;

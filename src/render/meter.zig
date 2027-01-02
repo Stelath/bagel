@@ -3,7 +3,7 @@ const gpu = @import("../gpu.zig");
 const shared = @import("shared.zig");
 const Stage = @import("stage.zig").Stage;
 const pictures = @import("pictures.zig");
-const rate = @import("environment.zig").meterRate;
+const environment = @import("environment.zig");
 
 pub const Bright = struct {
     uniform: gpu.Buffer,
@@ -24,12 +24,15 @@ pub const Bright = struct {
 
     pub fn prepare(b: *const Bright, s: *const Stage, follow: f32) void {
         const e = s.environment;
+        const aim = e.follow_aim orelse environment.Aim.of(e.tone_curve);
         s.device.writeBuffer(b.uniform, 0, std.mem.asBytes(&shared.Tone{
             .exposure = e.exposureScale() * shared.light_unit,
             .curve = @backingInt(e.tone_curve),
             .follow = follow,
-            .rate = if (s.last != null) rate(s.seconds) else 1,
+            .rate = if (s.last != null) environment.meterRate(s.seconds) else 1,
             .most = e.follow_most,
+            .least = aim.darker,
+            .middle = aim.middle,
         }));
     }
 
