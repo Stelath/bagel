@@ -88,7 +88,7 @@ What an extra has to tell others it returns, and the frame or a later extra take
 
 Its shaders lie beside its file and are listed in its package, `.shaders = &.{.{ .name = "forge" }}`; the extra reads one with `@embedFile("shaders/forge")`. They can import the engine's.
 
-The list of extras is fixed when the game is built. A frame calls them directly, in the order of `use`, and a game that lists none has no trace of them.
+The list of extras is fixed when the game is built. A frame calls them directly, in the order of `use`, and a game that lists none has no trace of them. What is there to be seen through, as glass is, says so with `pub const see_through = true` in its `Layer` and comes after everything that is drawn at the same places; listed earlier, it doesn't build.
 
 ## A frame of your own
 

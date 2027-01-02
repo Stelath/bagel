@@ -118,6 +118,18 @@ pub fn expectFrame(comptime Frame: type) void {
     };
 }
 
+pub fn expectOrder() void {
+    @setEvalBranchQuota(100_000);
+    for (names, 0..) |clear, i| {
+        if (!@hasDecl(@FieldType(Extras, clear), "see_through")) continue;
+        for (names[i + 1 ..], i + 1..) |later, k| {
+            if (@hasDecl(@FieldType(Extras, later), "see_through")) continue;
+            for (std.enums.values(Place)) |p| if (has(i, p) and has(k, p))
+                @compileError(later ++ " would be drawn over " ++ clear ++ ", which is there to be seen through. List " ++ later ++ " before " ++ clear ++ " in `use`.");
+        }
+    }
+}
+
 pub fn expectPlaces(comptime Stage: type) void {
     @setEvalBranchQuota(100_000);
     for (names) |name| {
