@@ -5,14 +5,11 @@ const gpu = @import("../gpu.zig");
 const math = @import("math");
 const shared = @import("shared.zig");
 const environment = @import("environment.zig");
-const render = @import("renderer.zig");
-const shadow = @import("shadow.zig");
-const gi = @import("gi.zig");
+const Stage = @import("stage.zig").Stage;
 const clouds = @import("clouds.zig");
 const planets = @import("planet.zig");
 
-pub const own_bindings = [_]gpu.Binding{ .uniform, .texture, .sampler };
-pub const bindings = own_bindings ++ shadow.bindings ++ gi.Light.bindings ++ (if (round) planets.bindings else [0]gpu.Binding{});
+pub const bindings = [_]gpu.Binding{ .uniform, .texture, .sampler };
 const round = @import("build_options").planet;
 
 const transmittance_size = .{ 256, 64 };
@@ -29,6 +26,16 @@ pub const cloud_step = 0.5;
 const height_step = 0.01;
 const height_share = 0.1;
 
+pub const Tables = struct {
+    uniform: gpu.Buffer,
+    texture: gpu.Texture,
+    sampler: gpu.Sampler,
+
+    pub fn resources(self: Tables) [bindings.len]gpu.Resource {
+        return .{ .{ .buffer = self.uniform }, .{ .texture = self.texture }, .{ .sampler = self.sampler } };
+    }
+};
+
 pub const Sky = struct {
     device: *gpu.Device,
     uniform: gpu.Buffer,
@@ -36,10 +43,8 @@ pub const Sky = struct {
     transmittance: gpu.Texture,
     multiscattering: gpu.Texture,
     sky_view: gpu.Texture,
-    tables: gpu.Texture,
+    atlas: gpu.Texture,
     sampler: gpu.Sampler,
-    shadows: shadow.Maps,
-    gi: gi.Light,
     planet: ?planets.Planet = null,
     dome: ?struct { texture: gpu.Texture, pipeline: gpu.RenderPipeline, group: gpu.BindGroup } = null,
     pipelines: [4]gpu.RenderPipeline,
@@ -68,10 +73,8 @@ pub const Sky = struct {
             .transmittance = try d.createTexture(.{ .width = transmittance_size[0], .height = transmittance_size[1], .format = .rgba16_float, .usage = target }),
             .multiscattering = try d.createTexture(.{ .width = multiscattering_size, .height = multiscattering_size, .format = .rgba16_float, .usage = target }),
             .sky_view = try d.createTexture(.{ .width = sky_view_size[0], .height = sky_view_size[1], .format = .rgba16_float, .usage = target }),
-            .tables = try d.createTexture(.{ .width = tables_size[0], .height = tables_size[1], .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true, .copy_dst = true } }),
+            .atlas = try d.createTexture(.{ .width = tables_size[0], .height = tables_size[1], .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true, .copy_dst = true } }),
             .sampler = try d.createSampler(.{ .mip_filter = .nearest, .address_mode = .clamp_to_edge }),
-            .shadows = try .init(d),
-            .gi = try .init(d),
             .pipelines = undefined,
             .skylight_weather = undefined,
             .haze_pipeline = undefined,
@@ -90,14 +93,14 @@ pub const Sky = struct {
         }
         self.skylight_weather = try d.createRenderPipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/skylight_weather")), .vertex_entry = "vs_main", .fragment_entry = "fs_main", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &.{ .uniform, .texture, .sampler } });
         self.haze_pipeline = try d.createRenderPipeline(.{ .module = module, .vertex_entry = "vs_main", .fragment_entry = "fs_haze", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &all });
-        const tables = [_]gpu.Resource{ .{ .buffer = self.air }, .{ .texture = self.transmittance }, .{ .sampler = self.sampler }, .{ .texture = self.multiscattering } };
+        const inputs = [_]gpu.Resource{ .{ .buffer = self.air }, .{ .texture = self.transmittance }, .{ .sampler = self.sampler }, .{ .texture = self.multiscattering } };
         for (self.groups[0..4], self.pipelines, [_]usize{ 1, 3, 4, 3 }, 0..) |*g, p, count, i| {
-            g.* = try d.createBindGroup(p, if (i == 3) &.{ .{ .buffer = self.air }, .{ .texture = self.sky_view }, .{ .sampler = self.sampler } } else tables[0..count]);
+            g.* = try d.createBindGroup(p, if (i == 3) &.{ .{ .buffer = self.air }, .{ .texture = self.sky_view }, .{ .sampler = self.sampler } } else inputs[0..count]);
         }
-        self.groups[4] = try d.createBindGroup(self.haze_pipeline, &tables);
+        self.groups[4] = try d.createBindGroup(self.haze_pipeline, &inputs);
         if (round) {
             const pipeline = try d.createRenderPipeline(.{ .module = module, .vertex_entry = "vs_main", .fragment_entry = "fs_dome", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &all });
-            self.dome = .{ .texture = try d.createTexture(.{ .width = dome_size, .height = dome_size, .format = .rgba16_float, .usage = target }), .pipeline = pipeline, .group = try d.createBindGroup(pipeline, &tables) };
+            self.dome = .{ .texture = try d.createTexture(.{ .width = dome_size, .height = dome_size, .format = .rgba16_float, .usage = target }), .pipeline = pipeline, .group = try d.createBindGroup(pipeline, &inputs) };
             self.planet = try .init(d, .{ self.transmittance, self.multiscattering, self.dome.?.texture });
         }
         const allocator = std.heap.page_allocator;
@@ -107,15 +110,31 @@ pub const Sky = struct {
         defer allocator.free(texels);
         @memset(texels, 0);
         for (0..clouds.side) |j| @memcpy(texels[((cloud_row + j) * tables_size[0]) * 4 ..][0 .. clouds.side * 4], map[j * clouds.side * 4 ..][0 .. clouds.side * 4]);
-        d.writeTexture(self.tables, 0, 0, std.mem.sliceAsBytes(texels));
+        d.writeTexture(self.atlas, 0, 0, std.mem.sliceAsBytes(texels));
         return self;
     }
 
-    pub fn resources(self: *const Sky) [bindings.len]gpu.Resource {
-        return [_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .texture = self.tables }, .{ .sampler = self.sampler } } ++ self.shadows.resources() ++ self.gi.resources() ++ (if (round) self.planet.?.resources() else [0]gpu.Resource{});
+    pub fn tables(self: *const Sky) Tables {
+        return .{ .uniform = self.uniform, .texture = self.atlas, .sampler = self.sampler };
     }
 
-    pub fn update(self: *Sky, frame: *gpu.Frame, e: environment.Environment, view: render.View, salt: u32) void {
+    pub fn resources(self: *const Sky) [bindings.len]gpu.Resource {
+        return self.tables().resources();
+    }
+
+    pub fn restart(self: *Sky, _: *gpu.Device) void {
+        self.clouds = .{ 0, 0 };
+        self.clouds_at = null;
+        self.built = null;
+    }
+
+    pub fn turned(self: *const Sky) [2][4]f32 {
+        return if (self.planet) |p| p.motion else @splat(@splat(0));
+    }
+
+    pub fn draw(self: *Sky, s: *Stage) void {
+        const e = s.environment.*;
+        const view = s.unjittered;
         const a = e.atmosphere;
         const sun = e.sunDirection();
         const height: f32 = if (e.planet) |p| @floatCast(@max(0, (p.altitude + view.lod.eye[1]) / 1000)) else std.math.clamp(view.lod.eye[1] / 1000, 0, (a.top_radius - a.ground_radius) / 1000 - 1);
@@ -133,6 +152,7 @@ pub const Sky = struct {
         var w = e.weather;
         w.cloud_cover, w.cloud_depth = self.clouds;
         self.weather = w.on();
+        s.weather = self.weather;
         const clouds_changed = sky_changed or !std.meta.eql(last.?.clouds, self.clouds);
         const haze_changed = clouds_changed or !std.meta.eql(last.?.view_proj, view.view_proj);
         const sky_radius = if (sky_changed) radius else last.?.camera_radius;
@@ -141,14 +161,14 @@ pub const Sky = struct {
         var held = e;
         held.weather = w;
 
-        const unit = splat(1.0 / @as(f32, render.light_unit));
+        const unit = splat(1.0 / @as(f32, shared.light_unit));
         var values: shared.Sky = .{
             .view_proj = @bitCast(view.view_proj),
-            .eye = .{ view.lod.eye[0], view.lod.eye[1], view.lod.eye[2], @floatFromInt(salt & 15) },
+            .eye = .{ view.lod.eye[0], view.lod.eye[1], view.lod.eye[2], @floatFromInt(s.salt & 15) },
             .sun_direction = .{ sun[0], sun[1], sun[2], @max(0, e.tree_height) },
             .sun_illuminance = vec4(e.sunLight(height * 1000) * unit)[0..3].* ++ .{@max(0, e.sky_light)},
             .ground_albedo = .{ e.ground_albedo[0], e.ground_albedo[1], e.ground_albedo[2], std.math.clamp(e.foliage_variation, 0, 1) },
-            .top_illuminance = e.sun_illuminance / render.light_unit,
+            .top_illuminance = e.sun_illuminance / shared.light_unit,
             .ground_radius = a.ground_radius / 1000,
             .camera_radius = sky_radius,
             .fog_shadow_range = @max(0, w.fog_shadow_range),
@@ -206,21 +226,22 @@ pub const Sky = struct {
             .cloud = .{ mean.depth, mean.share, 0, 0 },
             .eclipse = vec4(a.eclipse / km),
         };
-        if (round) self.planet.?.update(self.device, frame, e, air, view.lod.eye, 1 / view.lod.proj_px);
+        if (round) self.planet.?.update(self.device, s.passes, s.frame, e, air, view.lod.eye, 1 / view.lod.proj_px);
         if (!haze_changed) return;
         self.device.writeBuffer(self.air, 0, std.mem.asBytes(&air));
         if (air_changed) {
-            draw(frame, self.transmittance, self.pipelines[0], self.groups[0]);
-            draw(frame, self.multiscattering, self.pipelines[1], self.groups[1]);
-            if (self.dome) |x| draw(frame, x.texture, x.pipeline, x.group);
+            run(s, self.transmittance, self.pipelines[0], self.groups[0]);
+            run(s, self.multiscattering, self.pipelines[1], self.groups[1]);
+            if (self.dome) |x| run(s, x.texture, x.pipeline, x.group);
         }
-        if (sky_changed) draw(frame, self.sky_view, self.pipelines[2], self.groups[2]);
-        if (clouds_changed) draw(frame, self.tables, if (self.weather) self.skylight_weather else self.pipelines[3], self.groups[3]);
-        draw(frame, self.tables, self.haze_pipeline, self.groups[4]);
+        if (sky_changed) run(s, self.sky_view, self.pipelines[2], self.groups[2]);
+        if (clouds_changed) run(s, self.atlas, if (self.weather) self.skylight_weather else self.pipelines[3], self.groups[3]);
+        run(s, self.atlas, self.haze_pipeline, self.groups[4]);
     }
 
-    fn draw(frame: *gpu.Frame, texture: gpu.Texture, pipeline: gpu.RenderPipeline, group: gpu.BindGroup) void {
-        var pass = frame.beginRenderPass(.{ .color = .{ .texture = texture, .load = .load } });
+    fn run(s: *const Stage, texture: gpu.Texture, pipeline: gpu.RenderPipeline, group: gpu.BindGroup) void {
+        s.passes.label("sky");
+        var pass = s.frame.beginRenderPass(.{ .color = .{ .texture = texture, .load = .load } });
         pass.setPipeline(pipeline);
         pass.setBindGroup(group);
         pass.draw(3, 1);

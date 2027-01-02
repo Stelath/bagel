@@ -73,7 +73,7 @@ const Spot = struct {
     }
 };
 
-const survey align(4) = @embedFile("ground").*;
+const survey align(4) = @embedFile("survey").*;
 
 fn surveyed(x: f32, z: f32) ?f32 {
     const n = 512;
@@ -775,7 +775,7 @@ pub fn rockGully(s: *Stage) !void {
             .{ .frame = 142, .at = .{ -0.020, 1.916, 0.229 }, .yaw = 54.4, .pitch = 13.6, .roll = 2.4 },
         };
         s.bounce = true;
-        s.app.renderer.gi.ray_detail = 0.003;
+        s.app.renderer.steps.bounce.settings.ray_detail = 0.003;
         s.environment.ground_albedo = @splat(0.4);
         s.environment.atmosphere.mie_scattering *= 0.25;
         s.environment.atmosphere.mie_absorption *= 0.25;

@@ -27,7 +27,7 @@ pub fn init(app: *bagel.App, w: *bagel.World, frames: [3]Frame) !void {
     inline for (.{ .{ "grass", "ground_meadow" }, .{ "litter", "ground_litter" }, .{ "rock", "ground_rock" }, .{ "sand", "ground_sand" } }) |n| @field(footsteps, n[0]) = try w.readMap(a, n[1]);
     footsteps.flowers = try map(a, w, frames, flowers, false, .cover);
     var falls: std.ArrayList(nature.Fall) = .empty;
-    if (app.renderer.falls) |f| for (f.strands) |s| {
+    if (app.extras().water.falls) |f| for (f.strands) |s| {
         const path = &s.paths[0];
         const foot = path.place(path.life);
         const flow = 7e-5 * @as(f32, @floatFromInt(s.drops)) / path.life;
@@ -53,7 +53,7 @@ fn wet(s: *const bagel.audio.Scene) bagel.audio.Wet {
     return land.wetness(s);
 }
 
-pub fn update(app: *bagel.App, sea: bagel.WorldSea, dt: f32) void {
+pub fn update(app: *bagel.App, sea: @import("water").Sea, dt: f32) void {
     const m = app.audio orelse return;
     if (app.input.pressed(.m)) m.muted.store(!m.muted.raw, .monotonic);
     land.sea = .{ .swell = sea.swell, .period = sea.period };

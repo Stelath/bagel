@@ -117,13 +117,13 @@ pub fn build(b: *std.Build) void {
     bagel.addGame(b, .{
         .name = "trailer",
         .root = b.path("src/game.zig"),
-        .use = if (model != null) &.{ snow, crew, bagel.varied, bagel.lamps, bagel.dust, bagel.haze, bagel.planet, bagel.plume, bagel.loose } else &.{ snow, bagel.varied, bagel.lamps, bagel.dust, bagel.haze, bagel.planet, bagel.plume, bagel.loose },
+        .use = if (model != null) &.{ snow, crew, bagel.varied, bagel.lamps, bagel.dust, bagel.haze, bagel.planet, bagel.ground, bagel.plume, bagel.loose, bagel.water } else &.{ snow, bagel.varied, bagel.lamps, bagel.dust, bagel.haze, bagel.planet, bagel.ground, bagel.plume, bagel.loose, bagel.water },
         .clashes = .{ .air = .stack, .surface = .last },
         .extras = .{ .wide_lens = true },
         .meshes = meshes.items,
         .ground = &.{bed.ground(b, "bed")},
         .world = made,
-        .data = &.{ .{ .name = "turns", .file = turns }, .{ .name = "ground", .file = ground }, .{ .name = "earth", .file = earth }, .{ .name = "fjord", .file = fjord }, .{ .name = "heath", .file = heath }, .{ .name = "garden", .file = garden } },
+        .data = &.{ .{ .name = "turns", .file = turns }, .{ .name = "survey", .file = ground }, .{ .name = "earth", .file = earth }, .{ .name = "fjord", .file = fjord }, .{ .name = "heath", .file = heath }, .{ .name = "garden", .file = garden } },
     });
 
     const vectors = b.createModule(.{ .root_source_file = written.add("vectors.zig", "pub const math = @import(\"math\");"), .imports = &.{.{ .name = "math", .module = b.createModule(.{ .root_source_file = b.path("../../src/math/math.zig") }) }} });

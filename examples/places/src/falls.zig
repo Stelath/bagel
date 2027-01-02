@@ -25,18 +25,18 @@ pub const strands = [_]Strand{
 };
 
 const Traced = extern struct {
-    paths: [strands.len]bagel.waterfall_paths.Paths,
-    sheets: [(water.len - @sizeOf([strands.len]bagel.waterfall_paths.Paths)) / @sizeOf(Sheet)]Sheet,
+    paths: [strands.len]bagel.world_format.waterfall_paths.Paths,
+    sheets: [(file.len - @sizeOf([strands.len]bagel.world_format.waterfall_paths.Paths)) / @sizeOf(Sheet)]Sheet,
 };
 const Sheet = extern struct { from: [3]f32, to: [3]f32, outward: [3]f32, width: f32, foam: f32 };
-const water = @embedFile("water");
+const file = @embedFile("falls");
 var traced: Traced = undefined;
 
 pub fn pour(app: *bagel.App, yaw: f32) !void {
-    @memcpy(@as([*]u8, @ptrCast(&traced)), water);
+    @memcpy(@as([*]u8, @ptrCast(&traced)), file);
     const c = @cos(yaw);
     const s = @sin(yaw);
-    var falling: [strands.len]bagel.Strand = undefined;
+    var falling: [strands.len]@import("water").Strand = undefined;
     for (&falling, strands, &traced.paths) |*to, f, *paths| to.* = .{
         .paths = paths,
         .velocity = .{ f.speed[1] * c - f.speed[0] * s, f.speed[1] * s + f.speed[0] * c },
@@ -46,7 +46,7 @@ pub fn pour(app: *bagel.App, yaw: f32) !void {
         .threads = f.threads,
         .mist = f.mist,
     };
-    var running: [traced.sheets.len]bagel.Sheet = undefined;
+    var running: [traced.sheets.len]@import("water").Sheet = undefined;
     for (&running, traced.sheets) |*to, f| to.* = .{ .from = f.from, .to = f.to, .outward = f.outward, .width = f.width, .foam = f.foam };
-    try app.drawFalls(&falling, &running);
+    try app.extras().water.drawFalls(app, &falling, &running);
 }

@@ -97,6 +97,8 @@ pub const Layer = struct {
     renewed: u32 = 0,
     on: bool = true,
 
+    pub const see_through = true;
+
     const Under = struct { colour: gpu.Texture, depth: gpu.Texture, copies: [3]gpu.BindGroup, pieces: [][3]gpu.BindGroup };
 
     pub fn deinit(self: *Layer, d: *gpu.Device, allocator: std.mem.Allocator) void {
@@ -137,13 +139,14 @@ pub const Layer = struct {
         self.place(app.renderer.device, id, to);
     }
 
-    pub fn seeThrough(self: *Layer, stage: *bagel.Stage) !void {
+    pub fn seeThrough(self: *Layer, s: *const bagel.Stage, light: bagel.Lighting, scene: *bagel.Scene) !void {
         if (self.pieces.items.len == 0) return;
-        if (self.renewed != stage.renewed) self.forget(stage.device, stage.allocator);
-        const under = try self.below(stage);
-        if (!self.prepare(stage.view, math.normalize(stage.ray[0]), math.normalize(stage.ray[1]), stage.ray[2])) return;
-        for (0..self.passes()) |_| stage.passes.label("glass");
-        stage.colour = self.pictures.?.colour[self.draw(stage.frame, under, stage.weather)];
+        if (self.renewed != s.renewed) self.forget(s.device, s.allocator);
+        const under = try self.below(s, light, scene.*);
+        const ray = s.view.ray;
+        if (!self.prepare(s.view.lod, math.normalize(ray[0]), math.normalize(ray[1]), ray[2])) return;
+        for (0..self.passes()) |_| s.passes.label("glass");
+        scene.colour = self.pictures.?.colour[self.draw(s.frame, under, s.weather)];
     }
 
     fn place(self: *Layer, d: *gpu.Device, id: Id, to: Instance) void {
@@ -165,25 +168,24 @@ pub const Layer = struct {
         self.pictures = null;
     }
 
-    fn below(self: *Layer, stage: *const bagel.Stage) !Under {
-        for (self.under.items) |u| if (std.meta.eql(u.colour, stage.colour) and std.meta.eql(u.depth, stage.depth)) return u;
-        const d = stage.device;
+    fn below(self: *Layer, s: *const bagel.Stage, light: bagel.Lighting, scene: bagel.Scene) !Under {
+        for (self.under.items) |u| if (std.meta.eql(u.colour, scene.colour) and std.meta.eql(u.depth, scene.depth)) return u;
+        const d = s.device;
         if (self.pipelines == null) self.pipelines = .{ .copy = try copyPipeline(d), .glass = .{ try glassPipeline(d, @embedFile("shaders/glass")), try glassPipeline(d, @embedFile("shaders/glass_weather")) } };
         if (self.pictures == null) {
-            self.pictures = .{ .colour = .{ try picture(stage, .rgba16_float), try picture(stage, .rgba16_float) }, .depth = try picture(stage, .depth32_float) };
-            self.renewed = stage.renewed;
+            self.pictures = .{ .colour = .{ try picture(s, .rgba16_float), try picture(s, .rgba16_float) }, .depth = try picture(s, .depth32_float) };
+            self.renewed = s.renewed;
         }
         const pipelines = self.pipelines.?;
         const made = self.pictures.?.colour;
-        const light = stage.light.resources();
-        try self.under.ensureUnusedCapacity(stage.allocator, 1);
-        var u: Under = .{ .colour = stage.colour, .depth = stage.depth, .copies = undefined, .pieces = try stage.allocator.alloc([3]gpu.BindGroup, self.pieces.items.len) };
-        errdefer stage.allocator.free(u.pieces);
-        for ([_]gpu.Texture{ stage.colour, made[0], made[1] }, 0..) |source, k| {
+        try self.under.ensureUnusedCapacity(s.allocator, 1);
+        var u: Under = .{ .colour = scene.colour, .depth = scene.depth, .copies = undefined, .pieces = try s.allocator.alloc([3]gpu.BindGroup, self.pieces.items.len) };
+        errdefer s.allocator.free(u.pieces);
+        for ([_]gpu.Texture{ scene.colour, made[0], made[1] }, 0..) |source, k| {
             u.copies[k] = try d.createBindGroup(pipelines.copy, &.{.{ .texture = source }});
             for (self.pieces.items, u.pieces) |p, *groups| groups[k] = try d.createBindGroup(pipelines.glass[0], &([_]gpu.Resource{
-                .{ .buffer = stage.uniform }, .{ .buffer = p.uniform }, .{ .texture = source }, .{ .texture = stage.depth },
-            } ++ light));
+                .{ .buffer = s.uniform }, .{ .buffer = p.uniform }, .{ .texture = source }, .{ .texture = scene.depth },
+            } ++ light.resources()));
         }
         self.under.appendAssumeCapacity(u);
         return u;
@@ -267,7 +269,7 @@ fn apart(seen: []const Seen) usize {
 
 fn copyPipeline(d: *gpu.Device) !gpu.RenderPipeline {
     return d.createRenderPipeline(.{
-        .module = try d.createShaderModule(bagel.Stage.copy_shader),
+        .module = try d.createShaderModule(bagel.copy_shader),
         .vertex_entry = "vs_main",
         .fragment_entry = "fs_main",
         .color_format = .rgba16_float,
@@ -289,13 +291,13 @@ fn glassPipeline(d: *gpu.Device, code: []const u8) !gpu.RenderPipeline {
         .color_format = .rgba16_float,
         .depth = .{ .compare = .greater, .write = true },
         .cull_mode = .back,
-        .bindings = &(own_bindings ++ bagel.Stage.light_bindings),
+        .bindings = &(own_bindings ++ bagel.light_bindings),
     });
 }
 
-fn picture(stage: *const bagel.Stage, format: gpu.TextureFormat) !gpu.Texture {
+fn picture(s: *const bagel.Stage, format: gpu.TextureFormat) !gpu.Texture {
     const colour = format != .depth32_float;
-    return stage.device.createTexture(.{ .width = stage.size[0], .height = stage.size[1], .format = format, .usage = .{ .render_target = true, .sampled = colour, .copy_src = colour } });
+    return s.device.createTexture(.{ .width = s.size[0], .height = s.size[1], .format = format, .usage = .{ .render_target = true, .sampled = colour, .copy_src = colour } });
 }
 
 fn upload(d: *gpu.Device, bytes: []const u8, usage: gpu.BufferUsage) !gpu.Buffer {

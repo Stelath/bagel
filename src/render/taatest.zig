@@ -2,8 +2,9 @@ const std = @import("std");
 const baked = @import("baked");
 const gpu = @import("../gpu.zig");
 const math = @import("math");
-const render = @import("renderer.zig");
-const taa = @import("taa.zig");
+const render = @import("realistic.zig");
+const View = @import("view.zig").View;
+const smoothing = @import("smoothing.zig");
 const Environment = @import("environment.zig").Environment;
 
 const bars = 48;
@@ -37,10 +38,10 @@ pub const TaaTest = struct {
     pub fn init(allocator: std.mem.Allocator, device: *gpu.Device) !TaaTest {
         var r = try render.Renderer.init(device);
         errdefer r.deinit(allocator);
-        r.shadows.enabled = false;
-        r.gi.enabled = false;
+        r.steps.shadows.settings.enabled = false;
+        r.steps.bounce.settings.enabled = false;
         const m = barMesh(device.size());
-        const id = try r.addBakedMesh(allocator, m.mesh());
+        const id = try r.steps.solids.addBakedMesh(allocator, m.mesh());
         try r.addInstances(allocator, id, &.{.{ .position = .{ 0, eye_height, 0 }, .scale = 1, .rotation = .{ 0, 0, 0, 1 } }});
         var self: TaaTest = .{ .allocator = allocator, .device = device, .renderer = r };
         self.checkJitter();
@@ -66,13 +67,13 @@ pub const TaaTest = struct {
         if (self.pending) return null;
         const r = &self.renderer;
         if (self.index == 0) switch (self.step) {
-            .reference, .single => r.taa.on = false,
+            .reference, .single => r.steps.smoothing.on = false,
             .still, .away, .scale, .motion => {
-                r.taa.on = true;
-                r.taa.scale = if (self.step == .scale) 2.0 / 3.0 else 1;
-                r.taa.cut();
+                r.steps.smoothing.on = true;
+                r.steps.smoothing.scale = if (self.step == .scale) 2.0 / 3.0 else 1;
+                r.steps.smoothing.cut();
             },
-            .cut, .again => r.taa.cut(),
+            .cut, .again => r.steps.smoothing.cut(),
             .next, .done => {},
         };
         try r.render(self.allocator, &f, self.view(), .{});
@@ -93,7 +94,7 @@ pub const TaaTest = struct {
         return null;
     }
 
-    fn view(self: *const TaaTest) render.View {
+    fn view(self: *const TaaTest) View {
         const size = self.device.size();
         const px = pixelMetres(size);
         var eye: math.Vec3 = .{ 0, eye_height, distance };
@@ -109,10 +110,10 @@ pub const TaaTest = struct {
             },
             else => {},
         }
-        const v: render.View = .init(size, eye, target, fov_y, 0.1);
+        const v: View = .init(size, eye, target, fov_y, 0.1);
         if (self.step != .reference) return v;
         const k: f32 = @floatFromInt(self.sampleIndex());
-        return taa.jittered(v, size, .{ (@mod(k, 4) + 0.5) / 4 - 0.5, (@floor(k / 4) + 0.5) / 4 - 0.5 });
+        return smoothing.jittered(v, size, .{ (@mod(k, 4) + 0.5) / 4 - 0.5, (@floor(k / 4) + 0.5) / 4 - 0.5 });
     }
 
     fn sampleIndex(self: *const TaaTest) usize {
@@ -168,12 +169,12 @@ pub const TaaTest = struct {
             .scale => {
                 const r = &self.renderer;
                 const size = self.device.size();
-                const scene = r.targets.?.size;
-                const want = r.taa.sceneSize(size);
-                const sized = bytes.len == @as(usize, size[0]) * size[1] * 4 and std.meta.eql(r.taa.history.?.size, size) and std.meta.eql(scene, want) and scene[1] < size[1];
+                const scene = r.steps.solids.targets.?.size;
+                const want = r.steps.smoothing.sceneSize(size);
+                const sized = bytes.len == @as(usize, size[0]) * size[1] * 4 and std.meta.eql(r.steps.smoothing.history.?.size, size) and std.meta.eql(scene, want) and scene[1] < size[1];
                 const got = self.difference(bytes, self.still);
                 self.report(sized and got <= max_scale_difference * self.single, "anti-aliasing at render scale 2/3: scene {d}x{d}, output and history {d}x{d}; after {d} frames {d:.2} of 255 from scale 1's over the edge pixels (at most {d:.2} allowed) and {d:.2} from the reference", .{ scene[0], scene[1], size[0], size[1], frames, got, max_scale_difference * self.single, self.difference(bytes, self.reference) });
-                r.taa.scale = 1;
+                r.steps.smoothing.scale = 1;
                 self.step = .motion;
             },
             .motion => {
@@ -189,14 +190,14 @@ pub const TaaTest = struct {
         var mean: [2]f64 = .{ 0, 0 };
         var inside = true;
         var halton = true;
-        for (taa.offsets, 1..) |o, i| {
+        for (smoothing.offsets, 1..) |o, i| {
             for (0..2) |k| {
                 inside = inside and @abs(o[k]) < 0.5;
-                mean[k] += o[k] / @as(f64, taa.offsets.len);
-                halton = halton and @abs((taa.halton(i, k + 2) - taa.halton(1, k + 2)) - (o[k] - taa.offsets[0][k])) < 1e-6;
+                mean[k] += o[k] / @as(f64, smoothing.offsets.len);
+                halton = halton and @abs((smoothing.halton(i, k + 2) - smoothing.halton(1, k + 2)) - (o[k] - smoothing.offsets[0][k])) < 1e-6;
             }
         }
-        self.report(inside and halton and @abs(mean[0]) < 1e-6 and @abs(mean[1]) < 1e-6 and taa.halton(6, 2) == 0.375 and @abs(taa.halton(5, 3) - 7.0 / 9.0) < 1e-6, "anti-aliasing jitter: {d} Halton (2, 3) samples less their mean, every one inside the pixel: {}; mean ({d:.7}, {d:.7}) pixels", .{ taa.offsets.len, inside and halton, mean[0], mean[1] });
+        self.report(inside and halton and @abs(mean[0]) < 1e-6 and @abs(mean[1]) < 1e-6 and smoothing.halton(6, 2) == 0.375 and @abs(smoothing.halton(5, 3) - 7.0 / 9.0) < 1e-6, "anti-aliasing jitter: {d} Halton (2, 3) samples less their mean, every one inside the pixel: {}; mean ({d:.7}, {d:.7}) pixels", .{ smoothing.offsets.len, inside and halton, mean[0], mean[1] });
     }
 
     fn edgeCount(self: *const TaaTest) usize {

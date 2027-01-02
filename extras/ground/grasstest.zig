@@ -1,14 +1,12 @@
 const std = @import("std");
-const gpu = @import("../gpu.zig");
+const bagel = @import("bagel");
 const math = @import("math");
-const shared = @import("shared.zig");
-const render = @import("renderer.zig");
+const gpu = bagel.gpu;
+const testing = bagel.testing;
+const Renderer = bagel.RendererOf(bagel.Realistic);
+const View = bagel.View;
 const terrain = @import("terrain.zig");
 const grass = @import("grass.zig");
-const sky = @import("sky.zig");
-const World = @import("../world/world.zig").World;
-const world_files = @import("../world/files.zig");
-const ground_test = @import("groundtest.zig");
 
 const stripe = 8;
 const root_tolerance = 0.001;
@@ -29,8 +27,8 @@ const Step = enum { counts, blades, still, next, high, bare, done };
 pub const GrassTest = struct {
     allocator: std.mem.Allocator,
     device: *gpu.Device,
-    world: *World,
-    renderer: render.Renderer,
+    world: *bagel.World,
+    renderer: Renderer,
     weights: [2][]u8,
     step: Step = .counts,
     index: usize = 0,
@@ -40,20 +38,17 @@ pub const GrassTest = struct {
     still: []u8 = &.{},
 
     pub fn init(allocator: std.mem.Allocator, io: std.Io, device: *gpu.Device) !?GrassTest {
-        if (!@import("world_files").present) return null;
-        const w = try allocator.create(World);
-        errdefer allocator.destroy(w);
-        w.* = try World.open(allocator, io, try world_files.source(io), 64);
-        errdefer w.deinit();
-        var r = try render.Renderer.init(device);
+        const w = try testing.openWorld(allocator, io, 64) orelse return null;
+        errdefer testing.closeWorld(allocator, w);
+        var r = try Renderer.init(device);
         errdefer r.deinit(allocator);
-        r.texture_size = 16;
-        const kinds = try allocator.alloc(@import("streamed.zig").Kind, w.index.kinds.count);
+        r.steps.solids.texture_size = 16;
+        const kinds = try allocator.alloc(testing.Kind, w.index.kinds.count);
         defer allocator.free(kinds);
         @memset(kinds, .{ .mesh = null, .scale = 1 });
-        const bare = try ground_test.Set.init(allocator, .{ .colour = .{ 0.12, 0.1, 0.06 }, .pattern = 0 });
+        const bare = try testing.Ground.init(allocator, .{ .colour = .{ 0.12, 0.1, 0.06 }, .pattern = 0 });
         defer bare.deinit(allocator);
-        const meadow = try ground_test.Set.init(allocator, .{ .colour = .{ 0.14, 0.17, 0.055 }, .pattern = 0 });
+        const meadow = try testing.Ground.init(allocator, .{ .colour = .{ 0.14, 0.17, 0.055 }, .pattern = 0 });
         defer meadow.deinit(allocator);
         const texels: usize = w.index.texels;
         var weights: [2][]u8 = undefined;
@@ -64,7 +59,9 @@ pub const GrassTest = struct {
             weights[1][k * texels + i] = if (grows) 255 else 0;
             weights[0][k * texels + i] = 255 - weights[1][k * texels + i];
         };
-        try r.drawWorld(allocator, w, kinds, &.{ .{ .set = bare.mesh(), .weights = weights[0] }, .{ .set = meadow.mesh(), .weights = weights[1], .flowers = weights[0], .blades = .{ .mixed = true } } });
+        try r.steps.solids.setWorld(allocator, w, kinds);
+        try r.extras.ground.lay(device, allocator, r.steps.solids.view_buffer, w.index, w.ground, &.{ .{ .set = bare.mesh(), .weights = weights[0] }, .{ .set = meadow.mesh(), .weights = weights[1], .flowers = weights[0], .blades = .{ .mixed = true } } }, 16);
+        r.extras.ground.levels = &w.levels;
         var self: GrassTest = .{ .allocator = allocator, .device = device, .world = w, .renderer = r, .weights = weights };
         self.checkBindings();
         return self;
@@ -74,8 +71,7 @@ pub const GrassTest = struct {
         self.allocator.free(self.still);
         for (self.weights) |m| self.allocator.free(m);
         self.renderer.deinit(self.allocator);
-        self.world.deinit();
-        self.allocator.destroy(self.world);
+        testing.closeWorld(self.allocator, self.world);
     }
 
     pub fn frame(self: *GrassTest) !?bool {
@@ -89,12 +85,12 @@ pub const GrassTest = struct {
         if (self.step == .done) return !self.failed;
         if (self.pending) return null;
         const r = &self.renderer;
-        const g = &r.grass.?;
+        const g = &r.extras.ground.grass.?;
         if (self.index == 0) switch (self.step) {
-            .counts => r.taa.on = false,
+            .counts => r.steps.smoothing.on = false,
             .still, .high, .bare => {
-                r.taa.on = true;
-                r.taa.cut();
+                r.steps.smoothing.on = true;
+                r.steps.smoothing.cut();
                 g.on = self.step != .bare;
             },
             else => {},
@@ -117,7 +113,7 @@ pub const GrassTest = struct {
         return null;
     }
 
-    fn view(self: *const GrassTest) render.View {
+    fn view(self: *const GrassTest) View {
         const g = self.world.ground;
         const north = self.step == .counts or self.step == .blades;
         const z: f32 = if (north) 40 else -40;
@@ -132,9 +128,9 @@ pub const GrassTest = struct {
             .counts => {
                 self.counts = grass.Grass.counts(bytes);
                 const c = self.counts;
-                const cap = self.renderer.grass.?.lists();
+                const cap = self.renderer.extras.ground.grass.?.lists();
                 self.report(c[0] > 0 and c[1] > 0 and c[2] > 0 and c[0] <= cap[0] and c[1] <= cap[1] and c[2] <= cap[2], "grass (g3): {d} / {d} / {d} blades near to far over {d} tiles, in lists of {d} / {d} / {d}: {d} dropped", .{
-                    c[0], c[1], c[2], self.renderer.grass.?.picked, cap[0], cap[1], cap[2], (c[0] -| cap[0]) + (c[1] -| cap[1]) + (c[2] -| cap[2]),
+                    c[0], c[1], c[2], self.renderer.extras.ground.grass.?.picked, cap[0], cap[1], cap[2], (c[0] -| cap[0]) + (c[1] -| cap[1]) + (c[2] -| cap[2]),
                 });
                 self.step = .blades;
             },
@@ -172,7 +168,7 @@ pub const GrassTest = struct {
             },
             .bare => {
                 try self.checkBands(bytes);
-                self.renderer.grass.?.on = true;
+                self.renderer.extras.ground.grass.?.on = true;
                 self.step = .done;
             },
             .done => unreachable,
@@ -180,8 +176,8 @@ pub const GrassTest = struct {
     }
 
     fn checkBlades(self: *GrassTest, blades: []align(1) const [4]u32) void {
-        const g = &self.renderer.grass.?;
-        const t = &self.renderer.terrain.?;
+        const g = &self.renderer.extras.ground.grass.?;
+        const t = &self.renderer.extras.ground.terrain.?;
         const eye = self.view().lod.eye;
         var total: usize = 0;
         for (0..3) |l| total += @min(self.counts[l], g.lists()[l]);
@@ -208,7 +204,7 @@ pub const GrassTest = struct {
     }
 
     fn meadowWeight(self: *const GrassTest, x: f32, z: f32) f32 {
-        const u = self.renderer.terrain.?.selection.uniform;
+        const u = self.renderer.extras.ground.terrain.?.selection.uniform;
         const last: f32 = @floatFromInt(u.map_texels - 1);
         const f: [2]f32 = .{ std.math.clamp((x - u.origin) / u.map_spacing, 0, last), std.math.clamp((z - u.origin) / u.map_spacing, 0, last) };
         const i: [2]usize = .{ @min(@as(usize, @intFromFloat(f[0])), u.map_texels - 2), @min(@as(usize, @intFromFloat(f[1])), u.map_texels - 2) };
@@ -257,7 +253,7 @@ pub const GrassTest = struct {
         }
         const v = self.view();
         const g = self.world.ground;
-        const radius = self.renderer.grass.?.params.radius;
+        const radius = self.renderer.extras.ground.grass.?.params.radius;
         var end_sum: f32 = 0;
         var end_rows: usize = 0;
         for (rows, 0..) |r, row| {
@@ -280,11 +276,11 @@ pub const GrassTest = struct {
 
     fn checkBindings(self: *GrassTest) void {
         const pipelines = .{
-            .{ "grass's forward", grass.Grass.bindings ++ sky.bindings },
+            .{ "grass's forward", grass.Grass.bindings ++ bagel.light_bindings },
             .{ "grass's generation", grass.Grass.gen_bindings },
             .{ "grass's contact shadow", grass.Grass.contact_bindings },
-            .{ "grass's light", grass.Grass.light_bindings ++ sky.bindings },
-            .{ "terrain's forward", terrain.Terrain.bindings ++ sky.bindings },
+            .{ "grass's light", grass.Grass.light_bindings ++ bagel.light_bindings },
+            .{ "terrain's forward", terrain.Terrain.bindings ++ bagel.light_bindings },
         };
         const limit = [4]u32{ core_limits.uniforms, core_limits.storage, core_limits.textures, core_limits.samplers };
         inline for (pipelines) |p| {

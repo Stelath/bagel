@@ -1,7 +1,8 @@
 const std = @import("std");
-const gpu = @import("../gpu.zig");
-const Renderer = @import("renderer.zig").Renderer;
-const flow = @import("flow.zig");
+const bagel = @import("bagel");
+const gpu = bagel.gpu;
+const Passes = bagel.Passes;
+const flow = bagel.flow;
 const R = gpu.Resource;
 
 pub const extent = [3]u32{ 3072, 360, 80 };
@@ -89,23 +90,23 @@ pub const Weave = struct {
         for (self.dims) |x| d.destroyTexture(x);
     }
 
-    pub fn step(self: *const Weave, r: *Renderer, frame: *gpu.Frame, run: ?u32) void {
+    pub fn step(self: *const Weave, passes: *Passes, frame: *gpu.Frame, run: ?u32) void {
         const steps = run orelse 0;
         for (0..steps + 1) |n| for ([7]u8{ 0, 1, 2, if (run != null and n == 0) 7 else 3, 5, 6, 4 }) |i| {
             if (n < steps and (i == 4 or i == 6)) continue;
-            self.one(r, frame, i);
+            self.one(passes, frame, i);
         };
     }
 
-    fn one(self: *const Weave, r: *Renderer, frame: *gpu.Frame, i: usize) void {
+    fn one(self: *const Weave, passes: *Passes, frame: *gpu.Frame, i: usize) void {
         const names = [8][]const u8{ "falls clear", "falls clear", "falls clear", "falls parcels", "falls cloth", "falls cloth", "falls cloth", "falls start" };
         const counts = [8]u32{ cells / 4, cells / 8, cells / 256, self.count, cells, cells / 8, cells / 64, self.count };
-        flow.run(frame, r, names[i], self.pipelines[i], self.groups[i], (counts[i] + 255) / 256);
+        flow.run(frame, passes, names[i], self.pipelines[i], self.groups[i], (counts[i] + 255) / 256);
     }
 
-    pub fn fold(self: *const Weave, r: *Renderer, frame: *gpu.Frame, counted: bool) void {
-        if (counted) for ([3]usize{ 5, 6, 4 }) |i| self.one(r, frame, i);
-        for (0..3) |i| self.one(r, frame, i);
+    pub fn fold(self: *const Weave, passes: *Passes, frame: *gpu.Frame, counted: bool) void {
+        if (counted) for ([3]usize{ 5, 6, 4 }) |i| self.one(passes, frame, i);
+        for (0..3) |i| self.one(passes, frame, i);
     }
 
     pub fn share(self: *const Weave, pass: *gpu.ComputePass, take: u32, takes: u32) void {
@@ -116,7 +117,7 @@ pub const Weave = struct {
 };
 
 test "shaders repeat these constants" {
-    try @import("shared.zig").expectMirrored("cascade.slang", .{ .{ "WEAVE", extent }, .{ "FINEST", finest }, .{ "WIDENS", widens }, .{ "STRETCH_PARCELS", stretch_parcels } });
+    try bagel.expectConstants("cascade.slang", @embedFile("cascade.slang"), .{ .{ "WEAVE", extent }, .{ "FINEST", finest }, .{ "WIDENS", widens }, .{ "STRETCH_PARCELS", stretch_parcels } });
 }
 
 test "the finest cells lie next to the eye, and most of the rest where it looks" {

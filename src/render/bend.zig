@@ -173,3 +173,7 @@ pub const Bender = struct {
         return buffer;
     }
 };
+
+test "layouts match slangc's reflection" {
+    try shared.expectLayouts("bend", .{.{ Uniform, "bent" }});
+}

@@ -83,8 +83,10 @@ pub fn option(name: []const u8, value: []const u8) !bool {
 
 pub fn init(app: *bagel.App) !void {
     _ = try app.openWorld(600);
-    try app.drawWorld(.{ .kinds = &.{}, .ground = &.{.{ .set = "bed", .map = "bed" }} });
-    app.renderer.terrain.?.on = false;
+    try app.drawWorld(&.{});
+    const ground = &app.extras().ground;
+    try ground.draw(app, &.{.{ .set = "bed", .map = "bed" }});
+    ground.terrain.?.on = false;
     app.setQuality(.native);
     app.setEffects(.{ .shadows = true, .soft_shadows = true, .leaf_folds = true, .voxel_switch_px = 3 });
     app.camera.near = 0.03;
@@ -126,7 +128,7 @@ fn show(app: *bagel.App) !void {
     const cut = showing != i;
     if (cut) {
         if (showing != null) {
-            if (stage.strands.len + stage.sheets.len > 0) try app.drawFalls(&.{}, &.{});
+            if (stage.strands.len + stage.sheets.len > 0) try app.extras().water.drawFalls(app, &.{}, &.{});
             app.extras().loose.sweep();
             try stage.strike();
         }
@@ -135,15 +137,14 @@ fn show(app: *bagel.App) !void {
         next = 1 - next;
         _ = kept[next].reset(.free_all);
         stage = s;
-        try app.setSea(s.sea);
+        try app.extras().water.setSea(app, s.sea);
         if (s.sea != null) {
-            const live = &app.renderer.water.?.live;
-            live.setPours(&.{});
-            live.restart();
+            try app.extras().water.setPours(&.{});
+            app.extras().water.surface.?.live.restart();
         }
-        if (s.strands.len + s.sheets.len > 0) try app.drawFalls(s.strands, s.sheets);
+        if (s.strands.len + s.sheets.len > 0) try app.extras().water.drawFalls(app, s.strands, s.sheets);
         app.error_px = 1 - 0.7 * s.shot.bend;
-        app.renderer.gi.enabled = s.bounce;
+        app.renderer.steps.bounce.settings.enabled = s.bounce;
         if (snowed and !s.snows) {
             app.extras().loose.setSolids(&.{});
             try app.extras().loose.lay(app, null);
@@ -172,11 +173,11 @@ fn build(app: *bagel.App, i: usize) !*Stage {
     s.environment.lens = .{ .distortion = shot.bend, .wide = shot.wide, .glare = 0.02, .corner_softness = 0.6 };
     s.environment.tone_curve = .agx_contrast;
     s.environment.grade.saturation = 1.1;
-    app.renderer.shadows.reach = .{};
-    app.renderer.shadows.reach.near = 12;
-    app.renderer.shadows.wide = 1;
-    app.renderer.gi.ray_detail = null;
-    app.renderer.shadows.contact = false;
+    app.renderer.steps.shadows.settings.reach = .{};
+    app.renderer.steps.shadows.settings.reach.near = 12;
+    app.renderer.steps.shadows.settings.wide = 1;
+    app.renderer.steps.bounce.settings.ray_detail = null;
+    app.renderer.steps.shadows.settings.contact = false;
     try shot.build(s);
     var all = std.mem.tokenizeScalar(u8, sets, ',');
     while (all.next()) |one| {

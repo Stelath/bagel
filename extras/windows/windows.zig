@@ -59,14 +59,14 @@ pub const Layer = struct {
         app.moveGlazing(self.placed.?.windows[i].id, to);
     }
 
-    pub fn shadow(self: *Layer, stage: *bagel.Stage) !void {
+    pub fn shadow(self: *Layer, s: *const bagel.Stage, light: bagel.Lighting, rooms: ?*const bagel.Rooms, mirrors: *bagel.Mirrors) !void {
         self.count = 0;
         const p = if (self.placed) |*p| p else return;
         for (p.windows, 0..) |w, i| {
-            const g = stage.glazing[w.id];
+            const g = mirrors.pane(w.id);
             const ends = [_]math.Vec3{ g.corner, g.corner + g.across, g.corner + g.up, g.corner + g.across + g.up };
-            if (!stage.view.sees(@min(ends[0], ends[1], ends[2], ends[3]), @max(ends[0], ends[1], ends[2], ends[3]))) continue;
-            p.seen[self.count] = .{ .window = i, .far = math.length((ends[0] + ends[3]) / @as(math.Vec3, @splat(2)) - stage.view.eye) };
+            if (!s.view.lod.sees(@min(ends[0], ends[1], ends[2], ends[3]), @max(ends[0], ends[1], ends[2], ends[3]))) continue;
+            p.seen[self.count] = .{ .window = i, .far = math.length((ends[0] + ends[3]) / @as(math.Vec3, @splat(2)) - s.view.lod.eye) };
             self.count += 1;
         }
         if (self.count == 0) return;
@@ -76,21 +76,21 @@ pub const Layer = struct {
                 return a.far > b.far;
             }
         }.before);
-        for (seen, p.order[0..seen.len], p.rows[0..seen.len]) |s, *id, *row| {
-            const w = p.windows[s.window];
+        for (seen, p.order[0..seen.len], p.rows[0..seen.len]) |one, *id, *row| {
+            const w = p.windows[one.window];
             id.* = w.id;
-            row.* = .{ .glazing = stage.glazing[w.id].row(), .map = w.map, .dirt = w.dirt };
+            row.* = .{ .glazing = mirrors.pane(w.id).row(), .map = w.map, .dirt = w.dirt };
         }
-        stage.device.writeBuffer(p.buffer, 0, std.mem.sliceAsBytes(p.rows[0..seen.len]));
-        if (self.bound == null or self.bound.?.rooms != (stage.rooms != null) or self.bound.?.renewed != stage.renewed) try self.bind(stage, p.*);
-        try stage.mirror(p.order[0..seen.len], self.bound.?.mirrored);
+        s.device.writeBuffer(p.buffer, 0, std.mem.sliceAsBytes(p.rows[0..seen.len]));
+        if (self.bound == null or self.bound.?.rooms != (rooms != null) or self.bound.?.renewed != s.renewed) try self.bind(s, light, rooms, p.*);
+        try mirrors.draw(s, p.order[0..seen.len], self.bound.?.mirrored);
     }
 
-    pub fn colour(self: *Layer, stage: *bagel.Stage) !void {
+    pub fn colour(self: *Layer, s: *const bagel.Stage, scene: *const bagel.Scene) !void {
         if (self.count == 0) return;
         const bound = self.bound.?;
-        stage.passes.label("windows");
-        var pass = stage.frame.beginRenderPass(.{ .color = .{ .texture = stage.colour, .load = .load }, .depth = .{ .texture = stage.depth, .load = .load } });
+        s.passes.label("windows");
+        var pass = s.frame.beginRenderPass(.{ .color = .{ .texture = scene.colour, .load = .load }, .depth = .{ .texture = scene.depth, .load = .load } });
         pass.setPipeline(self.pipelines[@intFromBool(bound.rooms)].?);
         pass.setBindGroup(bound.group);
         pass.draw(@intCast(6 * grid * grid * self.count), 1);
@@ -102,27 +102,25 @@ pub const Layer = struct {
         self.bound = null;
     }
 
-    fn bind(self: *Layer, stage: *const bagel.Stage, p: Placed) !void {
-        const d = stage.device;
+    fn bind(self: *Layer, s: *const bagel.Stage, light: bagel.Lighting, rooms: ?*const bagel.Rooms, p: Placed) !void {
+        const d = s.device;
         self.forget(d);
-        const Stage = bagel.Stage;
-        const slot = &self.pipelines[@intFromBool(stage.rooms != null)];
+        const slot = &self.pipelines[@intFromBool(rooms != null)];
         if (slot.* == null) slot.* = try d.createRenderPipeline(.{
-            .module = try d.createShaderModule(if (stage.rooms != null) @embedFile("shaders/windows_rooms") else @embedFile("shaders/windows")),
+            .module = try d.createShaderModule(if (rooms != null) @embedFile("shaders/windows_rooms") else @embedFile("shaders/windows")),
             .vertex_entry = "vs_main",
             .fragment_entry = "fs_main",
             .color_format = .rgba16_float,
             .depth = .{ .compare = .greater_equal, .write = false },
             .cull_mode = .none,
             .blend = .over,
-            .bindings = if (stage.rooms != null) &(own_bindings ++ Stage.room_bindings ++ Stage.light_bindings) else &(own_bindings ++ Stage.light_bindings),
+            .bindings = if (rooms != null) &(own_bindings ++ bagel.Rooms.bindings ++ bagel.light_bindings) else &(own_bindings ++ bagel.light_bindings),
         });
-        const mirrored = try d.createTexture(.{ .width = @divFloor(stage.size[0] + 1, 2), .height = @divFloor(stage.size[1] + 1, 2), .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true } });
+        const mirrored = try d.createTexture(.{ .width = @divFloor(s.size[0] + 1, 2), .height = @divFloor(s.size[1] + 1, 2), .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true } });
         errdefer d.destroyTexture(mirrored);
-        const resources = [_]gpu.Resource{ .{ .buffer = stage.uniform }, .{ .buffer = p.buffer }, .{ .texture = p.dirt }, .{ .texture = mirrored } };
-        const light = stage.light.resources();
-        const group = if (stage.rooms) |rooms| try d.createBindGroup(slot.*.?, &(resources ++ rooms.resources() ++ light)) else try d.createBindGroup(slot.*.?, &(resources ++ light));
-        self.bound = .{ .group = group, .mirrored = mirrored, .rooms = stage.rooms != null, .renewed = stage.renewed };
+        const resources = [_]gpu.Resource{ .{ .buffer = s.uniform }, .{ .buffer = p.buffer }, .{ .texture = p.dirt }, .{ .texture = mirrored } };
+        const group = if (rooms) |near| try d.createBindGroup(slot.*.?, &(resources ++ near.resources() ++ light.resources())) else try d.createBindGroup(slot.*.?, &(resources ++ light.resources()));
+        self.bound = .{ .group = group, .mirrored = mirrored, .rooms = rooms != null, .renewed = s.renewed };
     }
 };
 

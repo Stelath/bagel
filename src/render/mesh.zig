@@ -1,5 +1,8 @@
 const std = @import("std");
 const math = @import("math");
+const baked = @import("baked");
+
+pub const MeshId = u32;
 
 pub const Vertex = extern struct {
     position: [3]f32,
@@ -16,6 +19,11 @@ pub const Mesh = struct {
         for (mesh.indices) |i| if (i >= mesh.vertices.len) return error.InvalidMesh;
     }
 };
+
+pub fn unsupportedTexture(mesh: baked.Mesh) ?u32 {
+    for (mesh.textures, 0..) |t, i| if (t.width != t.height or !std.math.isPowerOfTwo(t.width)) return @intCast(i);
+    return null;
+}
 
 pub fn boundingSphere(vertices: []const Vertex) math.Vec4 {
     var lo: math.Vec3 = @splat(std.math.inf(f32));

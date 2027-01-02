@@ -126,7 +126,18 @@ pub const Lens = struct {
     pub fn on(l: Lens) bool {
         return l.glare > 0 or l.aperture > 0 or l.softness > 0 or l.corner_softness > 0 or l.distortion != 0 or l.droplets > 0 or l.vignette > 0 or l.shutter > 0 or l.sharpen > 0 or l.grain > 0;
     }
+
+    pub fn open(l: Lens, seconds: f32) f32 {
+        return if (seconds > 0) @min(l.shutter / seconds, 1) else 0;
+    }
 };
+
+test "the shutter is open for a share of the frame, at most all of it" {
+    const film: Lens = .{ .shutter = 1.0 / 48.0 };
+    try std.testing.expectApproxEqAbs(@as(f32, 0.625), film.open(1.0 / 30.0), 1e-6);
+    try std.testing.expectEqual(@as(f32, 1), film.open(1.0 / 60.0));
+    try std.testing.expectEqual(@as(f32, 0), film.open(0));
+}
 
 pub const Eyes = struct {
     bright: f32 = 0.6,

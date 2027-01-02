@@ -4,7 +4,8 @@ const math = @import("math");
 const lod = @import("lod.zig");
 const cull = @import("cull.zig");
 const shared = @import("shared.zig");
-const render = @import("renderer.zig");
+const render = @import("realistic.zig");
+const View = @import("view.zig").View;
 const Environment = @import("environment.zig").Environment;
 
 const max_differing_per_million = 1;
@@ -34,14 +35,14 @@ pub const OcclusionTest = struct {
     failed: bool = false,
     note: []const u8 = "",
     off_pixels: []u8 = &.{},
-    off_args: [2 * render.list_count]shared.ClusterArgs = undefined,
+    off_args: [2 * shared.list_count]shared.ClusterArgs = undefined,
     far_off: u64 = 0,
     far_on: u64 = 0,
     far_hidden: u64 = 0,
     pairs_hidden: u64 = 0,
     pairs_dropped: u64 = 0,
     far_list: []u32 = &.{},
-    on_args: [2 * render.list_count]shared.ClusterArgs = undefined,
+    on_args: [2 * shared.list_count]shared.ClusterArgs = undefined,
     on_counts: shared.Counts = undefined,
     pairs: []shared.Pair = &.{},
     copy: struct { pipeline: gpu.ComputePipeline, level: gpu.Buffer, buffer: ?gpu.Buffer = null, group: ?gpu.BindGroup = null, depth: ?gpu.Texture = null },
@@ -91,8 +92,8 @@ pub const OcclusionTest = struct {
             self.report(self.far_on <= self.far_off and 2 * (self.far_off - self.far_on) >= self.far_hidden and (self.far_hidden > 0 or self.far_off == 0), "occlusion, {s}: far instances drawn over every shot: {d} with all culling off, {d} with it on, where the CPU reference finds {d} wholly behind the depth (some wanted, and at least half of them culled)", .{ self.scene, self.far_off, self.far_on, self.far_hidden });
             const rounding = pair_tolerance * @as(f32, @floatFromInt(self.pairs_hidden));
             self.report(@as(f32, @floatFromInt(self.pairs_dropped)) > rounding, "occlusion, {s}: of {d} pairs the CPU reference finds wholly behind the depth, culling dropped {d} (more than {d:.1} needed)", .{ self.scene, self.pairs_hidden, self.pairs_dropped, rounding });
-            r.freeze = false;
-            r.culling = .{};
+            r.steps.solids.freeze = false;
+            r.steps.solids.culling = .{};
             return !self.failed;
         }
         if (self.pending) return null;
@@ -100,24 +101,24 @@ pub const OcclusionTest = struct {
         const shot = self.shots[self.index];
         const size = d.size();
         const v = view(shot, size);
-        r.culling = if (self.phase == .off or self.phase == .off_args) all_off else .{};
-        if (shot.voxels_under) |seen| r.far.switch_px = seen * v.lod.proj_px;
-        r.freeze = switch (self.phase) {
+        r.steps.solids.culling = if (self.phase == .off or self.phase == .off_args) all_off else .{};
+        if (shot.voxels_under) |seen| r.steps.solids.far.switch_px = seen * v.lod.proj_px;
+        r.steps.solids.freeze = switch (self.phase) {
             .off_args, .on_args, .draws, .far, .depth => true,
             .off, .on, .again => false,
         };
-        r.taa.on = true;
-        r.taa.scale = 1;
-        r.taa.cut();
-        r.taa.index = @intCast(self.index);
+        r.steps.smoothing.on = true;
+        r.steps.smoothing.scale = 1;
+        r.steps.smoothing.cut();
+        r.steps.smoothing.index = @intCast(self.index);
         try r.render(self.allocator, &f, v, self.environment);
         switch (self.phase) {
             .off, .on, .again => f.readPixels(),
-            .off_args, .on_args => f.readBuffer(r.stream.?.args, 0, @sizeOf(shared.Counts)),
-            .draws => f.readBuffer(r.stream.?.draws, 0, render.list_count * render.pair_capacity * @sizeOf(shared.Pair)),
-            .far => f.readBuffer(r.stream.?.far_list, 0, (shared.far_header + @as(u64, r.stream.?.instance_count)) * 4),
+            .off_args, .on_args => f.readBuffer(r.steps.solids.stream.?.args, 0, @sizeOf(shared.Counts)),
+            .draws => f.readBuffer(r.steps.solids.stream.?.draws, 0, shared.list_count * shared.pair_capacity * @sizeOf(shared.Pair)),
+            .far => f.readBuffer(r.steps.solids.stream.?.far_list, 0, (shared.far_header + @as(u64, r.steps.solids.stream.?.instance_count)) * 4),
             .depth => {
-                const t = r.targets.?;
+                const t = r.steps.solids.targets.?;
                 if (self.copy.depth == null or !std.meta.eql(self.copy.depth.?, t.depth)) try self.copyGroup(t.depth, size);
                 var pass = f.beginComputePass();
                 pass.setPipeline(self.copy.pipeline);
@@ -161,8 +162,8 @@ pub const OcclusionTest = struct {
                 self.on_counts = std.mem.bytesToValue(shared.Counts, bytes);
                 self.on_args = self.on_counts.lists;
                 self.far_on += farTotal(self.on_counts);
-                const off = totals(self.off_args, self.renderer.capacity);
-                const on = totals(self.on_args, self.renderer.capacity);
+                const off = totals(self.off_args, self.renderer.steps.solids.capacity);
+                const on = totals(self.on_args, self.renderer.steps.solids.capacity);
                 self.report(!off.overflow and !on.overflow, "occlusion, {s}, {s}{s}: pairs with all culling off {d}, on {d} ({d} by pass two, which tested {d} instances and {d} pairs); triangles {d} and {d}; {s}", .{ self.scene, shot.name, self.note, off.pairs, on.pairs, on.second, self.on_counts.retest_instances, self.on_counts.retest_pairs, off.triangles, on.triangles, if (off.overflow or on.overflow) "a list OVERFLOWED" else "no list overflowed" });
                 self.phase = if (shot.reference) .draws else if (shot.again) .again else .off;
                 if (self.phase == .off) self.next();
@@ -219,15 +220,15 @@ pub const OcclusionTest = struct {
         const shot = self.shots[self.index];
         const r = self.renderer;
         const size = self.device.size();
-        r.taa.index = @intCast(self.index);
-        const v = r.taa.frameView(view(shot, size), size);
+        r.steps.smoothing.index = @intCast(self.index);
+        const v = r.steps.smoothing.frameView(view(shot, size), size);
         var drawn: std.AutoHashMapUnmanaged(u64, void) = .empty;
         defer drawn.deinit(self.allocator);
-        const cap = render.pair_capacity;
-        for (0..render.list_count) |l| {
+        const cap = shared.pair_capacity;
+        for (0..shared.list_count) |l| {
             const list = self.pairs[l * cap ..][0..cap];
             const first = list[0..self.on_args[l].draw.instance_count];
-            const second = list[cap - self.on_args[render.list_count + l].draw.instance_count ..];
+            const second = list[cap - self.on_args[shared.list_count + l].draw.instance_count ..];
             for ([_][]const shared.Pair{ first, second }) |part| for (part) |p| try drawn.put(self.allocator, @as(u64, p.instance) << 32 | (p.cluster & shared.cluster_mask), {});
         }
         var far_drawn: std.AutoHashMapUnmanaged(u32, void) = .empty;
@@ -238,7 +239,7 @@ pub const OcclusionTest = struct {
         var bases: std.ArrayList(u32) = .empty;
         defer bases.deinit(self.allocator);
         var base: u32 = 0;
-        for (r.baked.items) |m| {
+        for (r.steps.solids.baked.items) |m| {
             try bases.append(self.allocator, base);
             base += @intCast(m.clusters.len);
         }
@@ -247,14 +248,14 @@ pub const OcclusionTest = struct {
         var behind: usize = 0;
         var dropped: usize = 0;
         var first_missing: ?shared.Pair = null;
-        const own = r.baked_instances.items.len;
-        for (0..r.stream.?.instance_count) |i| {
-            const inst: shared.Instance, const m: u32 = if (i < own) .{ r.baked_instances.items[i], r.instance_meshes.items[i] & ~shared.moves } else r.streamed.?.drawn(i - own) orelse continue;
-            const mesh = r.baked.items[m];
+        const own = r.steps.solids.baked_instances.items.len;
+        for (0..r.steps.solids.stream.?.instance_count) |i| {
+            const inst: shared.Instance, const m: u32 = if (i < own) .{ r.steps.solids.baked_instances.items[i], r.steps.solids.instance_meshes.items[i] & ~shared.moves } else r.steps.solids.streamed.?.drawn(i - own) orelse continue;
+            const mesh = r.steps.solids.baked.items[m];
             if (!cull.visible(v.lod.planes, mesh.bounds, inst)) continue;
             const s = @as(math.Vec3, @splat(inst.scale));
             const centre = @as(math.Vec3, inst.position) + math.rotate(inst.rotation, mesh.bounds[0..3].*) * s;
-            const f = lod.farClass(v.lod, mesh, r.farOf(m), inst);
+            const f = lod.farClass(v.lod, mesh, r.steps.solids.farOf(m), inst);
             const whole = hidden(v, size, depth, centre, mesh.bounds[3] * inst.scale);
             if (whole) {
                 self.far_hidden += @intFromBool(f.voxels);
@@ -264,7 +265,7 @@ pub const OcclusionTest = struct {
             }
             if (!f.clusters) continue;
             const nearest = @max(math.length(centre - v.lod.eye) - mesh.bounds[3] * inst.scale, v.lod.near);
-            for (mesh.clusters, r.bounds.items[m], 0..) |c, b, k| {
+            for (mesh.clusters, r.steps.solids.bounds.items[m], 0..) |c, b, k| {
                 if (!lod.terminal(c) and c.parent_error * inst.scale * v.lod.proj_px / (nearest * lod.relaxed(v.lod, nearest)) <= v.lod.threshold_px) break;
                 if (!lod.drawn(v.lod, inst, c) or !lod.kept(v.lod, inst, b)) continue;
                 const sc = @as(math.Vec3, inst.position) + math.rotate(inst.rotation, b.sphere[0..3].*) * s;
@@ -304,13 +305,13 @@ pub const OcclusionTest = struct {
     }
 };
 
-fn view(shot: Shot, size: [2]u32) render.View {
-    var v: render.View = .init(size, shot.eye, shot.target, std.math.pi / 3.0, 0.1);
+fn view(shot: Shot, size: [2]u32) View {
+    var v: View = .init(size, shot.eye, shot.target, std.math.pi / 3.0, 0.1);
     v.lod.threshold_px = @max(1, v.lod.proj_px / (720.0 / (2.0 * @tan(std.math.pi / 6.0))));
     return v;
 }
 
-fn hidden(v: render.View, size: [2]u32, depth: []const f32, centre: math.Vec3, radius: f32) bool {
+fn hidden(v: View, size: [2]u32, depth: []const f32, centre: math.Vec3, radius: f32) bool {
     const m = v.view_proj;
     const clip = math.mulVec(m, .{ centre[0], centre[1], centre[2], 1 });
     const near_w = clip[3] - radius;
@@ -335,7 +336,7 @@ fn hidden(v: render.View, size: [2]u32, depth: []const f32, centre: math.Vec3, r
     return true;
 }
 
-fn totals(args: [2 * render.list_count]shared.ClusterArgs, capacity: u32) struct { pairs: u32, second: u32, triangles: u32, overflow: bool } {
+fn totals(args: [2 * shared.list_count]shared.ClusterArgs, capacity: u32) struct { pairs: u32, second: u32, triangles: u32, overflow: bool } {
     var pairs: u32 = 0;
     var second: u32 = 0;
     var triangles: u32 = 0;
@@ -343,8 +344,8 @@ fn totals(args: [2 * render.list_count]shared.ClusterArgs, capacity: u32) struct
     for (args, 0..) |a, l| {
         pairs += a.draw.instance_count;
         triangles += a.triangles;
-        if (l >= render.list_count) second += a.draw.instance_count;
+        if (l >= shared.list_count) second += a.draw.instance_count;
     }
-    for (args[0..render.list_count], args[render.list_count..]) |a, b| overflow = overflow or a.pairs + b.pairs > capacity;
+    for (args[0..shared.list_count], args[shared.list_count..]) |a, b| overflow = overflow or a.pairs + b.pairs > capacity;
     return .{ .pairs = pairs, .second = second, .triangles = triangles, .overflow = overflow };
 }

@@ -24,9 +24,9 @@ pub const GrainTest = struct {
 
     pub fn init(allocator: std.mem.Allocator, d: *gpu.Device) !GrainTest {
         var r = try bagel.Renderer.init(d);
-        r.taa.on = false;
-        r.gi.enabled = false;
-        r.meter.on = false;
+        if (r.step(bagel.steps.Smoothing)) |t| t.on = false;
+        if (r.step(bagel.steps.Bounce)) |c| c.settings.enabled = false;
+        if (r.step(bagel.steps.Meter)) |m| m.on = false;
         r.extras.loose.grains = try Grains.init(d, &.{
             .{ .count = 1024, .colour = @splat(0.9), .density = 900, .bounce = 0, .friction = 1 },
             .{ .count = 1024, .colour = @splat(0.9), .density = 900, .many = 16000, .apart = .{ 0.015, 0.06 }, .flies = 0.5 },

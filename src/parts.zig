@@ -9,12 +9,17 @@ pub const Part = enum {
     rebuild,
     between,
     extra,
+    frame,
 
     pub fn shades(part: Part) bool {
         return switch (part) {
             .surface, .air, .lights, .textures, .sky => true,
-            .rebuild, .between, .extra => false,
+            .rebuild, .between, .extra, .frame => false,
         };
+    }
+
+    pub fn draws(part: Part) bool {
+        return part == .extra or part == .frame;
     }
 };
 
@@ -23,6 +28,8 @@ pub const Gpu = enum { metal, vulkan, webgpu };
 pub const Kit = struct { target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, gpu: Gpu };
 
 pub const Shader = struct { name: []const u8, suffix: []const u8 = "", defines: []const []const u8 = &.{}, only: ?Gpu = null, raw: bool = false };
+
+pub const Made = struct { name: []const u8, make: *const fn (*std.Build, *std.Build) std.Build.LazyPath };
 
 pub const Package = struct {
     part: Part,
@@ -35,6 +42,7 @@ pub const Package = struct {
     veils: bool = false,
     raw: bool = false,
     shaders: []const Shader = &.{},
+    made: []const Made = &.{},
 };
 
 pub const Clashes = struct {
@@ -45,6 +53,7 @@ pub const Clashes = struct {
     sky: enum { refuse, last } = .refuse,
     rebuild: enum { refuse, first } = .refuse,
     between: enum { refuse, first } = .refuse,
+    frame: enum { refuse, last } = .refuse,
 };
 
 pub const realistic: Package = .{ .part = .surface, .name = "Realistic", .module = "realistic" };
@@ -64,6 +73,24 @@ pub const footsteps: Package = .{ .part = .extra, .name = "Footsteps", .module =
 pub const windows: Package = .{ .part = .extra, .name = "Windows", .module = "windows", .shaders = &.{ .{ .name = "windows" }, .{ .name = "windows", .suffix = "_rooms", .defines = &.{ "WEATHER", "ROOMS" } } } };
 pub const glass: Package = .{ .part = .extra, .name = "Glass", .module = "glass", .shaders = &.{ .{ .name = "glass" }, .{ .name = "glass", .suffix = "_weather", .defines = &.{"WEATHER"} } } };
 pub const marks: Package = .{ .part = .extra, .name = "Marks", .module = "marks", .shaders = &.{.{ .name = "marks" }} };
+pub const ground: Package = .{ .part = .extra, .name = "Ground", .module = "ground", .shaders = &.{
+    .{ .name = "terrain", .raw = true },
+    .{ .name = "terrain", .suffix = "_weather", .defines = &.{"WEATHER"}, .raw = true },
+    .{ .name = "canopy", .raw = true },
+    .{ .name = "canopy", .suffix = "_weather", .defines = &.{"WEATHER"}, .raw = true },
+    .{ .name = "grassgen" },
+    .{ .name = "grassgen", .suffix = "_wind", .defines = &.{"WIND"} },
+    .{ .name = "grass", .raw = true },
+    .{ .name = "grass", .suffix = "_weather", .defines = &.{"WEATHER"}, .raw = true },
+    .{ .name = "grass", .suffix = "_wind", .defines = &.{"WIND"}, .raw = true },
+    .{ .name = "grass", .suffix = "_weather_wind", .defines = &.{ "WEATHER", "WIND" }, .raw = true },
+    .{ .name = "grasslight" },
+    .{ .name = "grasslight", .suffix = "_weather", .defines = &.{"WEATHER"} },
+    .{ .name = "grasslight", .suffix = "_wind", .defines = &.{"WIND"} },
+    .{ .name = "grasslight", .suffix = "_weather_wind", .defines = &.{ "WEATHER", "WIND" } },
+    .{ .name = "contact" },
+    .{ .name = "heightprobe" },
+} };
 pub const loose: Package = .{ .part = .extra, .name = "Loose", .module = "loose", .shaders = &.{
     .{ .name = "grainborn" },
     .{ .name = "grainempty" },
@@ -116,8 +143,92 @@ pub const plume: Package = .{ .part = .extra, .name = "Plume", .module = "plume"
     .{ .name = "plumeview" },
     .{ .name = "plumeview", .suffix = "_weather", .defines = &.{"WEATHER"} },
 } };
-pub const extras = [_]Package{ nature, footsteps, glass, windows, marks, loose, plume };
+pub const water: Package = .{ .part = .extra, .name = "Water", .module = "water", .made = &.{.{ .name = "wave", .make = breakingWave }}, .shaders = &.{
+    .{ .name = "water" },
+    .{ .name = "water", .suffix = "_weather", .defines = &.{"WEATHER"} },
+    .{ .name = "sea" },
+    .{ .name = "sea", .suffix = "_throws", .defines = &.{"THROWS"} },
+    .{ .name = "sea", .suffix = "_weather_throws", .defines = &.{ "WEATHER", "THROWS" } },
+    .{ .name = "sea", .suffix = "_weather", .defines = &.{"WEATHER"} },
+    .{ .name = "cascadeflow" },
+    .{ .name = "cascadeair" },
+    .{ .name = "cascadefft" },
+    .{ .name = "cascadefft", .suffix = "_column", .defines = &.{"COLUMN"} },
+    .{ .name = "cascadeflip" },
+    .{ .name = "cascademass" },
+    .{ .name = "cascademass", .suffix = "_clear", .defines = &.{"CLEAR"} },
+    .{ .name = "cascadeparcel" },
+    .{ .name = "cascadeparcel", .suffix = "_start", .defines = &.{"START"} },
+    .{ .name = "cascadeweave" },
+    .{ .name = "cascadeweave", .suffix = "_clear", .defines = &.{"CLEAR"} },
+    .{ .name = "cascadeweave", .suffix = "_veer", .defines = &.{"VEER"} },
+    .{ .name = "cascadeweave", .suffix = "_veil", .defines = &.{"VEIL"} },
+    .{ .name = "cascadepressure" },
+    .{ .name = "cascadepressure", .suffix = "_divergence", .defines = &.{"DIVERGENCE"} },
+    .{ .name = "cascadepressure", .suffix = "_black", .defines = &.{"BLACK"} },
+    .{ .name = "cascadepressure", .suffix = "_apply", .defines = &.{"APPLY"} },
+    .{ .name = "cascadepress" },
+    .{ .name = "cascadepress", .suffix = "_first", .defines = &.{"FIRST"} },
+    .{ .name = "cascadepress", .suffix = "_turn", .defines = &.{"TURN"} },
+    .{ .name = "cascadepress", .suffix = "_last", .defines = &.{"LAST"} },
+    .{ .name = "cascadevolume" },
+    .{ .name = "cascadevolume", .suffix = "_parcels", .defines = &.{"PARCELS"} },
+    .{ .name = "cascadevolume", .suffix = "_shine", .defines = &.{ "PARCELS", "SHINE" } },
+    .{ .name = "cascadebounce" },
+    .{ .name = "cascadesettle" },
+    .{ .name = "cascadesettle", .suffix = "_haze", .defines = &.{"HAZE"} },
+    .{ .name = "cascadedrops" },
+    .{ .name = "cascadegrid" },
+    .{ .name = "cascademist" },
+    .{ .name = "cascademist", .suffix = "_dims", .defines = &.{"DIMS"} },
+    .{ .name = "cascadeview" },
+    .{ .name = "cascadespray" },
+    .{ .name = "surfparcel" },
+    .{ .name = "surfparcel", .suffix = "_crests", .defines = &.{"LIST"} },
+    .{ .name = "surfparcel", .suffix = "_mark", .defines = &.{"MARK"} },
+    .{ .name = "surfparcel", .suffix = "_count", .defines = &.{"COUNT"} },
+    .{ .name = "surfbricks" },
+    .{ .name = "surfbricks", .suffix = "_reset", .defines = &.{"RESET"} },
+    .{ .name = "surfbricks", .suffix = "_number", .defines = &.{"NUMBER"} },
+    .{ .name = "surfbricks", .suffix = "_args", .defines = &.{"ARGS"} },
+    .{ .name = "surfbricks", .suffix = "_heaps", .defines = &.{"HEAPS"} },
+    .{ .name = "surfview" },
+    .{ .name = "surfview", .suffix = "_weather", .defines = &.{"WEATHER"} },
+    .{ .name = "plungefill" },
+    .{ .name = "plungeview" },
+    .{ .name = "plungeview", .suffix = "_weather", .defines = &.{"WEATHER"} },
+    .{ .name = "plungemoves" },
+    .{ .name = "seagrid" },
+    .{ .name = "seagrid", .suffix = "_throws", .defines = &.{"THROWS"} },
+    .{ .name = "seabands" },
+    .{ .name = "seabands", .suffix = "_fine", .defines = &.{"FINE"} },
+    .{ .name = "livebed" },
+    .{ .name = "livestep" },
+    .{ .name = "livesides" },
+    .{ .name = "livedeep" },
+    .{ .name = "livesmooth" },
+    .{ .name = "livefoam" },
+    .{ .name = "livefoam", .suffix = "_throws", .defines = &.{"THROWS"} },
+    .{ .name = "livespray" },
+    .{ .name = "livespray", .suffix = "_throws", .defines = &.{"THROWS"} },
+    .{ .name = "spray" },
+    .{ .name = "spray", .suffix = "_weather", .defines = &.{"WEATHER"} },
+    .{ .name = "livelay" },
+    .{ .name = "liveclear" },
+    .{ .name = "liveshape" },
+    .{ .name = "livestill" },
+    .{ .name = "waterprobe" },
+    .{ .name = "falls" },
+    .{ .name = "falls", .suffix = "_weather", .defines = &.{"WEATHER"} },
+} };
+pub const extras = [_]Package{ nature, footsteps, glass, windows, marks, ground, loose, plume, water };
 pub const shading = [_]Package{ realistic, haze, dust, daylight, lamps, cel, layered, people, plain, varied, dome, planet };
+
+fn breakingWave(b: *std.Build, engine: *std.Build) std.Build.LazyPath {
+    const breaker = b.createModule(.{ .root_source_file = engine.path("extras/water/breaker.zig") });
+    const tool = b.addExecutable(.{ .name = "wave", .root_module = b.createModule(.{ .root_source_file = engine.path("extras/water/wave.zig"), .target = b.graph.host, .optimize = .ReleaseFast, .imports = &.{.{ .name = "breaker", .module = breaker }} }) });
+    return b.addRunArtifact(tool).addOutputFileArg("wave.bin");
+}
 
 pub fn clash(use: []const Package, clashes: Clashes) ?[2]Package {
     for (use, 0..) |a, i| for (use[i + 1 ..]) |b| {
@@ -131,6 +242,7 @@ pub fn clash(use: []const Package, clashes: Clashes) ?[2]Package {
             .rebuild => clashes.rebuild == .refuse,
             .between => clashes.between == .refuse,
             .extra => false,
+            .frame => clashes.frame == .refuse,
         };
         if (refused) return .{ a, b };
     };
@@ -156,7 +268,7 @@ pub fn source(arena: std.mem.Allocator, use: []const Package, clashes: Clashes) 
             .lights => "LightsPart",
             .textures => "TexturesPart",
             .sky => "SkyPart",
-            .rebuild, .between, .extra => unreachable,
+            .rebuild, .between, .extra, .frame => unreachable,
         }, does orelse own.name });
     }
     return out.written();
@@ -165,7 +277,12 @@ pub fn source(arena: std.mem.Allocator, use: []const Package, clashes: Clashes) 
 pub fn steps(arena: std.mem.Allocator, use: []const Package) ![]const u8 {
     var out: std.Io.Writer.Allocating = .init(arena);
     const w = &out.writer;
-    try w.writeAll("const bagel = @import(\"bagel\");\npub const Extras = struct {");
+    try w.writeAll("const bagel = @import(\"bagel\");\n");
+    var frame: []const u8 = "bagel.Realistic";
+    for (use) |p| if (p.part == .frame) {
+        frame = try std.fmt.allocPrint(arena, "@import(\"{s}\").{f}", .{ p.module, std.zig.fmtId(p.name) });
+    };
+    try w.print("pub const Frame = {s};\npub const Extras = struct {{", .{frame});
     for (use) |p| if (p.part == .extra) try w.print(" {f}: bagel.LayerOf(@import(\"{s}\")) = .{{}},", .{ std.zig.fmtId(p.module), p.module });
     try w.writeAll(" };\n");
     for ([_]Part{ .rebuild, .between }) |part| {
@@ -188,6 +305,17 @@ test "steps are listed for the engine" {
     try std.testing.expect(std.mem.endsWith(u8, try steps(arena.allocator(), &.{}), "pub const Extras = struct { };\npub const rebuild: []const bagel.Step = &.{ };\npub const between: []const bagel.Step = &.{ };\n"));
     try std.testing.expect(std.mem.endsWith(u8, try steps(arena.allocator(), &.{ one, cel, two, three }), "pub const rebuild: []const bagel.Step = &.{ @import(\"vendor\").sharp, @import(\"mine\").own, };\npub const between: []const bagel.Step = &.{ @import(\"vendor\").more, };\n"));
     try std.testing.expect(std.mem.indexOf(u8, try steps(arena.allocator(), &.{ nature, one, glass }), "pub const Extras = struct { nature: bagel.LayerOf(@import(\"nature\")) = .{}, glass: bagel.LayerOf(@import(\"glass\")) = .{}, };\n") != null);
+}
+
+test "a game's frame is the engine's until a package brings one" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const inked: Package = .{ .part = .frame, .name = "Inked", .module = "inked" };
+    const other: Package = .{ .part = .frame, .name = "Other", .module = "other" };
+    try std.testing.expect(std.mem.indexOf(u8, try steps(arena.allocator(), &.{cel}), "pub const Frame = bagel.Realistic;\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, try steps(arena.allocator(), &.{ cel, inked }), "pub const Frame = @import(\"inked\").Inked;\n") != null);
+    try std.testing.expect(clash(&.{ inked, other }, .{}) != null);
+    try std.testing.expect(std.mem.indexOf(u8, try steps(arena.allocator(), &.{ inked, other }), "pub const Frame = @import(\"other\").Other;\n") != null);
 }
 
 test "a game's parts are the engine's until a package does one" {

@@ -2,10 +2,12 @@ const std = @import("std");
 const gpu = @import("../gpu.zig");
 const math = @import("math");
 const format = @import("world_format");
-const render = @import("renderer.zig");
-const sky = @import("sky.zig");
+const render = @import("realistic.zig");
+const Solids = @import("solids.zig").Solids;
+const lighting = @import("lighting.zig");
+const View = @import("view.zig").View;
 const clouds = @import("clouds.zig");
-const ground_test = @import("groundtest.zig");
+const testing = @import("testing.zig");
 const selftest = @import("selftest.zig");
 const environment = @import("environment.zig");
 const Environment = environment.Environment;
@@ -63,12 +65,13 @@ pub const WeatherTest = struct {
     points: []Point = &.{},
     dry: []u8 = &.{},
 
-    pub fn init(allocator: std.mem.Allocator, device: *gpu.Device) !WeatherTest {
+    pub fn init(allocator: std.mem.Allocator, device: *gpu.Device) !?WeatherTest {
+        if (!testing.has_ground) return null;
         var r = try render.Renderer.init(device);
         errdefer r.deinit(allocator);
-        r.taa.on = false;
-        r.gi.enabled = false;
-        r.meter.on = false;
+        r.steps.smoothing.on = false;
+        r.steps.bounce.settings.enabled = false;
+        r.steps.meter.on = false;
         const words = try allocator.alloc(u16, samples * samples);
         defer allocator.free(words);
         @memset(words, @intFromFloat(-height_offset / height_scale));
@@ -92,14 +95,9 @@ pub const WeatherTest = struct {
             .kinds = .of(&.{}),
             .kind_totals = &.{},
         };
-        const set = try ground_test.Set.init(allocator, .{ .colour = @splat(grey), .pattern = 0 });
-        defer set.deinit(allocator);
-        const weights = try allocator.alloc(u8, @as(usize, index.texels) * index.texels);
-        defer allocator.free(weights);
-        @memset(weights, 255);
-        r.terrain = try .init(device, allocator, index, ground, &.{.{ .set = set.mesh(), .weights = weights }}, 64, sky.bindings, r.sky.resources());
+        try testing.layGround(&r.extras, device, allocator, r.steps.solids.view_buffer, index, ground, @splat(grey));
         const card: selftest.GridMesh(1) = .init(1, .{ .base_color_factor = .{ 0.5, 0.5, 0.5, 1 }, .metallic_factor = 0, .roughness_factor = 0.7 });
-        const id = try r.addBakedMesh(allocator, card.mesh());
+        const id = try r.steps.solids.addBakedMesh(allocator, card.mesh());
         const ahead, _ = wetAxes();
         try r.addInstances(allocator, id, &.{
             .{ .position = cardAt(-1, 0.3), .scale = 1, .rotation = math.axisAngle(.{ 1, 0, 0 }, -std.math.pi / 2.0) },
@@ -163,7 +161,7 @@ pub const WeatherTest = struct {
             .drift => self.shadow_seconds + drift_seconds,
             else => self.seconds + 1,
         };
-        if (self.index == 0 and self.step == .drift) self.redraws = r.cascades.redraws;
+        if (self.index == 0 and self.step == .drift) self.redraws = r.steps.shadows.redraws;
         try r.render(self.allocator, &f, self.view(), .{ .seconds = self.seconds, .weather = self.weather() });
         self.read_seconds = self.seconds;
         self.seconds += 1.0 / 60.0;
@@ -179,8 +177,8 @@ pub const WeatherTest = struct {
                 self.pending = true;
             },
             .dry, .wet, .snowed, .shadow, .drift, .again => if (self.index == @as(usize, if (self.step == .drift) 4 else settle)) {
-                if (self.step == .drift) self.redraws = r.cascades.redraws - self.redraws;
-                f.readTexture(r.targets.?.scene);
+                if (self.step == .drift) self.redraws = r.steps.shadows.redraws - self.redraws;
+                f.readTexture(r.steps.solids.targets.?.scene);
                 self.pending = true;
             },
             .done => unreachable,
@@ -202,7 +200,7 @@ pub const WeatherTest = struct {
         };
     }
 
-    fn view(self: *const WeatherTest) render.View {
+    fn view(self: *const WeatherTest) View {
         const size = self.device.size();
         return switch (self.step) {
             .shadow, .drift => cloudView(size),
@@ -217,7 +215,7 @@ pub const WeatherTest = struct {
     fn checkBindings(self: *WeatherTest) void {
         var textures: u32 = 0;
         var storage: u32 = 0;
-        for (render.Renderer.resolve_bindings ++ sky.bindings) |b| switch (b) {
+        for (Solids.resolve_bindings ++ lighting.bindings) |b| switch (b) {
             .texture => textures += 1,
             .storage => storage += 1,
             else => {},
@@ -258,7 +256,7 @@ pub const WeatherTest = struct {
                 for (std.mem.bytesAsSlice([4]u16, bytes), std.mem.bytesAsSlice([4]u16, self.dry)) |a, b| {
                     if (!std.meta.eql(a, b)) differ += 1;
                 }
-                const variants = self.renderer.sky.weather;
+                const variants = self.renderer.steps.sky.weather;
                 self.report(differ == 0 and !variants, "weather (x7): back in clear weather after cloud and wetness, {d} pixels of the scene's light differ from the first clear frame's (none allowed), drawn with the {s} variants", .{ differ, if (variants) "weather" else "clear" });
             },
             .done => unreachable,
@@ -434,13 +432,13 @@ fn cardAt(aside: f32, height: f32) math.Vec3 {
     return wet_eye * math.Vec3{ 1, 0, 1 } + ahead * splat(card_ahead) + right * splat(aside * card_aside) + math.Vec3{ 0, height, 0 };
 }
 
-fn cloudView(size: [2]u32) render.View {
+fn cloudView(size: [2]u32) View {
     const ahead, _ = wetAxes();
     const eye: math.Vec3 = .{ 0, cloud_height, 0 };
     return .init(size, eye, eye + ahead * splat(@cos(cloud_pitch)) + math.Vec3{ 0, -@sin(cloud_pitch), 0 }, std.math.pi / 3.0, 0.1);
 }
 
-fn pixelOf(v: render.View, size: [2]u32, p: math.Vec3) ?u32 {
+fn pixelOf(v: View, size: [2]u32, p: math.Vec3) ?u32 {
     const clip = math.mulVec(v.view_proj, .{ p[0], p[1], p[2], 1 });
     if (clip[3] <= 0) return null;
     const x = (clip[0] / clip[3] * 0.5 + 0.5) * @as(f32, @floatFromInt(size[0]));

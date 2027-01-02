@@ -1,5 +1,6 @@
 const std = @import("std");
 const bagel = @import("bagel");
+const Sea = @import("water").Sea;
 const math = bagel.math;
 const falls = @import("falls.zig");
 const plants = @import("plants.zig");
@@ -20,7 +21,7 @@ const Stop = struct {
     air: bagel.Atmosphere,
     albedo: math.Vec3,
     seconds: f64,
-    sea: ?bagel.WorldSea = null,
+    sea: ?Sea = null,
 };
 
 const Look = struct {
@@ -82,7 +83,8 @@ pub fn init(app: *bagel.App) !void {
         const name = world.index.kinds.get(i);
         k.* = plants.drawing(name) orelse if (std.mem.startsWith(u8, name, "rock_")) .{ .kind = name, .mesh = name, .switch_px = 4, .voxels = std.mem.startsWith(u8, name, "rock_cliff") } else .{ .kind = name, .mesh = name, .wind = .{ .wood = .wood, .foliage = .foliage } };
     }
-    try app.drawWorld(.{ .kinds = kinds, .ground = &.{
+    try app.drawWorld(kinds);
+    try app.extras().ground.draw(app, &.{
         .{ .set = "sand", .map = "ground_sand", .excludes_grass = true, .varied = true },
         .{ .set = "crust", .map = "ground_crust", .excludes_grass = true, .varied = true },
         .{ .set = "meadow", .map = "ground_meadow", .blades = .{ .density = 500, .height = 0.4, .colour = .{ 0.060, 0.094, 0.022 } } },
@@ -91,8 +93,8 @@ pub fn init(app: *bagel.App) !void {
         .{ .set = "litter", .map = "ground_litter" },
         .{ .set = "moss", .map = "ground_moss" },
         .{ .set = "rock", .map = "ground_rock", .excludes_grass = true, .relief = 0.036 },
-    } });
-    try app.setSea(stops[0].sea);
+    });
+    try app.extras().water.setSea(app, stops[0].sea);
     try @import("prints.zig").press(app, world, photo(0));
     try falls.pour(app, stops[2].yaw);
     try @import("built.zig").build(app, photo(0), photo(1));
@@ -137,7 +139,7 @@ fn go(app: *bagel.App, index: usize) !void {
     e.seconds = s.seconds;
     show(app, looks[index]);
     e.follow_scene = 0.7;
-    try app.setSea(s.sea);
+    try app.extras().water.setSea(app, s.sea);
     app.cameraCut();
 }
 

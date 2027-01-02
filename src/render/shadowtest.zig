@@ -1,15 +1,16 @@
 const std = @import("std");
-const baked = @import("baked");
 const gpu = @import("../gpu.zig");
 const math = @import("math");
 const format = @import("world_format");
-const render = @import("renderer.zig");
+const render = @import("realistic.zig");
+const Solids = @import("solids.zig").Solids;
+const lighting = @import("lighting.zig");
+const shadowmaps = @import("shadowmaps.zig");
+const View = @import("view.zig").View;
 const shadow = @import("shadow.zig");
 const shared = @import("shared.zig");
-const terrain = @import("terrain.zig");
-const sky = @import("sky.zig");
 const selftest = @import("selftest.zig");
-const ground_test = @import("groundtest.zig");
+const testing = @import("testing.zig");
 const Environment = @import("environment.zig").Environment;
 
 const side = 512;
@@ -54,7 +55,7 @@ pub const ShadowTest = struct {
     index: usize = 0,
     pending: bool = false,
     failed: bool = false,
-    stats: [shadow.cascade_count]shadow.Stats = undefined,
+    stats: [shadowmaps.cascade_count]shadow.Stats = undefined,
     still_redraws: u32 = 0,
     walk_most: u32 = 0,
     walk_redraws: u32 = 0,
@@ -64,11 +65,12 @@ pub const ShadowTest = struct {
     open: [2][3]f32 = undefined,
     by_rays: [2][3]f32 = undefined,
 
-    pub fn init(allocator: std.mem.Allocator, device: *gpu.Device) !ShadowTest {
+    pub fn init(allocator: std.mem.Allocator, device: *gpu.Device) !?ShadowTest {
+        if (!testing.has_ground) return null;
         var r = try render.Renderer.init(device);
         errdefer r.deinit(allocator);
-        r.taa.on = false;
-        r.gi.enabled = false;
+        r.steps.smoothing.on = false;
+        r.steps.bounce.settings.enabled = false;
         const words = try allocator.alloc(u16, samples * samples);
         defer allocator.free(words);
         for (0..samples) |k| for (0..samples) |i| {
@@ -96,19 +98,14 @@ pub const ShadowTest = struct {
             .kinds = .of(&.{}),
             .kind_totals = &.{},
         };
-        const set = try ground_test.Set.init(allocator, .{ .colour = .{ 0.2, 0.2, 0.2 }, .pattern = 0 });
-        defer set.deinit(allocator);
-        const weights = try allocator.alloc(u8, @as(usize, index.texels) * index.texels);
-        defer allocator.free(weights);
-        @memset(weights, 255);
-        r.terrain = try .init(device, allocator, index, ground, &.{.{ .set = set.mesh(), .weights = weights }}, 64, sky.bindings, r.sky.resources());
+        try testing.layGround(&r.extras, device, allocator, r.steps.solids.view_buffer, index, ground, .{ 0.2, 0.2, 0.2 });
 
         const wall: selftest.GridMesh(1) = .init(wall_side, .{ .metallic_factor = 0, .roughness_factor = 1 });
-        const id = try r.addBakedMesh(allocator, wall.mesh());
+        const id = try r.steps.solids.addBakedMesh(allocator, wall.mesh());
         const s = horizontal(noon);
         const across = math.cross(.{ 0, 1, 0 }, s);
         const facing_sun = math.axisAngle(.{ 0, 1, 0 }, std.math.atan2(s[0], s[2]));
-        var walls: std.ArrayList(render.Instance) = .empty;
+        var walls: std.ArrayList(shared.Instance) = .empty;
         defer walls.deinit(allocator);
         for (bands) |b| for (0..b.walls) |j| {
             const off = (@as(f32, @floatFromInt(j)) - @as(f32, @floatFromInt(b.walls - 1)) / 2) * b.spread;
@@ -143,30 +140,30 @@ pub const ShadowTest = struct {
         const still = self.step == .counts or self.step == .acne or self.step == .acne_off;
         if (self.pending and still) {
             try r.render(self.allocator, &f, self.view(), noon);
-            self.still_redraws += r.cascades.redrawn;
+            self.still_redraws += r.steps.shadows.redrawn;
             return null;
         }
         if (self.pending) return null;
-        r.shadows.enabled = !(self.step == .acne_off or self.step == .contact_off or self.step == .hill_off or self.step == .rays_lit_off or self.step == .rays_dark_off);
-        r.shadows.cache = @backingInt(self.step) < @backingInt(Step.contact) or self.step == .moved;
-        r.shadows.soft = self.step == .fine_lit or self.step == .fine_dark;
-        r.gi.enabled = @backingInt(self.step) >= @backingInt(Step.rays_lit);
-        r.shadows.contact = r.shadows.soft or r.gi.enabled;
+        r.steps.shadows.settings.enabled = !(self.step == .acne_off or self.step == .contact_off or self.step == .hill_off or self.step == .rays_lit_off or self.step == .rays_dark_off);
+        r.steps.shadows.settings.cache = @backingInt(self.step) < @backingInt(Step.contact) or self.step == .moved;
+        r.steps.shadows.settings.soft = self.step == .fine_lit or self.step == .fine_dark;
+        r.steps.bounce.settings.enabled = @backingInt(self.step) >= @backingInt(Step.rays_lit);
+        r.steps.shadows.settings.contact = r.steps.shadows.settings.soft or r.steps.bounce.settings.enabled;
         if (self.step == .moved) {
-            var wall = r.baked_instances.items[0];
+            var wall = r.steps.solids.baked_instances.items[0];
             wall.position = @as(math.Vec3, wall.position) + math.cross(.{ 0, 1, 0 }, horizontal(noon)) * splat(move_step);
             r.moveInstance(0, wall);
         }
         try r.render(self.allocator, &f, self.view(), if (self.step == .hill or self.step == .hill_off) morning else noon);
         switch (self.step) {
             .counts => {
-                if (self.index > 0) self.still_redraws += r.cascades.redrawn;
-                f.readBuffer(r.cascades.counts[self.index], 0, @sizeOf(shared.Counts));
+                if (self.index > 0) self.still_redraws += r.steps.shadows.redrawn;
+                f.readBuffer(r.steps.shadows.counts[self.index], 0, @sizeOf(shared.Counts));
                 self.pending = true;
             },
             .walk => {
-                self.walk_most = @max(self.walk_most, r.cascades.redrawn);
-                self.walk_redraws += r.cascades.redrawn;
+                self.walk_most = @max(self.walk_most, r.steps.shadows.redrawn);
+                self.walk_redraws += r.steps.shadows.redrawn;
                 self.index += 1;
                 if (self.index == walk_frames) {
                     self.report(self.walk_most <= 1 and self.walk_redraws > 0, "shadows (s2): walking {d} m sideways and turning {d} degrees over {d} frames, at most {d} cascade redrawn a frame (at most 1 allowed), {d} in all (some wanted)", .{ walk_step * walk_frames, turn_step * walk_frames, walk_frames, self.walk_most, self.walk_redraws });
@@ -175,27 +172,27 @@ pub const ShadowTest = struct {
             },
             .moved => {
                 self.index += 1;
-                if (self.index > move_settles) self.move_redraws += r.cascades.redrawn;
+                if (self.index > move_settles) self.move_redraws += r.steps.shadows.redrawn;
                 if (self.index < move_frames) return null;
-                f.readTexture(r.targets.?.scene);
+                f.readTexture(r.steps.solids.targets.?.scene);
                 self.pending = true;
             },
             .rays_lit, .rays_lit_off, .rays_dark, .rays_dark_off => {
                 self.index += 1;
                 if (self.index < rays_settle) return null;
-                f.readTexture(r.targets.?.scene);
+                f.readTexture(r.steps.solids.targets.?.scene);
                 self.pending = true;
             },
             else => {
-                if (self.step == .acne_off) self.still_redraws += r.cascades.redrawn;
-                f.readTexture(r.targets.?.scene);
+                if (self.step == .acne_off) self.still_redraws += r.steps.shadows.redrawn;
+                f.readTexture(r.steps.solids.targets.?.scene);
                 self.pending = true;
             },
         }
         return null;
     }
 
-    fn view(self: *const ShadowTest) render.View {
+    fn view(self: *const ShadowTest) View {
         const size = self.device.size();
         const s = horizontal(noon);
         const across = math.cross(.{ 0, 1, 0 }, s);
@@ -242,7 +239,7 @@ pub const ShadowTest = struct {
             .counts => {
                 self.stats[self.index] = .of(std.mem.bytesToValue(shared.Counts, bytes));
                 self.index += 1;
-                if (self.index < shadow.cascade_count) return;
+                if (self.index < shadowmaps.cascade_count) return;
                 var right = true;
                 var overflow = false;
                 for (self.stats, bands) |st, b| {
@@ -331,7 +328,7 @@ pub const ShadowTest = struct {
         const size = self.device.size();
         var out: [3]f32 = @splat(0);
         for (&out, self.probes()) |*o, p| {
-            const c = ground_test.project(self.view(), size, p) orelse continue;
+            const c = testing.project(self.view(), size, p) orelse continue;
             for (0..window) |dy| for (0..window) |dx| {
                 const i = (c[1] + dy - window / 2) * size[0] + c[0] + dx - window / 2;
                 const h = std.mem.bytesAsSlice(f16, bytes[i * 8 ..][0..8]);
@@ -342,7 +339,7 @@ pub const ShadowTest = struct {
     }
 
     fn checkBindings(self: *ShadowTest) void {
-        for ([_][]const gpu.Binding{ &(render.Renderer.resolve_bindings ++ sky.bindings), &(render.Renderer.reference_bindings ++ sky.bindings) }, [_][]const u8{ "resolve", "forward reference" }) |list, name| {
+        for ([_][]const gpu.Binding{ &(Solids.resolve_bindings ++ lighting.bindings), &(Solids.reference_bindings ++ lighting.bindings) }, [_][]const u8{ "resolve", "forward reference" }) |list, name| {
             var textures: usize = 0;
             var storage: usize = 0;
             for (list) |b| switch (b) {

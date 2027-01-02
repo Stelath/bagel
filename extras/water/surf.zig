@@ -1,10 +1,10 @@
 const std = @import("std");
-const gpu = @import("../gpu.zig");
-const Renderer = @import("renderer.zig").Renderer;
-const sky = @import("sky.zig");
+const bagel = @import("bagel");
+const gpu = bagel.gpu;
+const Stage = bagel.Stage;
 const Sea = @import("sea.zig").Sea;
 const Live = @import("live.zig").Live;
-const flow = @import("flow.zig");
+const flow = bagel.flow;
 const R = gpu.Resource;
 
 const brick = 8;
@@ -91,7 +91,7 @@ pub const Surf = struct {
             .color_format = .rgba16_float,
             .cull_mode = .none,
             .blend = .over,
-            .bindings = &([_]gpu.Binding{ .uniform, .uniform, .uniform, .uniform, .storage, .texture, .sampler, .texture } ++ sky.bindings),
+            .bindings = &([_]gpu.Binding{ .uniform, .uniform, .uniform, .uniform, .storage, .texture, .sampler, .texture } ++ bagel.light_bindings),
         });
         return self;
     }
@@ -104,7 +104,9 @@ pub const Surf = struct {
         d.destroyTexture(self.moves);
     }
 
-    pub fn advance(self: *Surf, r: *Renderer, frame: *gpu.Frame, sea: *const Sea, live: *const Live, eye: @Vector(3, f32), seconds: f64) void {
+    pub fn advance(self: *Surf, s: *const Stage, sea: *const Sea, live: *const Live) void {
+        const eye = s.view.lod.eye;
+        const seconds = s.environment.seconds;
         const fine: u32 = if (sea.settings.swell > 0.5) finer / 2 else finer;
         const cell = live.detail.cell() / @as(f32, @floatFromInt(fine * brick));
         const u: Uniform = .{
@@ -114,17 +116,17 @@ pub const Surf = struct {
             .drops = .{ 0.0015, 1.5, 0, 0 },
         };
         self.last = seconds;
-        r.device.writeBuffer(self.uniform, 0, std.mem.asBytes(&u));
+        s.device.writeBuffer(self.uniform, 0, std.mem.asBytes(&u));
         const cells = live.detail.side * live.detail.side;
         const counts = [passes]?u32{ 1, cells, self.count, cells * fine * fine * tall / 4, self.count, cells * fine * fine * tall, 1, null, null, self.count, null, null };
         var indirect: u64 = at_clears;
         for (self.pipelines, self.groups[live.current], counts, 0..) |pipeline, group, count, i| {
             if (count) |n| {
-                flow.run(frame, r, "white water", pipeline, group, if (i == 0 or i == 6) 1 else (n + 255) / 256);
+                flow.run(s.frame, s.passes, "white water", pipeline, group, if (i == 0 or i == 6) 1 else (n + 255) / 256);
                 continue;
             }
-            var pass = frame.beginComputePass();
-            r.label("white water");
+            var pass = s.frame.beginComputePass();
+            s.passes.label("white water");
             pass.setPipeline(pipeline);
             pass.setBindGroup(group);
             pass.dispatchIndirect(self.buffers[4], indirect);
@@ -133,12 +135,11 @@ pub const Surf = struct {
         }
     }
 
-    pub fn draw(self: *Surf, r: *Renderer, frame: *gpu.Frame, scene: gpu.Texture, depth: gpu.Texture, weather: bool) !void {
-        const water = &r.water.?;
-        if (self.view == null) self.view = try r.device.createBindGroup(self.views[0], &([_]R{ .{ .buffer = r.view_buffer }, .{ .buffer = self.uniform }, .{ .buffer = water.live.uniform }, .{ .buffer = water.sea.?.medium }, .{ .buffer = self.buffers[1] }, .{ .texture = self.texture }, .{ .sampler = self.clamp }, .{ .texture = depth } } ++ r.sky.resources()));
-        r.label("white water");
-        var pass = frame.beginRenderPass(.{ .color = .{ .texture = scene, .load = .load } });
-        pass.setPipeline(self.views[@intFromBool(weather)]);
+    pub fn draw(self: *Surf, s: *const Stage, sea: *const Sea, live: *const Live, light: bagel.Lighting, scene: gpu.Texture, depth: gpu.Texture) !void {
+        if (self.view == null) self.view = try s.device.createBindGroup(self.views[0], &([_]R{ .{ .buffer = s.uniform }, .{ .buffer = self.uniform }, .{ .buffer = live.uniform }, .{ .buffer = sea.medium }, .{ .buffer = self.buffers[1] }, .{ .texture = self.texture }, .{ .sampler = self.clamp }, .{ .texture = depth } } ++ light.resources()));
+        s.passes.label("white water");
+        var pass = s.frame.beginRenderPass(.{ .color = .{ .texture = scene, .load = .load } });
+        pass.setPipeline(self.views[@intFromBool(s.weather)]);
         pass.setBindGroup(self.view.?);
         pass.draw(3, 1);
         pass.end();
@@ -146,5 +147,5 @@ pub const Surf = struct {
 };
 
 test "shaders repeat these constants" {
-    try @import("shared.zig").expectMirrored("surf.slang", .{ .{ "BRICK", brick }, .{ "POOL", pool }, .{ "TALL", tall }, .{ "SLOTS", slots } });
+    try bagel.expectConstants("surf.slang", @embedFile("surf.slang"), .{ .{ "BRICK", brick }, .{ "POOL", pool }, .{ "TALL", tall }, .{ "SLOTS", slots } });
 }

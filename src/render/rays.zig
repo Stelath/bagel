@@ -3,9 +3,9 @@ const gpu = @import("../gpu.zig");
 const baked = @import("baked");
 const shared = @import("shared.zig");
 const math = @import("math");
-const render = @import("renderer.zig");
+const Solids = @import("solids.zig").Solids;
+const Ground = @import("ground.zig").Ground;
 
-const detail = 0.001;
 const detail_share = 0.001;
 pub const reach = 160;
 const spans = 60;
@@ -33,28 +33,28 @@ pub const Rays = struct {
 
     pub const bindings = [_]gpu.Binding{ .rays, .storage, .storage, .storage, .storage, .texture, .texture, .texture, .texture, .sampler, .storage, .storage } ++ @as([8]gpu.Binding, @splat(.texture)) ++ [_]gpu.Binding{ .storage, .storage, .storage, .storage, .storage, .storage };
     pub const held_size = 32;
+    pub const detail = 0.001;
 
-    pub fn init(r: *render.Renderer, allocator: std.mem.Allocator) !Rays {
-        const d = r.device;
+    pub fn init(d: *gpu.Device, allocator: std.mem.Allocator, solids: *const Solids, ground: ?Ground, laid: ?Land, same_detail: ?f32) !Rays {
         var indices: std.ArrayList(u32) = .empty;
         defer indices.deinit(allocator);
         var materials: std.ArrayList(u32) = .empty;
         defer materials.deinit(allocator);
         var lands: [2]Land = undefined;
         var land_count: u32 = 0;
-        if (r.terrain) |*t| {
-            const g = t.selection.ground;
+        if (ground) |t| {
+            const g = t.map;
             lands[land_count] = .{ .corner = .{ g.origin, g.origin }, .spacing = g.spacing, .size = .{ @intCast(g.n), @intCast(g.n) }, .heights = g.h };
             land_count += 1;
         }
-        if (r.laid) |land| {
+        if (laid) |land| {
             lands[land_count] = land;
             land_count += 1;
         }
-        const parts = try allocator.alloc(u32, r.baked.items.len);
+        const parts = try allocator.alloc(u32, solids.baked.items.len);
         errdefer allocator.free(parts);
-        var count: u32 = @intCast(r.baked.items.len + land_count);
-        for (parts, r.baked.items) |*first, m| {
+        var count: u32 = @intCast(solids.baked.items.len + land_count);
+        for (parts, solids.baked.items) |*first, m| {
             first.* = count;
             count += @intCast(m.parts.len);
         }
@@ -63,11 +63,11 @@ pub const Rays = struct {
         const meshes = try allocator.alloc(gpu.RayMesh, count);
         defer allocator.free(meshes);
         var total: u32 = 0;
-        for (r.baked.items) |m| total += @intCast(m.vertices.len);
+        for (solids.baked.items) |m| total += @intCast(m.vertices.len);
         var vertex: u32 = 0;
         var material: u32 = 0;
-        for (r.baked.items, r.places.items, parts, 0..) |m, places, first_part, n| {
-            const most = r.gi.ray_detail orelse if (r.gi.rooms) detail else @max(detail, detail_share * m.bounds[3]);
+        for (solids.baked.items, solids.places.items, parts, 0..) |m, places, first_part, n| {
+            const most = same_detail orelse @max(detail, detail_share * m.bounds[3]);
             var cluster: usize = 0;
             var first: usize = m.indices.len;
             for (m.parts) |p| first -= p.index_count;
@@ -95,7 +95,7 @@ pub const Rays = struct {
                 const start = starts[id];
                 const end: u32 = @intCast(materials.items.len);
                 meshes[id] = .{
-                    .vertices = r.stream.?.vertices,
+                    .vertices = solids.stream.?.vertices,
                     .vertex_stride = @sizeOf(shared.FoliageVertex),
                     .first_vertex = 0,
                     .vertex_count = @max(1, total),
@@ -103,7 +103,7 @@ pub const Rays = struct {
                     .first_index = 3 * start[0],
                     .opaque_indices = 3 * (start[1] - start[0]),
                     .masked_indices = 3 * (end - start[1]),
-                    .moves = own and r.bends(@intCast(n)),
+                    .moves = own and solids.bends(@intCast(n)),
                 };
                 if (!own) {
                     cluster += m.parts[k - 1].cluster_count;
@@ -115,7 +115,7 @@ pub const Rays = struct {
         }
         const usage: gpu.BufferUsage = .{ .storage = true, .copy_dst = true, .rays = true };
         starts[starts.len - 1] = .{ 0, 0 };
-        for (lands[0..land_count], r.baked.items.len..) |land, k| {
+        for (lands[0..land_count], solids.baked.items.len..) |land, k| {
             const step = @max(1, std.math.divCeil(usize, @max(land.size[0], land.size[1]) - 1, terrain_quads) catch unreachable);
             const wide = (land.size[0] - 1) / step + 1;
             const deep = (land.size[1] - 1) / step + 1;
@@ -162,17 +162,17 @@ pub const Rays = struct {
         }
         const links_gpu = try d.createBuffer(.{ .size = links.items.len * 4, .usage = usage });
         d.writeBuffer(links_gpu, 0, std.mem.sliceAsBytes(links.items));
-        var most_placed: usize = r.baked_instances.items.len + land_count;
-        for (r.instance_meshes.items) |entry| if (entry & ~shared.moves < r.baked.items.len) {
-            most_placed += r.baked.items[entry & ~shared.moves].places.len;
+        var most_placed: usize = solids.baked_instances.items.len + land_count;
+        for (solids.instance_meshes.items) |entry| if (entry & ~shared.moves < solids.baked.items.len) {
+            most_placed += solids.baked.items[entry & ~shared.moves].places.len;
         };
-        if (r.streamed) |*s| {
+        if (solids.streamed) |*s| {
             var each: usize = 1;
-            for (r.baked.items) |m| each = @max(each, 1 + m.places.len);
+            for (solids.baked.items) |m| each = @max(each, 1 + m.places.len);
             most_placed += @min(s.capacity() * each, most_streamed);
         }
         return .{
-            .of = r.stream.?.instances,
+            .of = solids.stream.?.instances,
             .scene = try d.createRayScene(meshes, @intCast(@max(1, most_placed))),
             .parts = parts,
             .indices = on_gpu,
@@ -183,7 +183,7 @@ pub const Rays = struct {
         };
     }
 
-    pub fn resources(self: *const Rays, st: *const render.Renderer.Stream, sampler: gpu.Sampler, held: gpu.Buffer, given: gpu.Buffer, movers: gpu.Buffer) [bindings.len]gpu.Resource {
+    pub fn resources(self: *const Rays, st: *const Solids.Stream, sampler: gpu.Sampler, held: gpu.Buffer, given: gpu.Buffer, movers: gpu.Buffer) [bindings.len]gpu.Resource {
         const c = st.arrays[0];
         const b = st.arrays[1];
         const m = st.arrays[2];
@@ -197,23 +197,23 @@ pub const Rays = struct {
         };
     }
 
-    pub fn place(self: *Rays, allocator: std.mem.Allocator, r: *const render.Renderer, frame: *gpu.Frame, eye: math.Vec3) !void {
-        const fresh = try self.gather(allocator, r, eye);
+    pub fn place(self: *Rays, allocator: std.mem.Allocator, solids: *const Solids, frame: *gpu.Frame, eye: math.Vec3) !void {
+        const fresh = try self.gather(allocator, solids, eye);
         var bent = false;
-        if (r.bender) |*b| for (r.baked_instances.items, r.instance_meshes.items) |i, entry| if (i.scale != 0) {
+        if (solids.bender) |*b| for (solids.baked_instances.items, solids.instance_meshes.items) |i, entry| if (i.scale != 0) {
             if (b.of(entry & ~shared.moves)) |x| bent = bent or x.stirred;
         };
-        if (self.built and !fresh and !bent and std.mem.eql(u8, std.mem.sliceAsBytes(self.stood.items), std.mem.sliceAsBytes(r.baked_instances.items))) return;
+        if (self.built and !fresh and !bent and std.mem.eql(u8, std.mem.sliceAsBytes(self.stood.items), std.mem.sliceAsBytes(solids.baked_instances.items))) return;
         self.stood.clearRetainingCapacity();
-        try self.stood.appendSlice(allocator, r.baked_instances.items);
+        try self.stood.appendSlice(allocator, solids.baked_instances.items);
         self.placed.clearRetainingCapacity();
-        for (r.baked_instances.items, r.instance_meshes.items) |i, entry| {
+        for (solids.baked_instances.items, solids.instance_meshes.items) |i, entry| {
             const mesh = entry & ~shared.moves;
-            if (i.scale == 0 or mesh >= r.baked.items.len) continue;
-            try self.put(allocator, &self.placed, r, i, mesh);
+            if (i.scale == 0 or mesh >= solids.baked.items.len) continue;
+            try self.put(allocator, &self.placed, solids, i, mesh);
         }
         for (0..self.lands) |k| {
-            const mesh: u32 = @intCast(r.baked.items.len + k);
+            const mesh: u32 = @intCast(solids.baked.items.len + k);
             try self.placed.append(allocator, .{ .transform = .{ 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 }, .mesh = mesh, .id = mesh, .one_sided = true, .mask = 1 });
         }
         try self.placed.appendSlice(allocator, self.streamed.items);
@@ -221,17 +221,17 @@ pub const Rays = struct {
         frame.buildRayScene(self.scene, self.placed.items);
     }
 
-    fn put(self: *const Rays, allocator: std.mem.Allocator, to: *std.ArrayList(gpu.RayInstance), r: *const render.Renderer, i: shared.Instance, mesh: u32) !void {
-        const seen = mask(r, mesh);
+    fn put(self: *const Rays, allocator: std.mem.Allocator, to: *std.ArrayList(gpu.RayInstance), solids: *const Solids, i: shared.Instance, mesh: u32) !void {
+        const seen = mask(solids, mesh);
         try to.append(allocator, .{ .transform = rows(i), .mesh = mesh, .id = mesh, .mask = seen });
-        for (r.baked.items[mesh].places) |p| {
+        for (solids.baked.items[mesh].places) |p| {
             const id = self.parts[mesh] + p.part;
             try to.append(allocator, .{ .transform = rows(within(i, p)), .mesh = id, .id = id, .mask = seen });
         }
     }
 
-    fn gather(self: *Rays, allocator: std.mem.Allocator, r: *const render.Renderer, eye: math.Vec3) !bool {
-        const s = if (r.streamed) |*s| s else return false;
+    fn gather(self: *Rays, allocator: std.mem.Allocator, solids: *const Solids, eye: math.Vec3) !bool {
+        const s = if (solids.streamed) |*s| s else return false;
         const cell: math.Vec3 = @floor(eye / @as(math.Vec3, @splat(stride)));
         const at: [3]i32 = .{ @intFromFloat(cell[0]), @intFromFloat(cell[1]), @intFromFloat(cell[2]) };
         if (self.gathered) |g| if (std.meta.eql(g.at, at) and g.version == s.version) return false;
@@ -241,14 +241,14 @@ pub const Rays = struct {
             const starts = s.slotStarts(slot);
             for (s.kinds, 0..) |kind, k| {
                 const mesh = kind.mesh orelse continue;
-                const radius = r.baked.items[mesh].bounds[3] * kind.scale;
+                const radius = solids.baked.items[mesh].bounds[3] * kind.scale;
                 for (s.instances[starts[k]..starts[k + 1]]) |instance| {
                     const away = math.length(@as(math.Vec3, instance.position) - eye);
                     if (instance.scale == 0 or away > @min(reach + 40, near + spans * radius * instance.scale)) continue;
-                    if (self.streamed.items.len + 1 + r.baked.items[mesh].places.len > most_streamed) return true;
+                    if (self.streamed.items.len + 1 + solids.baked.items[mesh].places.len > most_streamed) return true;
                     var i = instance;
                     i.scale *= kind.scale;
-                    try self.put(allocator, &self.streamed, r, i, mesh);
+                    try self.put(allocator, &self.streamed, solids, i, mesh);
                 }
             }
         }
@@ -264,8 +264,8 @@ pub const Rays = struct {
     }
 };
 
-fn mask(r: *const render.Renderer, mesh: u32) u8 {
-    for (r.wind.items[mesh]) |w| if (w.bend != 0 or w.branch != 0 or w.flutter != 0) return 1;
+fn mask(solids: *const Solids, mesh: u32) u8 {
+    for (solids.wind.items[mesh]) |w| if (w.bend != 0 or w.branch != 0 or w.flutter != 0) return 1;
     return 3;
 }
 

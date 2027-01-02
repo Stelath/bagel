@@ -2,9 +2,11 @@ const std = @import("std");
 const baked = @import("baked");
 const gpu = @import("../gpu.zig");
 const math = @import("math");
-const render = @import("renderer.zig");
-const sky = @import("sky.zig");
-const taa = @import("taa.zig");
+const render = @import("realistic.zig");
+const Solids = @import("solids.zig").Solids;
+const lighting = @import("lighting.zig");
+const View = @import("view.zig").View;
+const smoothing = @import("smoothing.zig");
 const wind = @import("wind.zig");
 const selftest = @import("selftest.zig");
 const shared = @import("shared.zig");
@@ -88,14 +90,14 @@ pub const WindTest = struct {
         self.forest = try render.Renderer.init(device);
         errdefer self.forest.deinit(allocator);
         const f = &self.forest;
-        f.taa.on = false;
-        f.gi.enabled = false;
-        f.meter.on = false;
-        f.far.switch_px = 0;
-        f.shadows.cache = false;
-        const tree_id = try f.addBakedMesh(allocator, tree);
-        for (tree.materials, 0..) |m, i| f.setWind(tree_id, @intCast(i), if (m.alpha_cutoff > 0 or m.two_sided != 0) .{ .bend = loose, .branch = loose, .flutter = loose } else .{ .bend = loose, .branch = loose });
-        var trees: [forest_side * forest_side]render.Instance = undefined;
+        f.steps.smoothing.on = false;
+        f.steps.bounce.settings.enabled = false;
+        f.steps.meter.on = false;
+        f.steps.solids.far.switch_px = 0;
+        f.steps.shadows.settings.cache = false;
+        const tree_id = try f.steps.solids.addBakedMesh(allocator, tree);
+        for (tree.materials, 0..) |m, i| f.steps.solids.setWind(tree_id, @intCast(i), if (m.alpha_cutoff > 0 or m.two_sided != 0) .{ .bend = loose, .branch = loose, .flutter = loose } else .{ .bend = loose, .branch = loose });
+        var trees: [forest_side * forest_side]shared.Instance = undefined;
         for (&trees, 0..) |*t, i| {
             const x: f32 = @floatFromInt(i % forest_side);
             const z: f32 = @floatFromInt(i / forest_side);
@@ -103,11 +105,11 @@ pub const WindTest = struct {
         }
         try f.addInstances(allocator, tree_id, &trees);
         const card: selftest.GridMesh(8) = .init(card_size, .{ .base_color_factor = .{ 0.6, 0.6, 0.6, 1 }, .metallic_factor = 0, .roughness_factor = 0.8 });
-        const card_id = try f.addBakedMesh(allocator, card.mesh());
-        f.setWind(card_id, 0, .{ .bend = loose });
+        const card_id = try f.steps.solids.addBakedMesh(allocator, card.mesh());
+        f.steps.solids.setWind(card_id, 0, .{ .bend = loose });
         const sun = sunAcross();
         const facing = math.axisAngle(.{ 0, 1, 0 }, std.math.atan2(sun[0], sun[2]));
-        const wall_id = try f.addBakedMesh(allocator, card.mesh());
+        const wall_id = try f.steps.solids.addBakedMesh(allocator, card.mesh());
         const up_sun = (Environment{}).sunDirection() * @as(math.Vec3, @splat(shade_reach));
         try f.addInstances(allocator, card_id, &.{ .{ .position = card_at, .scale = 1, .rotation = facing }, .{ .position = shadeAt(-1) + up_sun, .scale = caster_scale, .rotation = facing } });
         try f.addInstances(allocator, wall_id, &.{ .{ .position = wall_at, .scale = 1, .rotation = facing }, .{ .position = shadeAt(1) + up_sun, .scale = caster_scale, .rotation = facing } });
@@ -115,13 +117,13 @@ pub const WindTest = struct {
         self.bars = try render.Renderer.init(device);
         errdefer self.bars.deinit(allocator);
         const b = &self.bars;
-        b.shadows.enabled = false;
-        b.gi.enabled = false;
-        b.taa.scale = 1;
+        b.steps.shadows.settings.enabled = false;
+        b.steps.bounce.settings.enabled = false;
+        b.steps.smoothing.scale = 1;
         const m = try barMesh(allocator, device.size());
         defer m.deinit(allocator);
-        const bars_id = try b.addBakedMesh(allocator, m.mesh());
-        b.setWind(bars_id, 0, .foliage);
+        const bars_id = try b.steps.solids.addBakedMesh(allocator, m.mesh());
+        b.steps.solids.setWind(bars_id, 0, .foliage);
         try b.addInstances(allocator, bars_id, &.{.{ .position = .{ 0, eye_height - barHeight(device.size()) / 2, 0 }, .scale = 1, .rotation = .{ 0, 0, 0, 1 } }});
         self.checkBindings();
 
@@ -155,7 +157,7 @@ pub const WindTest = struct {
         if (self.pending) return null;
         if (self.step == .speed) {
             const b = &self.bars;
-            const group = try d.createBindGroup(self.probe.pipeline, &.{ .{ .buffer = self.probe.results }, .{ .buffer = b.view_buffer }, .{ .buffer = b.wind_pipelines.?.last }, .{ .buffer = b.stream.?.instances } });
+            const group = try d.createBindGroup(self.probe.pipeline, &.{ .{ .buffer = self.probe.results }, .{ .buffer = b.steps.solids.view_buffer }, .{ .buffer = b.steps.solids.wind_pipelines.?.last }, .{ .buffer = b.steps.solids.stream.?.instances } });
             var pass = f.beginComputePass();
             pass.setPipeline(self.probe.pipeline);
             pass.setBindGroup(group);
@@ -172,14 +174,14 @@ pub const WindTest = struct {
         }
         const r = if (self.onBars()) &self.bars else &self.forest;
         if (self.index == 0) switch (self.step) {
-            .reference, .single => r.taa.on = false,
+            .reference, .single => r.steps.smoothing.on = false,
             .windy => {
-                r.taa.on = true;
-                r.taa.cut();
+                r.steps.smoothing.on = true;
+                r.steps.smoothing.cut();
             },
             else => {},
         };
-        r.culling = if (self.step == .unculled) .{ .instances = false, .clusters = false, .frustum = false, .cones = false } else .{};
+        r.steps.solids.culling = if (self.step == .unculled) .{ .instances = false, .clusters = false, .frustum = false, .cones = false } else .{};
         try r.render(self.allocator, &f, self.view(), self.environment());
         switch (self.step) {
             .culled => try self.keepDepth(&f, 0),
@@ -195,7 +197,7 @@ pub const WindTest = struct {
             else => 1,
         };
         if (self.index < count) return null;
-        if (self.onBars()) f.readPixels() else f.readTexture(r.targets.?.scene);
+        if (self.onBars()) f.readPixels() else f.readTexture(r.steps.solids.targets.?.scene);
         self.pending = true;
         return null;
     }
@@ -209,7 +211,7 @@ pub const WindTest = struct {
         const d = self.device;
         const size = d.size();
         const c = &self.depths;
-        if (c.group == null) c.group = try d.createBindGroup(c.pipeline, &.{ .{ .buffer = c.level }, .{ .buffer = c.kept }, .{ .texture = self.forest.targets.?.depth } });
+        if (c.group == null) c.group = try d.createBindGroup(c.pipeline, &.{ .{ .buffer = c.level }, .{ .buffer = c.kept }, .{ .texture = self.forest.steps.solids.targets.?.depth } });
         d.writeBuffer(c.level, 0, std.mem.asBytes(&shared.PyramidLevel{ .src_size = size, .dst_size = size, .src_offset = 0, .dst_offset = place * size[0] * size[1] }));
         var pass = f.beginComputePass();
         pass.setPipeline(c.pipeline);
@@ -239,20 +241,20 @@ pub const WindTest = struct {
 
     const end_seconds = start_seconds + 100;
 
-    fn view(self: *const WindTest) render.View {
+    fn view(self: *const WindTest) View {
         const size = self.device.size();
         switch (self.step) {
             .reference, .single, .windy => {
-                const v: render.View = .init(size, .{ 0, eye_height, bar_distance }, .{ 0, eye_height, 0 }, fov_y, 0.1);
+                const v: View = .init(size, .{ 0, eye_height, bar_distance }, .{ 0, eye_height, 0 }, fov_y, 0.1);
                 if (self.step != .reference) return v;
                 const k: f32 = @floatFromInt(if (self.sums.len == 0) 0 else self.sums[self.sums.len - 1]);
-                return taa.jittered(v, size, .{ (@mod(k, 4) + 0.5) / 4 - 0.5, (@floor(k / 4) + 0.5) / 4 - 0.5 });
+                return smoothing.jittered(v, size, .{ (@mod(k, 4) + 0.5) / 4 - 0.5, (@floor(k / 4) + 0.5) / 4 - 0.5 });
             },
             .rest_still, .rest_wind => return cardView(size),
             .shade_still, .shade_wind => return shadeView(size),
             else => {
                 const c = cameras[if (self.step == .culled or self.step == .unculled) self.camera else 0];
-                var v: render.View = .init(size, c[0], c[1], std.math.pi / 3.0, 0.1);
+                var v: View = .init(size, c[0], c[1], std.math.pi / 3.0, 0.1);
                 if (self.step == .unculled) v.lod.planes = @splat(.{ 0, 0, 0, 1 });
                 return v;
             },
@@ -260,12 +262,12 @@ pub const WindTest = struct {
     }
 
     fn checkBindings(self: *WindTest) void {
-        const resolve = bound(&(render.Renderer.resolve_bindings ++ sky.bindings));
-        const aa = bound(&taa.Taa.sway_bindings);
-        const visibility = bound(&render.Renderer.visibility_alpha_bindings);
-        const far_aa = bound(&taa.Taa.far_bindings);
-        const far = bound(&render.Renderer.voxel_bindings);
-        const select = bound(&render.Renderer.select_bindings);
+        const resolve = bound(&(Solids.resolve_bindings ++ lighting.bindings));
+        const aa = bound(&smoothing.Smoothing.sway_bindings);
+        const visibility = bound(&Solids.visibility_alpha_bindings);
+        const far_aa = bound(&smoothing.Smoothing.far_bindings);
+        const far = bound(&Solids.voxel_bindings);
+        const select = bound(&Solids.select_bindings);
         const ok = @max(resolve[0], aa[0], visibility[0], far_aa[0], far[0]) <= 16 and @max(resolve[1], aa[1], visibility[1], select[1], far_aa[1], far[1]) <= 8;
         self.report(ok, "wind (n1): the wind variants bind, in sampled textures and storage buffers: the resolve {d} and {d}, the anti-aliasing {d} and {d}, the visibility pass {d} and {d}, selection {d} and {d}, and for far trees the anti-aliasing {d} and {d}, the visibility pass {d} and {d} (16 and 8 allowed)", .{ resolve[0], resolve[1], aa[0], aa[1], visibility[0], visibility[1], select[0], select[1], far_aa[0], far_aa[1], far[0], far[1] });
     }
@@ -398,7 +400,7 @@ pub const WindTest = struct {
     }
 
     fn backStill(self: *WindTest, n: [2]usize) void {
-        const variants = wind.on(self.forest.wind_now);
+        const variants = wind.on(self.forest.steps.solids.wind_now);
         self.report(n[0] == 0 and n[1] <= max_ties and !variants, "wind (n5): back in still air after wind, where the scene's light differs from the first still frame's, {d} pixels differ in depth (none allowed) and {d} in light alone, as two leaves at one depth do ({d} allowed), drawn with the {s} variants", .{ n[0], n[1], max_ties, if (variants) "wind" else "still" });
         self.step = .speed;
     }
@@ -438,7 +440,7 @@ fn sunAcross() math.Vec3 {
     return math.normalize(.{ l[0], 0, l[2] });
 }
 
-fn cardView(size: [2]u32) render.View {
+fn cardView(size: [2]u32) View {
     const target = card_at + math.Vec3{ 0, card_size / 4, 0 };
     return .init(size, target + sunAcross() * @as(math.Vec3, @splat(card_distance)), target, std.math.pi / 3.0, 0.1);
 }
@@ -462,7 +464,7 @@ fn shadeAt(side: f32) math.Vec3 {
     return wall_at + math.normalize(math.cross(sunAcross(), .{ 0, 1, 0 })) * @as(math.Vec3, @splat(side * shade_apart));
 }
 
-fn shadeView(size: [2]u32) render.View {
+fn shadeView(size: [2]u32) View {
     return .init(size, wall_at + sunAcross() * @as(math.Vec3, @splat(card_distance / 2)), wall_at, std.math.pi / 3.0, 0.1);
 }
 
@@ -483,7 +485,7 @@ fn lightOf(t: [4]f16) f64 {
     return 0.2126 * @as(f32, t[0]) + 0.7152 * @as(f32, t[1]) + 0.0722 * @as(f32, t[2]);
 }
 
-fn boxOf(v: render.View, size: [2]u32, middle: math.Vec3, across: math.Vec3, up: f32) [4]u32 {
+fn boxOf(v: View, size: [2]u32, middle: math.Vec3, across: math.Vec3, up: f32) [4]u32 {
     var box: [4]u32 = .{ size[0], size[1], 0, 0 };
     for ([_]f32{ -1, 1 }) |sx| for ([_]f32{ -1, 1 }) |sy| {
         const p = middle + across * @as(math.Vec3, @splat(sx)) + math.Vec3{ 0, sy * up, 0 };

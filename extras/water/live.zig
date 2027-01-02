@@ -1,8 +1,9 @@
 const std = @import("std");
-const gpu = @import("../gpu.zig");
+const bagel = @import("bagel");
+const gpu = bagel.gpu;
 const math = @import("math");
 const format = @import("world_format");
-const Renderer = @import("renderer.zig").Renderer;
+const Passes = bagel.Passes;
 
 const wide = 64;
 pub const Detail = struct {
@@ -11,6 +12,13 @@ pub const Detail = struct {
     flecks: u32 = 1 << 18,
     clumps: u32 = 1 << 14,
     throws: bool = false,
+
+    pub fn setQuality(self: *Detail, quality: bagel.Quality) void {
+        self.* = switch (quality) {
+            .ultra => .{ .side = 768, .foam_side = 3072, .flecks = 9 << 16, .clumps = 1 << 15 },
+            else => .{},
+        };
+    }
 
     pub fn cell(self: Detail) f32 {
         return wide / @as(f32, @floatFromInt(self.side));
@@ -128,7 +136,7 @@ pub const Live = struct {
     first_pipeline: gpu.RenderPipeline,
     smooth_pipeline: gpu.RenderPipeline,
     hold_pipeline: gpu.ComputePipeline,
-    bed_group: gpu.BindGroup,
+    bed_group: ?gpu.BindGroup = null,
     first_groups: [2]gpu.BindGroup,
     hold_groups: [2]gpu.BindGroup,
     smooth_groups: [levels_smoothed - 1]gpu.BindGroup,
@@ -140,7 +148,7 @@ pub const Live = struct {
 
     const look_bindings = [_]gpu.Binding{ .storage, .uniform, .storage, .texture };
 
-    pub fn init(d: *gpu.Device, ground: format.Ground, terrain: struct { uniform: gpu.Buffer, heights: gpu.Texture }, ribbon: gpu.Buffer, shore_map: ?gpu.Texture, detail: Detail) !Live {
+    pub fn init(d: *gpu.Device, ground: format.Ground, ribbon: gpu.Buffer, shore_map: ?gpu.Texture, detail: Detail) !Live {
         const side = detail.side;
         const cells = side * side;
         const foam_side = detail.foam_side;
@@ -219,7 +227,6 @@ pub const Live = struct {
             .sides_pipeline = sides_pipeline,
             .still_pipeline = still_pipeline,
             .look_pipelines = look_pipelines,
-            .bed_group = try d.createBindGroup(bed_pipeline, &.{ .{ .buffer = uniform }, .{ .buffer = terrain.uniform }, .{ .texture = terrain.heights }, .{ .texture = still }, .{ .buffer = bed } }),
             .still_group = try d.createBindGroup(still_pipeline, &.{ .{ .buffer = uniform }, .{ .buffer = ribbon } }),
             .move_groups = undefined,
             .step_groups = undefined,
@@ -247,6 +254,10 @@ pub const Live = struct {
     pub fn deinit(self: *Live, d: *gpu.Device) void {
         for ([_]gpu.Texture{ self.still, self.shape, self.flow, self.way, self.nets, self.foam, self.none } ++ self.smoothed) |t| d.destroyTexture(t);
         for ([_]gpu.Buffer{ self.uniform, self.bed, self.held, self.spray, self.flecks, self.laid } ++ self.states) |b| d.destroyBuffer(b);
+    }
+
+    pub fn liesOn(self: *Live, d: *gpu.Device, ground: bagel.Ground) !void {
+        self.bed_group = try d.createBindGroup(self.bed_pipeline, &.{ .{ .buffer = self.uniform }, .{ .buffer = ground.uniform }, .{ .texture = ground.heights }, .{ .texture = self.still }, .{ .buffer = self.bed } });
     }
 
     pub fn setPours(self: *Live, pours: []const Pour) void {
@@ -364,11 +375,11 @@ pub const Live = struct {
         return self.drawn;
     }
 
-    pub fn draw(self: *Live, r: *Renderer, frame: *gpu.Frame, indices: gpu.Buffer, args: gpu.Buffer, chunks: usize) void {
+    pub fn draw(self: *Live, passes: *Passes, frame: *gpu.Frame, indices: gpu.Buffer, args: gpu.Buffer, chunks: usize) void {
         if (self.steps == 0) return;
         const cells = self.detail.side * self.detail.side;
         if (self.moved) {
-            r.label("live water");
+            passes.label("live water");
             var pass = frame.beginRenderPass(.{ .color = .{ .texture = self.still, .clear = .{ 0, 0, 0, 0 } } });
             if (chunks > 0) {
                 pass.setPipeline(self.still_pipeline);
@@ -377,39 +388,39 @@ pub const Live = struct {
                 for (0..chunks) |c| pass.drawIndexedIndirect(args, @as(u64, c) * 20);
             }
             pass.end();
-            self.dispatch(r, frame, self.bed_pipeline, self.bed_group, cells / 64);
-            self.dispatch(r, frame, self.move_pipeline, self.move_groups[self.current], cells / 64);
+            self.dispatch(passes, frame, self.bed_pipeline, self.bed_group.?, cells / 64);
+            self.dispatch(passes, frame, self.move_pipeline, self.move_groups[self.current], cells / 64);
             self.current = 1 - self.current;
             self.moved = false;
             self.foam_behind = 0;
         }
         for (0..self.steps) |_| {
             if (self.lively and self.foam_behind == 0) {
-                for (self.smoothed, 0..) |texture, l| self.fill(r, frame, texture, if (l == 0) self.first_pipeline else self.smooth_pipeline, if (l == 0) self.first_groups[self.current] else self.smooth_groups[l - 1]);
-                self.dispatch(r, frame, self.hold_pipeline, self.hold_groups[self.current], cells / 64);
+                for (self.smoothed, 0..) |texture, l| self.fill(passes, frame, texture, if (l == 0) self.first_pipeline else self.smooth_pipeline, if (l == 0) self.first_groups[self.current] else self.smooth_groups[l - 1]);
+                self.dispatch(passes, frame, self.hold_pipeline, self.hold_groups[self.current], cells / 64);
             }
-            self.dispatch(r, frame, self.step_pipeline, self.step_groups[self.current], cells / 64);
+            self.dispatch(passes, frame, self.step_pipeline, self.step_groups[self.current], cells / 64);
             self.current = 1 - self.current;
-            self.dispatch(r, frame, self.sides_pipeline, self.sides_groups[self.current], 4 * rim * self.detail.side / 64);
+            self.dispatch(passes, frame, self.sides_pipeline, self.sides_groups[self.current], 4 * rim * self.detail.side / 64);
             self.foam_behind += 1;
             if (self.foam_behind < foam_steps) continue;
             self.foam_behind = 0;
             if (!self.lively and !self.foamed) continue;
             self.foamed = self.lively;
-            self.dispatch(r, frame, self.clear_pipeline, self.clear_group, self.detail.foam_side * self.detail.foam_side / 256);
+            self.dispatch(passes, frame, self.clear_pipeline, self.clear_group, self.detail.foam_side * self.detail.foam_side / 256);
             if (self.lively) {
-                self.dispatch(r, frame, self.spray_pipeline, self.spray_groups[self.current], self.detail.clumps / 64);
-                self.dispatch(r, frame, self.foam_pipeline, self.foam_groups[self.current], self.detail.flecks / 64);
+                self.dispatch(passes, frame, self.spray_pipeline, self.spray_groups[self.current], self.detail.clumps / 64);
+                self.dispatch(passes, frame, self.foam_pipeline, self.foam_groups[self.current], self.detail.flecks / 64);
             }
-            self.fill(r, frame, self.foam, self.lay_pipeline, self.lay_group);
+            self.fill(passes, frame, self.foam, self.lay_pipeline, self.lay_group);
         }
         self.steps = 0;
         const looks: usize = if (self.lively) 4 else 2;
-        for (self.look_pipelines[0..looks], self.look_groups[self.current][0..looks], ([_]gpu.Texture{ self.shape, self.flow, self.way, self.nets })[0..looks]) |pipeline, group, texture| self.fill(r, frame, texture, pipeline, group);
+        for (self.look_pipelines[0..looks], self.look_groups[self.current][0..looks], ([_]gpu.Texture{ self.shape, self.flow, self.way, self.nets })[0..looks]) |pipeline, group, texture| self.fill(passes, frame, texture, pipeline, group);
     }
 
-    fn fill(_: *const Live, r: *Renderer, frame: *gpu.Frame, texture: gpu.Texture, pipeline: gpu.RenderPipeline, group: gpu.BindGroup) void {
-        r.label("live water");
+    fn fill(_: *const Live, passes: *Passes, frame: *gpu.Frame, texture: gpu.Texture, pipeline: gpu.RenderPipeline, group: gpu.BindGroup) void {
+        passes.label("live water");
         var pass = frame.beginRenderPass(.{ .color = .{ .texture = texture } });
         pass.setPipeline(pipeline);
         pass.setBindGroup(group);
@@ -417,8 +428,8 @@ pub const Live = struct {
         pass.end();
     }
 
-    fn dispatch(_: *const Live, r: *Renderer, frame: *gpu.Frame, pipeline: gpu.ComputePipeline, group: gpu.BindGroup, groups: u32) void {
-        r.label("live water");
+    fn dispatch(_: *const Live, passes: *Passes, frame: *gpu.Frame, pipeline: gpu.ComputePipeline, group: gpu.BindGroup, groups: u32) void {
+        passes.label("live water");
         var pass = frame.beginComputePass();
         pass.setPipeline(pipeline);
         pass.setBindGroup(group);
@@ -434,4 +445,13 @@ test "the window lies ahead of the eye, and stands under one that looks straight
     try std.testing.expect(level[1] < -32 - middle - 90);
     try std.testing.expectEqual([2]i32{ 80 - middle, -32 - middle }, Live.wanted(.{}, .{ 10, 2, -4 }, .{ 0, -1, 0 }));
     try std.testing.expectEqual([2]i32{ 160 - 512, -64 - 512 }, Live.wanted(.{ .side = 1024 }, .{ 10, 2, -4 }, .{ 0, -1, 0 }));
+}
+
+test "layouts match slangc's reflection" {
+    inline for (.{ "metal", "spirv", "wgsl" }) |kind| {
+        const reflection = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, @embedFile("reflection/livesides/" ++ kind), .{});
+        defer reflection.deinit();
+        try bagel.expectLayout(Uniform, reflection.value, "live");
+        try bagel.expectLayout(Cell, reflection.value, "from");
+    }
 }

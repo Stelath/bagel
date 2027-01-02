@@ -1,7 +1,9 @@
 const std = @import("std");
 const gpu = @import("../gpu.zig");
-const render = @import("renderer.zig");
-const Lens = @import("lens.zig").Lens;
+const Stage = @import("stage.zig").Stage;
+const Bounced = @import("lighting.zig").Bounced;
+const Bright = @import("meter.zig").Bright;
+const PictureGroups = @import("pictures.zig").PictureGroups;
 
 const regions = [3]u32{ 48, 27, 12 };
 const count = regions[0] * regions[1] * regions[2];
@@ -14,7 +16,7 @@ pub const Eyes = struct {
     regions: gpu.Buffer,
     clear_group: gpu.BindGroup,
     blend_group: ?gpu.BindGroup = null,
-    sum_groups: Lens.Groups = .{},
+    sum_groups: PictureGroups = .{},
 
     const bindings = [_]gpu.Binding{ .storage, .uniform, .storage, .texture, .uniform, .texture };
 
@@ -32,17 +34,18 @@ pub const Eyes = struct {
         };
     }
 
-    pub fn draw(self: *Eyes, d: *gpu.Device, frame: *gpu.Frame, r: *render.Renderer, scene: gpu.Texture, size: [2]u32) !usize {
-        if (self.blend_group == null) self.blend_group = try d.createBindGroup(self.blend, &.{ .{ .buffer = self.sums }, .{ .buffer = r.lens.?.uniform }, .{ .buffer = self.regions } });
-        const sum_group = try self.sum_groups.get(d, self.sum, scene, &.{ .{ .buffer = self.sums }, .{ .buffer = r.tone_buffer }, .{ .buffer = r.meter.adapted }, .{ .texture = scene }, .{ .buffer = r.sky.gi.uniform }, .{ .texture = r.sky.gi.texture } });
-        dispatch(frame, self.clear, self.clear_group, 4 * count);
-        dispatch(frame, self.sum, sum_group, (size[0] + 1) / 4 * ((size[1] + 1) / 4));
-        dispatch(frame, self.blend, self.blend_group.?, count);
-        return 3;
+    pub fn draw(self: *Eyes, s: *const Stage, lens: gpu.Buffer, bright: Bright, bounced: *const Bounced, scene: gpu.Texture) !void {
+        const d = s.device;
+        if (self.blend_group == null) self.blend_group = try d.createBindGroup(self.blend, &.{ .{ .buffer = self.sums }, .{ .buffer = lens }, .{ .buffer = self.regions } });
+        const sum_group = try self.sum_groups.get(d, self.sum, scene, &.{ .{ .buffer = self.sums }, .{ .buffer = bright.uniform }, .{ .buffer = bright.adapted }, .{ .texture = scene }, .{ .buffer = bounced.uniform }, .{ .texture = bounced.texture } });
+        dispatch(s, self.clear, self.clear_group, 4 * count);
+        dispatch(s, self.sum, sum_group, (s.size[0] + 1) / 4 * ((s.size[1] + 1) / 4));
+        dispatch(s, self.blend, self.blend_group.?, count);
     }
 
-    fn dispatch(frame: *gpu.Frame, pipeline: gpu.ComputePipeline, group: gpu.BindGroup, invocations: u32) void {
-        var pass = frame.beginComputePass();
+    fn dispatch(s: *const Stage, pipeline: gpu.ComputePipeline, group: gpu.BindGroup, invocations: u32) void {
+        s.passes.label("eyes");
+        var pass = s.frame.beginComputePass();
         pass.setPipeline(pipeline);
         pass.setBindGroup(group);
         pass.dispatch(std.math.divCeil(u32, invocations, 64) catch unreachable);

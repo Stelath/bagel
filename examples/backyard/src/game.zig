@@ -20,10 +20,11 @@ pub fn option(name: []const u8, value: []const u8) !bool {
 pub fn init(app: *bagel.App) !void {
     _ = try app.openWorld(200);
     const modelled = house.present();
-    try app.drawWorld(.{ .kinds = &.{}, .ground = &.{
+    try app.drawWorld(&.{});
+    try app.extras().ground.draw(app, &.{
         .{ .set = "lawn", .map = "lawn", .blades = if (modelled) null else .{ .density = 2600, .height = 0.05, .colour = .{ 0.09, 0.15, 0.035 } } },
         .{ .set = "soil", .map = "soil", .excludes_grass = true },
-    } });
+    });
     try house.build(app);
     const e = &app.environment;
     e.latitude = -35;

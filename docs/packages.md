@@ -9,8 +9,8 @@ A package takes over one part of the renderer. A game lists the ones it uses in 
 | `air` | What lies between a surface and the camera | `bagel.haze`: haze, the weather's fog and mist, shafts of sun | `bagel.dust`, to stand before the haze: dusty rooms, where the sun shows as a shaft with motes in it |
 | `textures` | Where a material's textures are read | `bagel.plain`: where the mesh says | `bagel.varied`, which hides that they repeat |
 | `sky` | What is seen where nothing stands in front | `bagel.dome`: the sky over flat land, with its weather | `bagel.planet`: a whole planet, from its ground to far out in space |
-
 | `rebuild` | How the picture drawn becomes a steady one of the window's size | temporal anti-aliasing | in [packages/](../packages), for vendors' libraries: `dlss`, `fsr`, `metalfx` |
+| `frame` | What is drawn in a picture, and in which order | `bagel.Realistic` | A cartoon with ink around its outlines, in [examples/toyworld](../examples/toyworld/inked.zig). [Write your own](#a-frame-of-your-own) |
 
 The parts do not know each other. A cel-shaded game keeps the engine's shadows, bounced light and fog until it replaces them:
 
@@ -46,31 +46,106 @@ bagel.addGame(b, .{ .name = "hike", .root = b.path("game.zig"), .use = &.{ bagel
 | `bagel.windows` | [Flat windows](#lamps-and-dust) that mirror and carry dirt |
 | `bagel.loose` | [Snow, sand and mud](loose-ground.md) that keep their tracks, and grains that fly |
 | `bagel.plume` | [Thick clouds](loose-ground.md#thick-clouds) of powder, dust or ash |
-| `bagel.marks` | [Footprints and tyre tracks](loose-ground.md#prints-without-the-rest) on a world's ground |
+| `bagel.ground` | [A world's ground](../README.md#write-a-game), its grass, and the forest in the distance |
+| `bagel.marks` | [Footprints and tyre tracks](loose-ground.md#prints-without-the-rest) on that ground. List it before `bagel.ground` |
+| `bagel.water` | [The sea, streams and falls](water.md). List it before `bagel.windows` and `bagel.glass`, which are seen over it |
 
 An extra gets what a game gets, `bagel`, and the core modules `audio`, `math` and `world_format`. The engine's inner files and other extras are out of its reach: the game passes one what the other knows. For one of your own, `.{ .part = .extra, .name = "Forge", .module = "forge", .file = b.path("forge.zig") }`.
 
 ### Extras that draw
 
-An extra that draws has a public `Layer`, a struct whose fields all have defaults, and a function in it for each moment of a frame it takes part in. A game finds it as `app.extras().forge`.
+An extra that draws has a public `Layer`, a struct whose fields all have defaults, and a function in it for each place in the frame where it takes part. A game finds it as `app.extras().forge`.
 
-| Moment | When it is called | What it may do |
+| Place | When it is called | What the frame can hand it |
 | --- | --- | --- |
-| `simulate(layer, stage)` | Before anything is drawn | Move what moves by itself: `stage.seconds`, `stage.environment`. `stage.colour` and `stage.depth` still hold the last frame |
-| `depth(layer, stage, pass)` | With what is solid, before the shadows | Draw its own solids into the pass, for their depth |
-| `shadow(layer, stage)` | After the shadows and the bounced light, before anything has its colour | Work out light of its own. `stage.mirror` draws what flat glazing mirrors |
-| `surface(layer, stage, pass)` | With what is solid, when it gets its colour | Draw the same solids again, lit |
-| `colour(layer, stage)` | After all that is solid has its colour, before the water | Draw onto `stage.colour` |
-| `seeThrough(layer, stage)` | After the water, before the lens | Draw a new picture from `stage.colour` and `stage.depth` and put it in their place |
-| `afterSmoothing(layer, stage)` | After the anti-aliasing and the motion blur | The same, for what smoothing would wipe out. Set `stage.covered` if it hides what lies behind |
+| `simulate` | Before anything is drawn | `*const bagel.Stage`, `bagel.Last` (the last frame's picture and depth), `bagel.Tables`, the sky's light, `bagel.Lighting` |
+| `depth` | With what is solid, before the shadows | `*gpu.RenderPass`, to draw its own solids into |
+| `shadow` | After the shadows and the bounced light, before anything has its colour | `*const bagel.Stage`, `bagel.Seen`, `bagel.Lighting`, `?*const bagel.Rooms`, `*bagel.Mirrors`, which draws what flat glazing mirrors |
+| `surface` | With what is solid, when it gets its colour | `*gpu.RenderPass` and `bagel.Variant`, to draw the same solids again, lit |
+| `colour` | After all that is solid has its colour | `*const bagel.Stage`, `bagel.Seen`, `bagel.Lighting`, `*bagel.Scene`, the picture to draw on |
+| `seeThrough` | After that, before the lens | The same, and `?bagel.Ground`. An extra that draws a new picture puts it into the `Scene` |
+| `afterSmoothing` | After the anti-aliasing and the motion blur | `*const bagel.Stage`, `bagel.Seen`, `bagel.Lighting`, `*bagel.Steady`, for what smoothing would wipe out |
 
-`bagel.Stage` holds the device, the frame, the camera, the light and the pictures so far. `stage.renewed` changes when those pictures are made anew, as after a change of size; what an extra made to fit them has to go then. `stage.passes.label` names a pass for `--passes`, one call for each. A `deinit(layer, device, allocator)` is called at the end, and a `restart(layer, app)` when the game starts over. `tests`, a list of structs with `init`, `frame` and `deinit`, joins the self-test.
+A function takes only what it needs, in any order. The build looks each parameter up by its type:
 
-A cloud that dims the sun for others hands `stage.veil` the map of what it lets through, and sets `.veils = true` in its package; the shaders of games without one never ask.
+```zig
+pub fn afterSmoothing(layer: *Layer, s: *const bagel.Stage, light: bagel.Lighting, steady: *bagel.Steady) !void
+```
+
+What an extra has to tell others it returns, and the frame or a later extra takes it by type in the same way:
+
+| Returned | From | Says |
+| --- | --- | --- |
+| `bagel.Veil` | `simulate` | What a cloud lets through of the sun. Its package sets `.veils = true`; the shaders of games without one never ask |
+| `bagel.Marks` | `simulate` | The pictures of prints, and where they lie on the ground now |
+| `bagel.Ground` | `simulate` | A world's heights, for its shadows and its bounced light, and what its far trees look like from above |
+| `bagel.Hidden` | `simulate` | Below this height nothing is seen, so no bounced light is gathered there |
+| `bagel.Cover` | `afterSmoothing` | It hides what lies behind, as far as this depth |
+
+`!?bagel.Veil` is for what isn't there in every frame; who takes it takes a `?bagel.Veil`. Two extras that make the same thing, one that takes what nobody makes, and one listed in `use` before the one it needs don't build, and the message says what to change.
+
+`bagel.Stage` holds the device, the frame, the camera and the time. `s.renewed` changes when the pictures are made anew, as after a change of size; what an extra made to fit them has to go then. `s.passes.label` names a pass for `--passes`, one call for each. A `deinit(layer, device, allocator)` is called at the end, and a `restart(layer, app)` when the game starts over. `tests`, a list of structs with `init`, `frame` and `deinit`, joins the self-test.
 
 Its shaders lie beside its file and are listed in its package, `.shaders = &.{.{ .name = "forge" }}`; the extra reads one with `@embedFile("shaders/forge")`. They can import the engine's.
 
-The list of extras is fixed when the game is built. A frame calls them directly, in the order of `use`, and a game that lists none has no trace of them.
+The list of extras is fixed when the game is built. A frame calls them directly, in the order of `use`, and a game that lists none has no trace of them. What is there to be seen through, as glass is, says so with `pub const see_through = true` in its `Layer` and comes after everything that is drawn at the same places; listed earlier, it doesn't build.
+
+## A frame of your own
+
+`bagel.Realistic`, in [src/render/realistic.zig](../src/render/realistic.zig), draws shadows, bounced light, the lens and the rest. A game that wants less, more or another order brings a frame of its own, made of the engine's steps and of new ones:
+
+```zig
+const inked: bagel.Package = .{ .part = .frame, .name = "Inked", .module = "inked", .file = b.path("inked.zig"), .shaders = &.{.{ .name = "outline" }} };
+bagel.addGame(b, .{ .name = "toyworld", .root = b.path("game.zig"), .use = &.{ bagel.cel, inked } });
+```
+
+A frame is a struct with its steps as fields and one function that runs them. Each step hands on what it made, so a step can't run before the one it needs:
+
+```zig
+pub fn draw(f: *Inked, s: *bagel.Stage) !void {
+    const light = f.lights();
+    try f.smoothing.shake(s);
+    f.sky.draw(s);
+    try f.solids.ready(s, light);
+    f.bright.prepare(s, 0);
+
+    const seen = try f.solids.find(s);
+    try f.shadows.draw(s, &f.solids, light, null, null, .{});
+    const scene = try f.solids.colour(s, seen);
+    try f.outline.draw(s, scene); // the game's own step
+
+    const steady = try f.smoothing.draw(s, &f.solids, scene, f.bright, null, f.sky.turned());
+    try f.screen.draw(s, steady, f.bright, null, null);
+}
+```
+
+It needs `solids: bagel.steps.Solids`, which holds the game's meshes; `init(device)`; `lights()`, what its materials are lit by; `draw(stage)`; and `places`, the [places](#extras-that-draw) where it asks the extras with `s.ask` or `s.gather`. An extra that draws at any other place doesn't build with it.
+
+| Step | What it does |
+| --- | --- |
+| `steps.Sky` | The sky, and the light and haze that come from it |
+| `steps.Solids` | `find` says what is seen in each pixel, `colour` lights it |
+| `steps.Shadows` | The sun's shadows |
+| `steps.Bounce` | Light from one surface to the next. `steps.Bounced` with `.none(device)` stands in for it, at no cost |
+| `steps.Meter` | How bright the picture is, as an eye gets used to it. `steps.Bright` stands in for it, with a fixed exposure |
+| `steps.Lens` | Depth of field, motion blur, glare |
+| `steps.Smoothing` | Anti-aliasing. `shake` comes first in a frame and needs `draw` later in it |
+| `steps.Screen` | The picture on the screen, with its tone curve |
+| `steps.Between` | Pictures between the drawn ones, for the vendors' packages |
+
+What a game sets for a step the frame leaves out does nothing, so `app.setEffects` and the command line work with every frame. A function that can't do without one, such as `app.addGlazing`, doesn't build.
+
+A step of your own may have any of these, and the engine calls them:
+
+| Function | When |
+| --- | --- |
+| `deinit(device, allocator)` | At the end |
+| `restart(device)` | The game starts over |
+| `setQuality(quality)` | The player picks another quality |
+| `moved(change)`, `stirred(change)` | A mesh was put elsewhere, or bent where it stands. `change` is a `bagel.steps.Solids.Moved` |
+| `invalidate()` | What stands in the world has changed: nothing kept from earlier frames holds |
+
+The frame is fixed when the game is built, and its steps are called directly: one that is left out costs nothing.
 
 ## Finishes
 

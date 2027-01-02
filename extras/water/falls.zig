@@ -1,7 +1,7 @@
 const std = @import("std");
-const gpu = @import("../gpu.zig");
+const bagel = @import("bagel");
+const gpu = bagel.gpu;
 const math = @import("math");
-const lod = @import("lod.zig");
 const waterfall_paths = @import("world_format").waterfall_paths;
 const Pour = @import("live.zig").Pour;
 
@@ -101,7 +101,7 @@ pub const Falls = struct {
         self.bounds = bounds;
     }
 
-    pub fn init(d: *gpu.Device, allocator: std.mem.Allocator, strands: []const Strand, sheets: []const Sheet, comptime sky: anytype) !Falls {
+    pub fn init(d: *gpu.Device, allocator: std.mem.Allocator, strands: []const Strand, sheets: []const Sheet) !Falls {
         var self: Falls = .{
             .strands = &.{},
             .bounds = &.{},
@@ -125,7 +125,7 @@ pub const Falls = struct {
                 .color_format = .rgba16_float,
                 .cull_mode = .back,
                 .blend = .over,
-                .bindings = &(own_bindings ++ sky),
+                .bindings = &(own_bindings ++ bagel.light_bindings),
             };
             p.sheet = try d.createRenderPipeline(desc);
             desc.cull_mode = .none;
@@ -151,18 +151,18 @@ pub const Falls = struct {
         allocator.free(self.sheets);
     }
 
-    pub fn groups(self: *const Falls, d: *gpu.Device, view: gpu.Buffer, depth: gpu.Texture, sky: anytype) !Groups {
+    pub fn groups(self: *const Falls, d: *gpu.Device, view: gpu.Buffer, depth: gpu.Texture, light: bagel.Lighting) !Groups {
         const own = [_]gpu.Resource{ .{ .buffer = view }, .{ .buffer = self.uniform }, .{ .buffer = self.data }, .{ .texture = depth } };
         const p = self.pipelines[0];
         return .{
-            .sheet = try d.createBindGroup(p.sheet, &(own ++ sky)),
-            .haze = try d.createBindGroup(p.haze, &(own ++ sky)),
-            .drop = try d.createBindGroup(p.drop, &(own ++ sky)),
+            .sheet = try d.createBindGroup(p.sheet, &(own ++ light.resources())),
+            .haze = try d.createBindGroup(p.haze, &(own ++ light.resources())),
+            .drop = try d.createBindGroup(p.drop, &(own ++ light.resources())),
             .mark = try d.createBindGroup(self.mark, &own),
         };
     }
 
-    pub fn prepare(self: *Falls, d: *gpu.Device, v: lod.View, seconds: f64) bool {
+    pub fn prepare(self: *Falls, d: *gpu.Device, v: bagel.LodView, seconds: f64) bool {
         var data: [blocks_at + max_blocks][4]f32 = undefined;
         self.drops = 0;
         self.strand_count = 0;
@@ -258,4 +258,12 @@ test "far strands keep their water in fewer drops, and the box holds the paths" 
         const at = p.place(p.life * share);
         try std.testing.expect(@reduce(.And, at > box[0]) and @reduce(.And, at < box[1]));
     };
+}
+
+test "layouts match slangc's reflection" {
+    inline for (.{ "metal", "spirv", "wgsl" }) |kind| {
+        const reflection = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, @embedFile("reflection/falls/" ++ kind), .{});
+        defer reflection.deinit();
+        try bagel.expectLayout(Uniform, reflection.value, "falls");
+    }
 }

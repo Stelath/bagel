@@ -113,7 +113,7 @@ fn meeting(s: *Stage) !bool {
     s.environment.atmosphere.mie_absorption = 1e-7;
     s.environment.atmosphere.mie_scale_height = 20_000;
     s.environment.atmosphere.mie_anisotropy = 0.65;
-    s.app.renderer.shadows.reach.far = 4000;
+    s.app.renderer.steps.shadows.settings.reach.far = 4000;
     s.environment.weather.cloud_cover = 0.13;
     s.environment.weather.cloud_height = 2600;
     s.environment.weather.cirrus = 0.6;

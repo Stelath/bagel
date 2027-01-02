@@ -2,8 +2,9 @@ const std = @import("std");
 const baked = @import("baked");
 const gpu = @import("../gpu.zig");
 const math = @import("math");
-const render = @import("renderer.zig");
-const gi = @import("gi.zig");
+const render = @import("realistic.zig");
+const Bounced = @import("lighting.zig").Bounced;
+const MeshId = @import("mesh.zig").MeshId;
 const rooms = @import("rooms.zig");
 const Environment = @import("environment.zig").Environment;
 
@@ -84,15 +85,15 @@ pub const RoomTest = struct {
     pub fn init(allocator: std.mem.Allocator, device: *gpu.Device) !RoomTest {
         var r = try render.Renderer.init(device);
         errdefer r.deinit(allocator);
-        r.taa.on = false;
-        r.gi.rooms = true;
-        r.gi.bounce_stride = 3;
-        r.clipmap.furnace = .{ .radiance = @splat(1), .albedo = true };
+        r.steps.smoothing.on = false;
+        r.steps.bounce.settings.rooms = true;
+        r.steps.bounce.settings.bounce_stride = 3;
+        r.steps.bounce.furnace = .{ .radiance = @splat(1), .albedo = true };
         inline for (.{ &shut, &walls, &with_boxes, &walls }, places) |blocks, place| {
             const id = try addRoom(&r, allocator, blocks);
             try r.addInstances(allocator, id, &.{.{ .position = place, .scale = 1, .rotation = .{ 0, 0, 0, 1 } }});
         }
-        _ = try r.glazing.add(pane);
+        _ = try r.steps.bounce.glazing.add(pane);
         return .{ .allocator = allocator, .device = device, .renderer = r };
     }
 
@@ -109,15 +110,15 @@ pub const RoomTest = struct {
             self.pending = false;
             const texels = std.mem.bytesAsSlice([4]f16, bytes);
             const s = d.size();
-            const factor = self.renderer.clipmap.laid(self.renderer.gi, s);
+            const factor = self.renderer.steps.bounce.laid(s);
             if (self.room == places.len) {
                 for (&self.edge, 0..) |*e, j| {
-                    const light: f32 = texels[(2 * j + 1) * s[1] / (2 * self.edge.len * factor) * gi.light_size[0] + 16 / factor][1];
+                    const light: f32 = texels[(2 * j + 1) * s[1] / (2 * self.edge.len * factor) * Bounced.size[0] + 16 / factor][1];
                     e.* = .{ e[0] + light, e[1] + light * light };
                 }
             } else for (&self.sums, 0..) |*row, j| for (row, 0..) |*sum, i| {
                 const at = self.texel(i, j);
-                sum.* += texels[at[1] * gi.light_size[0] + at[0]][1];
+                sum.* += texels[at[1] * Bounced.size[0] + at[0]][1];
             };
             self.taken += 1;
             if (self.room == places.len) {
@@ -136,7 +137,7 @@ pub const RoomTest = struct {
         if (self.room == places.len and !d.supportsRays()) self.room += 1;
         const turning = self.room == places.len;
         const walking = self.room > places.len;
-        const near = if (r.clipmap.rooms) |*x| &x.near else null;
+        const near = if (r.steps.bounce.rooms) |*x| &x.near else null;
         if (walking and self.index == walk_frames) {
             const from = self.origin.?;
             const to = near.?.boxes[0].origin.?;
@@ -145,22 +146,22 @@ pub const RoomTest = struct {
         }
         if (walking and self.index == 0) self.origin = near.?.boxes[0].origin;
         const at = places[@min(self.room, places.len - 1)] + eye + @as(math.Vec3, .{ 0, 0, if (walking) walk_far * @as(f32, @floatFromInt(self.index)) / walk_frames else 0 });
-        r.taa.on = turning;
+        r.steps.smoothing.on = turning;
         const way = if (turning and self.index & 1 == 0) ahead + math.Vec3{ turn, 0, 0 } else ahead;
-        r.gi.rooms = self.room != boxed;
-        r.gi.rays = if (!walking and self.index == rooms.settled + 2 * rooms.levels - 1) 32 else 1;
+        r.steps.bounce.settings.rooms = self.room != boxed;
+        r.steps.bounce.settings.rays = if (!walking and self.index == rooms.settled + 2 * rooms.levels - 1) 32 else 1;
         try r.render(self.allocator, &f, .init(d.size(), at, at + way, fov, 0.1), .{});
-        if (self.index == 0 and !turning) if (r.clipmap.rooms) |*x| {
+        if (self.index == 0 and !turning) if (r.steps.bounce.rooms) |*x| {
             x.near.hurry = true;
         };
         self.index += 1;
         if (turning) {
             if (self.index & 1 == 1 and self.index > 1) {
-                f.readTexture(r.sky.gi.texture);
+                f.readTexture(r.steps.bounce.light.texture);
                 self.pending = true;
             }
         } else if (!walking and self.index == rooms.settled + 2 * rooms.levels) {
-            f.readTexture(r.sky.gi.texture);
+            f.readTexture(r.steps.bounce.light.texture);
             self.pending = true;
         }
         return null;
@@ -180,7 +181,7 @@ pub const RoomTest = struct {
     fn check(self: *RoomTest) void {
         if (self.room == boxed and !self.device.supportsRays()) return;
         const s = self.device.size();
-        const factor = self.renderer.clipmap.laid(self.renderer.gi, s);
+        const factor = self.renderer.steps.bounce.laid(s);
         const forward = math.normalize(ahead);
         const right = math.normalize(math.cross(forward, .{ 0, 1, 0 }));
         const up = math.cross(right, forward);
@@ -225,7 +226,7 @@ pub const RoomTest = struct {
 
     fn texel(self: *RoomTest, i: usize, j: usize) [2]u32 {
         const s = self.device.size();
-        const factor = self.renderer.clipmap.laid(self.renderer.gi, s);
+        const factor = self.renderer.steps.bounce.laid(s);
         const from: [2]u32, const part: [2]u32 = if (self.room == boxed) .{ .{ 40, 50 }, .{ 8, 50 } } else .{ .{ 0, 0 }, .{ 100, 100 } };
         var at: [2]u32 = undefined;
         for (&at, [2]usize{ i, j }, grid, from, part, s) |*to, k, n, f, share, size| to.* = @intCast((f * 2 * n + (2 * k + 1) * share) * size / (200 * n * factor));
@@ -238,7 +239,7 @@ pub const RoomTest = struct {
     }
 };
 
-fn addRoom(r: *render.Renderer, allocator: std.mem.Allocator, blocks: []const Block) !render.MeshId {
+fn addRoom(r: *render.Renderer, allocator: std.mem.Allocator, blocks: []const Block) !MeshId {
     var vertices: [with_boxes.len * 24]baked.Vertex = undefined;
     var indices: [with_boxes.len * 36]u32 = undefined;
     for (blocks, 0..) |block, i| for (0..6) |side| {
@@ -259,7 +260,7 @@ fn addRoom(r: *render.Renderer, allocator: std.mem.Allocator, blocks: []const Bl
         for (indices[(6 * i + side) * 6 ..][0..6], order) |*to, o| to.* = @intCast(first + o);
     };
     const sphere: [4]f32 = .{ 0, 0, 0, math.length(half) + 2 * thick };
-    return r.addBakedMesh(allocator, .{
+    return r.steps.solids.addBakedMesh(allocator, .{
         .bounds = sphere,
         .vertices = vertices[0 .. blocks.len * 24],
         .indices = indices[0 .. blocks.len * 36],

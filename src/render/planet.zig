@@ -1,5 +1,6 @@
 const std = @import("std");
 const gpu = @import("../gpu.zig");
+const Passes = @import("passes.zig").Passes;
 const math = @import("math");
 const shared = @import("shared.zig");
 const environment = @import("environment.zig");
@@ -73,7 +74,7 @@ pub const Planet = struct {
         return .{ .{ .buffer = self.uniform }, .{ .texture = self.tables[0] }, .{ .texture = self.tables[1] }, .{ .texture = self.tables[2] }, .{ .texture = self.volume }, .{ .sampler = self.sampler }, .{ .texture = self.maps } };
     }
 
-    pub fn update(self: *Planet, d: *gpu.Device, frame: *gpu.Frame, e: environment.Environment, air: shared.Air, eye: math.Vec3, pixel: f32) void {
+    pub fn update(self: *Planet, d: *gpu.Device, passes: *Passes, frame: *gpu.Frame, e: environment.Environment, air: shared.Air, eye: math.Vec3, pixel: f32) void {
         const p = e.planet orelse environment.Planet{};
         const turn: math.Quat = if (e.planet != null) p.under(eye, e.atmosphere.ground_radius) else @splat(0);
         const now: Place = .{ .turn = turn, .radius = air.camera_radius };
@@ -95,6 +96,7 @@ pub const Planet = struct {
         }));
         const again = e.planet != null and !std.meta.eql(old, self.made);
         if (self.filled and !again) return;
+        passes.label("planet");
         var pass = frame.beginComputePass();
         if (!self.filled) {
             pass.setPipeline(self.fill);
@@ -123,4 +125,8 @@ pub const Planet = struct {
 
 fn moved(last_turn: math.Quat, last_radius: f32, turn: math.Quat, air: shared.Air, high: f32) [2][4]f32 {
     return .{ math.product(.{ -last_turn[0], -last_turn[1], -last_turn[2], last_turn[3] }, turn), .{ air.camera_radius, air.ground_radius + high, air.top_radius, air.camera_radius - last_radius } };
+}
+
+test "layouts match slangc's reflection" {
+    try shared.expectLayouts("planet", .{.{ World, "world" }});
 }

@@ -1,9 +1,10 @@
 const std = @import("std");
-const gpu = @import("../gpu.zig");
-const Renderer = @import("renderer.zig").Renderer;
+const bagel = @import("bagel");
+const gpu = bagel.gpu;
+const Stage = bagel.Stage;
+const Sea = @import("sea.zig").Sea;
 const breaker = @import("breaker.zig");
-const flow = @import("flow.zig");
-const sky = @import("sky.zig");
+const flow = bagel.flow;
 const R = gpu.Resource;
 
 pub const Settings = struct {
@@ -76,7 +77,7 @@ pub const Plunge = struct {
             .color_format = .rgba16_float,
             .depth = .{ .compare = .greater, .write = true },
             .cull_mode = .none,
-            .bindings = &([_]gpu.Binding{ .uniform, .uniform, .uniform, .texture, .texture, .sampler, .texture, .sampler, .texture } ++ sky.bindings),
+            .bindings = &([_]gpu.Binding{ .uniform, .uniform, .uniform, .texture, .texture, .sampler, .texture, .sampler, .texture } ++ bagel.light_bindings),
         });
         return .{
             .landed = table.landed,
@@ -120,28 +121,27 @@ pub const Plunge = struct {
         };
     }
 
-    pub fn draw(self: *Plunge, r: *Renderer, frame: *gpu.Frame, colour: gpu.Texture, depth: gpu.Texture, scene_depth: gpu.Texture, weather: bool) !void {
-        const sea = &r.water.?.sea.?;
-        if (!self.filled) flow.run(frame, r, "wave", self.fill, self.fill_group, cells[0] * cells[1] * slices / 256);
+    pub fn draw(self: *Plunge, s: *const Stage, sea: *const Sea, light: bagel.Lighting, colour: gpu.Texture, depth: gpu.Texture, scene_depth: gpu.Texture) !void {
+        if (!self.filled) flow.run(s.frame, s.passes, "wave", self.fill, self.fill_group, cells[0] * cells[1] * slices / 256);
         self.filled = true;
-        if (self.view == null) self.view = try r.device.createBindGroup(self.views[0], &([_]R{ .{ .buffer = r.view_buffer }, .{ .buffer = sea.medium }, .{ .buffer = sea.uniform }, .{ .texture = self.gap }, .{ .texture = self.label }, .{ .sampler = self.clamp }, .{ .texture = sea.speckle }, .{ .sampler = sea.bands_sampler }, .{ .texture = scene_depth } } ++ r.sky.resources()));
-        r.label("wave");
-        var pass = frame.beginRenderPass(.{ .color = .{ .texture = colour, .load = .load }, .depth = .{ .texture = depth, .load = .load } });
-        pass.setPipeline(self.views[@intFromBool(weather)]);
+        if (self.view == null) self.view = try s.device.createBindGroup(self.views[0], &([_]R{ .{ .buffer = s.uniform }, .{ .buffer = sea.medium }, .{ .buffer = sea.uniform }, .{ .texture = self.gap }, .{ .texture = self.label }, .{ .sampler = self.clamp }, .{ .texture = sea.speckle }, .{ .sampler = sea.bands_sampler }, .{ .texture = scene_depth } } ++ light.resources()));
+        s.passes.label("wave");
+        var pass = s.frame.beginRenderPass(.{ .color = .{ .texture = colour, .load = .load }, .depth = .{ .texture = depth, .load = .load } });
+        pass.setPipeline(self.views[@intFromBool(s.weather)]);
         pass.setBindGroup(self.view.?);
         pass.draw(3, 1);
         pass.end();
-        const size = r.targets.?.size;
+        const size = s.size;
         if (self.move_group == null) {
-            self.moves = try r.device.createTexture(.{ .width = (size[0] + 1) / 2, .height = (size[1] + 1) / 2, .format = .rgba16_float, .usage = .{ .sampled = true, .storage = true } });
-            self.move_group = try r.device.createBindGroup(self.move, &.{ .{ .buffer = r.view_buffer }, .{ .buffer = sea.uniform }, .{ .texture = self.gap }, .{ .texture = self.label }, .{ .sampler = self.clamp }, .{ .texture = depth }, .{ .texture = self.moves.? } });
+            self.moves = try s.device.createTexture(.{ .width = (size[0] + 1) / 2, .height = (size[1] + 1) / 2, .format = .rgba16_float, .usage = .{ .sampled = true, .storage = true } });
+            self.move_group = try s.device.createBindGroup(self.move, &.{ .{ .buffer = s.uniform }, .{ .buffer = sea.uniform }, .{ .texture = self.gap }, .{ .texture = self.label }, .{ .sampler = self.clamp }, .{ .texture = depth }, .{ .texture = self.moves.? } });
         }
-        flow.run(frame, r, "wave moves", self.move, self.move_group.?, ((size[0] + 1) / 2 * ((size[1] + 1) / 2) + 255) / 256);
+        flow.run(s.frame, s.passes, "wave moves", self.move, self.move_group.?, ((size[0] + 1) / 2 * ((size[1] + 1) / 2) + 255) / 256);
     }
 };
 
 test "shaders repeat these constants" {
-    try @import("shared.zig").expectMirrored("plunge.slang", .{ .{ "CELLS", cells }, .{ "LOW", low }, .{ "TOP", top }, .{ "MARKERS", breaker.count }, .{ "FLIES", flies }, .{ "FINER", finer }, .{ "TOUCH", breaker.Table.touch }, .{ "THROWN_MARK", edge }, .{ "ROLLS", rolls } });
+    try bagel.expectConstants("plunge.slang", @embedFile("plunge.slang"), .{ .{ "CELLS", cells }, .{ "LOW", low }, .{ "TOP", top }, .{ "MARKERS", breaker.count }, .{ "FLIES", flies }, .{ "FINER", finer }, .{ "TOUCH", breaker.Table.touch }, .{ "THROWN_MARK", edge }, .{ "ROLLS", rolls } });
 }
 
 test "the wave is as high, and its lip of the water, that is said before it is made" {

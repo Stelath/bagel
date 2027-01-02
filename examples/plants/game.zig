@@ -21,7 +21,7 @@ pub fn init(app: *bagel.App) !void {
     var x: f32 = 0;
     for (bagel.mesh_names[1..], &beds, 0..) |name, *b, i| {
         const mesh = try app.addBakedMesh(name);
-        const baked = app.renderer.baked.items[app.renderer.meshes.items[mesh].baked];
+        const baked = app.renderer.steps.solids.baked.items[app.renderer.steps.solids.meshes.items[mesh].baked];
         const s = baked.bounds;
         if (i > 0) x += s[3];
         b.* = .{ .x = x, .middle = .{ s[0], s[1], s[2] }, .radius = s[3] };

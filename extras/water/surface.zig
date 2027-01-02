@@ -1,13 +1,12 @@
 const std = @import("std");
-const gpu = @import("../gpu.zig");
+const bagel = @import("bagel");
+const gpu = bagel.gpu;
 const math = @import("math");
 const format = @import("world_format");
-const lod = @import("lod.zig");
 const Sea = @import("sea.zig").Sea;
 const Live = @import("live.zig").Live;
 const Detail = @import("live.zig").Detail;
-const Terrain = @import("terrain.zig").Terrain;
-const View = @import("renderer.zig").View;
+const View = bagel.View;
 
 pub const Medium = struct { absorption: [3]f32, scattering: [3]f32 };
 
@@ -154,7 +153,7 @@ fn hidden(ground: format.Ground, eye: math.Vec3, q: math.Vec3) bool {
     return false;
 }
 
-pub fn visibleChunks(chunks: []const Chunk, ground: ?format.Ground, v: lod.View, out: []u32) usize {
+pub fn visibleChunks(chunks: []const Chunk, ground: ?format.Ground, v: bagel.LodView, out: []u32) usize {
     var count: usize = 0;
     for (chunks, 0..) |c, i| {
         const nearest = @min(@max(v.eye, c.min), c.max);
@@ -199,11 +198,10 @@ fn indexLevels(allocator: std.mem.Allocator, r: Ribbon) !format.StreamLevels {
     return result;
 }
 
-pub const Water = struct {
-    levels: format.StreamLevels,
+pub const Surface = struct {
+    levels: *const format.StreamLevels,
     on: bool = true,
     ripples: bool = true,
-    step: f32 = clock_step,
     time: f32 = 0,
     hills: bool = true,
     medium: Medium,
@@ -229,21 +227,17 @@ pub const Water = struct {
     pub const Target = struct {
         texture: gpu.Texture,
         copy_group: gpu.BindGroup,
-        group: gpu.BindGroup,
-        tone_group: gpu.BindGroup,
-        meter_group: gpu.BindGroup,
         sea: ?Sea.Target,
+        group: ?gpu.BindGroup = null,
     };
 
-    pub const Readers = struct { tone: gpu.RenderPipeline, meter: gpu.ComputePipeline, tone_uniform: gpu.Buffer, adapted: gpu.Buffer };
-
-    pub fn init(d: *gpu.Device, allocator: std.mem.Allocator, lines: []const format.StreamLine, ground: format.Ground, terrain: *const Terrain, medium: Medium, sea: ?Sea, detail: Detail, comptime sky: anytype) !Water {
+    pub fn init(d: *gpu.Device, allocator: std.mem.Allocator, lines: []const format.StreamLine, ground: format.Ground, levels: *format.StreamLevels, medium: Medium, sea: ?Sea, detail: Detail) !Surface {
         const r = try ribbon(allocator, lines);
         defer allocator.free(r.vertices);
         defer allocator.free(r.indices);
         errdefer allocator.free(r.chunks);
-        var levels = try indexLevels(allocator, r);
-        errdefer levels.deinit(allocator);
+        var indexed = try indexLevels(allocator, r);
+        errdefer indexed.deinit(allocator);
         const args = try allocator.alloc([5]u32, @max(r.chunks.len, 1));
         defer allocator.free(args);
         @memset(args, .{ 0, 0, 0, 0, 0 });
@@ -257,13 +251,13 @@ pub const Water = struct {
             .color_format = .rgba16_float,
             .cull_mode = .none,
             .depth = if (sea != null) .{ .compare = .always, .write = false } else null,
-            .bindings = &(own_bindings ++ sky),
+            .bindings = &(own_bindings ++ bagel.light_bindings),
         };
         const pipeline = try d.createRenderPipeline(shading);
         shading.module = try d.createShaderModule(@embedFile("shaders/water_weather"));
         const vertices = try upload(d, if (r.vertices.len > 0) std.mem.sliceAsBytes(r.vertices) else &@as([32]u8, @splat(0)), .{ .storage = true, .copy_dst = true });
-        return .{
-            .live = try .init(d, ground, .{ .uniform = terrain.uniform_buffer, .heights = terrain.heights }, vertices, if (sea) |s| s.shore_map else null, detail),
+        const self: Surface = .{
+            .live = try .init(d, ground, vertices, if (sea) |s| s.shore_map else null, detail),
             .levels = levels,
             .sea = sea,
             .medium = medium,
@@ -282,7 +276,7 @@ pub const Water = struct {
             .pipeline = pipeline,
             .weather_pipeline = try d.createRenderPipeline(shading),
             .copy_pipeline = try d.createRenderPipeline(.{
-                .module = try d.createShaderModule(@embedFile("shaders/watercopy")),
+                .module = try d.createShaderModule(bagel.copy_shader),
                 .vertex_entry = "vs_main",
                 .fragment_entry = "fs_main",
                 .color_format = .rgba16_float,
@@ -290,44 +284,53 @@ pub const Water = struct {
                 .bindings = &.{.texture},
             }),
         };
+        levels.deinit(allocator);
+        levels.* = indexed;
+        return self;
     }
 
-    pub fn deinit(self: *Water, allocator: std.mem.Allocator) void {
-        self.levels.deinit(allocator);
+    pub fn restart(self: *Surface) void {
+        self.time = 0;
+        self.live.restart();
+    }
+
+    pub fn deinit(self: *Surface, d: *gpu.Device, allocator: std.mem.Allocator) void {
+        self.live.deinit(d);
         allocator.free(self.chunks);
         allocator.free(self.visible);
     }
 
-    pub fn target(self: *const Water, d: *gpu.Device, size: [2]u32, scene: gpu.Texture, depth: gpu.Texture, view: gpu.Buffer, canopy: ?@import("canopy.zig").Canopy, sky: anytype, readers: Readers) !Target {
-        const texture = try d.createTexture(.{ .width = size[0], .height = size[1], .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true, .copy_src = true } });
+    pub fn target(self: *const Surface, d: *gpu.Device, size: [2]u32, view: gpu.Buffer, scene: gpu.Texture) !Target {
         return .{
-            .texture = texture,
-            .sea = if (self.sea) |*s| try s.target(d, size, view, scene, depth, &self.live, sky) else null,
+            .texture = try d.createTexture(.{ .width = size[0], .height = size[1], .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true, .copy_src = true } }),
             .copy_group = try d.createBindGroup(self.copy_pipeline, &.{.{ .texture = scene }}),
-            .group = try d.createBindGroup(self.pipeline, &([_]gpu.Resource{
-                .{ .buffer = view },                 .{ .buffer = self.uniform },                                     .{ .buffer = self.vertices },
-                .{ .texture = scene },               .{ .texture = depth },                                           .{ .texture = self.ripple_map },
-                .{ .sampler = self.ripple_sampler }, .{ .texture = if (canopy) |c| c.horizons else self.ripple_map }, .{ .texture = if (canopy) |c| c.look else self.ripple_map },
-                .{ .buffer = self.live.uniform },    .{ .texture = self.live.shape },                                 .{ .texture = self.live.flow },
-            } ++ sky)),
-            .tone_group = try d.createBindGroup(readers.tone, &.{ .{ .buffer = readers.tone_uniform }, .{ .texture = texture }, .{ .buffer = readers.adapted } }),
-            .meter_group = try d.createBindGroup(readers.meter, &.{ .{ .buffer = readers.tone_uniform }, .{ .texture = texture }, .{ .buffer = readers.adapted } }),
+            .sea = if (self.sea) |*s| try s.target(d, size, view, &self.live) else null,
         };
     }
 
-    pub fn prepare(self: *Water, d: *gpu.Device, view: View, seconds: f64) bool {
+    pub fn light(self: *const Surface, d: *gpu.Device, t: *Target, view: gpu.Buffer, under: bagel.Scene, crowns: ?bagel.Ground.Crowns, lights: bagel.Lighting) !void {
+        if (self.sea) |*s| try s.light(d, &t.sea.?, view, under, &self.live, lights);
+        t.group = try d.createBindGroup(self.pipeline, &([_]gpu.Resource{
+            .{ .buffer = view },                 .{ .buffer = self.uniform },                                     .{ .buffer = self.vertices },
+            .{ .texture = under.colour },        .{ .texture = under.depth },                                     .{ .texture = self.ripple_map },
+            .{ .sampler = self.ripple_sampler }, .{ .texture = if (crowns) |c| c.horizons else self.ripple_map }, .{ .texture = if (crowns) |c| c.look else self.ripple_map },
+            .{ .buffer = self.live.uniform },    .{ .texture = self.live.shape },                                 .{ .texture = self.live.flow },
+        } ++ lights.resources()));
+    }
+
+    pub fn prepare(self: *Surface, d: *gpu.Device, view: View, seconds: f64, step: f32) bool {
         const v = view.lod;
-        self.time += self.step;
+        self.time += step;
         self.visible_count = if (self.on) visibleChunks(self.chunks, if (self.hills) self.ground else null, v, self.visible) else 0;
         const sea = if (self.sea) |*s| self.on and s.prepare(d, view, seconds, self.ripples) else false;
         if (self.visible_count == 0 and !sea) return false;
-        _ = self.live.prepare(d, v.eye, view.ray[2], seconds, if (self.sea) |*s| s.state(seconds) else null, &self.levels);
+        _ = self.live.prepare(d, v.eye, view.ray[2], seconds, if (self.sea) |*s| s.state(seconds) else null, self.levels);
         if (self.visible_count == 0) return true;
         d.writeBuffer(self.uniform, 0, std.mem.asBytes(&Uniform.of(self.medium, self.time, self.ripples)));
         return true;
     }
 
-    pub fn draw(self: *const Water, frame: *gpu.Frame, t: Target, weather: bool) void {
+    pub fn draw(self: *const Surface, frame: *gpu.Frame, t: Target, weather: bool) void {
         var pass = frame.beginRenderPass(.{ .color = .{ .texture = t.texture }, .depth = if (t.sea) |s| .{ .texture = s.depth } else null });
         if (self.sea) |*s| s.draw(&pass, t.sea.?, weather) else {
             pass.setPipeline(self.copy_pipeline);
@@ -336,7 +339,7 @@ pub const Water = struct {
         }
         if (self.visible_count == 0) return pass.end();
         pass.setPipeline(if (weather) self.weather_pipeline else self.pipeline);
-        pass.setBindGroup(t.group);
+        pass.setBindGroup(t.group.?);
         pass.setIndexBuffer(self.indices);
         for (self.visible[0..self.visible_count]) |c| pass.drawIndexedIndirect(self.args, @as(u64, c) * 20);
         pass.end();
@@ -477,4 +480,13 @@ test "water exclusion covers negative tile coordinates and overlapping surfaces"
     try std.testing.expectEqual(@as(f32, 2), levels.get(.{ -1, -1 }).?);
     try std.testing.expectEqual(@as(f32, 3), levels.get(.{ 0, 0 }).?);
     try std.testing.expect(levels.get(.{ 1, 1 }) == null);
+}
+
+test "layouts match slangc's reflection" {
+    inline for (.{ "metal", "spirv", "wgsl" }) |kind| {
+        const reflection = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, @embedFile("reflection/water/" ++ kind), .{});
+        defer reflection.deinit();
+        try bagel.expectLayout(Uniform, reflection.value, "water");
+        try bagel.expectLayout(View.Row, reflection.value, "view");
+    }
 }

@@ -1,38 +1,23 @@
 //! Strugar 2009, "Continuous Distance-Dependent Level of Detail for Rendering Heightmaps".
 
 const std = @import("std");
-const baked = @import("baked");
-const gpu = @import("../gpu.zig");
-const Shading = @import("shading.zig").Shading;
+const bagel = @import("bagel");
 const math = @import("math");
 const format = @import("world_format");
-const lod = @import("lod.zig");
-const shared = @import("shared.zig");
+const baked = bagel.baked;
+const gpu = bagel.gpu;
+const Shading = bagel.Shading;
 
 pub const grid = 32;
 pub const first_quad = 2;
 pub const first_range = 900;
 pub const reference_proj_px: f32 = 1080.0 / (2.0 * @tan(std.math.pi / 6.0));
 pub const morph_share = 1.0 / 3.0;
-pub const max_levels = 8;
+pub const max_levels = bagel.Ground.max_levels;
 pub const max_patches = 8192;
 pub const max_layers = 8;
 
-pub const Uniform = extern struct {
-    morph: [max_levels][4]f32,
-    origin: f32,
-    spacing: f32,
-    scale: f32,
-    offset: f32,
-    samples: u32,
-    grid: u32,
-    map_spacing: f32,
-    map_texels: u32,
-    low: f32,
-    high: f32,
-    leaf: u32 = 0,
-    _pad: u32 = 0,
-};
+pub const Uniform = bagel.Ground.Uniform;
 
 pub const Layer = struct {
     set: baked.Mesh,
@@ -184,14 +169,14 @@ pub const Selection = struct {
         }
     }
 
-    pub fn select(t: *Selection, v: lod.View) void {
+    pub fn select(t: *Selection, v: bagel.LodView) void {
         t.setRanges(v.proj_px);
         t.patches.clearRetainingCapacity();
         t.dropped = 0;
         _ = t.node(v, 0, 0, t.levels - 1);
     }
 
-    fn node(t: *Selection, v: lod.View, cx: u32, cz: u32, level: u32) bool {
+    fn node(t: *Selection, v: bagel.LodView, cx: u32, cz: u32, level: u32) bool {
         const b = t.box(level + 1, cx, cz);
         if (b[0][0] >= t.end or b[0][2] >= t.end) return true;
         if (!boxInSphere(b, v.eye, t.ranges[level])) return false;
@@ -269,14 +254,14 @@ pub const Terrain = struct {
     marks: gpu.Texture,
     pipeline: Shading,
     weather_pipeline: Shading,
-    group: gpu.BindGroup,
+    group: ?gpu.BindGroup = null,
     id_pipeline: gpu.RenderPipeline,
     id_group: gpu.BindGroup,
 
     pub const bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .texture, .uniform, .texture, .texture, .texture, .texture, .sampler, .texture, .texture };
     pub const height_bindings = 4;
 
-    pub fn init(device: *gpu.Device, allocator: std.mem.Allocator, index: format.Index, ground: format.Ground, layers: []const Layer, max_side: u32, comptime sky: anytype, sky_resources: [sky.len]gpu.Resource) !Terrain {
+    pub fn init(device: *gpu.Device, allocator: std.mem.Allocator, index: format.Index, ground: format.Ground, layers: []const Layer, max_side: u32) !Terrain {
         const d = device;
         const n = ground.n;
         if (layers.len == 0 or layers.len > max_layers) return error.GroundLayerCount;
@@ -297,7 +282,6 @@ pub const Terrain = struct {
             .marks = undefined,
             .pipeline = undefined,
             .weather_pipeline = undefined,
-            .group = undefined,
             .id_pipeline = undefined,
             .id_group = undefined,
         };
@@ -333,10 +317,10 @@ pub const Terrain = struct {
         t.ground_buffer = try d.createBuffer(.{ .size = @sizeOf(GroundUniform), .usage = .{ .uniform = true, .copy_dst = true } });
         d.writeBuffer(t.ground_buffer, 0, std.mem.asBytes(&t.ground));
 
-        t.view_buffer = try d.createBuffer(.{ .size = @sizeOf(shared.View), .usage = .{ .uniform = true, .copy_dst = true } });
+        t.view_buffer = try d.createBuffer(.{ .size = @sizeOf(bagel.ViewUniform), .usage = .{ .uniform = true, .copy_dst = true } });
         t.uniform_buffer = try d.createBuffer(.{ .size = @sizeOf(Uniform), .usage = .{ .uniform = true, .copy_dst = true } });
         t.patch_buffer = try d.createBuffer(.{ .size = max_patches * @sizeOf(Patch), .usage = .{ .storage = true, .copy_dst = true } });
-        t.args = try d.createBuffer(.{ .size = @sizeOf(shared.DrawArgs), .usage = .{ .indirect = true, .copy_dst = true } });
+        t.args = try d.createBuffer(.{ .size = @sizeOf(bagel.DrawArgs), .usage = .{ .indirect = true, .copy_dst = true } });
         var indices: [grid * grid * 6]u32 = undefined;
         for (0..grid) |k| for (0..grid) |i| {
             const a: u32 = @intCast(k * (grid + 1) + i);
@@ -354,10 +338,10 @@ pub const Terrain = struct {
             .color_format = .rgba16_float,
             .depth = .{ .compare = .greater_equal, .write = false },
             .cull_mode = .back,
-            .bindings = &(bindings ++ sky),
+            .bindings = &(bindings ++ bagel.light_bindings),
         };
-        t.pipeline = try .init(d, shading, "terrain");
-        t.weather_pipeline = try .init(d, shading, "terrain_weather");
+        t.pipeline = try .with(d, shading, @embedFile("shaders/terrain"), if (Shading.guides) @embedFile("shaders/terrain_raw") else "");
+        t.weather_pipeline = try .with(d, shading, @embedFile("shaders/terrain_weather"), if (Shading.guides) @embedFile("shaders/terrain_weather_raw") else "");
         t.id_pipeline = try d.createRenderPipeline(.{
             .module = module,
             .vertex_entry = "vs_main",
@@ -372,10 +356,16 @@ pub const Terrain = struct {
         d.writeTexture(t.contact, 0, 0, &.{ 255, 255, 255, 255 });
         t.marks = try d.createTexture(.{ .width = 1, .height = 1, .dimension = .@"2d_array", .layers = 2, .format = .rg16_float, .usage = .{ .sampled = true, .copy_dst = true } });
         for (0..2) |k| d.writeTexture(t.marks, 0, @intCast(k), &@as([4]u8, @splat(0)));
-        const own = t.resources();
-        t.group = try d.createBindGroup(t.pipeline.light, &(own ++ sky_resources));
-        t.id_group = try d.createBindGroup(t.id_pipeline, own[0..height_bindings]);
+        t.id_group = try d.createBindGroup(t.id_pipeline, t.resources()[0..height_bindings]);
         return t;
+    }
+
+    pub fn setQuality(t: *Terrain, quality: bagel.Quality) void {
+        t.selection.range_scale = switch (quality) {
+            .high, .balanced => 0.82,
+            .fast => 0.62,
+            else => 1,
+        };
     }
 
     pub fn deinit(t: *Terrain, allocator: std.mem.Allocator) void {
@@ -390,22 +380,27 @@ pub const Terrain = struct {
         };
     }
 
-    pub fn setContact(t: *Terrain, d: *gpu.Device, contact: ?gpu.Texture, comptime sky: anytype, sky_resources: [sky.len]gpu.Resource) !void {
-        t.ground.contact = @intFromBool(contact != null);
-        d.writeBuffer(t.ground_buffer, 0, std.mem.asBytes(&t.ground));
-        if (contact) |c| {
+    pub fn bind(t: *Terrain, d: *gpu.Device, light: bagel.Lighting) !void {
+        if (t.group == null) t.group = try d.createBindGroup(t.pipeline.light, &(t.resources() ++ light.resources()));
+    }
+
+    pub fn setContact(t: *Terrain, d: *gpu.Device, contact: ?gpu.Texture) void {
+        if (contact) |c| if (!std.meta.eql(t.contact, c)) {
             t.contact = c;
-            t.group = try d.createBindGroup(t.pipeline.light, &(t.resources() ++ sky_resources));
+            t.group = null;
+        };
+        const on = @intFromBool(contact != null);
+        if (t.ground.contact == on) return;
+        t.ground.contact = on;
+        d.writeBuffer(t.ground_buffer, 0, std.mem.asBytes(&t.ground));
+    }
+
+    pub fn setMarks(t: *Terrain, d: *gpu.Device, marks: bagel.Marks) void {
+        if (!std.meta.eql(t.marks, marks.map)) {
+            t.marks = marks.map;
+            t.group = null;
         }
-    }
-
-    pub fn setMarks(t: *Terrain, d: *gpu.Device, squares: gpu.Texture, comptime sky: anytype, sky_resources: [sky.len]gpu.Resource) !void {
-        t.marks = squares;
-        t.group = try d.createBindGroup(t.pipeline.light, &(t.resources() ++ sky_resources));
-    }
-
-    pub fn moveMarks(t: *Terrain, d: *gpu.Device, squares: [2][4]f32) void {
-        t.ground.marks = squares;
+        t.ground.marks = marks.squares;
         d.writeBuffer(t.ground_buffer, 0, std.mem.asBytes(&t.ground));
     }
 
@@ -481,10 +476,10 @@ pub const Terrain = struct {
         return arrays;
     }
 
-    pub fn prepare(t: *Terrain, d: *gpu.Device, view_proj: math.Mat4, v: lod.View, ray: [3]math.Vec3, size: [2]u32, blows: shared.Wind) void {
+    pub fn prepare(t: *Terrain, d: *gpu.Device, view_proj: math.Mat4, v: bagel.LodView, ray: [3]math.Vec3, size: [2]u32, blows: bagel.Wind) void {
         const sel = &t.selection;
         sel.select(v);
-        d.writeBuffer(t.view_buffer, 0, std.mem.asBytes(&shared.View{
+        d.writeBuffer(t.view_buffer, 0, std.mem.asBytes(&bagel.ViewUniform{
             .view_proj = @bitCast(view_proj),
             .planes = @bitCast(v.planes),
             .eye = .{ v.eye[0], v.eye[1], v.eye[2], 0 },
@@ -502,7 +497,7 @@ pub const Terrain = struct {
         }));
         d.writeBuffer(t.uniform_buffer, 0, std.mem.asBytes(&sel.uniform));
         if (sel.patches.items.len > 0) d.writeBuffer(t.patch_buffer, 0, std.mem.sliceAsBytes(sel.patches.items));
-        d.writeBuffer(t.args, 0, std.mem.asBytes(&shared.DrawArgs{ .index_count = grid * grid * 6, .instance_count = @intCast(sel.patches.items.len) }));
+        d.writeBuffer(t.args, 0, std.mem.asBytes(&bagel.DrawArgs{ .index_count = grid * grid * 6, .instance_count = @intCast(sel.patches.items.len) }));
     }
 
     pub fn draw(t: *const Terrain, pass: *gpu.RenderPass, pipeline: gpu.RenderPipeline, group: gpu.BindGroup) void {
@@ -597,5 +592,16 @@ test "patch selection covers the world once, finer near the eye, and morphs clos
 }
 
 test "shaders repeat these constants" {
-    try shared.expectMirrored("terrain.slang", .{.{ "MAX_LAYERS", max_layers }});
+    try bagel.expectConstants("terrain.slang", @embedFile("terrain.slang"), .{.{ "MAX_LAYERS", max_layers }});
+}
+
+test "layouts match slangc's reflection" {
+    inline for (.{ "metal", "spirv", "wgsl" }) |kind| {
+        const own = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, @embedFile("reflection/terrain/" ++ kind), .{});
+        defer own.deinit();
+        try bagel.expectLayout(bagel.ViewUniform, own.value, "view");
+        try bagel.expectLayout(Uniform, own.value, "terrain");
+        try bagel.expectLayout(Patch, own.value, "patches");
+        try bagel.expectLayout(GroundUniform, own.value, "ground");
+    }
 }

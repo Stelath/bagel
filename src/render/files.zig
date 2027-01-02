@@ -1,6 +1,6 @@
 const std = @import("std");
 const baked = @import("baked");
-const render = @import("renderer.zig");
+const unsupportedTexture = @import("mesh.zig").unsupportedTexture;
 const list = @import("baked_meshes");
 
 pub const names: []const []const u8 = list.names;
@@ -70,7 +70,7 @@ fn check(file: []const u8, blob: []const u8) !void {
         }
         return err;
     };
-    if (render.unsupportedTexture(mesh)) |i| {
+    if (unsupportedTexture(mesh)) |i| {
         const t = mesh.textures[i];
         std.log.err("{s}: texture {d} is {d}x{d}, but material textures must be square with a power-of-two side", .{ file, i, t.width, t.height });
         return error.TextureNotSquarePowerOfTwo;

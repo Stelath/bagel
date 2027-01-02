@@ -117,7 +117,7 @@ fn platform(app: *bagel.App, b: *Builder, p: Photo) !void {
             return q.world(right + x - z * 0.17, y, ahead + z + x * 0.17);
         }
     }.at;
-    var standing: [2 * posts.len + 1]bagel.Post = undefined;
+    var standing: [2 * posts.len + 1]@import("water").Post = undefined;
     for ([_]f32{ -0.8, 0.8 }, 0..) |z, row| {
         for (posts, standing[row * posts.len ..][0..posts.len]) |post, *s| {
             const foot = at(p, post.x, -5, z);
@@ -133,7 +133,7 @@ fn platform(app: *bagel.App, b: *Builder, p: Photo) !void {
     try b.beam(at(p, 0.05, -5, 0.2), at(p, 0.05, 2.25, 0.2), 0.42, 0.42);
     const pile = at(p, 0.05, 0, 0.2);
     standing[2 * posts.len] = .{ .at = .{ pile[0], pile[2] }, .radius = 0.23 };
-    try app.setPosts(&standing);
+    try app.extras().water.setPosts(&standing);
     try b.beam(at(p, 2.35, 2.3, -0.6), at(p, 2.35, 5.1, -0.6), 0.05, 0.05);
     try b.finish(app, .{ 0.030, 0.022, 0.016 });
 }

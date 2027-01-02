@@ -44,7 +44,7 @@ pub fn init(app: *bagel.App) !void {
 
 fn raised(app: *bagel.App, name: []const u8) !bagel.MeshId {
     const mesh = try app.addBakedMesh(name);
-    for (app.renderer.baked.items[app.renderer.meshes.items[mesh].baked].materials, 0..) |m, i| {
+    for (app.renderer.steps.solids.baked.items[app.renderer.steps.solids.meshes.items[mesh].baked].materials, 0..) |m, i| {
         var still = m.finish;
         still.vary = 0;
         try app.setFinish(mesh, @intCast(i), still);

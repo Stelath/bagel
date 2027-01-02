@@ -44,7 +44,7 @@ pub fn build(app: *bagel.App) !void {
         @memcpy(std.mem.sliceAsBytes(instances), bytes);
         const look = Look.of(name);
         const mesh = if (look.voxels) try app.addBakedMesh(name) else try app.addDetailMesh(name, .{ .minimum_px = look.minimum_px });
-        if (look.voxels and !look.far) app.renderer.setSwitch(mesh, -1);
+        if (look.voxels and !look.far) app.renderer.steps.solids.setSwitch(mesh, -1);
         if (look.wind) |w| app.setWind(mesh, w[0], w[1]);
         const part = for (&poses) |*p| {
             if (std.mem.eql(u8, name, p.name)) break &p.part;

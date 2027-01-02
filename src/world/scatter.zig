@@ -27,9 +27,9 @@ pub const Layer = struct {
     start: usize,
     center: ?Tile = null,
 
-    pub fn update(layer: *Layer, ground: Ground, n: usize, eye: @Vector(3, f32), renderer: anytype) void {
+    pub fn update(layer: *Layer, ground: Ground, n: usize, eye: @Vector(3, f32), levels: ?*const format.StreamLevels, solids: anytype) bool {
         const center: Tile = .{ @intFromFloat(@floor(eye[0] / metres)), @intFromFloat(@floor(eye[2] / metres)) };
-        if (layer.center) |old| if (std.meta.eql(old, center)) return;
+        if (layer.center) |old| if (std.meta.eql(old, center)) return false;
         const count = @as(usize, layer.rule.groups) * layer.rule.copies;
         for (0..side) |row| for (0..side) |col| {
             const x = center[0] + @as(i32, @intCast(col)) - side / 2;
@@ -39,13 +39,12 @@ pub const Layer = struct {
             }
             const slot: usize = @intCast(@mod(z, side) * side + @mod(x, side));
             const first = layer.start + slot * count;
-            const batch = renderer.baked_instances.items[first..][0..count];
-            layer.fill(ground, n, .{ x, z }, batch, if (renderer.water) |*w| &w.levels else null);
-            if (!renderer.stale) renderer.device.writeBuffer(renderer.stream.?.instances, first * @sizeOf(Instance), std.mem.sliceAsBytes(batch));
+            const batch = solids.baked_instances.items[first..][0..count];
+            layer.fill(ground, n, .{ x, z }, batch, levels);
+            if (!solids.stale) solids.device.writeBuffer(solids.stream.?.instances, first * @sizeOf(Instance), std.mem.sliceAsBytes(batch));
         };
         layer.center = center;
-        renderer.cascades.invalidate();
-        renderer.clipmap.invalidate();
+        return true;
     }
 
     fn fill(layer: Layer, ground: Ground, n: usize, tile: Tile, batch: []Instance, levels: ?*const format.StreamLevels) void {
