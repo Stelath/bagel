@@ -15,6 +15,7 @@ const Quality = @import("stage.zig").Quality;
 const lighting = @import("lighting.zig");
 const Lighting = lighting.Lighting;
 const streamed = @import("streamed.zig");
+const World = @import("../world/world.zig").World;
 const Change = @import("../world/world.zig").Change;
 const wind = @import("wind.zig");
 const hairs = @import("hairs.zig");
@@ -421,6 +422,16 @@ pub const Solids = struct {
         if (self.stream) |s| allocator.destroy(s);
     }
 
+    pub fn setWorld(self: *Solids, allocator: std.mem.Allocator, w: *const World, world_kinds: []const streamed.Kind) !void {
+        self.streamed = try .init(allocator, w, world_kinds);
+        self.stale = true;
+    }
+
+    pub fn handOver(self: *Solids, metres: f32) void {
+        self.far.handover = metres;
+        self.handover_start = metres;
+    }
+
     pub fn apply(self: *Solids, changes: []const Change) void {
         self.streamed.?.apply(self.device, if (self.stale) null else self.worldTarget(), changes);
     }
@@ -701,6 +712,7 @@ pub const Solids = struct {
         s.last_wind.field[3] = s.wind.field[3];
         s.last_wind.drift[3] = 1;
         s.renewed = self.renewed;
+        s.handover = self.far.handover;
         self.device.writeBuffer(self.view_buffer, 0, std.mem.asBytes(&shared.View{
             .view_proj = @bitCast(view.view_proj),
             .planes = @bitCast(v.planes),

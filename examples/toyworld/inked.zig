@@ -37,11 +37,11 @@ pub const Inked = struct {
         f.sky.draw(s);
         try f.solids.ready(s, light);
         f.bright.prepare(s, 0);
-        const moved = try s.gather(.simulate, .{ s, f.sky.tables(), f.solids.drawn() });
+        const moved = try s.gather(.simulate, .{ s, light, f.sky.tables(), f.solids.drawn() });
 
         const seen = try f.solids.find(s);
         try f.shadows.draw(s, &f.solids, light, null, moved.of(bagel.Veil), .{});
-        try s.ask(.shadow, .{ s, light });
+        try s.ask(.shadow, .{ s, seen, light });
 
         var scene = try f.solids.colour(s, seen);
         try f.outline.draw(s, scene);

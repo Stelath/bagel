@@ -12,7 +12,7 @@ const Bounced = lighting.Bounced;
 const shadowmaps = @import("shadowmaps.zig");
 const sky = @import("sky.zig");
 const glazing = @import("glazing.zig");
-const terrain = @import("terrain.zig");
+const Ground = @import("ground.zig").Ground;
 const Rooms = @import("rooms.zig").Rooms;
 const Lookouts = @import("lookouts.zig").Lookouts;
 const Rays = @import("rays.zig").Rays;
@@ -155,6 +155,7 @@ pub const Clipmap = struct {
     const Groups = struct {
         instances: gpu.Buffer,
         terrain: gpu.Buffer,
+        skyline: gpu.Texture,
         depth: gpu.Texture,
         movers: gpu.Buffer,
         list: [level_count]gpu.BindGroup,
@@ -198,7 +199,7 @@ pub const Clipmap = struct {
             .filter_pipeline = try d.createRenderPipeline(.{ .module = gather, .vertex_entry = "vs_filter", .fragment_entry = "fs_filter", .color_format = .rgba16_float, .cull_mode = .none, .bindings = gather_bindings[0..3] }),
             .mist_pipeline = try d.createRenderPipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/mist_weather")), .vertex_entry = "vs_main", .fragment_entry = "fs_main", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &([_]gpu.Binding{ .uniform, .texture, .uniform, .storage } ++ sky.bindings ++ shadowmaps.bindings) }),
             .no_terrain = .{
-                .uniform = try d.createBuffer(.{ .size = @sizeOf(terrain.Uniform), .usage = .{ .uniform = true, .copy_dst = true } }),
+                .uniform = try d.createBuffer(.{ .size = @sizeOf(Ground.Uniform), .usage = .{ .uniform = true, .copy_dst = true } }),
                 .heights = try d.createTexture(.{ .width = 1, .height = 1, .format = .r16_uint, .usage = .{ .sampled = true, .copy_dst = true } }),
             },
         };
@@ -208,7 +209,7 @@ pub const Clipmap = struct {
             w.* = try d.createComputePipeline(.{ .module = inject_weather, .entry = entry, .workgroup_size = 64, .bindings = inject_bindings[0..n] });
         }
         for (&c.uniforms) |*u| u.* = try d.createBuffer(.{ .size = @sizeOf(shared.Gi), .usage = .{ .uniform = true, .copy_dst = true } });
-        d.writeBuffer(c.no_terrain.uniform, 0, std.mem.asBytes(&std.mem.zeroes(terrain.Uniform)));
+        d.writeBuffer(c.no_terrain.uniform, 0, std.mem.asBytes(&std.mem.zeroes(Ground.Uniform)));
         d.writeTexture(c.no_terrain.heights, 0, 0, &.{ 0, 0 });
         const zeroes = try std.heap.page_allocator.alloc(u8, cells * accum_words * 4);
         defer std.heap.page_allocator.free(zeroes);
@@ -271,7 +272,7 @@ pub const Clipmap = struct {
         };
     }
 
-    pub fn draw(c: *Clipmap, s: *const Stage, solids: *const Solids, light: Lighting, ground: ?*const terrain.Terrain, skyline: ?gpu.Texture, hides: f32) !void {
+    pub fn draw(c: *Clipmap, s: *const Stage, solids: *const Solids, light: Lighting, ground: ?Ground, hides: f32) !void {
         const d = s.device;
         const frame = s.frame;
         const allocator = s.allocator;
@@ -321,7 +322,7 @@ pub const Clipmap = struct {
             y.passes = try .init(d, open, raw);
             c.groups = null;
         };
-        try c.bind(s, solids, light, ground, skyline);
+        try c.bind(s, solids, light, ground);
         const groups = c.groups.?;
         const size = s.size;
         const factor = c.spacing(size);
@@ -401,10 +402,9 @@ pub const Clipmap = struct {
         g.jitter = s.jitter;
         g.screen_bounce = @intFromBool(c.settings.screen_bounce);
         if (c.settings.screen_bounce and c.settings.bounce_stride < 4) g.cones = @max(g.cones, 4);
-        if (skyline != null and c.furnace == null) {
-            const t = ground.?.selection.uniform;
-            g.inverse_world = 1.0 / (t.map_spacing * @as(f32, @floatFromInt(t.map_texels)));
-        }
+        if (ground) |land| if (land.crowns != null and c.furnace == null) {
+            g.inverse_world = 1.0 / (land.end - land.map.origin);
+        };
         const rays = if ((c.settings.rooms or open) and c.settings.rays > 0) if (c.rooms.?.rays) |*x| x else null else null;
         const volume: i32 = if (rays == null and c.settings.irradiance_volume and c.settings.bounce_stride < 4) 1 else if (weather and e.weather.fog_shadow_range > 0) 2 else 0;
         if (volume != 0) {
@@ -576,8 +576,8 @@ pub const Clipmap = struct {
         pass.end();
     }
 
-    fn groundOf(c: *const Clipmap, ground: ?*const terrain.Terrain) [2]gpu.Resource {
-        return if (ground) |t| .{ .{ .buffer = t.uniform_buffer }, .{ .texture = t.heights } } else .{ .{ .buffer = c.no_terrain.uniform }, .{ .texture = c.no_terrain.heights } };
+    fn groundOf(c: *const Clipmap, ground: ?Ground) [2]gpu.Resource {
+        return if (ground) |t| .{ .{ .buffer = t.uniform }, .{ .texture = t.heights } } else .{ .{ .buffer = c.no_terrain.uniform }, .{ .texture = c.no_terrain.heights } };
     }
 
     fn spacing(c: *const Clipmap, size: [2]u32) u32 {
@@ -599,15 +599,16 @@ pub const Clipmap = struct {
         return @max(std.math.divCeil(u32, size[0], most[0]) catch unreachable, std.math.divCeil(u32, size[1], most[1]) catch unreachable);
     }
 
-    fn bind(c: *Clipmap, s: *const Stage, solids: *const Solids, light: Lighting, ground: ?*const terrain.Terrain, skyline: ?gpu.Texture) !void {
+    fn bind(c: *Clipmap, s: *const Stage, solids: *const Solids, light: Lighting, ground: ?Ground) !void {
         const d = s.device;
         const st = solids.stream.?;
         const t = solids.targets.?;
         const floor = c.groundOf(ground);
+        const skyline = if (ground) |land| if (land.crowns) |crowns| crowns.horizons else t.scene else t.scene;
         const movers = solids.motion orelse c.probes;
-        if (c.groups) |g| if (std.meta.eql(g.instances, st.instances) and std.meta.eql(g.terrain, floor[0].buffer) and std.meta.eql(g.depth, t.depth) and std.meta.eql(g.movers, movers)) return;
+        if (c.groups) |g| if (std.meta.eql(g.instances, st.instances) and std.meta.eql(g.terrain, floor[0].buffer) and std.meta.eql(g.skyline, skyline) and std.meta.eql(g.depth, t.depth) and std.meta.eql(g.movers, movers)) return;
         const air = light.sky.resources();
-        var g: Groups = .{ .instances = st.instances, .terrain = floor[0].buffer, .depth = t.depth, .movers = movers, .list = undefined, .splat = undefined, .inject = undefined, .gather = undefined, .rooms = undefined, .rays = undefined, .sun = undefined, .share = undefined, .held = undefined, .clean = undefined, .gloss = undefined, .mirror = undefined, .stats = undefined, .filter = undefined, .probes = try d.createBindGroup(c.probe_pipeline, &([_]gpu.Resource{ .{ .buffer = c.light.uniform }, .{ .buffer = c.grid }, .{ .buffer = c.probes } } ++ air)), .mist = try d.createBindGroup(c.mist_pipeline, &([_]gpu.Resource{ .{ .buffer = s.uniform }, .{ .texture = t.depth }, .{ .buffer = c.light.uniform }, .{ .buffer = c.probes } } ++ air ++ light.shadows.resources())) };
+        var g: Groups = .{ .instances = st.instances, .terrain = floor[0].buffer, .skyline = skyline, .depth = t.depth, .movers = movers, .list = undefined, .splat = undefined, .inject = undefined, .gather = undefined, .rooms = undefined, .rays = undefined, .sun = undefined, .share = undefined, .held = undefined, .clean = undefined, .gloss = undefined, .mirror = undefined, .stats = undefined, .filter = undefined, .probes = try d.createBindGroup(c.probe_pipeline, &([_]gpu.Resource{ .{ .buffer = c.light.uniform }, .{ .buffer = c.grid }, .{ .buffer = c.probes } } ++ air)), .mist = try d.createBindGroup(c.mist_pipeline, &([_]gpu.Resource{ .{ .buffer = s.uniform }, .{ .texture = t.depth }, .{ .buffer = c.light.uniform }, .{ .buffer = c.probes } } ++ air ++ light.shadows.resources())) };
         for (0..level_count) |level| {
             const u = c.uniforms[level];
             const build = [_]gpu.Resource{
@@ -627,7 +628,7 @@ pub const Clipmap = struct {
         for (0..2) |slot| {
             const common = [_]gpu.Resource{ .{ .texture = c.light.texture }, .{ .buffer = c.light.uniform }, .{ .texture = c.moments.?[1 - slot] }, .{ .buffer = s.uniform }, .{ .texture = t.depth }, .{ .texture = t.ids } };
             const gather = common ++ [_]gpu.Resource{
-                .{ .buffer = st.draws }, .{ .buffer = st.clusters }, .{ .buffer = st.materials }, .{ .buffer = c.grid }, .{ .texture = t.scene }, .{ .texture = skyline orelse t.scene }, .{ .buffer = c.probes },
+                .{ .buffer = st.draws }, .{ .buffer = st.clusters }, .{ .buffer = st.materials }, .{ .buffer = c.grid }, .{ .texture = t.scene }, .{ .texture = skyline }, .{ .buffer = c.probes },
             };
             g.gather[slot] = try d.createBindGroup(c.gather_pipeline, &(gather ++ air));
             if (c.rooms) |x| g.rooms[slot] = try d.createBindGroup(x.gather, &(gather ++ x.near.resources() ++ x.lookouts.resources() ++ air));

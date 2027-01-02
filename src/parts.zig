@@ -73,6 +73,24 @@ pub const footsteps: Package = .{ .part = .extra, .name = "Footsteps", .module =
 pub const windows: Package = .{ .part = .extra, .name = "Windows", .module = "windows", .shaders = &.{ .{ .name = "windows" }, .{ .name = "windows", .suffix = "_rooms", .defines = &.{ "WEATHER", "ROOMS" } } } };
 pub const glass: Package = .{ .part = .extra, .name = "Glass", .module = "glass", .shaders = &.{ .{ .name = "glass" }, .{ .name = "glass", .suffix = "_weather", .defines = &.{"WEATHER"} } } };
 pub const marks: Package = .{ .part = .extra, .name = "Marks", .module = "marks", .shaders = &.{.{ .name = "marks" }} };
+pub const ground: Package = .{ .part = .extra, .name = "Ground", .module = "ground", .shaders = &.{
+    .{ .name = "terrain", .raw = true },
+    .{ .name = "terrain", .suffix = "_weather", .defines = &.{"WEATHER"}, .raw = true },
+    .{ .name = "canopy", .raw = true },
+    .{ .name = "canopy", .suffix = "_weather", .defines = &.{"WEATHER"}, .raw = true },
+    .{ .name = "grassgen" },
+    .{ .name = "grassgen", .suffix = "_wind", .defines = &.{"WIND"} },
+    .{ .name = "grass", .raw = true },
+    .{ .name = "grass", .suffix = "_weather", .defines = &.{"WEATHER"}, .raw = true },
+    .{ .name = "grass", .suffix = "_wind", .defines = &.{"WIND"}, .raw = true },
+    .{ .name = "grass", .suffix = "_weather_wind", .defines = &.{ "WEATHER", "WIND" }, .raw = true },
+    .{ .name = "grasslight" },
+    .{ .name = "grasslight", .suffix = "_weather", .defines = &.{"WEATHER"} },
+    .{ .name = "grasslight", .suffix = "_wind", .defines = &.{"WIND"} },
+    .{ .name = "grasslight", .suffix = "_weather_wind", .defines = &.{ "WEATHER", "WIND" } },
+    .{ .name = "contact" },
+    .{ .name = "heightprobe" },
+} };
 pub const loose: Package = .{ .part = .extra, .name = "Loose", .module = "loose", .shaders = &.{
     .{ .name = "grainborn" },
     .{ .name = "grainempty" },
@@ -203,7 +221,7 @@ pub const water: Package = .{ .part = .extra, .name = "Water", .module = "water"
     .{ .name = "falls" },
     .{ .name = "falls", .suffix = "_weather", .defines = &.{"WEATHER"} },
 } };
-pub const extras = [_]Package{ nature, footsteps, glass, windows, marks, loose, plume, water };
+pub const extras = [_]Package{ nature, footsteps, glass, windows, marks, ground, loose, plume, water };
 pub const shading = [_]Package{ realistic, haze, dust, daylight, lamps, cel, layered, people, plain, varied, dome, planet };
 
 fn breakingWave(b: *std.Build, engine: *std.Build) std.Build.LazyPath {

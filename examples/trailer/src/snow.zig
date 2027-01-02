@@ -73,7 +73,7 @@ const Spot = struct {
     }
 };
 
-const survey align(4) = @embedFile("ground").*;
+const survey align(4) = @embedFile("survey").*;
 
 fn surveyed(x: f32, z: f32) ?f32 {
     const n = 512;

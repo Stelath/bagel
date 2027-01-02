@@ -1,5 +1,4 @@
 const std = @import("std");
-const baked = @import("baked");
 const gpu = @import("../gpu.zig");
 const math = @import("math");
 const format = @import("world_format");
@@ -10,9 +9,8 @@ const shadowmaps = @import("shadowmaps.zig");
 const View = @import("view.zig").View;
 const shadow = @import("shadow.zig");
 const shared = @import("shared.zig");
-const terrain = @import("terrain.zig");
 const selftest = @import("selftest.zig");
-const ground_test = @import("groundtest.zig");
+const testing = @import("testing.zig");
 const Environment = @import("environment.zig").Environment;
 
 const side = 512;
@@ -67,7 +65,8 @@ pub const ShadowTest = struct {
     open: [2][3]f32 = undefined,
     by_rays: [2][3]f32 = undefined,
 
-    pub fn init(allocator: std.mem.Allocator, device: *gpu.Device) !ShadowTest {
+    pub fn init(allocator: std.mem.Allocator, device: *gpu.Device) !?ShadowTest {
+        if (!testing.has_ground) return null;
         var r = try render.Renderer.init(device);
         errdefer r.deinit(allocator);
         r.steps.smoothing.on = false;
@@ -99,12 +98,7 @@ pub const ShadowTest = struct {
             .kinds = .of(&.{}),
             .kind_totals = &.{},
         };
-        const set = try ground_test.Set.init(allocator, .{ .colour = .{ 0.2, 0.2, 0.2 }, .pattern = 0 });
-        defer set.deinit(allocator);
-        const weights = try allocator.alloc(u8, @as(usize, index.texels) * index.texels);
-        defer allocator.free(weights);
-        @memset(weights, 255);
-        r.steps.terrain = try .init(device, allocator, index, ground, &.{.{ .set = set.mesh(), .weights = weights }}, 64, lighting.bindings, r.steps.lights().resources());
+        try testing.layGround(&r.extras, device, allocator, r.steps.solids.view_buffer, index, ground, .{ 0.2, 0.2, 0.2 });
 
         const wall: selftest.GridMesh(1) = .init(wall_side, .{ .metallic_factor = 0, .roughness_factor = 1 });
         const id = try r.steps.solids.addBakedMesh(allocator, wall.mesh());
@@ -334,7 +328,7 @@ pub const ShadowTest = struct {
         const size = self.device.size();
         var out: [3]f32 = @splat(0);
         for (&out, self.probes()) |*o, p| {
-            const c = ground_test.project(self.view(), size, p) orelse continue;
+            const c = testing.project(self.view(), size, p) orelse continue;
             for (0..window) |dy| for (0..window) |dx| {
                 const i = (c[1] + dy - window / 2) * size[0] + c[0] + dx - window / 2;
                 const h = std.mem.bytesAsSlice(f16, bytes[i * 8 ..][0..8]);

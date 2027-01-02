@@ -4,7 +4,7 @@ const baked = @import("baked");
 const shared = @import("shared.zig");
 const math = @import("math");
 const Solids = @import("solids.zig").Solids;
-const Terrain = @import("terrain.zig").Terrain;
+const Ground = @import("ground.zig").Ground;
 
 const detail_share = 0.001;
 pub const reach = 160;
@@ -35,7 +35,7 @@ pub const Rays = struct {
     pub const held_size = 32;
     pub const detail = 0.001;
 
-    pub fn init(d: *gpu.Device, allocator: std.mem.Allocator, solids: *const Solids, ground: ?*const Terrain, laid: ?Land, same_detail: ?f32) !Rays {
+    pub fn init(d: *gpu.Device, allocator: std.mem.Allocator, solids: *const Solids, ground: ?Ground, laid: ?Land, same_detail: ?f32) !Rays {
         var indices: std.ArrayList(u32) = .empty;
         defer indices.deinit(allocator);
         var materials: std.ArrayList(u32) = .empty;
@@ -43,7 +43,7 @@ pub const Rays = struct {
         var lands: [2]Land = undefined;
         var land_count: u32 = 0;
         if (ground) |t| {
-            const g = t.selection.ground;
+            const g = t.map;
             lands[land_count] = .{ .corner = .{ g.origin, g.origin }, .spacing = g.spacing, .size = .{ @intCast(g.n), @intCast(g.n) }, .heights = g.h };
             land_count += 1;
         }

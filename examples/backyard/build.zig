@@ -54,5 +54,5 @@ pub fn build(b: *std.Build) void {
         .roughness = images.path(b, b.fmt("{s}_roughness.png", .{names[1]})),
         .height = images.path(b, b.fmt("{s}_height.png", .{names[1]})),
     };
-    bagel.addGame(b, .{ .name = "backyard", .root = b.path("src/game.zig"), .use = &.{bagel.windows}, .meshes = found.items, .ground = &sets, .world = world, .data = &.{ .{ .name = "film", .file = film }, .{ .name = "placed", .file = placed }, .{ .name = "panes", .file = panes } } });
+    bagel.addGame(b, .{ .name = "backyard", .root = b.path("src/game.zig"), .use = &.{ bagel.ground, bagel.windows }, .meshes = found.items, .ground = &sets, .world = world, .data = &.{ .{ .name = "film", .file = film }, .{ .name = "placed", .file = placed }, .{ .name = "panes", .file = panes } } });
 }

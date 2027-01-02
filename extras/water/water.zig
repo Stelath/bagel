@@ -140,8 +140,8 @@ pub const Layer = struct {
         f.draw(s.frame, scene.colour, self.falls_groups.?, s.weather);
     }
 
-    pub fn seeThrough(self: *Layer, s: *const bagel.Stage, light: bagel.Lighting, crowns: ?bagel.Crowns, scene: *bagel.Scene) !void {
-        if (self.wet.any) try self.cover(s, light, crowns, scene);
+    pub fn seeThrough(self: *Layer, s: *const bagel.Stage, light: bagel.Lighting, ground: ?bagel.Ground, scene: *bagel.Scene) !void {
+        if (self.wet.any) try self.cover(s, light, ground, scene);
         if (self.flow(s)) |moves| scene.flow = moves;
     }
 
@@ -195,14 +195,14 @@ pub const Layer = struct {
         return .{ .any = true, .throws = true };
     }
 
-    fn cover(self: *Layer, s: *const bagel.Stage, light: bagel.Lighting, crowns: ?bagel.Crowns, scene: *bagel.Scene) !void {
+    fn cover(self: *Layer, s: *const bagel.Stage, light: bagel.Lighting, ground: ?bagel.Ground, scene: *bagel.Scene) !void {
         const w = &self.surface.?;
         const t = &self.pictures.?;
         const under = scene.*;
         scene.colour = t.texture;
         if (t.sea) |sea| scene.depth = sea.depth;
         if (self.wet.cascade) return self.cascade.?.draw(s, &w.sea.?, t.texture, t.sea.?);
-        if (t.group == null) try w.light(s.device, t, s.uniform, under, crowns, light);
+        if (t.group == null) try w.light(s.device, t, s.uniform, under, if (ground) |g| g.crowns else null, light);
         if (w.sea) |*sea| {
             if (sea.visible) for (0..2) |_| s.passes.label("sea waves");
             s.passes.label("sea grid");

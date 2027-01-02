@@ -163,7 +163,7 @@ pub fn build(b: *std.Build) void {
         .world = desktop_world,
         .web_world = web_world,
         .use = std.mem.concat(b.allocator, bagel.Package, &.{
-            &.{ bagel.nature, bagel.footsteps, bagel.water },
+            &.{ bagel.nature, bagel.footsteps, bagel.ground, bagel.water },
             if (upscalers) &.{ @import("dlss").upscaler, @import("fsr").upscaler, @import("metalfx").upscaler } else &.{},
             if (frames) &.{ @import("dlss").frames, @import("fsr").frames, @import("metalfx").frames } else &.{},
         }) catch @panic("OOM"),

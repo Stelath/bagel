@@ -32,6 +32,7 @@ pub const Stage = struct {
     wind: shared.Wind = .{},
     last_wind: shared.Wind = .{},
     went: f32 = 0,
+    handover: f32 = 0,
     show: shared.Show,
     weather: bool = false,
     guides: bool = false,

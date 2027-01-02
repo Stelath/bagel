@@ -1,18 +1,15 @@
 const std = @import("std");
-const gpu = @import("../gpu.zig");
-const Shading = @import("shading.zig").Shading;
+const bagel = @import("bagel");
 const math = @import("math");
 const format = @import("world_format");
-const shared = @import("shared.zig");
 const terrain = @import("terrain.zig");
-const lod = @import("lod.zig");
-const mipTexture = @import("mips.zig").mipTexture;
-const baked = @import("baked");
+const gpu = bagel.gpu;
+const Shading = bagel.Shading;
+const mipTexture = bagel.mipTexture;
+const baked = bagel.baked;
 
 const grid = terrain.grid;
 const skyline_from = 2 * terrain.first_range;
-
-pub const Crowns = struct { horizons: gpu.Texture, look: gpu.Texture };
 
 pub const Canopy = struct {
     shape: gpu.Texture,
@@ -30,14 +27,15 @@ pub const Canopy = struct {
     indices: gpu.Buffer,
     pipeline: Shading,
     weather_pipeline: Shading,
-    group: gpu.BindGroup,
+    own: [bindings.len]gpu.Resource,
+    group: ?gpu.BindGroup = null,
     id_pipeline: gpu.RenderPipeline,
     id_group: gpu.BindGroup,
 
     pub const bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .texture, .texture, .sampler, .texture };
     pub const id_bindings = 6;
 
-    pub fn init(d: *gpu.Device, allocator: std.mem.Allocator, t: *const terrain.Terrain, view_buffer: gpu.Buffer, shape: []const u8, look: []const u8, comptime sky: anytype, sky_resources: [sky.len]gpu.Resource) !Canopy {
+    pub fn init(d: *gpu.Device, allocator: std.mem.Allocator, t: *const terrain.Terrain, view_buffer: gpu.Buffer, shape: []const u8, look: []const u8, leaf: u32) !Canopy {
         const texels = t.selection.uniform.map_texels;
         if (shape.len != @as(usize, 16) * texels * texels or look.len != @as(usize, 4) * texels * texels) return error.CanopyMapSize;
         const tops = try cellTops(allocator, &t.selection, shape);
@@ -56,15 +54,16 @@ pub const Canopy = struct {
             .sampler = try d.createSampler(.{ .address_mode = .clamp_to_edge }),
             .patches = try .initCapacity(allocator, terrain.max_patches),
             .patch_buffer = try d.createBuffer(.{ .size = terrain.max_patches * @sizeOf(terrain.Patch), .usage = .{ .storage = true, .copy_dst = true } }),
-            .args = try d.createBuffer(.{ .size = @sizeOf(shared.DrawArgs), .usage = .{ .indirect = true, .copy_dst = true } }),
+            .args = try d.createBuffer(.{ .size = @sizeOf(bagel.DrawArgs), .usage = .{ .indirect = true, .copy_dst = true } }),
             .indices = undefined,
             .pipeline = undefined,
             .weather_pipeline = undefined,
-            .group = undefined,
+            .own = undefined,
             .id_pipeline = undefined,
             .id_group = undefined,
         };
         errdefer c.patches.deinit(allocator);
+        c.uniform.leaf = leaf;
         const indices = try allocator.alloc(u32, grid * grid * 6);
         defer allocator.free(indices);
         for (0..grid) |k| for (0..grid) |i| {
@@ -83,10 +82,10 @@ pub const Canopy = struct {
             .depth = .{ .compare = .greater_equal, .write = false },
             .cull_mode = .back,
             .blend = .over,
-            .bindings = &(bindings ++ sky),
+            .bindings = &(bindings ++ bagel.light_bindings),
         };
-        c.pipeline = try .init(d, shading, "canopy");
-        c.weather_pipeline = try .init(d, shading, "canopy_weather");
+        c.pipeline = try .with(d, shading, @embedFile("shaders/canopy"), if (Shading.guides) @embedFile("shaders/canopy_raw") else "");
+        c.weather_pipeline = try .with(d, shading, @embedFile("shaders/canopy_weather"), if (Shading.guides) @embedFile("shaders/canopy_weather_raw") else "");
         c.id_pipeline = try d.createRenderPipeline(.{
             .module = module,
             .vertex_entry = "vs_main",
@@ -96,18 +95,21 @@ pub const Canopy = struct {
             .cull_mode = .back,
             .bindings = bindings[0..id_bindings],
         });
-        const own = [bindings.len]gpu.Resource{ .{ .buffer = view_buffer }, .{ .buffer = c.uniform_buffer }, .{ .buffer = c.patch_buffer }, .{ .texture = t.heights }, .{ .texture = c.shape }, .{ .sampler = c.sampler }, .{ .texture = c.look } };
-        c.group = try d.createBindGroup(c.pipeline.light, &(own ++ sky_resources));
-        c.id_group = try d.createBindGroup(c.id_pipeline, own[0..id_bindings]);
+        c.own = .{ .{ .buffer = view_buffer }, .{ .buffer = c.uniform_buffer }, .{ .buffer = c.patch_buffer }, .{ .texture = t.heights }, .{ .texture = c.shape }, .{ .sampler = c.sampler }, .{ .texture = c.look } };
+        c.id_group = try d.createBindGroup(c.id_pipeline, c.own[0..id_bindings]);
         return c;
     }
 
-    pub fn deinit(c: *Canopy, _: *gpu.Device, allocator: std.mem.Allocator) void {
+    pub fn deinit(c: *Canopy, allocator: std.mem.Allocator) void {
         c.patches.deinit(allocator);
         allocator.free(c.tops);
     }
 
-    pub fn prepare(c: *Canopy, d: *gpu.Device, sel: *const terrain.Selection, v: lod.View, handover: f32) void {
+    pub fn bind(c: *Canopy, d: *gpu.Device, light: bagel.Lighting) !void {
+        if (c.group == null) c.group = try d.createBindGroup(c.pipeline.light, &(c.own ++ light.resources()));
+    }
+
+    pub fn prepare(c: *Canopy, d: *gpu.Device, sel: *const terrain.Selection, v: bagel.LodView, handover: f32) void {
         const scale = v.proj_px / terrain.reference_proj_px;
         var previous: f32 = 0;
         for (0..terrain.max_levels) |l| {
@@ -128,10 +130,10 @@ pub const Canopy = struct {
         _ = c.node(sel, v, handover, 0, 0, sel.levels - 1);
         d.writeBuffer(c.uniform_buffer, 0, std.mem.asBytes(&c.uniform));
         if (c.patches.items.len > 0) d.writeBuffer(c.patch_buffer, 0, std.mem.sliceAsBytes(c.patches.items));
-        d.writeBuffer(c.args, 0, std.mem.asBytes(&shared.DrawArgs{ .index_count = grid * grid * 6, .instance_count = @intCast(c.patches.items.len) }));
+        d.writeBuffer(c.args, 0, std.mem.asBytes(&bagel.DrawArgs{ .index_count = grid * grid * 6, .instance_count = @intCast(c.patches.items.len) }));
     }
 
-    fn node(c: *Canopy, sel: *const terrain.Selection, v: lod.View, handover: f32, cx: u32, cz: u32, level: u32) bool {
+    fn node(c: *Canopy, sel: *const terrain.Selection, v: bagel.LodView, handover: f32, cx: u32, cz: u32, level: u32) bool {
         const b = c.box(sel, level + 1, cx, cz) orelse return true;
         if (b[0][0] >= sel.end or b[0][2] >= sel.end) return true;
         if (!terrain.boxInSphere(b, v.eye, c.ranges[level])) return false;
@@ -336,4 +338,14 @@ test "a ridge blocks sky on its own side only" {
     defer a.free(field);
     try std.testing.expect(field[16] > 220);
     try std.testing.expectEqualSlices(u8, &.{ 0, 0, 0 }, field[17..20]);
+}
+
+test "layouts match slangc's reflection" {
+    inline for (.{ "metal", "spirv", "wgsl" }) |kind| {
+        const own = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, @embedFile("reflection/canopy/" ++ kind), .{});
+        defer own.deinit();
+        try bagel.expectLayout(bagel.ViewUniform, own.value, "view");
+        try bagel.expectLayout(terrain.Uniform, own.value, "terrain");
+        try bagel.expectLayout(terrain.Patch, own.value, "patches");
+    }
 }

@@ -1,12 +1,11 @@
 const std = @import("std");
-const baked = @import("baked");
-const gpu = @import("../gpu.zig");
+const bagel = @import("bagel");
 const math = @import("math");
 const format = @import("world_format");
-const render = @import("realistic.zig");
-const lighting = @import("lighting.zig");
-const View = @import("view.zig").View;
 const terrain = @import("terrain.zig");
+const gpu = bagel.gpu;
+const View = bagel.View;
+const Set = bagel.testing.Ground;
 
 const side = 512;
 const samples = side / 2 + 1;
@@ -20,100 +19,6 @@ const seam_reach = 40;
 
 const Step = enum { mean, sum, order_a, order_b, seam, done };
 
-pub const Set = struct {
-    vertices: [4]baked.Vertex,
-    material: [1]baked.Material = .{.{ .base_color_texture = 0, .normal_texture = 1, .metallic_roughness_texture = 2, .metallic_factor = 0 }},
-    textures: [3]baked.Texture,
-    data: []u8,
-
-    pub const Look = struct {
-        metres: f32 = 2,
-        colour: [3]f32,
-        pattern: f32 = 0.5,
-        height: [2]u8 = .{ 0, 255 },
-        tint_levels: bool = false,
-        phase: f32 = 0,
-    };
-
-    const texture_side = 64;
-    const levels = baked.mipCount(texture_side, texture_side);
-    const level_tints = [_][3]f32{ .{ 1, 0.4, 0.4 }, .{ 0.4, 1, 0.4 }, .{ 0.4, 0.4, 1 }, .{ 1, 1, 0.4 }, .{ 0.4, 1, 1 }, .{ 1, 0.4, 1 }, .{ 1, 1, 1 } };
-
-    pub fn init(allocator: std.mem.Allocator, look: Look) !Set {
-        var s: Set = .{ .vertices = undefined, .textures = undefined, .data = undefined };
-        const m = look.metres;
-        for (&s.vertices, [_][2]f32{ .{ 0, 0 }, .{ 1, 0 }, .{ 0, 1 }, .{ 1, 1 } }) |*v, c|
-            v.* = .{ .position = .{ c[0] * m, 0, c[1] * m }, .u = c[0], .v = c[1], .normal = .{ 0, 1, 0 } };
-        var bytes: u64 = 0;
-        for (&s.textures, [_]baked.Format{ .rgba8_srgb, .rgba8_unorm, .rgba8_unorm }) |*t, f| {
-            t.* = .{ .width = texture_side, .height = texture_side, .mip_count = levels, .format = f, .offset = bytes };
-            bytes += t.levelOffset(levels);
-        }
-        s.data = try allocator.alloc(u8, @intCast(bytes));
-        var linear: [texture_side * texture_side][4]f32 = undefined;
-        for (0..3) |kind| {
-            for (0..texture_side) |y| for (0..texture_side) |x| {
-                const u = (@as(f32, @floatFromInt(x)) + 0.5) / texture_side * std.math.tau;
-                const v = (@as(f32, @floatFromInt(y)) + 0.5) / texture_side * std.math.tau;
-                const p = @sin(u + look.phase) * @cos(v - look.phase);
-                const q = @cos(u - 2 * look.phase) * @sin(2 * v);
-                const h = 0.5 + 0.5 * p;
-                linear[y * texture_side + x] = switch (kind) {
-                    0 => .{ look.colour[0] * (1 + look.pattern * p), look.colour[1] * (1 + look.pattern * q), look.colour[2] * (1 + look.pattern * p * q), (@as(f32, @floatFromInt(look.height[0])) * (1 - h) + @as(f32, @floatFromInt(look.height[1])) * h) / 255 },
-                    1 => .{ 0.5 + 0.2 * p, 0.5 + 0.2 * q, 1, 1 },
-                    else => .{ 0, 0.6 + 0.3 * q, 0, 1 },
-                };
-            };
-            var n: usize = texture_side;
-            for (0..levels) |level| {
-                const out = s.data[@intCast(s.textures[kind].offset + s.textures[kind].levelOffset(@intCast(level)))..];
-                for (linear[0 .. n * n], 0..) |c, i| for (0..4) |ch| {
-                    const tinted = if (kind == 0 and ch < 3 and look.tint_levels) c[ch] * level_tints[level][ch] else c[ch];
-                    out[i * 4 + ch] = if (kind == 0 and ch < 3) srgb(tinted) else unorm(tinted);
-                };
-                const half = @max(1, n / 2);
-                for (0..half) |y| for (0..half) |x| {
-                    var sum: [4]f32 = @splat(0);
-                    for ([_]usize{ 0, 1 }) |dy| for ([_]usize{ 0, 1 }) |dx| {
-                        for (&sum, linear[(2 * y + dy) * n + 2 * x + dx]) |*a, b| a.* += b;
-                    };
-                    for (&linear[y * half + x], sum) |*a, b| a.* = b / 4;
-                };
-                n = half;
-            }
-        }
-        return s;
-    }
-
-    pub fn deinit(s: Set, allocator: std.mem.Allocator) void {
-        allocator.free(s.data);
-    }
-
-    pub fn mesh(s: *const Set) baked.Mesh {
-        return .{ .bounds = .{ 0, 0, 0, 0 }, .vertices = &s.vertices, .indices = &.{}, .clusters = &.{}, .materials = &s.material, .textures = &s.textures, .texture_data = s.data };
-    }
-
-    fn mean(s: *const Set) [3]f32 {
-        var sum: [3]f64 = @splat(0);
-        const level = s.data[@intCast(s.textures[0].offset)..][0 .. texture_side * texture_side * 4];
-        for (0..texture_side * texture_side) |i| for (&sum, 0..) |*a, c| {
-            a.* += terrain.srgbToLinear(level[i * 4 + c]);
-        };
-        var out: [3]f32 = undefined;
-        for (&out, sum) |*o, a| o.* = @floatCast(a / (texture_side * texture_side));
-        return out;
-    }
-};
-
-fn unorm(x: f32) u8 {
-    return @intFromFloat(@round(std.math.clamp(x, 0, 1) * 255));
-}
-
-fn srgb(x: f32) u8 {
-    const l = std.math.clamp(x, 0, 1);
-    return unorm(if (l <= 0.0031308) l * 12.92 else 1.055 * std.math.pow(f32, l, 1.0 / 2.4) - 0.055);
-}
-
 fn hill(x: f32, z: f32) f32 {
     return 6 * @sin(x / 37) * @cos(z / 53) + 3 * @sin((x + z) / 23);
 }
@@ -121,7 +26,7 @@ fn hill(x: f32, z: f32) f32 {
 pub const GroundTest = struct {
     allocator: std.mem.Allocator,
     device: *gpu.Device,
-    renderer: render.Renderer,
+    renderer: bagel.RendererOf(bagel.Realistic),
     index: format.Index,
     heights: []f32,
     ground: format.Ground,
@@ -145,7 +50,7 @@ pub const GroundTest = struct {
         var self: GroundTest = .{
             .allocator = allocator,
             .device = device,
-            .renderer = try render.Renderer.init(device),
+            .renderer = try bagel.RendererOf(bagel.Realistic).init(device),
             .index = undefined,
             .heights = undefined,
             .ground = undefined,
@@ -192,7 +97,7 @@ pub const GroundTest = struct {
         var layers: [5]terrain.Layer = undefined;
         for (looks, 0..) |look, q| {
             const set = try self.addSet(look);
-            self.means[q] = set.mean();
+            self.means[q] = mean(set);
             layers[q] = .{ .set = set.mesh(), .weights = try self.addMap(struct {
                 fn f(i: usize, k: usize, layer: usize) u8 {
                     return if (@intFromBool(i >= texels / 2) + 2 * @as(usize, @intFromBool(k >= texels / 2)) == layer) 255 else 0;
@@ -210,7 +115,7 @@ pub const GroundTest = struct {
                     }
                 }.f, l),
             };
-            self.sum_colour = set.mean();
+            self.sum_colour = mean(set);
         }
         try self.addTerrain(layers[0..3]);
         for (0..5) |l| {
@@ -262,9 +167,8 @@ pub const GroundTest = struct {
 
     fn addTerrain(self: *GroundTest, layers: []const terrain.Layer) !void {
         const d = self.device;
-        const sky = @import("lighting.zig").bindings;
-        var t = try terrain.Terrain.init(d, self.allocator, self.index, self.ground, layers, 4096, sky, self.renderer.steps.lights().resources());
-        errdefer t.deinit(d, self.allocator);
+        var t = try terrain.Terrain.init(d, self.allocator, self.index, self.ground, layers, 4096);
+        errdefer t.deinit(self.allocator);
         const pipeline = try d.createRenderPipeline(.{
             .module = try d.createShaderModule(@embedFile("shaders/terrain")),
             .vertex_entry = "vs_main",
@@ -282,7 +186,7 @@ pub const GroundTest = struct {
     }
 
     pub fn deinit(self: *GroundTest) void {
-        for (self.terrains[0..self.made]) |*t| t.deinit(self.device, self.allocator);
+        for (self.terrains[0..self.made]) |*t| t.deinit(self.allocator);
         for (self.sets.items) |s| s.deinit(self.allocator);
         self.sets.deinit(self.allocator);
         for (self.maps.items) |m| self.allocator.free(m);
@@ -345,7 +249,7 @@ pub const GroundTest = struct {
                 for (0..4) |q| {
                     const x: f32 = if (q % 2 == 1) 128 else -128;
                     const z: f32 = if (q >= 2) 128 else -128;
-                    const p = project(v, size, .{ x, hill(x, z), z }) orelse continue;
+                    const p = bagel.testing.project(v, size, .{ x, hill(x, z), z }) orelse continue;
                     for (0..9) |dy| for (0..9) |dx| {
                         const px = pixel(bytes, (p[1] + dy - 4) * size[0] + p[0] + dx - 4);
                         for (0..3) |c| worst = @max(worst, @abs(px[c] - self.means[q][c]) / self.means[q][c]);
@@ -467,11 +371,13 @@ fn crosses(a: [2]f32, b: [2]f32, period: f32) bool {
     return @floor(a[0] / period) != @floor(b[0] / period) or @floor(a[1] / period) != @floor(b[1] / period);
 }
 
-pub fn project(v: View, size: [2]u32, p: math.Vec3) ?[2]usize {
-    const c = math.mulVec(v.view_proj, .{ p[0], p[1], p[2], 1 });
-    if (c[3] <= 0) return null;
-    const x = (c[0] / c[3] * 0.5 + 0.5) * @as(f32, @floatFromInt(size[0]));
-    const y = (0.5 - c[1] / c[3] * 0.5) * @as(f32, @floatFromInt(size[1]));
-    if (x < 5 or y < 5 or x > @as(f32, @floatFromInt(size[0])) - 5 or y > @as(f32, @floatFromInt(size[1])) - 5) return null;
-    return .{ @intFromFloat(x), @intFromFloat(y) };
+fn mean(s: *const Set) [3]f32 {
+    var sum: [3]f64 = @splat(0);
+    const level = s.data[@intCast(s.textures[0].offset)..][0 .. Set.texture_side * Set.texture_side * 4];
+    for (0..Set.texture_side * Set.texture_side) |i| for (&sum, 0..) |*a, c| {
+        a.* += terrain.srgbToLinear(level[i * 4 + c]);
+    };
+    var out: [3]f32 = undefined;
+    for (&out, sum) |*o, a| o.* = @floatCast(a / (Set.texture_side * Set.texture_side));
+    return out;
 }

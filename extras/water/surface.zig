@@ -308,7 +308,7 @@ pub const Surface = struct {
         };
     }
 
-    pub fn light(self: *const Surface, d: *gpu.Device, t: *Target, view: gpu.Buffer, under: bagel.Scene, crowns: ?bagel.Crowns, lights: bagel.Lighting) !void {
+    pub fn light(self: *const Surface, d: *gpu.Device, t: *Target, view: gpu.Buffer, under: bagel.Scene, crowns: ?bagel.Ground.Crowns, lights: bagel.Lighting) !void {
         if (self.sea) |*s| try s.light(d, &t.sea.?, view, under, &self.live, lights);
         t.group = try d.createBindGroup(self.pipeline, &([_]gpu.Resource{
             .{ .buffer = view },                 .{ .buffer = self.uniform },                                     .{ .buffer = self.vertices },

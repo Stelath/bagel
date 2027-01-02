@@ -136,6 +136,11 @@ fn short(comptime T: type) []const u8 {
     return full[if (std.mem.findScalarLast(u8, full, '.')) |dot| dot + 1 else 0..];
 }
 
+pub fn any(comptime what: []const u8) bool {
+    for (names) |name| if (@hasDecl(@FieldType(Extras, name), what)) return true;
+    return false;
+}
+
 pub fn each(of: anytype, comptime what: []const u8, given: anytype) !void {
     const Of = @typeInfo(@TypeOf(of)).pointer.child;
     inline for (@typeInfo(Of).@"struct".field_names) |name| {

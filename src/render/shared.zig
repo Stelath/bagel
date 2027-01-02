@@ -525,9 +525,7 @@ test "layouts match slangc's reflection" {
     try expectLayouts("tone", .{.{ Tone, "tone" }});
     try expectLayouts("blur", .{.{ Lens, "lens" }});
     try expectLayouts("taa", .{.{ Taa, "taa" }});
-    try expectLayouts("terrain", .{.{ View, "view" }});
     try expectLayouts("rig", .{.{ baked.rigged.Stance, "stance" }});
-    try expectLayouts("canopy", .{.{ View, "view" }});
     try expectLayouts("gi", .{.{ Gi, "params" }});
     try expectLayouts("roomlight", .{.{ Rooms, "params" }});
 }

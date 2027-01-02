@@ -5,12 +5,10 @@ const math = @import("math");
 const format = @import("world_format");
 const render = @import("realistic.zig");
 const Bounced = @import("lighting.zig").Bounced;
-const lighting = @import("lighting.zig");
 const View = @import("view.zig").View;
-const shared = @import("shared.zig");
 const sky = @import("sky.zig");
 const gi = @import("gi.zig");
-const ground_test = @import("groundtest.zig");
+const testing = @import("testing.zig");
 const Environment = @import("environment.zig").Environment;
 
 const side = 512;
@@ -66,7 +64,8 @@ pub const GiTest = struct {
     builds: u32 = 0,
     most: u32 = 0,
 
-    pub fn init(allocator: std.mem.Allocator, device: *gpu.Device, mesh: baked.Mesh) !GiTest {
+    pub fn init(allocator: std.mem.Allocator, device: *gpu.Device, mesh: baked.Mesh) !?GiTest {
+        if (!testing.has_ground) return null;
         var r = try render.Renderer.init(device);
         errdefer r.deinit(allocator);
         r.steps.smoothing.on = false;
@@ -94,12 +93,7 @@ pub const GiTest = struct {
             .kinds = .of(&.{}),
             .kind_totals = &.{},
         };
-        const set = try ground_test.Set.init(allocator, .{ .colour = .{ 0.3, 0.3, 0.3 }, .pattern = 0 });
-        defer set.deinit(allocator);
-        const weights = try allocator.alloc(u8, @as(usize, index.texels) * index.texels);
-        defer allocator.free(weights);
-        @memset(weights, 255);
-        r.steps.terrain = try .init(device, allocator, index, ground, &.{.{ .set = set.mesh(), .weights = weights }}, 64, lighting.bindings, r.steps.lights().resources());
+        try testing.layGround(&r.extras, device, allocator, r.steps.solids.view_buffer, index, ground, .{ 0.3, 0.3, 0.3 });
         const id = try r.steps.solids.addBakedMesh(allocator, mesh);
         try r.addInstances(allocator, id, &.{.{ .position = .{ 0, 0, 0 }, .scale = 1, .rotation = .{ 0, 0, 0, 1 } }});
 
@@ -337,7 +331,7 @@ pub const GiTest = struct {
                 var seen: usize = 0;
                 for (self.reference[0 .. reference_points / 2], self.expected[0 .. reference_points / 2]) |p, want| {
                     const at: math.Vec3 = .{ p[0][0], p[0][1], p[0][2] };
-                    const px = ground_test.project(self.view(), size, at) orelse continue;
+                    const px = testing.project(self.view(), size, at) orelse continue;
                     const t = texels[(px[1] / factor * Bounced.size[0] + px[0] / factor) * 4 ..][0..4];
                     if (@abs(@as(f32, t[3]) / math.length(at - eye) - 1) > 0.01) continue;
                     log_sum += @log(luminance(.{ t[0], t[1], t[2], 0 }) / @max(want, 1e-6));

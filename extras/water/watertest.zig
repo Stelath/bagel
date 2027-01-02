@@ -97,7 +97,8 @@ pub const WaterTest = struct {
     astray: u32 = 0,
     sprayed: bool = false,
 
-    pub fn init(allocator: std.mem.Allocator, device: *gpu.Device) !WaterTest {
+    pub fn init(allocator: std.mem.Allocator, device: *gpu.Device) !?WaterTest {
+        if (!bagel.testing.has_ground) return null;
         var r = try Renderer.init(device);
         errdefer r.deinit(allocator);
         r.steps.smoothing.on = false;
@@ -131,12 +132,7 @@ pub const WaterTest = struct {
             .kinds = .of(&.{}),
             .kind_totals = &.{},
         };
-        const set = try bagel.TestGround.init(allocator, .{ .colour = .{ 0.02, 0.02, 0.02 }, .pattern = 0 });
-        defer set.deinit(allocator);
-        const weights = try allocator.alloc(u8, @as(usize, index.texels) * index.texels);
-        defer allocator.free(weights);
-        @memset(weights, 255);
-        r.steps.terrain = try .init(device, allocator, index, ground, &.{.{ .set = set.mesh(), .weights = weights }}, 64, bagel.light_bindings, r.steps.lights().resources());
+        try bagel.testing.layGround(&r.extras, device, allocator, r.steps.solids.view_buffer, index, ground, .{ 0.02, 0.02, 0.02 });
         const id = try r.steps.solids.addMesh(allocator, .{ .vertices = &card_vertices, .indices = &.{ 0, 2, 1, 0, 3, 2 }, .bounds = bagel.boundingSphere(&card_vertices) });
         try r.addInstances(allocator, id, &.{.{ .position = card, .scale = 1, .rotation = .{ 0, 0, 0, 1 } }});
 

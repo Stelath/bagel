@@ -1,11 +1,9 @@
 const std = @import("std");
-const gpu = @import("../gpu.zig");
-const Quality = @import("stage.zig").Quality;
-const Shading = @import("shading.zig").Shading;
+const bagel = @import("bagel");
 const math = @import("math");
 const format = @import("world_format");
-const shared = @import("shared.zig");
-const lod = @import("lod.zig");
+const gpu = bagel.gpu;
+const Shading = bagel.Shading;
 const terrain = @import("terrain.zig");
 
 pub const Blades = struct {
@@ -90,8 +88,7 @@ pub const Grass = struct {
     gen_group: gpu.BindGroup,
     clamp_group: gpu.BindGroup,
     id_group: gpu.BindGroup,
-    group: gpu.BindGroup,
-    light_group: gpu.BindGroup,
+    bound: ?struct { draw: gpu.BindGroup, light: gpu.BindGroup } = null,
     view_buffer: gpu.Buffer,
     contact: ?struct { texture: gpu.Texture, size: [2]u32, group: gpu.BindGroup } = null,
     tiles: std.ArrayList(Tile),
@@ -113,7 +110,7 @@ pub const Grass = struct {
     pub const gen_bindings = [_]gpu.Binding{ .uniform, .storage, .storage, .uniform, .uniform, .storage, .texture, .texture };
     pub const contact_bindings = [_]gpu.Binding{ .uniform, .uniform, .texture, .texture };
 
-    pub fn init(d: *gpu.Device, allocator: std.mem.Allocator, t: *const terrain.Terrain, layers: []const terrain.Layer, view_buffer: gpu.Buffer, comptime sky: anytype, sky_resources: [sky.len]gpu.Resource) !?Grass {
+    pub fn init(d: *gpu.Device, allocator: std.mem.Allocator, t: *const terrain.Terrain, layers: []const terrain.Layer, view_buffer: gpu.Buffer) !?Grass {
         var growing: std.ArrayList(u8) = .empty;
         defer growing.deinit(allocator);
         const first = offsets(2);
@@ -156,7 +153,7 @@ pub const Grass = struct {
         }
 
         const contactm = try d.createShaderModule(@embedFile("shaders/contact"));
-        const still = try makePipelines(d, sky, "");
+        const still = try makePipelines(d, "");
         var g: Grass = .{
             .params = params,
             .growing = try allocator.dupe(u8, growing.items),
@@ -170,13 +167,11 @@ pub const Grass = struct {
             .tile_buffer = try d.createBuffer(.{ .size = max_tiles * @sizeOf(Tile), .usage = .{ .storage = true, .copy_dst = true } }),
             .blades = try d.createBuffer(.{ .size = @as(u64, first[3]) * 16, .usage = .{ .storage = true, .copy_src = true } }),
             .light = try d.createBuffer(.{ .size = @as(u64, first[3] - first[1]) * 16, .usage = .{ .storage = true } }),
-            .args = try d.createBuffer(.{ .size = 6 * @sizeOf(shared.DrawArgs), .usage = .{ .storage = true, .indirect = true, .copy_src = true, .copy_dst = true } }),
+            .args = try d.createBuffer(.{ .size = 6 * @sizeOf(bagel.DrawArgs), .usage = .{ .storage = true, .indirect = true, .copy_src = true, .copy_dst = true } }),
             .indices = undefined,
             .gen_group = undefined,
             .clamp_group = undefined,
             .id_group = undefined,
-            .group = undefined,
-            .light_group = undefined,
             .view_buffer = view_buffer,
             .tiles = try .initCapacity(allocator, max_tiles),
         };
@@ -196,16 +191,19 @@ pub const Grass = struct {
         g.gen_group = try d.createBindGroup(g.still.gen, &gen);
         g.clamp_group = try d.createBindGroup(g.clamp, gen[0..3]);
         g.id_group = try d.createBindGroup(g.still.id, &.{ .{ .buffer = view_buffer }, .{ .buffer = g.params_buffer }, .{ .buffer = g.blades }, .{ .buffer = g.light } });
-        g.group = try g.drawGroup(d, t.contact, sky, sky_resources);
-        g.light_group = try d.createBindGroup(g.still.light, &([_]gpu.Resource{ .{ .buffer = view_buffer }, .{ .buffer = g.params_buffer }, .{ .buffer = g.blades }, .{ .buffer = g.args }, .{ .buffer = g.light } } ++ sky_resources));
         return g;
     }
 
-    fn drawGroup(g: *const Grass, d: *gpu.Device, contact: gpu.Texture, comptime sky: anytype, sky_resources: [sky.len]gpu.Resource) !gpu.BindGroup {
-        return d.createBindGroup(g.still.draw.light, &([_]gpu.Resource{ .{ .buffer = g.view_buffer }, .{ .buffer = g.params_buffer }, .{ .buffer = g.blades }, .{ .buffer = g.light }, .{ .texture = contact } } ++ sky_resources));
+    pub fn bind(g: *Grass, d: *gpu.Device, contact: gpu.Texture, light: bagel.Lighting) !void {
+        if (g.bound != null) return;
+        const own = [_]gpu.Resource{ .{ .buffer = g.view_buffer }, .{ .buffer = g.params_buffer }, .{ .buffer = g.blades } };
+        g.bound = .{
+            .draw = try d.createBindGroup(g.still.draw.light, &(own ++ [_]gpu.Resource{ .{ .buffer = g.light }, .{ .texture = contact } } ++ light.resources())),
+            .light = try d.createBindGroup(g.still.light, &(own ++ [_]gpu.Resource{ .{ .buffer = g.args }, .{ .buffer = g.light } } ++ light.resources())),
+        };
     }
 
-    pub fn makePipelines(d: *gpu.Device, comptime sky: anytype, comptime wind: []const u8) !Pipelines {
+    pub fn makePipelines(d: *gpu.Device, comptime wind: []const u8) !Pipelines {
         const drawm = try d.createShaderModule(@embedFile("shaders/grass" ++ wind));
         const forward: gpu.RenderPipelineDesc = .{
             .module = drawm,
@@ -214,7 +212,7 @@ pub const Grass = struct {
             .color_format = .rgba16_float,
             .depth = .{ .compare = .greater_equal, .write = false },
             .cull_mode = .none,
-            .bindings = &(bindings ++ sky),
+            .bindings = &(bindings ++ bagel.light_bindings),
         };
         return .{
             .gen = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/grassgen" ++ wind)), .entry = "cs_main", .workgroup_size = 64, .bindings = &gen_bindings }),
@@ -227,10 +225,10 @@ pub const Grass = struct {
                 .cull_mode = .none,
                 .bindings = bindings[0..id_bindings],
             }),
-            .draw = try .init(d, forward, "grass" ++ wind),
-            .weather_draw = try .init(d, forward, "grass_weather" ++ wind),
-            .light = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/grasslight" ++ wind)), .entry = "cs_main", .workgroup_size = 64, .bindings = &(light_bindings ++ sky) }),
-            .weather_light = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/grasslight_weather" ++ wind)), .entry = "cs_main", .workgroup_size = 64, .bindings = &(light_bindings ++ sky) }),
+            .draw = try .with(d, forward, @embedFile("shaders/grass" ++ wind), if (Shading.guides) @embedFile("shaders/grass" ++ wind ++ "_raw") else ""),
+            .weather_draw = try .with(d, forward, @embedFile("shaders/grass_weather" ++ wind), if (Shading.guides) @embedFile("shaders/grass_weather" ++ wind ++ "_raw") else ""),
+            .light = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/grasslight" ++ wind)), .entry = "cs_main", .workgroup_size = 64, .bindings = &(light_bindings ++ bagel.light_bindings) }),
+            .weather_light = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/grasslight_weather" ++ wind)), .entry = "cs_main", .workgroup_size = 64, .bindings = &(light_bindings ++ bagel.light_bindings) }),
         };
     }
 
@@ -243,7 +241,7 @@ pub const Grass = struct {
         return .{ f[1] - f[0], f[2] - f[1], f[3] - f[2] };
     }
 
-    pub fn setQuality(g: *Grass, quality: Quality) void {
+    pub fn setQuality(g: *Grass, quality: bagel.Quality) void {
         g.range_scale = switch (quality) {
             .high => 1.15,
             .fast => 0.75,
@@ -252,14 +250,21 @@ pub const Grass = struct {
         };
     }
 
-    pub fn deinit(g: *Grass, _: *gpu.Device, allocator: std.mem.Allocator) void {
+    pub fn deinit(g: *Grass, allocator: std.mem.Allocator) void {
         g.tiles.deinit(allocator);
         allocator.free(g.shelter);
         allocator.free(g.ramps);
         allocator.free(g.growing);
     }
 
-    pub fn prepare(g: *Grass, d: *gpu.Device, t: *const terrain.Terrain, v: lod.View, sun: math.Vec3, w: shared.Wind, levels: ?*const format.StreamLevels, comptime sky: anytype) !void {
+    pub fn takeShelter(g: *Grass, allocator: std.mem.Allocator, shape: []const u8) !void {
+        const shelter = try allocator.alloc(u8, @as(usize, g.texels) * g.texels);
+        allocator.free(g.shelter);
+        g.shelter = shelter;
+        for (shelter, 0..) |*v, i| v.* = format.canopyCover(shape, g.texels, i);
+    }
+
+    pub fn prepare(g: *Grass, d: *gpu.Device, t: *const terrain.Terrain, v: bagel.LodView, sun: math.Vec3, w: bagel.Wind, levels: *const format.StreamLevels) !void {
         g.tiles.clearRetainingCapacity();
         g.picked = 0;
         const scale = @min(2, v.proj_px / reference_px);
@@ -272,12 +277,12 @@ pub const Grass = struct {
         } else 0 };
         g.params.wind = w.field;
         g.wind = w.field[1] > 0;
-        if (g.wind and g.windy == null) g.windy = try makePipelines(d, sky, "_wind");
+        if (g.wind and g.windy == null) g.windy = try makePipelines(d, "_wind");
         if (g.on) g.pick(t, v, levels);
         d.writeBuffer(g.params_buffer, 0, std.mem.asBytes(&g.params));
         if (g.tiles.items.len == 0) return;
         d.writeBuffer(g.tile_buffer, 0, std.mem.sliceAsBytes(g.tiles.items));
-        var args: [6]shared.DrawArgs = undefined;
+        var args: [6]bagel.DrawArgs = undefined;
         for (&args, 0..) |*a, i| a.* = .{ .index_count = 3 * (2 * segments[i % 3] - 1) * batch, .instance_count = 0, .first_index = firstIndex(i % 3) };
         d.writeBuffer(g.args, 0, std.mem.asBytes(&args));
     }
@@ -288,7 +293,7 @@ pub const Grass = struct {
         return first;
     }
 
-    fn pick(g: *Grass, t: *const terrain.Terrain, v: lod.View, levels: ?*const format.StreamLevels) void {
+    fn pick(g: *Grass, t: *const terrain.Terrain, v: bagel.LodView, levels: *const format.StreamLevels) void {
         const ground = t.selection.ground;
         const u = t.selection.uniform;
         const e = v.eye;
@@ -336,7 +341,7 @@ pub const Grass = struct {
                     const dist = math.length(std.math.clamp(e, box_lo, box_hi) - e);
                     if (dist > r or !terrain.boxInFrustum(.{ box_lo, box_hi }, v.planes)) continue;
                     const candidates: u32 = @intFromFloat(@min(@ceil(most * near / @max(dist, near) * tile_side * tile_side), 65536));
-                    const level = if (levels) |map| map.get(.{ tx, tz }) orelse -std.math.floatMax(f32) else -std.math.floatMax(f32);
+                    const level = levels.get(.{ tx, tz }) orelse -std.math.floatMax(f32);
                     var shelter: f32 = 0;
                     if (g.wind) {
                         const x = ox + 0.5 * tile_side;
@@ -378,19 +383,19 @@ pub const Grass = struct {
         c.setBindGroup(g.clamp_group);
         c.dispatch(1);
         c.end();
-        if (g.read) frame.readBuffer(g.args, 0, 6 * @sizeOf(shared.DrawArgs));
+        if (g.read) frame.readBuffer(g.args, 0, 6 * @sizeOf(bagel.DrawArgs));
         g.read = false;
     }
 
     pub fn counts(bytes: []const u8) [3]u32 {
-        const a = std.mem.bytesAsSlice(shared.DrawArgs, bytes[0 .. 6 * @sizeOf(shared.DrawArgs)]);
+        const a = std.mem.bytesAsSlice(bagel.DrawArgs, bytes[0 .. 6 * @sizeOf(bagel.DrawArgs)]);
         return .{ a[3].instance_count, a[4].instance_count, a[5].instance_count };
     }
 
     pub fn lightBlades(g: *const Grass, frame: *gpu.Frame, weather: bool) void {
         var c = frame.beginComputePass();
         c.setPipeline(if (weather) g.pipelines().weather_light else g.pipelines().light);
-        c.setBindGroup(g.light_group);
+        c.setBindGroup(g.bound.?.light);
         c.dispatch((g.params.first[3] - g.params.first[1] + 63) / 64);
         c.end();
     }
@@ -399,18 +404,21 @@ pub const Grass = struct {
         pass.setPipeline(pipeline);
         pass.setBindGroup(group);
         pass.setIndexBuffer(g.indices);
-        for (0..3) |l| pass.drawIndexedIndirect(g.args, l * @sizeOf(shared.DrawArgs));
+        for (0..3) |l| pass.drawIndexedIndirect(g.args, l * @sizeOf(bagel.DrawArgs));
     }
 
-    pub fn drawContact(g: *Grass, d: *gpu.Device, frame: *gpu.Frame, t: *terrain.Terrain, depth: gpu.Texture, ids: gpu.Texture, size: [2]u32, comptime sky: anytype, sky_resources: [sky.len]gpu.Resource) !void {
+    pub fn drawContact(g: *Grass, s: *const bagel.Stage, t: *terrain.Terrain, seen: bagel.Seen) !void {
+        const d = s.device;
+        const size = s.size;
         if (g.contact == null or !std.meta.eql(g.contact.?.size, size)) {
             if (g.contact) |c| d.destroyTexture(c.texture);
             const texture = try d.createTexture(.{ .width = (size[0] + 1) / 2, .height = (size[1] + 1) / 2, .format = .rgba8_unorm, .usage = .{ .render_target = true, .sampled = true } });
-            g.contact = .{ .texture = texture, .size = size, .group = try d.createBindGroup(g.contact_pipeline, &.{ .{ .buffer = g.view_buffer }, .{ .buffer = g.params_buffer }, .{ .texture = depth }, .{ .texture = ids } }) };
-            try t.setContact(d, texture, sky, sky_resources);
-            g.group = try g.drawGroup(d, texture, sky, sky_resources);
-        } else if (t.ground.contact == 0) try t.setContact(d, g.contact.?.texture, sky, sky_resources);
-        var pass = frame.beginRenderPass(.{ .color = .{ .texture = g.contact.?.texture, .clear = .{ 1, 1, 1, 1 } } });
+            g.contact = .{ .texture = texture, .size = size, .group = try d.createBindGroup(g.contact_pipeline, &.{ .{ .buffer = g.view_buffer }, .{ .buffer = g.params_buffer }, .{ .texture = seen.depth }, .{ .texture = seen.ids } }) };
+            g.bound = null;
+        }
+        t.setContact(d, g.contact.?.texture);
+        s.passes.label("contact");
+        var pass = s.frame.beginRenderPass(.{ .color = .{ .texture = g.contact.?.texture, .clear = .{ 1, 1, 1, 1 } } });
         pass.setPipeline(g.contact_pipeline);
         pass.setBindGroup(g.contact.?.group);
         pass.draw(3, 1);
@@ -419,9 +427,14 @@ pub const Grass = struct {
 };
 
 test "shaders repeat these constants" {
-    try shared.expectMirrored("grassgen.slang", .{ .{ "WEIGHT_FROM", weight_from }, .{ "WEIGHT_TO", weight_to }, .{ "TALLEST", tallest } });
+    try bagel.expectConstants("grassgen.slang", @embedFile("grassgen.slang"), .{ .{ "WEIGHT_FROM", weight_from }, .{ "WEIGHT_TO", weight_to }, .{ "TALLEST", tallest } });
 }
 
 test "layouts match slangc's reflection" {
-    try shared.expectLayouts("grassgen", .{ .{ Params, "grass" }, .{ Tile, "tiles" } });
+    inline for (.{ "metal", "spirv", "wgsl" }) |kind| {
+        const gen = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, @embedFile("reflection/grassgen/" ++ kind), .{});
+        defer gen.deinit();
+        try bagel.expectLayout(Params, gen.value, "grass");
+        try bagel.expectLayout(Tile, gen.value, "tiles");
+    }
 }

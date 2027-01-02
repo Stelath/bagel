@@ -25,7 +25,6 @@ pub fn main(init: std.process.Init) !u8 {
     var show: bagel.Show = .picture;
     var effects: bagel.Effects = .{};
     var rays: ?u32 = null;
-    var canopy = true;
     var lens = true;
     var grade = true;
     var scale: ?f32 = null;
@@ -92,7 +91,7 @@ pub fn main(init: std.process.Init) !u8 {
             while (parts.next()) |v| try views.append(init.arena.allocator(), std.fmt.parseInt(u32, v, 10) catch return usage());
             shot.views = views.items;
         } else if (std.mem.eql(u8, args[i], "--without")) {
-            switch (std.meta.stringToEnum(enum { occlusion, instances, clusters, frustum, cones, shadows, @"shadow-cache", @"contact-shadows", folds, @"soft-shadows", gi, @"baked-light", @"screen-bounce", probes, rooms, meter, taa, canopy, grass, lens, grade }, value orelse return usage()) orelse return usage()) {
+            switch (std.meta.stringToEnum(enum { occlusion, instances, clusters, frustum, cones, shadows, @"shadow-cache", @"contact-shadows", folds, @"soft-shadows", gi, @"baked-light", @"screen-bounce", probes, rooms, meter, taa, lens, grade }, value orelse return usage()) orelse return usage()) {
                 .occlusion => {
                     culling.instances = false;
                     culling.clusters = false;
@@ -113,8 +112,6 @@ pub fn main(init: std.process.Init) !u8 {
                 .rooms => effects.rooms = false,
                 .meter => effects.metering = false,
                 .taa => effects.temporal_aa = false,
-                .canopy => canopy = false,
-                .grass => effects.grass = false,
                 .lens => lens = false,
                 .grade => grade = false,
             }
@@ -228,7 +225,6 @@ pub fn main(init: std.process.Init) !u8 {
 
     var app = try bagel.App.init(init.gpa, init.io, &device);
     defer app.deinit();
-    app.canopy = canopy;
     if (@hasDecl(game, "listen") and !bench and (sound or shot.path == null)) {
         app.audio = try init.gpa.create(bagel.audio.Mixer);
         app.audio.?.init();
@@ -384,7 +380,7 @@ const Breakdown = struct {
 const Shot = struct { key: ?bagel.Key = null, path: ?[]const u8 = null, views: []const u32 = &.{}, also: []const bagel.Show = &.{}, time: ?f32 = null, wind: ?f32 = null, look: ?[6]f32 = null, sequence: u32 = 0, warm: u32 = 0, stop: u32 = std.math.maxInt(u32), move: [4]f32 = @splat(0), reference: bool = false, times: bool = false, steady: bool = false, step: f64 = 1.0 / 60.0 };
 
 fn usage() u8 {
-    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, --scale FRACTION, and --frame FILE.ppm with --view N[,N...], --look X,Y,Z,X,Y,Z, --time HOURS, --sequence N, --warm N, --rate FRAMES_A_SECOND, --hold KEY, --stop FRAME, --move DX,DY,DZ,TURN, --sound, --times and --reference, --quality auto|ultra|native|high|balanced|fast, --upscaler taa|PACKAGE, --between none|PACKAGE, --wind 0..20, --handover METRES, --weather clear|partly|overcast|foggy_morning|after_rain for the frame and the benchmark; for diagnostics --steady, --passes, --split, --without occlusion|instances|clusters|frustum|cones|shadows|shadow-cache|contact-shadows|folds|soft-shadows|gi|baked-light|screen-bounce|probes|rooms|meter|taa|canopy|grass|lens|grade, --tint-cascades, --show picture|cascades|plain|colour|normals|roughness|depth|clay|direct|indirect[,...], --error PIXELS, --relax SHARE, --switch PIXELS and --rays N, 0 for none; --time HOURS and --look also set the benchmark's time of day and camera, and --view N[,N...] the views it measures\n", .{});
+    std.debug.print("the options are --smoke, --bench, --window, --size WIDTHxHEIGHT, --scale FRACTION, and --frame FILE.ppm with --view N[,N...], --look X,Y,Z,X,Y,Z, --time HOURS, --sequence N, --warm N, --rate FRAMES_A_SECOND, --hold KEY, --stop FRAME, --move DX,DY,DZ,TURN, --sound, --times and --reference, --quality auto|ultra|native|high|balanced|fast, --upscaler taa|PACKAGE, --between none|PACKAGE, --wind 0..20, --handover METRES, --weather clear|partly|overcast|foggy_morning|after_rain for the frame and the benchmark; for diagnostics --steady, --passes, --split, --without occlusion|instances|clusters|frustum|cones|shadows|shadow-cache|contact-shadows|folds|soft-shadows|gi|baked-light|screen-bounce|probes|rooms|meter|taa|lens|grade, --tint-cascades, --show picture|cascades|plain|colour|normals|roughness|depth|clay|direct|indirect[,...], --error PIXELS, --relax SHARE, --switch PIXELS and --rays N, 0 for none; --time HOURS and --look also set the benchmark's time of day and camera, and --view N[,N...] the views it measures\n", .{});
     return 2;
 }
 
@@ -674,27 +670,15 @@ fn printBench(app: *bagel.App, device: *bagel.gpu.Device, offscreen: bool, start
         _ = finished.fetchAdd(1, .monotonic);
         if (app.drawStats()) |s| break s;
     } else return error.NoReadback;
-    std.debug.print("in the last frame {d} instances of plain meshes visible, {d} cluster pairs drawn ({d} by occlusion's pass two) with {d} triangles, draw list {s}, {d} terrain patches with {d} triangles, {d} world instances loaded, {d} drawn as voxels with {d} splats\n", .{
-        stats.instances,         stats.pairs,           stats.second_pairs,  stats.triangles, if (stats.overflow) "OVERFLOWED" else "did not overflow", stats.terrain_patches,
-        stats.terrain_triangles, stats.world_instances, stats.far_instances, stats.splats,
+    std.debug.print("in the last frame {d} instances of plain meshes visible, {d} cluster pairs drawn ({d} by occlusion's pass two) with {d} triangles, draw list {s}, {d} world instances loaded, {d} drawn as voxels with {d} splats\n", .{
+        stats.instances,       stats.pairs,         stats.second_pairs, stats.triangles, if (stats.overflow) "OVERFLOWED" else "did not overflow",
+        stats.world_instances, stats.far_instances, stats.splats,
     });
     if (app.renderer.steps.solids.streamed) |*s| std.debug.print("stream: {d} reserved, {d} dispatched including gaps, {d} loaded\n", .{ s.capacity(), s.activeEnd(), s.loaded() });
     const shadowed = app.renderer.step(steps.Shadows);
     if (shadowed) |x| for (stats.cascades, x.drawn, 0..) |c, drawn, k| std.debug.print("shadow cascade {d}, {d:.1} m: {d} instances, {d} cluster pairs with {d} triangles, {d} drawn as voxels with {d} splats, draw list {s}\n", .{
         k, if (drawn) |d| d.square.radius else 0, c.instances, c.pairs, c.triangles, c.far_instances, c.splats, if (c.overflow) "OVERFLOWED" else "did not overflow",
     });
-    if (app.renderer.step(bagel.grass.Grass)) |g| if (g.drawn()) {
-        g.read = true;
-        const counts = for (0..100) |_| {
-            try app.render();
-            _ = finished.fetchAdd(1, .monotonic);
-            if (device.readback()) |bytes| break bagel.grass.Grass.counts(bytes);
-        } else return error.NoReadback;
-        const cap = g.lists();
-        std.debug.print("grass: {d} tiles, blades {d} near, {d} mid, {d} far (each list holds {d}, {d}, {d}), {d} dropped\n", .{
-            g.picked, counts[0], counts[1], counts[2], cap[0], cap[1], cap[2], (counts[0] -| cap[0]) + (counts[1] -| cap[1]) + (counts[2] -| cap[2]),
-        });
-    };
     if (app.renderer.step(steps.Bounce)) |bounce| if (bounce.settings.enabled) {
         const Clipmap = steps.Bounce;
         app.read = .{ .buffer = .{ bounce.list, @sizeOf(Clipmap.Counts) } };

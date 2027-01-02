@@ -1,5 +1,5 @@
 const std = @import("std");
-const baked = @import("baked");
+pub const baked = @import("baked");
 pub const RendererOf = @import("render/renderer.zig").Renderer;
 pub const Renderer = RendererOf(@import("packages").Frame);
 pub const Realistic = @import("render/realistic.zig").Realistic;
@@ -21,7 +21,7 @@ const environment = @import("render/environment.zig");
 
 pub const gpu = @import("gpu.zig");
 pub const SelfTest = @import("render/selftest.zig").SelfTest;
-pub const TestGround = @import("render/groundtest.zig").Set;
+pub const testing = @import("render/testing.zig");
 pub const split = @import("render/split.zig");
 pub const platform = @import("platform/window.zig");
 pub const Speaker = @import("platform/speaker.zig").Speaker;
@@ -43,6 +43,8 @@ pub const boundingSphere = mesh.boundingSphere;
 pub const Instance = shared.Instance;
 pub const DrawArgs = shared.DrawArgs;
 pub const LodView = @import("render/lod.zig").View;
+pub const ViewUniform = shared.View;
+pub const Wind = shared.Wind;
 pub const Culling = shared.Culling;
 pub const Shadows = shadow.Settings;
 pub const Show = shared.Show;
@@ -61,9 +63,8 @@ pub const Rooms = @import("render/rooms.zig").Rooms;
 pub const Mirrors = @import("render/gi.zig").Mirrors;
 pub const Tables = @import("render/sky.zig").Tables;
 pub const Veil = shadow.Veil;
-pub const Marks = @import("render/terrain.zig").Marks;
-pub const Ground = @import("render/terrain.zig").Ground;
-pub const Crowns = @import("render/canopy.zig").Crowns;
+pub const Ground = @import("render/ground.zig").Ground;
+pub const Marks = @import("render/ground.zig").Marks;
 pub const Hidden = @import("render/gi.zig").Hidden;
 pub const Last = @import("render/pictures.zig").Last;
 pub const Seen = @import("render/pictures.zig").Seen;
@@ -122,8 +123,6 @@ pub const DrawStats = struct {
     second_pairs: u64 = 0,
     triangles: u64 = 0,
     overflow: bool = false,
-    terrain_patches: u64 = 0,
-    terrain_triangles: u64 = 0,
     world_instances: u64 = 0,
     far_instances: u64 = 0,
     splats: u64 = 0,
@@ -142,33 +141,8 @@ pub const WorldKind = struct {
 
 pub const WindResponse = @import("render/wind.zig").Response;
 
-pub const GroundLayer = struct {
-    set: []const u8,
-    map: []const u8,
-    blades: ?Blades = null,
-    flowers: ?[]const u8 = null,
-    relief: f32 = 0,
-    varied: bool = false,
-    excludes_grass: bool = false,
-};
-
-pub const Blades = @import("render/grass.zig").Blades;
-pub const grass = @import("render/grass.zig");
-
-pub const WorldCanopy = struct {
-    shape: []const u8,
-    look: []const u8,
-    handover: f32,
-};
-
 pub const Glazing = @import("render/glazing.zig").Glazing;
 pub const GlazingId = @import("render/glazing.zig").GlazingId;
-
-pub const WorldDrawing = struct {
-    kinds: []const WorldKind,
-    ground: []const GroundLayer,
-    canopy: ?WorldCanopy = null,
-};
 
 pub const Effects = struct {
     shadows: ?bool = null,
@@ -184,8 +158,6 @@ pub const Effects = struct {
     rooms: ?bool = null,
     temporal_aa: ?bool = null,
     metering: ?bool = null,
-    grass: ?bool = null,
-    grass_range: ?f32 = null,
     voxel_switch_px: ?f32 = null,
     ray_detail: ?f32 = null,
     world_scale: ?f32 = null,
@@ -213,8 +185,6 @@ pub const steps = struct {
     pub const Screen = @import("render/screen.zig").Screen;
     pub const Between = @import("render/between.zig").Between;
 };
-const Terrain = @import("render/terrain.zig").Terrain;
-const Grass = @import("render/grass.zig").Grass;
 
 pub fn findMeshes(elsewhere: []const [:0]const u8) void {
     files.elsewhere = elsewhere;
@@ -269,10 +239,6 @@ pub const App = struct {
         if (options.voxel_switch_px) |v| {
             r.steps.solids.voxel_switch = v;
             r.steps.solids.far.switch_px = v;
-        }
-        if (r.step(Grass)) |g| {
-            if (options.grass) |v| g.on = v;
-            if (options.grass_range) |v| g.range_scale = v;
         }
         self.cameraCut();
     }
@@ -352,7 +318,6 @@ pub const App = struct {
     stats_set: ?usize = null,
     stats_pending: bool = false,
     world: ?World = null,
-    canopy: bool = true,
 
     pub fn init(allocator: std.mem.Allocator, io: std.Io, device: *gpu.Device) !App {
         var self: App = .{ .allocator = allocator, .io = io, .renderer = try .init(device) };
@@ -493,14 +458,14 @@ pub const App = struct {
         return &self.world.?;
     }
 
-    pub fn drawWorld(self: *App, d: WorldDrawing) !void {
+    pub fn drawWorld(self: *App, world_kinds: []const WorldKind) !void {
         const w = if (self.world) |*w| w else return error.NoWorldOpen;
         const kinds = try self.allocator.alloc(@import("render/streamed.zig").Kind, w.index.kinds.count);
         defer self.allocator.free(kinds);
         @memset(kinds, .{ .mesh = null });
         var loaded: std.StringArrayHashMapUnmanaged(MeshId) = .empty;
         defer loaded.deinit(self.allocator);
-        for (d.kinds) |k| {
+        for (world_kinds) |k| {
             const i = for (0..w.index.kinds.count) |i| {
                 if (std.mem.eql(u8, w.index.kinds.get(i), k.kind)) break i;
             } else {
@@ -515,39 +480,25 @@ pub const App = struct {
             if (k.minimum_px > 0) self.renderer.steps.solids.setMinimum(entry.value_ptr.*, k.minimum_px);
             kinds[i] = .{ .mesh = self.renderer.steps.solids.meshes.items[entry.value_ptr.*].baked, .scale = k.scale };
         }
-        const layers = try self.allocator.alloc(@import("render/terrain.zig").Layer, d.ground.len);
-        defer self.allocator.free(layers);
-        const blobs = try self.allocator.alloc([]const u8, d.ground.len);
-        defer self.allocator.free(blobs);
-        var read: usize = 0;
-        defer for (layers[0..read], blobs[0..read]) |l, blob| {
-            self.allocator.free(l.weights);
-            if (l.flowers) |f| self.allocator.free(f);
-            files.free(self.allocator, blob);
-        };
-        for (layers, blobs, d.ground) |*l, *blob, g| {
-            blob.* = try files.loadGround(self.io, self.allocator, g.set);
-            l.* = .{ .set = baked.read(blob.*) catch unreachable, .blades = g.blades, .relief = g.relief, .varied = g.varied, .excludes_grass = g.excludes_grass, .weights = w.readMap(self.allocator, g.map) catch |err| {
-                files.free(self.allocator, blob.*);
-                return err;
-            } };
-            read += 1;
-            if (g.flowers) |map_name| l.flowers = try w.readMap(self.allocator, map_name);
-        }
-        try self.renderer.steps.drawWorld(self.allocator, w, kinds, layers);
-        const c = d.canopy orelse return;
-        if (w.radius < c.handover + self.renderer.steps.solids.far.handover_band) {
-            std.log.err("drawWorld: the world's radius, {d} m, ends before the canopy's hand-over and its band, {d} m", .{ w.radius, c.handover + self.renderer.steps.solids.far.handover_band });
+        try self.renderer.steps.solids.setWorld(self.allocator, w, kinds);
+    }
+
+    pub fn handOver(self: *App, metres: f32) !void {
+        const w = if (self.world) |*w| w else return error.NoWorldOpen;
+        const end = metres + self.renderer.steps.solids.far.handover_band;
+        if (w.radius < end) {
+            std.log.err("handOver: the world's radius, {d} m, ends before the hand-over and its band, {d} m", .{ w.radius, end });
             return error.WorldRadiusShort;
         }
-        const shape = try w.readMap(self.allocator, c.shape);
-        defer self.allocator.free(shape);
-        const look = try w.readMap(self.allocator, c.look);
-        defer self.allocator.free(look);
-        self.renderer.steps.drawCanopy(self.allocator, shape, look, c.handover) catch |err| {
-            std.log.err("drawWorld: canopy maps '{s}' and '{s}': {t}", .{ c.shape, c.look, err });
-            return err;
-        };
+        self.renderer.steps.solids.handOver(metres);
+    }
+
+    pub fn loadGround(self: *App, name_: []const u8) ![]const u8 {
+        return files.loadGround(self.io, self.allocator, name_);
+    }
+
+    pub fn freeGround(self: *App, blob: []const u8) void {
+        files.free(self.allocator, blob);
     }
 
     pub fn addGlazing(self: *App, glazing: Glazing) error{TooMuchGlazing}!GlazingId {
@@ -793,10 +744,6 @@ pub const App = struct {
         const i = self.stats_set orelse return null;
         if (i <= self.lastList()) return null;
         self.stats_set = null;
-        if (self.renderer.step(Terrain)) |t| {
-            self.stats.terrain_patches = t.selection.patches.items.len;
-            self.stats.terrain_triangles = t.selection.triangles();
-        }
         if (self.renderer.steps.solids.streamed) |*s| self.stats.world_instances = s.loaded();
         return self.stats;
     }

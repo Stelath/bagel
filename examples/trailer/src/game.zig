@@ -83,8 +83,10 @@ pub fn option(name: []const u8, value: []const u8) !bool {
 
 pub fn init(app: *bagel.App) !void {
     _ = try app.openWorld(600);
-    try app.drawWorld(.{ .kinds = &.{}, .ground = &.{.{ .set = "bed", .map = "bed" }} });
-    app.renderer.steps.terrain.?.on = false;
+    try app.drawWorld(&.{});
+    const ground = &app.extras().ground;
+    try ground.draw(app, &.{.{ .set = "bed", .map = "bed" }});
+    ground.terrain.?.on = false;
     app.setQuality(.native);
     app.setEffects(.{ .shadows = true, .soft_shadows = true, .leaf_folds = true, .voxel_switch_px = 3 });
     app.camera.near = 0.03;

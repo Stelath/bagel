@@ -15,8 +15,6 @@ const sky = @import("sky.zig");
 const WorldTest = @import("worldtest.zig").WorldTest;
 const occlusion_test = @import("occlusiontest.zig");
 const FarTest = @import("fartest.zig").FarTest;
-const GroundTest = @import("groundtest.zig").GroundTest;
-const GrassTest = @import("grasstest.zig").GrassTest;
 const ShadowTest = @import("shadowtest.zig").ShadowTest;
 const DepthTest = @import("depthtest.zig").DepthTest;
 const VolumeTest = @import("volumetest.zig").VolumeTest;
@@ -235,7 +233,7 @@ const no_occlusion: shared.Culling = .{ .instances = false, .clusters = false };
 
 const Read = enum { none, buffer, pixels, ids, scene, probes };
 
-const turns = [_]type{ FarTest, GroundTest, ShadowTest, TaaTest, GrassTest, GiTest, RoomTest, WeatherTest, WindTest } ++ extra_tests ++ [_]type{WorldTest};
+const turns = [_]type{ FarTest, ShadowTest, TaaTest, GiTest, RoomTest, WeatherTest, WindTest } ++ extra_tests ++ [_]type{WorldTest};
 
 pub const SelfTest = struct {
     pub const frame_limit = 4000 + FarTest.frame_allowance + RoomTest.frame_allowance;
@@ -536,10 +534,7 @@ pub const SelfTest = struct {
     fn takeTurn(self: *SelfTest) !?bool {
         switch (self.turn) {
             inline 0...turns.len - 1 => |i| {
-                if (comptime switch (turns[i]) {
-                    FarTest, GrassTest, GiTest, WindTest, WorldTest => files.names.len == 0,
-                    else => false,
-                }) {
+                if (comptime files.names.len == 0 and readsFiles(turns[i])) {
                     self.turn += 1;
                     return null;
                 }
@@ -557,24 +552,32 @@ pub const SelfTest = struct {
         }
     }
 
+    fn readsFiles(comptime T: type) bool {
+        inline for (@typeInfo(@TypeOf(T.init)).@"fn".param_types) |P| if (P == std.Io or P == baked.Mesh) return true;
+        return false;
+    }
+
     /// On the heap, as one more renderer in this struct overflows the browser's stack.
     fn make(self: *SelfTest, comptime T: type) !?*T {
         const a = self.allocator;
         const t = try a.create(T);
         errdefer a.destroy(t);
-        switch (T) {
-            FarTest, GrassTest => t.* = try T.init(a, self.io, self.device) orelse {
-                a.destroy(t);
-                return null;
-            },
-            WorldTest => t.* = try T.init(a, self.io, self.device, self.lod_mesh) orelse {
-                a.destroy(t);
-                return null;
-            },
-            GiTest => t.* = try T.init(a, self.device, self.lod_mesh),
-            WindTest => try t.init(a, self.device, self.lod_mesh),
-            else => t.* = try T.init(a, self.device),
-        }
+        var args: std.meta.ArgsTuple(@TypeOf(T.init)) = undefined;
+        inline for (&args) |*arg| arg.* = switch (@TypeOf(arg.*)) {
+            *T => t,
+            std.mem.Allocator => a,
+            std.Io => self.io,
+            *gpu.Device => self.device,
+            baked.Mesh => self.lod_mesh,
+            else => |P| @compileError(@typeName(T) ++ ".init takes " ++ @typeName(P) ++ ", which the self-test doesn't have"),
+        };
+        const made = try @call(.auto, T.init, args);
+        if (@TypeOf(made) == void) return t;
+        t.* = if (@typeInfo(@TypeOf(made)) != .optional) made else made orelse {
+            std.log.info("self-test: {s} left out, as this game has no world or ground for it", .{@typeName(T)});
+            a.destroy(t);
+            return null;
+        };
         return t;
     }
 

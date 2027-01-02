@@ -7,7 +7,7 @@ const Solids = @import("solids.zig").Solids;
 const lighting = @import("lighting.zig");
 const View = @import("view.zig").View;
 const clouds = @import("clouds.zig");
-const ground_test = @import("groundtest.zig");
+const testing = @import("testing.zig");
 const selftest = @import("selftest.zig");
 const environment = @import("environment.zig");
 const Environment = environment.Environment;
@@ -65,7 +65,8 @@ pub const WeatherTest = struct {
     points: []Point = &.{},
     dry: []u8 = &.{},
 
-    pub fn init(allocator: std.mem.Allocator, device: *gpu.Device) !WeatherTest {
+    pub fn init(allocator: std.mem.Allocator, device: *gpu.Device) !?WeatherTest {
+        if (!testing.has_ground) return null;
         var r = try render.Renderer.init(device);
         errdefer r.deinit(allocator);
         r.steps.smoothing.on = false;
@@ -94,12 +95,7 @@ pub const WeatherTest = struct {
             .kinds = .of(&.{}),
             .kind_totals = &.{},
         };
-        const set = try ground_test.Set.init(allocator, .{ .colour = @splat(grey), .pattern = 0 });
-        defer set.deinit(allocator);
-        const weights = try allocator.alloc(u8, @as(usize, index.texels) * index.texels);
-        defer allocator.free(weights);
-        @memset(weights, 255);
-        r.steps.terrain = try .init(device, allocator, index, ground, &.{.{ .set = set.mesh(), .weights = weights }}, 64, lighting.bindings, r.steps.lights().resources());
+        try testing.layGround(&r.extras, device, allocator, r.steps.solids.view_buffer, index, ground, @splat(grey));
         const card: selftest.GridMesh(1) = .init(1, .{ .base_color_factor = .{ 0.5, 0.5, 0.5, 1 }, .metallic_factor = 0, .roughness_factor = 0.7 });
         const id = try r.steps.solids.addBakedMesh(allocator, card.mesh());
         const ahead, _ = wetAxes();

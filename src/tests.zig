@@ -6,14 +6,13 @@ test {
     _ = @import("render/bakedlight.zig");
     _ = @import("render/bend.zig");
     _ = @import("render/between.zig");
-    _ = @import("render/canopy.zig");
     _ = @import("render/clouds.zig");
     _ = @import("render/cull.zig");
     _ = @import("render/environment.zig");
     _ = @import("render/eyes.zig");
     _ = @import("render/flow.zig");
     _ = @import("render/gi.zig");
-    _ = @import("render/grass.zig");
+    _ = @import("render/ground.zig");
     _ = @import("render/hairs.zig");
     _ = @import("world/life.zig");
     _ = @import("world/limb.zig");
@@ -33,7 +32,6 @@ test {
     _ = @import("render/shadow.zig");
     _ = @import("render/shadowmaps.zig");
     _ = @import("render/solids.zig");
-    _ = @import("render/terrain.zig");
     _ = @import("render/view.zig");
     _ = @import("render/wind.zig");
     _ = @import("world/world.zig");

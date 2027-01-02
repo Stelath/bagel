@@ -12,7 +12,7 @@ const Params = shadowmaps.Params;
 const cascade_count = shadowmaps.cascade_count;
 const resolution = shadowmaps.resolution;
 const view_layer = @import("view.zig");
-const Terrain = @import("terrain.zig").Terrain;
+const Ground = @import("ground.zig").Ground;
 const wind = @import("wind.zig");
 
 pub const Reach = struct {
@@ -361,7 +361,7 @@ pub const Cascades = struct {
         return k + 1 < cascade_count and stale[k + 1] and kept[k + 1].?.finer > 0 and kept[k + 1].?.turn < kept[k].?.turn;
     }
 
-    pub fn draw(c: *Cascades, stage: *const Stage, solids: *const Solids, light: lighting.Lighting, ground: ?*const Terrain, veil: ?Veil, weighed: lighting.Weighed) !void {
+    pub fn draw(c: *Cascades, stage: *const Stage, solids: *const Solids, light: lighting.Lighting, ground: ?Ground, veil: ?Veil, weighed: lighting.Weighed) !void {
         const l = stage.environment.sunDirection();
         const size = stage.size;
         var p: Params = .{ .screen = .{ @floatFromInt(size[0]), @floatFromInt(size[1]) }, .show = stage.show, .soft = if (c.settings.soft) c.settings.wide else 0, .frame = stage.salt };
@@ -389,12 +389,12 @@ pub const Cascades = struct {
         stage.device.writeBuffer(c.maps.params, 0, std.mem.asBytes(&p));
     }
 
-    fn drawCascades(c: *Cascades, stage: *const Stage, solids: *const Solids, ground: ?*const Terrain, l: math.Vec3, p: *Params) !void {
+    fn drawCascades(c: *Cascades, stage: *const Stage, solids: *const Solids, ground: ?Ground, l: math.Vec3, p: *Params) !void {
         const st = solids.stream.?;
         const blows = blowing(stage, solids);
         if (wind.on(blows) and c.windy_lists == null) c.windy_lists = try casters(stage.device, try stage.device.createShaderModule(@embedFile("shaders/visibility_wind")));
         if (c.stream == null or !std.meta.eql(c.stream.?.instances, st.instances)) try c.build(stage.device, solids);
-        const low: f32, const high: f32 = if (ground) |t| .{ t.selection.uniform.low - below, t.selection.uniform.high + above } else no_ground;
+        const low: f32, const high: f32 = if (ground) |t| .{ t.low - below, t.high + above } else no_ground;
         var squares: [cascade_count]Square = undefined;
         var stale: [cascade_count]bool = undefined;
         var swung: [cascade_count]f32 = @splat(0);
@@ -625,23 +625,23 @@ pub const Cascades = struct {
         pass.end();
     }
 
-    fn drawTerrain(c: *Cascades, stage: *const Stage, t: *const Terrain, l: math.Vec3, p: *Params) !void {
+    fn drawTerrain(c: *Cascades, stage: *const Stage, t: Ground, l: math.Vec3, p: *Params) !void {
         const d = stage.device;
         const across = @sqrt(l[0] * l[0] + l[2] * l[2]);
         if (across < 1e-4) return;
-        const u = t.selection.uniform;
-        const texel = (t.selection.end - u.origin) / resolution;
+        const origin = t.map.origin;
+        const texel = (t.end - origin) / resolution;
         const fall = l[1] / across;
-        const base = u.low - 1;
-        const per_metre = 1 / (u.high + 1 - base);
+        const base = t.low - 1;
+        const per_metre = 1 / (t.high + 1 - base);
         p.terrain = 1;
-        p.ground = .{ u.origin, u.origin, texel, resolution };
+        p.ground = .{ origin, origin, texel, resolution };
         p.ground_depth = .{ base, per_metre, texel * fall, 0 };
-        if (c.ground == null or !std.meta.eql(c.ground.?.uniform, t.uniform_buffer)) {
+        if (c.ground == null or !std.meta.eql(c.ground.?.uniform, t.uniform)) {
             const heights = try d.createBuffer(.{ .size = @as(u64, resolution) * resolution * 4, .usage = .{ .storage = true } });
             c.ground = .{
-                .uniform = t.uniform_buffer,
-                .sweep = try d.createBindGroup(c.sweep, &.{ .{ .buffer = c.sweep_buffer }, .{ .buffer = heights }, .{ .buffer = t.uniform_buffer }, .{ .texture = t.heights } }),
+                .uniform = t.uniform,
+                .sweep = try d.createBindGroup(c.sweep, &.{ .{ .buffer = c.sweep_buffer }, .{ .buffer = heights }, .{ .buffer = t.uniform }, .{ .texture = t.heights } }),
                 .layer = try d.createBindGroup(c.layer, &.{ .{ .buffer = c.sweep_buffer }, .{ .buffer = heights } }),
             };
             c.swept = null;
@@ -650,7 +650,7 @@ pub const Cascades = struct {
         const dir: [2]f32 = .{ -l[0] / across, -l[2] / across };
         const slope = @min(@abs(dir[0]), @abs(dir[1])) / @max(@abs(dir[0]), @abs(dir[1]));
         const lines: u32 = resolution + @as(u32, @intFromFloat(@ceil(resolution * slope))) + 1;
-        d.writeBuffer(c.sweep_buffer, 0, std.mem.asBytes(&Sweep{ .origin = .{ u.origin, u.origin }, .texel = texel, .n = resolution, .dir = dir, .fall = fall, .lines = lines, .base = base, .per_metre = per_metre }));
+        d.writeBuffer(c.sweep_buffer, 0, std.mem.asBytes(&Sweep{ .origin = .{ origin, origin }, .texel = texel, .n = resolution, .dir = dir, .fall = fall, .lines = lines, .base = base, .per_metre = per_metre }));
         var compute = stage.frame.beginComputePass();
         stage.passes.label("terrain shadow");
         compute.setPipeline(c.sweep);

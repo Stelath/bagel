@@ -11,10 +11,9 @@ pub fn listen(app: *bagel.App, dt: f32) void {
 
 const handover = 1000;
 const world_radius = handover + 100;
-const horizon_radius = 12_000;
 
 pub fn init(app: *bagel.App) !void {
-    const world = try app.openWorld(if (app.canopy) world_radius else horizon_radius);
+    const world = try app.openWorld(world_radius);
     const reference = world.populated("pasture_oak");
     const broad: @FieldType(bagel.WorldKind, "wind") = .{ .wood = .{ .bend = 1, .branch = 3.5 }, .foliage = .{ .bend = 1, .branch = 3.5, .flutter = 1 } };
     const kinds = [_]bagel.WorldKind{
@@ -46,17 +45,16 @@ pub fn init(app: *bagel.App) !void {
         used[count] = k;
         count += 1;
     };
-    try app.drawWorld(.{
-        .kinds = used[0..count],
-        .ground = &.{
-            .{ .set = "litter", .map = "ground_litter", .relief = 0.026, .varied = !reference, .blades = if (reference) .{ .rosettes = true, .density = 14, .height = 0.185, .colour = .{ 0.056, 0.138, 0.026 } } else null },
-            .{ .set = "meadow", .map = "ground_meadow", .flowers = "density_flowers", .blades = if (reference) .{ .mixed = true, .density = 640, .height = 0.45, .colour = .{ 0.064, 0.138, 0.0120 } } else .{ .density = 400, .height = 0.35, .colour = .{ 0.085, 0.175, 0.026 } } },
-            .{ .set = "moss", .map = "ground_moss" },
-            .{ .set = "rock", .map = "ground_rock", .excludes_grass = true, .relief = 0.036 },
-            .{ .set = "pebbles", .map = "ground_pebbles", .excludes_grass = true, .relief = 0.054 },
-        },
-        .canopy = if (app.canopy) .{ .shape = "canopy_shape", .look = "canopy_look", .handover = handover } else null,
+    try app.drawWorld(used[0..count]);
+    const ground = &app.extras().ground;
+    try ground.draw(app, &.{
+        .{ .set = "litter", .map = "ground_litter", .relief = 0.026, .varied = !reference, .blades = if (reference) .{ .rosettes = true, .density = 14, .height = 0.185, .colour = .{ 0.056, 0.138, 0.026 } } else null },
+        .{ .set = "meadow", .map = "ground_meadow", .flowers = "density_flowers", .blades = if (reference) .{ .mixed = true, .density = 640, .height = 0.45, .colour = .{ 0.064, 0.138, 0.0120 } } else .{ .density = 400, .height = 0.35, .colour = .{ 0.085, 0.175, 0.026 } } },
+        .{ .set = "moss", .map = "ground_moss" },
+        .{ .set = "rock", .map = "ground_rock", .excludes_grass = true, .relief = 0.036 },
+        .{ .set = "pebbles", .map = "ground_pebbles", .excludes_grass = true, .relief = 0.054 },
     });
+    try ground.drawForest(app, .{ .shape = "canopy_shape", .look = "canopy_look", .handover = handover });
     try app.extras().water.drawStreams(app, .{ .absorption = .{ 0.9, 0.35, 0.25 }, .scattering = .{ 0.04, 0.05, 0.05 } });
     app.environment.exposure_compensation = 0.72;
     app.environment.tone_curve = .agx_contrast;
@@ -75,7 +73,8 @@ pub fn init(app: *bagel.App) !void {
         app.setQuality(.native);
         app.environment.tone_curve = .agx_detail;
         app.error_px = 0.74;
-        app.setEffects(.{ .screen_bounce = true, .irradiance_volume = true, .fine_casters = true, .voxel_switch_px = 28, .grass_range = 2.4 });
+        app.setEffects(.{ .screen_bounce = true, .irradiance_volume = true, .fine_casters = true, .voxel_switch_px = 28 });
+        ground.grass.?.range_scale = 2.4;
         app.environment.tree_height = 15;
         app.environment.far_ridges = 1050;
         app.environment.atmosphere.rayleigh_scattering[1] = 15.4e-6;
