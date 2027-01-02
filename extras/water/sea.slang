@@ -48,7 +48,7 @@ static const uint RELIEF_STEPS = 9;
 static const float RELIEF_END = 600;
 static const float FAR_GROUPS = 1.2;
 static const float FACET_SPREAD = 0.0012;
-static const float FACET_AREA = 0.000025;
+static const float FACET_AREA = 0.0005;
 static const float3 NET_CELL = float3(0.34, 0.13, 0.045);
 static const float TRACE_END = 160;
 
@@ -542,7 +542,7 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
         }
     }
     slope *= sqrt((wind.x + wind.y) / spectrum);
-    spread = wind * max(strength - resolvedPower / spectrum, 0.06 * strength) + uneven * float3(to * to, to.x * to.y);
+    spread = wind * max(strength - resolvedPower / spectrum, lerp(0.06, 0.02, close) * strength) + uneven * float3(to * to, to.x * to.y);
     slope += rise * sea.grid.w;
     float far = smoothstep(1.5, 8, level_along) * thin;
     if (far > 0) slope += to * (far * FAR_GROUPS * rough * groups(to, away, pixel, level_along));
@@ -638,7 +638,7 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
     float2 slid = share > 0 ? live_moves.SampleLevel(sky_sampler, liveUv(live, from), 0).ba : 0;
     if (slid.y > 0) {
         float2 crestwise = float2(dot(from, float2(m.a, -m.b)), slid.x);
-        float streaks = 0.6 * noises(crestwise / float2(0.11, 0.35)).x + 0.4 * noises(crestwise / float2(0.04, 0.2) + 7.1).y;
+        float streaks = 0.6 * noises(crestwise / float2(0.26, 0.34)).x + 0.4 * noises(crestwise / float2(0.1, 0.16) + 7.1).y;
         turned = share * whitened(slid, streaks, 0.6 * noises(from / 1.3).x + 0.4 * noises(from / 0.4).z);
     }
     over.adds = 6 * turned;
@@ -687,7 +687,7 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
         float swept = 1 - saturate(6 * lip.much) * smoothstep(LIP_EDGE + 0.02, LIP_EDGE + 0.12, lip.along);
         foam.cover *= swept;
 #ifdef THROWS
-        froth_.cover *= share * max(swept, turned);
+        froth_.cover *= share;
 #endif
         if (lip.much > 0) foam.cover = max(foam.cover, lip.much * foamAt(from / float2(0.6), 0.75 * smoothstep(0.22, 0, abs(lip.along - LIP_EDGE)), pixel).cover);
     }
@@ -698,7 +698,7 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
     if (sheet > 0) clear = lerp(clear, lipLight(here, lip, p, v, slope - rise, sun, around), sheet);
     float3 surface = lerp(clear, white, foam.cover);
 #ifdef THROWS
-    float3 dimmed = leftUnder(froth_, sun * saturate(l.y), around);
+    float3 dimmed = lerp(float3(1), leftUnder(froth_, sun * saturate(l.y), around), share);
     surface = lerp(surface * dimmed, froth_.light, froth_.cover);
     through = before.rgb + dimmed * (through - before.rgb);
     foam.cover = 1 - (1 - foam.cover) * (1 - froth_.cover);

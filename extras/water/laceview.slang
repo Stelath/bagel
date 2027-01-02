@@ -2,7 +2,7 @@ import shared;
 import live;
 import froth;
 
-static const float2 GRAIN = float2(0.027, 0.011);
+static const float4 GRAIN = float4(0.17, 0.07, 0.027, 0.011);
 struct LaceSeen {
     float2 at;
     float2 rest[3];
@@ -52,11 +52,11 @@ float standing(float layers) {
     return 0.016 * (1 - exp(-layers / 3.5)) + 0.0014 * max(layers - 2, 0);
 }
 
-float2 grained(Lace lace, LaceSeen f, float2 off, float2 seen) {
-    float2 o = 0;
+float4 grained(Lace lace, LaceSeen f, float2 off, float4 seen) {
+    float4 o = 0;
     [unroll] for (uint i = 0; i < 3; i++) if (f.shows[i] > 0.01) {
         float2 q = f.rest[i] + off;
-        o += f.shows[i] * (float2(noises(lace.speckle, lace.repeating, q / GRAIN.x).w, noises(lace.speckle, lace.repeating, q / GRAIN.y).z) - 0.5);
+        [unroll] for (uint k = 0; k < 4; k++) if (seen[k] > 0) o[k] += f.shows[i] * (noises(lace.speckle, lace.repeating, q / GRAIN[k])[3 - k] - 0.5);
     }
     return seen * o * rsqrt(max(dot(f.shows, f.shows), 1e-3));
 }
@@ -82,8 +82,9 @@ FrothSeen seeLace(Lace lace, LaceSeen f, float2 rise, float3 n, float3 v, float3
     float relief = 1 - smoothstep(0.01, 0.025, pixel);
     if (relief > 0 || f.heaves > 0) {
         static const uint STEPS = 12;
-        float2 to = v.xz / max(v.y - dot(rise, v.xz), 0.12);
-        float high = standing(10) * relief + 1.5 * f.heaves;
+        float facing = v.y - dot(rise, v.xz);
+        float2 to = v.xz / max(facing, 0.12);
+        float high = (standing(10) * relief + 1.5 * f.heaves) * smoothstep(0, 0.15, facing);
         float over = high;
         float h = high;
         [loop] for (uint i = 1; i <= STEPS; i++) {
@@ -115,10 +116,10 @@ FrothSeen seeLace(Lace lace, LaceSeen f, float2 rise, float3 n, float3 v, float3
     float e = max(0.008, pixel);
     float2 slope = relief * (float2(standing(lace.at(p + float2(e, 0), e).y), standing(lace.at(p + float2(0, e), e).y))
         - float2(standing(lace.at(p - float2(e, 0), e).y), standing(lace.at(p - float2(0, e), e).y))) / (2 * e);
-    float2 fine = 1 - smoothstep(0.2, 0.5, sqrt(pixel * f.along) / GRAIN);
-    float2 grain = 0;
+    float4 fine = (1 - smoothstep(0.2, 0.5, sqrt(pixel * f.along) / GRAIN)) * (1 - smoothstep(0.3, 0.9, length(slope)));
+    float4 grain = 0;
     if (fine.x > 0) {
-        static const float2 STANDS = float2(0.006, 0.0022);
+        static const float4 STANDS = float4(0.012, 0.01, 0.006, 0.0022);
         float small = max(0.003, 0.7 * pixel);
         grain = grained(lace, f, off, fine);
         slope += saturate(layers) * float2(dot(STANDS, grained(lace, f, off + float2(small, 0), fine) - grain), dot(STANDS, grained(lace, f, off + float2(0, small), fine) - grain)) / small;
@@ -148,12 +149,12 @@ FrothSeen seeLace(Lace lace, LaceSeen f, float2 rise, float3 n, float3 v, float3
     }
     float holes = 0;
     if (fine.x > 0 && layers > 0) {
-        float small = 1 - smoothstep(0.006, 0.014, sqrt(pixel * f.along));
+        float small = fine.z * (1 - smoothstep(0.006, 0.014, sqrt(pixel * f.along)));
         [unroll] for (uint i = 0; i < 3; i++) if (f.shows[i] > 0.01) {
             float2 q = f.rest[i] + off;
             if (small > 0) holes += f.shows[i] * max(pits(lace.speckle, mul(f.drawn[i], q), 0.045, 7), pits(lace.speckle, mul(mul(f.drawn[i], TURNED[0]), q), 0.021, 19));
         }
-        float frays = grain.x + 0.7 * grain.y;
+        float frays = dot(grain, float4(0.8, 0.9, 1, 0.7));
         layers *= max(0, 1 + 2.6 * frays / (1 + 0.25 * layers));
         layers *= lerp(1, smoothstep(0.1, 0.9, layers + 1.2 * frays), fine.x);
         holes *= small * exp(-0.06 * layers) * smoothstep(0.6, 1.6, layers);
