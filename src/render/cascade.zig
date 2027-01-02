@@ -1,6 +1,7 @@
 const std = @import("std");
 const gpu = @import("../gpu.zig");
 const render = @import("renderer.zig");
+const View = @import("view.zig").View;
 const math = @import("math");
 const Sea = @import("sea.zig").Sea;
 const Liquid = @import("liquid.zig").Liquid;
@@ -135,11 +136,11 @@ test "the cells in sight are those before the eye" {
     const eye = @Vector(3, f32){ 130, 45, 0 };
     const origin = c.begins(.{ eye[0], eye[2] }, 0, try c.flight(0));
     const weft = weave.spread(origin * c.radius, 0);
-    const on = c.sight(0, origin, weft, eye, render.View.init(.{ 16, 9 }, eye, eye - @Vector(3, f32){ 0, 0, 1 }, 1, 0.1).ray, 0);
-    const back = c.sight(0, origin, weft, eye, render.View.init(.{ 16, 9 }, eye, eye + @Vector(3, f32){ 0, 0, 1 }, 1, 0.1).ray, 0);
+    const on = c.sight(0, origin, weft, eye, View.init(.{ 16, 9 }, eye, eye - @Vector(3, f32){ 0, 0, 1 }, 1, 0.1).ray, 0);
+    const back = c.sight(0, origin, weft, eye, View.init(.{ 16, 9 }, eye, eye + @Vector(3, f32){ 0, 0, 1 }, 1, 0.1).ray, 0);
     try std.testing.expect(on[0] > weft[1] and on[1] > on[0]);
     try std.testing.expect(back[1] < weft[1] and back[1] > back[0]);
-    try std.testing.expectEqual([2]f32{ -48, weave.extent[0] + 48 }, c.sight(0, origin, weft, eye, render.View.init(.{ 16, 9 }, eye, eye - @Vector(3, f32){ 0, 0, 1 }, 1, 0.1).ray, std.math.pi));
+    try std.testing.expectEqual([2]f32{ -48, weave.extent[0] + 48 }, c.sight(0, origin, weft, eye, View.init(.{ 16, 9 }, eye, eye - @Vector(3, f32){ 0, 0, 1 }, 1, 0.1).ray, std.math.pi));
 }
 
 test "a cascade lands inside the rim before opposing jets cross" {
@@ -564,18 +565,18 @@ pub const Cascade = struct {
         self.fresh = false;
         self.side ^= 1;
         const g = self.groups[self.side];
-        for (self.transforms, self.fft_groups) |pipeline, group| flow.run(frame, r, "river FFT", pipeline, group, 128);
+        for (self.transforms, self.fft_groups) |pipeline, group| flow.run(frame, &r.passes, "river FFT", pipeline, group, 128);
         const last = self.takes - 1;
-        if (take == last) self.liquid.?.step(r, frame, self.side, reset);
-        if (self.weave) |*w| if (self.takes == 1) w.step(r, frame, if (reset) @intFromFloat(@ceil(1.2 * flight / dt)) else null) else if (take == 0) w.fold(r, frame, shared);
-        if (self.weave != null and take == 0) flow.run(frame, r, "falls shine", self.shine, g.shine, weave.wide_cells / 64);
-        flow.run(frame, r, "falls spray", self.particles_step, g.drops, particles / 64);
-        if (take == @min(1, last)) flow.run(frame, r, "falls impact", self.air_step, g.air, cells / 64);
+        if (take == last) self.liquid.?.step(d, &r.passes, frame, self.side, reset);
+        if (self.weave) |*w| if (self.takes == 1) w.step(&r.passes, frame, if (reset) @intFromFloat(@ceil(1.2 * flight / dt)) else null) else if (take == 0) w.fold(&r.passes, frame, shared);
+        if (self.weave != null and take == 0) flow.run(frame, &r.passes, "falls shine", self.shine, g.shine, weave.wide_cells / 64);
+        flow.run(frame, &r.passes, "falls spray", self.particles_step, g.drops, particles / 64);
+        if (take == @min(1, last)) flow.run(frame, &r.passes, "falls impact", self.air_step, g.air, cells / 64);
         const times: u32 = if (reset) bounces else 1;
-        for (1..times + 1) |i| flow.run(frame, r, "falls glow", self.bounce, self.groups[self.side ^ @as(u1, @truncate(times - i))].bounce, cells / 64);
-        if (take == @min(2, last)) self.projection.draw(frame, r, cells, "falls pressure");
-        flow.run(frame, r, "falls shade", self.thicken, g.dims, 8 * cells / 64 / self.takes);
-        flow.run(frame, r, "falls flow", self.flow_step, g.flow, strip / 64);
+        for (1..times + 1) |i| flow.run(frame, &r.passes, "falls glow", self.bounce, self.groups[self.side ^ @as(u1, @truncate(times - i))].bounce, cells / 64);
+        if (take == @min(2, last)) self.projection.draw(frame, &r.passes, cells, "falls pressure");
+        flow.run(frame, &r.passes, "falls shade", self.thicken, g.dims, 8 * cells / 64 / self.takes);
+        flow.run(frame, &r.passes, "falls flow", self.flow_step, g.flow, strip / 64);
     }
 
     pub fn draw(self: *const Cascade, r: *render.Renderer, frame: *gpu.Frame, colour: gpu.Texture, t: Sea.Target) void {
@@ -601,9 +602,9 @@ pub const Cascade = struct {
         pass.dispatch(tiles(self.whole, self.each));
         if (self.takes > 1) self.weave.?.share(&pass, self.take, self.takes);
         pass.end();
-        flow.run(frame, r, "falls settle", self.settle, g.settle, (self.whole[0] * self.whole[1] + 255) / 256);
-        if (!self.beside) flow.run(frame, r, "falls mist", self.mist, g.mist[0], spray_lots);
-        flow.run(frame, r, "falls settle", self.haze, g.haze, ((self.whole[0] + 1) / 2 * ((self.whole[1] + 1) / 2) + 255) / 256);
+        flow.run(frame, &r.passes, "falls settle", self.settle, g.settle, (self.whole[0] * self.whole[1] + 255) / 256);
+        if (!self.beside) flow.run(frame, &r.passes, "falls mist", self.mist, g.mist[0], spray_lots);
+        flow.run(frame, &r.passes, "falls settle", self.haze, g.haze, ((self.whole[0] + 1) / 2 * ((self.whole[1] + 1) / 2) + 255) / 256);
         r.label("falls optics");
         var view = frame.beginRenderPass(.{ .color = .{ .texture = colour }, .depth = .{ .texture = t.depth } });
         view.setPipeline(self.view);
@@ -618,3 +619,7 @@ pub const Cascade = struct {
         spray.end();
     }
 };
+
+test "layouts match slangc's reflection" {
+    try @import("shared.zig").expectLayouts("cascadeflow", .{.{ Uniform, "b" }});
+}

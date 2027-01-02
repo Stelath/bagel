@@ -1,5 +1,5 @@
 const gpu = @import("../gpu.zig");
-const render = @import("renderer.zig");
+const Passes = @import("passes.zig").Passes;
 
 const turns = 8;
 
@@ -33,19 +33,19 @@ pub const Projection = struct {
         return self;
     }
 
-    pub fn draw(self: *const Projection, frame: *gpu.Frame, r: *render.Renderer, count: u32, name: []const u8) void {
-        run(frame, r, name, self.pipelines[0], self.groups[0], count / 64);
+    pub fn draw(self: *const Projection, frame: *gpu.Frame, passes: *Passes, count: u32, name: []const u8) void {
+        run(frame, passes, name, self.pipelines[0], self.groups[0], count / 64);
         for (0..self.turns) |k| {
             const i = 1 + (k & 1);
-            run(frame, r, name, self.pipelines[i], self.groups[i], count / 128);
+            run(frame, passes, name, self.pipelines[i], self.groups[i], count / 128);
         }
-        run(frame, r, name, self.pipelines[3], self.groups[3], count / 64);
+        run(frame, passes, name, self.pipelines[3], self.groups[3], count / 64);
     }
 };
 
-pub fn run(frame: *gpu.Frame, r: *render.Renderer, name: []const u8, pipeline: gpu.ComputePipeline, group: gpu.BindGroup, count: u32) void {
+pub fn run(frame: *gpu.Frame, passes: *Passes, name: []const u8, pipeline: gpu.ComputePipeline, group: gpu.BindGroup, count: u32) void {
     var pass = frame.beginComputePass();
-    r.label(name);
+    passes.label(name);
     pass.setPipeline(pipeline);
     pass.setBindGroup(group);
     pass.dispatch(count);

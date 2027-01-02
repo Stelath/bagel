@@ -3,6 +3,9 @@ const gpu = @import("../gpu.zig");
 const Shading = @import("shading.zig").Shading;
 const math = @import("math");
 const shared = @import("shared.zig");
+const mesh_layer = @import("mesh.zig");
+const MeshId = mesh_layer.MeshId;
+const View = @import("view.zig").View;
 const baked = @import("baked");
 const lod = @import("lod.zig");
 const Environment = @import("environment.zig").Environment;
@@ -37,7 +40,7 @@ const world_format = @import("world_format");
 
 pub const Instance = shared.Instance;
 
-pub const Vertex = @import("mesh.zig").Vertex;
+pub const Vertex = mesh_layer.Vertex;
 
 pub const Mesh = struct {
     vertices: []const Vertex,
@@ -46,29 +49,11 @@ pub const Mesh = struct {
     color: [3]f32 = @splat(0.5),
 };
 
-pub const MeshId = u32;
-
 const workgroup_size = 64;
-pub const retest_threads = 65536;
 const walk_lanes = 32;
 const part_clusters = 8192;
 const max_levels = 16;
 
-pub const list_count = 4;
-
-pub const pair_capacity = 1 << 20;
-
-comptime {
-    std.debug.assert(list_count * pair_capacity <= 1 << 25);
-}
-
-pub const no_id = 0xffff_ffff;
-pub const voxel_base = 1 << 29;
-pub const terrain_id = 0xffff_fffe;
-pub const canopy_id = 0xffff_fffd;
-pub const grass_id = 0xf800_0000;
-
-pub const max_instances = 1 << 23;
 const max_far_levels = shared.far_slots / 2;
 const max_level_records = 1 << 18;
 
@@ -80,103 +65,6 @@ const cluster_indices = blk: {
     break :blk indices;
 };
 
-pub const View = struct {
-    view_proj: math.Mat4,
-    unjittered: math.Mat4,
-    lod: lod.View,
-    ray: [3]math.Vec3,
-
-    pub fn init(size: [2]u32, eye: math.Vec3, target: math.Vec3, fov_y: f32, near: f32) View {
-        return tilted(size, eye, target, .{ 0, 1, 0 }, fov_y, near);
-    }
-
-    pub fn tilted(size: [2]u32, eye: math.Vec3, target: math.Vec3, above: math.Vec3, fov_y: f32, near: f32) View {
-        const aspect = @as(f32, @floatFromInt(size[0])) / @as(f32, @floatFromInt(size[1]));
-        const view_proj = math.mul(math.perspective(fov_y, aspect, near), math.lookAt(eye, target, above));
-        const forward = math.normalize(target - eye);
-        const right = math.normalize(math.cross(forward, above));
-        const up = math.cross(right, forward);
-        const t = @tan(fov_y / 2);
-        return .{
-            .view_proj = view_proj,
-            .unjittered = view_proj,
-            .lod = .{
-                .planes = math.frustumPlanes(view_proj),
-                .eye = eye,
-                .proj_px = @as(f32, @floatFromInt(size[1])) / (2 * t),
-                .threshold_px = 1,
-                .near = near,
-            },
-            .ray = .{ right * splat(t * aspect), up * splat(t), forward },
-        };
-    }
-
-    pub const Row = shared.View;
-
-    pub fn row(v: View, out: [2]u32) Row {
-        var r = std.mem.zeroes(Row);
-        r.view_proj = @bitCast(v.unjittered);
-        r.eye = vec4(v.lod.eye);
-        r.ray_x = vec4(v.ray[0]);
-        r.ray_y = vec4(v.ray[1]);
-        r.ray_z = vec4(v.ray[2]);
-        r.size = .{ @floatFromInt(out[0]), @floatFromInt(out[1]) };
-        r.proj_px = v.lod.proj_px;
-        r.near = v.lod.near;
-        return r;
-    }
-
-    pub fn through(v: View, by: f32) View {
-        if (by == 0) return v;
-        const t = math.length(v.ray[1]);
-        const angle = std.math.atan(t);
-        const wider = @sin(angle) / bent(by, angle, @cos(angle)) / t;
-        var w = v;
-        for ([_]*math.Mat4{ &w.view_proj, &w.unjittered }) |m| {
-            for (m) |*column| {
-                column[0] /= wider;
-                column[1] /= wider;
-            }
-            m[0][2] = by;
-        }
-        for (w.ray[0..2]) |*r| r.* *= splat(wider);
-        w.lod.proj_px /= wider;
-        const edge = @cos(@max(1 - by, 0) * angle);
-        w.lod.threshold_px *= edge * edge;
-        w.lod.planes = everywhere;
-        return w;
-    }
-
-    pub fn wide(v: View) f32 {
-        return v.unjittered[0][2];
-    }
-};
-
-pub const everywhere: [6]math.Vec4 = @splat(.{ 0, 0, 0, 1 });
-
-pub fn bent(wide: f32, angle: f32, ahead: f32) f32 {
-    if (angle < 1e-3) return ahead;
-    const c = 1 - wide;
-    const r = if (c > 1e-3) @tan(@min(c * angle, 1.5)) / c else if (c < -1e-3) @sin(@min(-c * angle, std.math.pi / 2.0)) / -c else angle;
-    return @sin(angle) / r;
-}
-
-test "a wide lens" {
-    const flat = View.init(.{ 1920, 1080 }, .{ 3, 2, 1 }, .{ 3, 2, 0 }, 1.9, 0.1);
-    try std.testing.expectEqual(flat, flat.through(0));
-    for ([_]f32{ 0.5, 1, 1.5 }) |by| {
-        const v = flat.through(by);
-        const up: math.Vec3 = .{ 0, @sin(0.95), -@cos(0.95) };
-        const p = math.mulVec(v.view_proj, math.Vec4{ 3 + 5 * up[0], 2 + 5 * up[1], 1 + 5 * up[2], 1 });
-        try std.testing.expectApproxEqAbs(@as(f32, 1), p[1] / (5 * bent(by, 0.95, up[2] * -1)), 1e-4);
-        try std.testing.expectEqual(by, v.wide());
-        try std.testing.expectEqual(by < 1, v.lod.threshold_px < flat.lod.threshold_px);
-        try std.testing.expectApproxEqAbs(@as(f32, 1), bent(by, 0.01, @cos(0.01)), 2e-4);
-    }
-}
-
-pub const light_unit = 1024;
-
 const kinds = .{
     .{ "base_color_texture", gpu.TextureFormat.rgba8_unorm_srgb, gpu.TextureFormat.bc7_rgba_unorm_srgb, baked.Format.bc7_srgb },
     .{ "normal_texture", gpu.TextureFormat.rgba8_unorm, gpu.TextureFormat.bc5_rg_unorm, baked.Format.bc5_unorm },
@@ -185,11 +73,6 @@ const kinds = .{
 
 /// WebGPU lets a stage sample 16 textures.
 const size_classes = 4;
-
-pub fn unsupportedTexture(mesh: baked.Mesh) ?u32 {
-    for (mesh.textures, 0..) |t, i| if (t.width != t.height or !std.math.isPowerOfTwo(t.width)) return @intCast(i);
-    return null;
-}
 
 pub const Renderer = struct {
     device: *gpu.Device,
@@ -201,8 +84,8 @@ pub const Renderer = struct {
     far_pipeline: gpu.ComputePipeline,
     voxel_pipelines: [2]gpu.RenderPipeline,
     pyramid_pipelines: [2]gpu.ComputePipeline,
-    visibility_pipelines: [list_count]gpu.RenderPipeline,
-    mesh_visibility: ?[list_count]gpu.RenderPipeline = null,
+    visibility_pipelines: [shared.list_count]gpu.RenderPipeline,
+    mesh_visibility: ?[shared.list_count]gpu.RenderPipeline = null,
     mesh_voxel: ?[2]gpu.RenderPipeline = null,
     far_slot_buffers: ?[2 * shared.far_slots]gpu.Buffer = null,
     resolve_pipeline: Shading,
@@ -212,7 +95,7 @@ pub const Renderer = struct {
     sampler: gpu.Sampler,
     view_buffer: gpu.Buffer,
     tone_buffer: gpu.Buffer,
-    list_buffers: [2 * list_count]gpu.Buffer,
+    list_buffers: [2 * shared.list_count]gpu.Buffer,
     occlusion_buffers: [2]gpu.Buffer,
     level_buffers: [max_levels]gpu.Buffer,
     pyramid: ?gpu.Buffer = null,
@@ -227,7 +110,7 @@ pub const Renderer = struct {
     wind_now: shared.Wind = .{},
     wind_went: f32 = 0,
     before_sky: usize = 0,
-    passes: stage_layer.Passes = .{},
+    passes: @import("passes.zig").Passes = .{},
     extras: stage_layer.Extras = .{},
     renewed: u32 = 0,
     readers: std.ArrayList(Readers) = .empty,
@@ -244,7 +127,7 @@ pub const Renderer = struct {
     stream: ?*Stream = null,
     stale: bool = true,
     texture_size: u32 = 4096,
-    capacity: u32 = pair_capacity,
+    capacity: u32 = shared.pair_capacity,
     freeze: bool = false,
     reference: bool = false,
     terrain: ?Terrain = null,
@@ -316,21 +199,21 @@ pub const Renderer = struct {
         far_level_count: u32,
         far_groups: [2]gpu.BindGroup,
         voxel_groups: [2]gpu.BindGroup,
-        visibility_groups: [2 * list_count]gpu.BindGroup,
-        wind_groups: ?[2 * list_count]gpu.BindGroup = null,
+        visibility_groups: [2 * shared.list_count]gpu.BindGroup,
+        wind_groups: ?[2 * shared.list_count]gpu.BindGroup = null,
         stand_group: gpu.BindGroup = undefined,
-        mesh_vis_groups: ?[2 * list_count]gpu.BindGroup = null,
-        mesh_wind_groups: ?[2 * list_count]gpu.BindGroup = null,
+        mesh_vis_groups: ?[2 * shared.list_count]gpu.BindGroup = null,
+        mesh_wind_groups: ?[2 * shared.list_count]gpu.BindGroup = null,
         mesh_voxel_groups: ?[2 * shared.far_slots]gpu.BindGroup = null,
         meshlets: ?gpu.Buffer = null,
         meshlet_verts: ?gpu.Buffer = null,
         meshlet_tris: ?gpu.Buffer = null,
-        reference_groups: [2 * list_count]gpu.BindGroup,
+        reference_groups: [2 * shared.list_count]gpu.BindGroup,
     };
 
     const Readers = struct { picture: gpu.Texture, tone: gpu.BindGroup, meter: gpu.BindGroup };
 
-    const WindPipelines = struct { select: [3]gpu.ComputePipeline, visibility: [list_count]gpu.RenderPipeline, mesh_visibility: ?[list_count]gpu.RenderPipeline = null, resolve: [2]Shading, stand: gpu.ComputePipeline, last: gpu.Buffer };
+    const WindPipelines = struct { select: [3]gpu.ComputePipeline, visibility: [shared.list_count]gpu.RenderPipeline, mesh_visibility: ?[shared.list_count]gpu.RenderPipeline = null, resolve: [2]Shading, stand: gpu.ComputePipeline, last: gpu.Buffer };
 
     pub const Targets = struct {
         size: [2]u32,
@@ -436,7 +319,7 @@ pub const Renderer = struct {
         try visibilityPipelines(d, visibility, visibility_opaque_bindings, &self.visibility_pipelines);
         if (d.supportsMeshShaders()) {
             const vis_mesh_mod = try d.createShaderModule(@embedFile("shaders/visibility_mesh"));
-            var mv: [list_count]gpu.RenderPipeline = undefined;
+            var mv: [shared.list_count]gpu.RenderPipeline = undefined;
             try meshVisibilityPipelines(d, vis_mesh_mod, mesh_visibility_opaque_bindings, &mv);
             self.mesh_visibility = mv;
             const vox_mesh_mod = try d.createShaderModule(@embedFile("shaders/voxel_mesh"));
@@ -458,7 +341,7 @@ pub const Renderer = struct {
             self.far_slot_buffers = slot_bufs;
         }
         for (&self.list_buffers, 0..) |*buffer, i|
-            buffer.* = try self.upload(std.mem.asBytes(&shared.List{ .index = @intCast(i % list_count), .top = @intFromBool(i >= list_count) }), .{ .uniform = true, .copy_dst = true });
+            buffer.* = try self.upload(std.mem.asBytes(&shared.List{ .index = @intCast(i % shared.list_count), .top = @intFromBool(i >= shared.list_count) }), .{ .uniform = true, .copy_dst = true });
         for (&self.reference_pipelines, [_]gpu.CullMode{ .back, .none }) |*pipeline, cull| pipeline.* = try d.createRenderPipeline(.{
             .module = reference,
             .vertex_entry = "vs_main",
@@ -482,7 +365,7 @@ pub const Renderer = struct {
         });
     }
 
-    fn visibilityPipelines(d: *gpu.Device, module: gpu.ShaderModule, opaque_bindings: usize, to: *[list_count]gpu.RenderPipeline) !void {
+    fn visibilityPipelines(d: *gpu.Device, module: gpu.ShaderModule, opaque_bindings: usize, to: *[shared.list_count]gpu.RenderPipeline) !void {
         for (to, 0..) |*pipeline, i| {
             const alpha_tested = i & 2 != 0;
             pipeline.* = try d.createRenderPipeline(.{
@@ -497,7 +380,7 @@ pub const Renderer = struct {
         }
     }
 
-    fn meshVisibilityPipelines(d: *gpu.Device, module: gpu.ShaderModule, opaque_bindings: usize, to: *[list_count]gpu.RenderPipeline) !void {
+    fn meshVisibilityPipelines(d: *gpu.Device, module: gpu.ShaderModule, opaque_bindings: usize, to: *[shared.list_count]gpu.RenderPipeline) !void {
         for (to, 0..) |*pipeline, i| {
             const alpha_tested = i & 2 != 0;
             pipeline.* = try d.createMeshPipeline(.{
@@ -533,7 +416,7 @@ pub const Renderer = struct {
             try selectPipelines(d, try d.createShaderModule(@embedFile("shaders/select_wind")), &p.select);
             try visibilityPipelines(d, try d.createShaderModule(@embedFile("shaders/visibility_wind")), visibility_opaque_bindings + 1, &p.visibility);
             if (wind_meshes and self.mesh_visibility != null) {
-                var mv: [list_count]gpu.RenderPipeline = undefined;
+                var mv: [shared.list_count]gpu.RenderPipeline = undefined;
                 try meshVisibilityPipelines(d, try d.createShaderModule(@embedFile("shaders/visibility_mesh_wind")), mesh_visibility_opaque_bindings + 1, &mv);
                 p.mesh_visibility = mv;
             }
@@ -551,16 +434,16 @@ pub const Renderer = struct {
         const s = self.stream.?;
         if (s.wind_groups == null) {
             s.stand_group = try d.createBindGroup(p.stand, &.{ .{ .buffer = self.view_buffer }, .{ .buffer = p.last }, .{ .buffer = s.instances }, .{ .buffer = s.instance_meshes }, .{ .buffer = s.meshes } });
-            var groups: [2 * list_count]gpu.BindGroup = undefined;
-            for (&groups, s.visibility_groups, self.list_buffers, 0..) |*g, own, list, i| g.* = if (i & 2 != 0) own else try d.createBindGroup(p.visibility[i % list_count], &.{
+            var groups: [2 * shared.list_count]gpu.BindGroup = undefined;
+            for (&groups, s.visibility_groups, self.list_buffers, 0..) |*g, own, list, i| g.* = if (i & 2 != 0) own else try d.createBindGroup(p.visibility[i % shared.list_count], &.{
                 .{ .buffer = self.view_buffer }, .{ .buffer = list },      .{ .buffer = s.instances }, .{ .buffer = s.clusters },
                 .{ .buffer = s.draws },          .{ .buffer = s.indices }, .{ .buffer = s.vertices },  .{ .buffer = s.materials },
             });
             s.wind_groups = groups;
         }
         if (p.mesh_visibility) |mv| if (s.mesh_vis_groups) |vis_groups| if (s.mesh_wind_groups == null) {
-            var groups: [2 * list_count]gpu.BindGroup = undefined;
-            for (&groups, vis_groups, self.list_buffers, 0..) |*g, own, list, i| g.* = if (i & 2 != 0) own else try d.createBindGroup(mv[i % list_count], &.{
+            var groups: [2 * shared.list_count]gpu.BindGroup = undefined;
+            for (&groups, vis_groups, self.list_buffers, 0..) |*g, own, list, i| g.* = if (i & 2 != 0) own else try d.createBindGroup(mv[i % shared.list_count], &.{
                 .{ .buffer = self.view_buffer }, .{ .buffer = list },         .{ .buffer = s.instances },       .{ .buffer = s.clusters },
                 .{ .buffer = s.draws },          .{ .buffer = s.meshlets.? }, .{ .buffer = s.meshlet_verts.? }, .{ .buffer = s.meshlet_tris.? },
                 .{ .buffer = s.vertices },       .{ .buffer = s.args },       .{ .buffer = s.materials },
@@ -713,7 +596,7 @@ pub const Renderer = struct {
     }
 
     pub fn addBakedMesh(self: *Renderer, allocator: std.mem.Allocator, mesh: baked.Mesh) !MeshId {
-        if (unsupportedTexture(mesh) != null) return error.TextureNotSquarePowerOfTwo;
+        if (mesh_layer.unsupportedTexture(mesh) != null) return error.TextureNotSquarePowerOfTwo;
         var copy: baked.Mesh = .{ .bounds = mesh.bounds, .vertices = &.{}, .indices = &.{}, .clusters = &.{}, .materials = &.{}, .textures = &.{}, .texture_data = &.{}, .voxel_levels = &.{}, .bricks = &.{}, .voxels = &.{} };
         errdefer freeMesh(allocator, copy);
         copy.vertices = try joined(allocator, baked.Vertex, mesh.vertices, mesh.part_vertices);
@@ -870,7 +753,7 @@ pub const Renderer = struct {
         var index: usize = material;
         for (self.baked.items[0..at]) |before| index += before.materials.len;
         var to: shared.Material = undefined;
-        shared.writeFinish(m.*, &to, light_unit);
+        shared.writeFinish(m.*, &to, shared.light_unit);
         const start = @offsetOf(shared.Material, "coat");
         self.device.writeBuffer(stream.materials, index * @sizeOf(shared.Material) + start, std.mem.asBytes(&to)[start..]);
     }
@@ -941,7 +824,7 @@ pub const Renderer = struct {
             environment.grade = .{};
             environment.tone_curve = .plain;
             environment.follow_scene = 0;
-            if (@backingInt(self.show) >= @backingInt(shadow.Show.colour) and @backingInt(self.show) <= @backingInt(shadow.Show.depth)) environment.exposure = @log2(light_unit * (1.0 / 1.2)) + environment.exposure_compensation;
+            if (@backingInt(self.show) >= @backingInt(shadow.Show.colour) and @backingInt(self.show) <= @backingInt(shadow.Show.depth)) environment.exposure = @log2(shared.light_unit * (1.0 / 1.2)) + environment.exposure_compensation;
         }
         const d = self.device;
         if (!self.taa.on) self.taa.cut();
@@ -1002,8 +885,8 @@ pub const Renderer = struct {
             .threshold_px = v.threshold_px,
             .near = v.near,
             .instance_total = self.activeCount(),
-            .capacity = @min(self.capacity, pair_capacity),
-            .stride = pair_capacity,
+            .capacity = @min(self.capacity, shared.pair_capacity),
+            .stride = shared.pair_capacity,
             .band = self.far.band,
             .switch_px = self.far.switch_px,
             .far_positions = stream.far_positions,
@@ -1015,7 +898,7 @@ pub const Renderer = struct {
             .wind = self.wind_now,
         }));
         d.writeBuffer(self.tone_buffer, 0, std.mem.asBytes(&shared.Tone{
-            .exposure = environment.exposureScale() * light_unit,
+            .exposure = environment.exposureScale() * shared.light_unit,
             .curve = @backingInt(environment.tone_curve),
             .follow = if (self.meter.on) environment.follow_scene else 0,
             .rate = if (self.taa.on and self.taa.last != null) Meter.rate(self.frame_seconds) else 1,
@@ -1103,7 +986,7 @@ pub const Renderer = struct {
             s.plunge = self.plunge.?.place(wave, s.settings.level, environment.seconds);
         };
         const wet = if (cascade != null) true else if (self.water) |*w| w.prepare(d, view, environment.seconds) else false;
-        if (wet and cascade == null) self.water.?.live.draw(self, frame, self.water.?.indices, self.water.?.args, self.water.?.chunks.len);
+        if (wet and cascade == null) self.water.?.live.draw(&self.passes, frame, self.water.?.indices, self.water.?.args, self.water.?.chunks.len);
         const throws = wet and cascade == null and self.water.?.live.drawn and self.water.?.live.lively and self.water.?.sea != null and self.water.?.sea.?.settings.parcels > 0;
         if (throws) {
             const w = &self.water.?;
@@ -1159,7 +1042,7 @@ pub const Renderer = struct {
             g.generate(frame);
         }
         var pass = frame.beginRenderPass(.{
-            .color = .{ .texture = targets.ids, .clear = @splat(no_id) },
+            .color = .{ .texture = targets.ids, .clear = @splat(shared.no_id) },
             .depth = .{ .texture = targets.depth },
         });
         self.label("visibility 1");
@@ -1167,7 +1050,7 @@ pub const Renderer = struct {
         try stage_layer.each(&self.extras, .depth, .{ &stage, &pass });
         if (self.canopy) |*c| c.draw(&pass, c.id_pipeline, c.id_group);
         if (grass) |g| g.draw(&pass, g.pipelines().id, g.id_group);
-        self.drawLists(&pass, 0, if (occluding) list_count else 2 * list_count);
+        self.drawLists(&pass, 0, if (occluding) shared.list_count else 2 * shared.list_count);
         self.drawFar(&pass, 0, if (occluding) 1 else 2);
         pass.end();
 
@@ -1184,7 +1067,7 @@ pub const Renderer = struct {
             self.label("select 2");
             compute.setPipeline(select_pipelines[2]);
             compute.setBindGroup(targets.select_groups[2]);
-            compute.dispatch(retest_threads / workgroup_size);
+            compute.dispatch(shared.retest_threads / workgroup_size);
             compute.end();
             self.sortFar(frame, 1);
             pass = frame.beginRenderPass(.{
@@ -1192,7 +1075,7 @@ pub const Renderer = struct {
                 .depth = .{ .texture = targets.depth, .load = .load },
             });
             self.label("visibility 2");
-            self.drawLists(&pass, list_count, 2 * list_count);
+            self.drawLists(&pass, shared.list_count, 2 * shared.list_count);
             self.drawFar(&pass, 1, 2);
             pass.end();
             self.history = current;
@@ -1320,7 +1203,7 @@ pub const Renderer = struct {
                 .{ .buffer = if (grass) |g| g.blades else stream.instances }, .{ .buffer = stream.vertices }, .{ .buffer = stream.indices },  .{ .buffer = self.taa.transforms orelse stream.draws }, .{ .texture = if (lively) |l| if (throws) self.surf.?.moves else l.flow else if (cascade != null) self.cascade.?.bodies.?[1] else rolling orelse targets.scene },
             }, .far = if (stream.far_level_count > 0) .{ .resources = .{ .{ .texture = targets.ids }, .{ .buffer = stream.instances }, .{ .buffer = stream.far_list }, .{ .buffer = stream.voxels } }, .positions = stream.far_positions } else null } else null;
             if (self.sky.planet) |p| self.taa.ball = p.motion;
-            tone_group = try self.taa.draw(d, frame, unjittered, scene, depth, environment.exposureScale() * light_unit, self.tone_pipeline, self.tone_buffer, self.meter.adapted, moving, self.frame_seconds);
+            tone_group = try self.taa.draw(d, frame, unjittered, scene, depth, environment.exposureScale() * shared.light_unit, self.tone_pipeline, self.tone_buffer, self.meter.adapted, moving, self.frame_seconds);
             if (self.taa.followed) self.label("sway");
             if (self.taa.wants_motion or self.taa.packaged()) self.label("motion");
             if (self.taa.packaged()) self.label("exposure");
@@ -1374,7 +1257,7 @@ pub const Renderer = struct {
             const pipelines = if (windy) self.wind_pipelines.?.mesh_visibility.? else mv;
             const groups = if (windy) stream.mesh_wind_groups.? else mg;
             for (from..to) |i| {
-                pass.setPipeline(pipelines[i % list_count]);
+                pass.setPipeline(pipelines[i % shared.list_count]);
                 pass.setBindGroup(groups[i]);
                 pass.drawMeshTasksIndirect(stream.args, @offsetOf(shared.Counts, "mesh") + i * 16);
             }
@@ -1382,7 +1265,7 @@ pub const Renderer = struct {
         };
         pass.setIndexBuffer(self.cluster_indices);
         for (from..to) |i| {
-            pass.setPipeline(if (windy) self.wind_pipelines.?.visibility[i % list_count] else self.visibility_pipelines[i % list_count]);
+            pass.setPipeline(if (windy) self.wind_pipelines.?.visibility[i % shared.list_count] else self.visibility_pipelines[i % shared.list_count]);
             pass.setBindGroup(if (windy) stream.wind_groups.?[i] else stream.visibility_groups[i]);
             pass.drawIndexedIndirect(stream.args, i * @sizeOf(shared.ClusterArgs));
         }
@@ -1395,7 +1278,7 @@ pub const Renderer = struct {
         self.label(if (p == 0) "far sort 1" else "far sort 2");
         compute.setPipeline(self.far_pipeline);
         compute.setBindGroup(stream.far_groups[p]);
-        compute.dispatch(if (stream.far_level_count == 0) 1 else retest_threads / workgroup_size);
+        compute.dispatch(if (stream.far_level_count == 0) 1 else shared.retest_threads / workgroup_size);
         compute.end();
     }
 
@@ -1698,7 +1581,7 @@ pub const Renderer = struct {
         const materials = try self.buildMaterials(allocator);
         const own: u32 = @intCast(self.baked_instances.items.len);
         const count = own + if (self.streamed) |w| w.capacity() else 0;
-        if (count > max_instances) return error.TooManyInstances;
+        if (count > shared.max_instances) return error.TooManyInstances;
         var more_parts: u32 = 0;
         for (self.instance_meshes.items) |entry| more_parts += moreParts(self.baked.items[entry & ~shared.moves].clusters.len);
         if (count > own) {
@@ -1712,7 +1595,7 @@ pub const Renderer = struct {
             d.writeBuffer(instances, 0, std.mem.sliceAsBytes(self.baked_instances.items));
             d.writeBuffer(instance_meshes, 0, std.mem.sliceAsBytes(self.instance_meshes.items));
         }
-        const draws = try d.createBuffer(.{ .size = list_count * pair_capacity * @sizeOf(shared.Pair), .usage = .{ .storage = true, .copy_src = true } });
+        const draws = try d.createBuffer(.{ .size = shared.list_count * shared.pair_capacity * @sizeOf(shared.Pair), .usage = .{ .storage = true, .copy_src = true } });
         const args = try d.createBuffer(.{ .size = @sizeOf(shared.Counts), .usage = .{ .storage = true, .indirect = true, .copy_src = true, .copy_dst = true } });
         if (self.stream) |old| for (old.arrays) |kind| for (kind) |a| d.destroyTexture(a);
         var s: Stream = .{
@@ -1729,7 +1612,7 @@ pub const Renderer = struct {
             .arrays = materials.arrays,
             .draws = draws,
             .args = args,
-            .retest = try d.createBuffer(.{ .size = (3 * @as(u64, count) + more_parts + 2 * list_count * pair_capacity) * 4, .usage = .{ .storage = true } }),
+            .retest = try d.createBuffer(.{ .size = (3 * @as(u64, count) + more_parts + 2 * shared.list_count * shared.pair_capacity) * 4, .usage = .{ .storage = true } }),
             .voxels = try self.upload(voxel_bytes, .{ .storage = true, .copy_src = true, .copy_dst = true }),
             .far_positions = far_positions,
             .far_list = try d.createBuffer(.{ .size = (shared.far_header + @as(u64, count)) * 4, .usage = .{ .storage = true, .copy_src = true } }),
@@ -1743,8 +1626,8 @@ pub const Renderer = struct {
             .voxel_groups = undefined,
         };
         const material = self.materialResources(&s);
-        for ([_]gpu.Buffer{ self.list_buffers[0], self.list_buffers[list_count] }) |list| d.writeBuffer(list, @offsetOf(shared.List, "far_slots"), std.mem.asBytes(&(2 * s.far_level_count)));
-        for (&s.far_groups, [_]gpu.Buffer{ self.list_buffers[0], self.list_buffers[list_count] }) |*g, p| g.* = try d.createBindGroup(self.far_pipeline, &.{
+        for ([_]gpu.Buffer{ self.list_buffers[0], self.list_buffers[shared.list_count] }) |list| d.writeBuffer(list, @offsetOf(shared.List, "far_slots"), std.mem.asBytes(&(2 * s.far_level_count)));
+        for (&s.far_groups, [_]gpu.Buffer{ self.list_buffers[0], self.list_buffers[shared.list_count] }) |*g, p| g.* = try d.createBindGroup(self.far_pipeline, &.{
             .{ .buffer = self.view_buffer }, .{ .buffer = p }, .{ .buffer = args }, .{ .buffer = s.retest }, .{ .buffer = s.far_list },
         });
         for (&s.voxel_groups, self.voxel_pipelines) |*g, pipeline|
@@ -1755,7 +1638,7 @@ pub const Renderer = struct {
                 .{ .buffer = draws },            .{ .buffer = indices }, .{ .buffer = vertices },  .{ .buffer = s.materials },
             } ++ material ++ self.sky.resources();
             const alpha = material[0..size_classes].* ++ [_]gpu.Resource{.{ .sampler = self.sampler }};
-            visibility.* = try d.createBindGroup(self.visibility_pipelines[i % list_count], if (i & 2 != 0) &(all[0..8].* ++ alpha) else all[0..visibility_opaque_bindings]);
+            visibility.* = try d.createBindGroup(self.visibility_pipelines[i % shared.list_count], if (i & 2 != 0) &(all[0..8].* ++ alpha) else all[0..visibility_opaque_bindings]);
             reference.* = try d.createBindGroup(self.reference_pipelines[i & 1], &all);
         }
         if (self.mesh_visibility) |mv| {
@@ -1817,7 +1700,7 @@ pub const Renderer = struct {
                 s.meshlets = ml_buf;
                 s.meshlet_verts = mv_buf;
                 s.meshlet_tris = mt_buf;
-                var mg: [2 * list_count]gpu.BindGroup = undefined;
+                var mg: [2 * shared.list_count]gpu.BindGroup = undefined;
                 const alpha = material[0..size_classes].* ++ [_]gpu.Resource{.{ .sampler = self.sampler }};
                 for (&mg, self.list_buffers, 0..) |*g, list, i| {
                     const base_res = [_]gpu.Resource{
@@ -1825,7 +1708,7 @@ pub const Renderer = struct {
                         .{ .buffer = draws },            .{ .buffer = ml_buf }, .{ .buffer = mv_buf },      .{ .buffer = mt_buf },
                         .{ .buffer = vertices },         .{ .buffer = args },   .{ .buffer = s.materials },
                     };
-                    g.* = try d.createBindGroup(mv[i % list_count], if (i & 2 != 0) &(base_res ++ alpha) else base_res[0..mesh_visibility_opaque_bindings]);
+                    g.* = try d.createBindGroup(mv[i % shared.list_count], if (i & 2 != 0) &(base_res ++ alpha) else base_res[0..mesh_visibility_opaque_bindings]);
                 }
                 s.mesh_vis_groups = mg;
             }
@@ -1940,7 +1823,7 @@ pub const Renderer = struct {
 
     fn gpuMaterial(m: baked.Material, r: wind.Response) shared.Material {
         var to: shared.Material = undefined;
-        shared.writeFinish(m, &to, light_unit);
+        shared.writeFinish(m, &to, shared.light_unit);
         inline for (@typeInfo(baked.Material).@"struct".field_names) |f| if (@hasField(shared.Material, f)) {
             @field(to, f) = @field(m, f);
         };
@@ -2001,14 +1884,10 @@ test "a mesh takes a part for every 8192 clusters, up to 32" {
     for ([_]usize{ 0, 1, 8192, 8193, 202_178, 262_144, 1 << 24 }, [_]u32{ 0, 0, 0, 1, 24, 31, 31 }) |clusters, more| try std.testing.expectEqual(more, moreParts(clusters));
 }
 
-fn splat(x: f32) math.Vec3 {
-    return @splat(x);
-}
-
 fn vec4(v: math.Vec3) [4]f32 {
     return .{ v[0], v[1], v[2], 0 };
 }
 
 test "shaders repeat these constants" {
-    try shared.expectMirrored("shared.slang", .{ .{ "RETEST_THREADS", retest_threads }, .{ "WALK_LANES", walk_lanes }, .{ "PART_CLUSTERS", part_clusters }, .{ "NO_ID", no_id }, .{ "VOXEL_BASE", voxel_base }, .{ "TERRAIN_ID", terrain_id }, .{ "CANOPY_ID", canopy_id }, .{ "GRASS_ID", grass_id }, .{ "SLOT_BIT", @ctz(@as(u32, max_instances)) } });
+    try shared.expectMirrored("shared.slang", .{ .{ "WALK_LANES", walk_lanes }, .{ "PART_CLUSTERS", part_clusters } });
 }

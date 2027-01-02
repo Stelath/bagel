@@ -4,8 +4,10 @@ test {
     _ = @import("platform/input.zig");
     _ = @import("walker.zig");
     _ = @import("render/bakedlight.zig");
+    _ = @import("render/bend.zig");
     _ = @import("render/between.zig");
     _ = @import("render/canopy.zig");
+    _ = @import("render/cascade.zig");
     _ = @import("render/clouds.zig");
     _ = @import("render/cull.zig");
     _ = @import("render/environment.zig");
@@ -24,7 +26,9 @@ test {
     _ = @import("render/breaker.zig");
     _ = @import("render/plunge.zig");
     _ = @import("render/lod.zig");
+    _ = @import("render/live.zig");
     _ = @import("render/lookouts.zig");
+    _ = @import("render/planet.zig");
     _ = @import("render/steady.zig");
     _ = @import("render/mesh.zig");
     _ = @import("render/rays.zig");
@@ -35,6 +39,7 @@ test {
     _ = @import("render/taa.zig");
     _ = @import("render/shadow.zig");
     _ = @import("render/terrain.zig");
+    _ = @import("render/view.zig");
     _ = @import("render/water.zig");
     _ = @import("render/sea.zig");
     _ = @import("render/wind.zig");

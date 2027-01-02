@@ -145,6 +145,24 @@ pub const FarLevel = extern struct {
     wind: [4]f32,
 };
 
+pub const list_count = 4;
+
+pub const pair_capacity = 1 << 20;
+
+comptime {
+    std.debug.assert(list_count * pair_capacity <= 1 << 25);
+}
+
+pub const no_id = 0xffff_ffff;
+pub const voxel_base = 1 << 29;
+pub const terrain_id = 0xffff_fffe;
+pub const canopy_id = 0xffff_fffd;
+pub const grass_id = 0xf800_0000;
+
+pub const max_instances = 1 << 23;
+pub const retest_threads = 65536;
+pub const light_unit = 1024;
+
 pub const far_slots = 512;
 pub const far_header = 4 * far_slots;
 pub const far_records = 4 * (far_slots / 2);
@@ -474,7 +492,7 @@ fn number(text: []const u8) !f64 {
 }
 
 test "shaders repeat these constants" {
-    try expectMirrored("shared.slang", .{ .{ "FAR_SLOTS", far_slots }, .{ "BEATS", beats }, .{ "BEAT_KINDS", beat_kinds }, .{ "CLUSTER_MASK", cluster_mask }, .{ "MOVES", moves } });
+    try expectMirrored("shared.slang", .{ .{ "NO_ID", no_id }, .{ "VOXEL_BASE", voxel_base }, .{ "TERRAIN_ID", terrain_id }, .{ "CANOPY_ID", canopy_id }, .{ "GRASS_ID", grass_id }, .{ "SLOT_BIT", @ctz(@as(u32, max_instances)) }, .{ "RETEST_THREADS", retest_threads }, .{ "FAR_SLOTS", far_slots }, .{ "BEATS", beats }, .{ "BEAT_KINDS", beat_kinds }, .{ "CLUSTER_MASK", cluster_mask }, .{ "MOVES", moves } });
     try expectMirrored("sky.slang", .{ .{ "MAX_LAMPS", max_lamps }, .{ "MAX_DUST", max_dust } });
     try expectMirrored("voxel_mesh.metal", .{.{ "FAR_SLOTS", far_slots }});
     inline for (.{ .{ "voxel_mesh.metal", &.{ "VOXEL_BASE", "FAR_PIECE" } }, .{ "visibility_mesh.metal", &.{"CLUSTER_MASK"} }, .{ "wind.metal", &.{ "PI", "GUST_CELL", "GUST_PERIOD", "BEND", "GUST_HEIGHT", "BRANCH", "BRANCH_REACH", "FLUTTER", "TWIG", "UNREST", "BOUGH_UNREST", "LIMB_SWAY", "LIMB_STREAM", "LULL", "PUFFS", "LIMB_USUAL", "BOB_MOST", "LIMP", "BEATS" } } }) |mesh| inline for (mesh[1]) |name| {
@@ -483,110 +501,31 @@ test "shaders repeat these constants" {
 }
 
 test "layouts match slangc's reflection" {
-    inline for (.{ "metal", "spirv", "wgsl" }) |format| {
-        const cull = try parse("cull", format);
-        defer cull.deinit();
-        try expectLayout(Camera, cull.value, "camera");
-        try expectLayout(Instance, cull.value, "instances");
-        try expectLayout(DrawArgs, cull.value, "args");
-        const select = try parse("select", format);
-        defer select.deinit();
-        try expectLayout(View, select.value, "view");
-        try expectLayout(Occlusion, select.value, "occlusion");
-        try expectLayout(BakedMesh, select.value, "meshes");
-        try expectLayout(Selectable, select.value, "clusters");
-        try expectLayout(Pair, select.value, "draws");
-        try expectLayout(Counts, select.value, "counts");
-        const visibility = try parse("visibility", format);
-        defer visibility.deinit();
-        try expectLayout(List, visibility.value, "list");
-        try expectLayout(FoliageVertex, visibility.value, "vertices");
-        try expectLayout(Cluster, visibility.value, "clusters");
-        try expectLayout(Material, visibility.value, "materials");
-        const pyramid = try parse("pyramid", format);
-        defer pyramid.deinit();
-        try expectLayout(PyramidLevel, pyramid.value, "level");
-        const voxel = try parse("voxel", format);
-        defer voxel.deinit();
-        try expectLayout(View, voxel.value, "view");
-        const resolve = try parse("resolve", format);
-        defer resolve.deinit();
-        try expectLayout(Sky, resolve.value, "sky");
-        try expectLayout(@import("shadow.zig").Params, resolve.value, "shadow");
-        const planet = try parse("planet", format);
-        defer planet.deinit();
-        try expectLayout(@import("planet.zig").World, planet.value, "world");
-        const atmosphere = try parse("atmosphere", format);
-        defer atmosphere.deinit();
-        try expectLayout(Air, atmosphere.value, "params");
-        const bakedlight = try parse("bakedlight", format);
-        defer bakedlight.deinit();
-        try expectLayout(@import("bakedlight.zig").Uniform, bakedlight.value, "baked");
-        const probe = try parse("skyprobe", format);
-        defer probe.deinit();
-        try expectLayout(Probe, probe.value, "probes");
-        const tone = try parse("tone", format);
-        defer tone.deinit();
-        try expectLayout(Tone, tone.value, "tone");
-        const blur = try parse("blur", format);
-        defer blur.deinit();
-        try expectLayout(Lens, blur.value, "lens");
-        const taa = try parse("taa", format);
-        defer taa.deinit();
-        try expectLayout(Taa, taa.value, "taa");
-        const terrain = try parse("terrain", format);
-        defer terrain.deinit();
-        const t = @import("terrain.zig");
-        try expectLayout(View, terrain.value, "view");
-        try expectLayout(t.Uniform, terrain.value, "terrain");
-        try expectLayout(t.Patch, terrain.value, "patches");
-        try expectLayout(t.GroundUniform, terrain.value, "ground");
-        const bend = try parse("bend", format);
-        defer bend.deinit();
-        try expectLayout(@import("bend.zig").Uniform, bend.value, "bent");
-        const rig = try parse("rig", format);
-        defer rig.deinit();
-        try expectLayout(baked.rigged.Stance, rig.value, "stance");
-        const canopy = try parse("canopy", format);
-        defer canopy.deinit();
-        try expectLayout(View, canopy.value, "view");
-        try expectLayout(t.Uniform, canopy.value, "terrain");
-        try expectLayout(t.Patch, canopy.value, "patches");
-        const grassgen = try parse("grassgen", format);
-        defer grassgen.deinit();
-        try expectLayout(@import("grass.zig").Params, grassgen.value, "grass");
-        try expectLayout(@import("grass.zig").Tile, grassgen.value, "tiles");
-        const gi = try parse("gi", format);
-        defer gi.deinit();
-        try expectLayout(Gi, gi.value, "params");
-        const rooms = try parse("roomlight", format);
-        defer rooms.deinit();
-        try expectLayout(Rooms, rooms.value, "params");
-        const terrain_shadow = try parse("terrainshadow", format);
-        defer terrain_shadow.deinit();
-        try expectLayout(@import("shadow.zig").Sweep, terrain_shadow.value, "sweep");
-        const water = try parse("water", format);
-        defer water.deinit();
-        try expectLayout(View, water.value, "view");
-        try expectLayout(@import("water.zig").Uniform, water.value, "water");
-        const cascade = try parse("cascadeflow", format);
-        defer cascade.deinit();
-        try expectLayout(@import("cascade.zig").Uniform, cascade.value, "b");
-        const falls = try parse("falls", format);
-        defer falls.deinit();
-        try expectLayout(@import("falls.zig").Uniform, falls.value, "falls");
-        const sea = try parse("sea", format);
-        defer sea.deinit();
-        try expectLayout(@import("sea.zig").Uniform, sea.value, "sea");
-        const sides = try parse("livesides", format);
-        defer sides.deinit();
-        try expectLayout(@import("live.zig").Uniform, sides.value, "live");
-        try expectLayout(@import("live.zig").Cell, sides.value, "from");
-    }
+    try expectLayouts("cull", .{ .{ Camera, "camera" }, .{ Instance, "instances" }, .{ DrawArgs, "args" } });
+    try expectLayouts("select", .{ .{ View, "view" }, .{ Occlusion, "occlusion" }, .{ BakedMesh, "meshes" }, .{ Selectable, "clusters" }, .{ Pair, "draws" }, .{ Counts, "counts" } });
+    try expectLayouts("visibility", .{ .{ List, "list" }, .{ FoliageVertex, "vertices" }, .{ Cluster, "clusters" }, .{ Material, "materials" } });
+    try expectLayouts("pyramid", .{.{ PyramidLevel, "level" }});
+    try expectLayouts("voxel", .{.{ View, "view" }});
+    try expectLayouts("resolve", .{.{ Sky, "sky" }});
+    try expectLayouts("atmosphere", .{.{ Air, "params" }});
+    try expectLayouts("skyprobe", .{.{ Probe, "probes" }});
+    try expectLayouts("tone", .{.{ Tone, "tone" }});
+    try expectLayouts("blur", .{.{ Lens, "lens" }});
+    try expectLayouts("taa", .{.{ Taa, "taa" }});
+    try expectLayouts("terrain", .{.{ View, "view" }});
+    try expectLayouts("rig", .{.{ baked.rigged.Stance, "stance" }});
+    try expectLayouts("canopy", .{.{ View, "view" }});
+    try expectLayouts("gi", .{.{ Gi, "params" }});
+    try expectLayouts("roomlight", .{.{ Rooms, "params" }});
+    try expectLayouts("water", .{.{ View, "view" }});
 }
 
-fn parse(comptime shader: []const u8, comptime format: []const u8) !std.json.Parsed(std.json.Value) {
-    return std.json.parseFromSlice(std.json.Value, std.testing.allocator, @embedFile("reflection/" ++ shader ++ "/" ++ format), .{});
+pub fn expectLayouts(comptime shader: []const u8, comptime rows: anytype) !void {
+    inline for (.{ "metal", "spirv", "wgsl" }) |format| {
+        const reflection = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, @embedFile("reflection/" ++ shader ++ "/" ++ format), .{});
+        defer reflection.deinit();
+        inline for (rows) |row| try expectLayout(row[0], reflection.value, row[1]);
+    }
 }
 
 pub fn expectLayout(comptime T: type, reflection: std.json.Value, parameter: []const u8) !void {

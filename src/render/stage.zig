@@ -6,8 +6,10 @@ const shadow = @import("shadow.zig");
 const Environment = @import("environment.zig").Environment;
 const sky = @import("sky.zig");
 const render = @import("renderer.zig");
+const View = @import("view.zig").View;
 const Rooms = @import("rooms.zig").Rooms;
 const glazing_layer = @import("glazing.zig");
+const Passes = @import("passes.zig").Passes;
 
 pub const Extras = @import("packages").Extras;
 
@@ -22,7 +24,7 @@ pub const Stage = struct {
     allocator: std.mem.Allocator,
     view: lod.View,
     ray: [3]math.Vec3,
-    unjittered: render.View,
+    unjittered: View,
     size: [2]u32,
     seconds: f32,
     shutter: f32,
@@ -54,17 +56,6 @@ pub const Stage = struct {
 
     pub fn moveMarks(s: *Stage, squares: [2][4]f32) void {
         s.renderer.terrain.?.moveMarks(s.device, squares);
-    }
-};
-
-pub const Passes = struct {
-    names: [128][]const u8 = undefined,
-    count: usize = 0,
-
-    pub fn label(p: *Passes, name: []const u8) void {
-        if (p.count == p.names.len) return;
-        p.names[p.count] = name;
-        p.count += 1;
     }
 };
 

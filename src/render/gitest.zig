@@ -4,6 +4,7 @@ const gpu = @import("../gpu.zig");
 const math = @import("math");
 const format = @import("world_format");
 const render = @import("renderer.zig");
+const View = @import("view.zig").View;
 const shared = @import("shared.zig");
 const sky = @import("sky.zig");
 const gi = @import("gi.zig");
@@ -221,7 +222,7 @@ pub const GiTest = struct {
         self.index = 0;
     }
 
-    fn view(self: *const GiTest) render.View {
+    fn view(self: *const GiTest) View {
         const walked: f32 = if (self.step == .walk) @as(f32, @floatFromInt(self.index)) * walk_step else 0;
         const move: math.Vec3 = .{ walked, 0, 0 };
         return .init(self.device.size(), eye + move, target + move, std.math.pi / 3.0, 0.1);

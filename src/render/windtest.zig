@@ -3,6 +3,7 @@ const baked = @import("baked");
 const gpu = @import("../gpu.zig");
 const math = @import("math");
 const render = @import("renderer.zig");
+const View = @import("view.zig").View;
 const sky = @import("sky.zig");
 const taa = @import("taa.zig");
 const wind = @import("wind.zig");
@@ -239,11 +240,11 @@ pub const WindTest = struct {
 
     const end_seconds = start_seconds + 100;
 
-    fn view(self: *const WindTest) render.View {
+    fn view(self: *const WindTest) View {
         const size = self.device.size();
         switch (self.step) {
             .reference, .single, .windy => {
-                const v: render.View = .init(size, .{ 0, eye_height, bar_distance }, .{ 0, eye_height, 0 }, fov_y, 0.1);
+                const v: View = .init(size, .{ 0, eye_height, bar_distance }, .{ 0, eye_height, 0 }, fov_y, 0.1);
                 if (self.step != .reference) return v;
                 const k: f32 = @floatFromInt(if (self.sums.len == 0) 0 else self.sums[self.sums.len - 1]);
                 return taa.jittered(v, size, .{ (@mod(k, 4) + 0.5) / 4 - 0.5, (@floor(k / 4) + 0.5) / 4 - 0.5 });
@@ -252,7 +253,7 @@ pub const WindTest = struct {
             .shade_still, .shade_wind => return shadeView(size),
             else => {
                 const c = cameras[if (self.step == .culled or self.step == .unculled) self.camera else 0];
-                var v: render.View = .init(size, c[0], c[1], std.math.pi / 3.0, 0.1);
+                var v: View = .init(size, c[0], c[1], std.math.pi / 3.0, 0.1);
                 if (self.step == .unculled) v.lod.planes = @splat(.{ 0, 0, 0, 1 });
                 return v;
             },
@@ -438,7 +439,7 @@ fn sunAcross() math.Vec3 {
     return math.normalize(.{ l[0], 0, l[2] });
 }
 
-fn cardView(size: [2]u32) render.View {
+fn cardView(size: [2]u32) View {
     const target = card_at + math.Vec3{ 0, card_size / 4, 0 };
     return .init(size, target + sunAcross() * @as(math.Vec3, @splat(card_distance)), target, std.math.pi / 3.0, 0.1);
 }
@@ -462,7 +463,7 @@ fn shadeAt(side: f32) math.Vec3 {
     return wall_at + math.normalize(math.cross(sunAcross(), .{ 0, 1, 0 })) * @as(math.Vec3, @splat(side * shade_apart));
 }
 
-fn shadeView(size: [2]u32) render.View {
+fn shadeView(size: [2]u32) View {
     return .init(size, wall_at + sunAcross() * @as(math.Vec3, @splat(card_distance / 2)), wall_at, std.math.pi / 3.0, 0.1);
 }
 
@@ -483,7 +484,7 @@ fn lightOf(t: [4]f16) f64 {
     return 0.2126 * @as(f32, t[0]) + 0.7152 * @as(f32, t[1]) + 0.0722 * @as(f32, t[2]);
 }
 
-fn boxOf(v: render.View, size: [2]u32, middle: math.Vec3, across: math.Vec3, up: f32) [4]u32 {
+fn boxOf(v: View, size: [2]u32, middle: math.Vec3, across: math.Vec3, up: f32) [4]u32 {
     var box: [4]u32 = .{ size[0], size[1], 0, 0 };
     for ([_]f32{ -1, 1 }) |sx| for ([_]f32{ -1, 1 }) |sy| {
         const p = middle + across * @as(math.Vec3, @splat(sx)) + math.Vec3{ 0, sy * up, 0 };

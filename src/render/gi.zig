@@ -4,6 +4,7 @@ const steps = @import("../steps.zig");
 const math = @import("math");
 const shared = @import("shared.zig");
 const render = @import("renderer.zig");
+const View = @import("view.zig").View;
 const terrain = @import("terrain.zig");
 const Environment = @import("environment.zig").Environment;
 const Rooms = @import("rooms.zig").Rooms;
@@ -223,7 +224,7 @@ pub const Clipmap = struct {
         if (c.rooms) |*r| for (spheres) |s| r.near.touch(.{ s[0], s[1], s[2] }, s[3]);
     }
 
-    pub fn draw(c: *Clipmap, allocator: std.mem.Allocator, r: *render.Renderer, frame: *gpu.Frame, view: render.View, unjittered: render.View, e: Environment) !void {
+    pub fn draw(c: *Clipmap, allocator: std.mem.Allocator, r: *render.Renderer, frame: *gpu.Frame, view: View, unjittered: View, e: Environment) !void {
         const d = r.device;
         c.built_last = 0;
         if (!r.gi.enabled) {
@@ -394,7 +395,7 @@ pub const Clipmap = struct {
         const slot = c.frame & 1;
         const rooms = if (r.gi.rooms or open) if (c.rooms) |*x| x else null else null;
         if (rooms) |x| {
-            const sun = e.sunLight(0)[1] / render.light_unit;
+            const sun = e.sunLight(0)[1] / shared.light_unit;
             if (open) try x.near.leaveOut(r, c.grid, sun) else try x.near.draw(r, frame, eye, c.grid, sun, relit, rays != null);
             x.lookouts.draw(r, frame, size, g.tile);
         }
@@ -467,7 +468,7 @@ pub const Clipmap = struct {
         c.share = if (c.baked) |*b| if (r.gi.enabled and r.gi.baked and !c.traces(r.gi)) b.weigh(r.device, e, r.sky.clouds) else 0 else 0;
     }
 
-    fn drawBaked(c: *Clipmap, r: *render.Renderer, frame: *gpu.Frame, view: render.View, size: [2]u32, e: Environment) !void {
+    fn drawBaked(c: *Clipmap, r: *render.Renderer, frame: *gpu.Frame, view: View, size: [2]u32, e: Environment) !void {
         const factor = c.spacing(r.gi, size);
         var g = std.mem.zeroes(shared.Gi);
         g.size = .{ @floatFromInt(std.math.divCeil(u32, size[0], factor) catch unreachable), @floatFromInt(std.math.divCeil(u32, size[1], factor) catch unreachable) };

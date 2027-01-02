@@ -2,7 +2,7 @@ const std = @import("std");
 const gpu = @import("../gpu.zig");
 const math = @import("math");
 const shared = @import("shared.zig");
-const render = @import("renderer.zig");
+const view_layer = @import("view.zig");
 const environment = @import("environment.zig");
 const Environment = environment.Environment;
 const Eyes = @import("eyes.zig").Eyes;
@@ -125,7 +125,7 @@ pub const Lens = struct {
         self.eyes.sum_groups = .{};
     }
 
-    pub fn prepare(self: *Lens, d: *gpu.Device, view: render.View, proj_px: f32, e: Environment, size: [2]u32, seconds: f32, cut: bool) !void {
+    pub fn prepare(self: *Lens, d: *gpu.Device, view: view_layer.View, proj_px: f32, e: Environment, size: [2]u32, seconds: f32, cut: bool) !void {
         const l = e.lens;
         const g = e.grade;
         const out = d.size();
@@ -134,12 +134,12 @@ pub const Lens = struct {
         const sun = e.sunDirection();
         const ray = view.ray;
         const ahead = math.dot(ray[2], sun);
-        const light = e.sunLight(@max(view.lod.eye[1], 0)) * @as(math.Vec3, @splat(1.0 / @as(f32, render.light_unit)));
+        const light = e.sunLight(@max(view.lod.eye[1], 0)) * @as(math.Vec3, @splat(1.0 / @as(f32, shared.light_unit)));
         const disc = light / @as(math.Vec3, @splat(std.math.pi * sun_radius * sun_radius));
         const shown = @min(1, 30000 / @max(@reduce(.Max, disc), 1e-6));
         const spread_by = l.glare * (if (view.wide() == 0) @max(ahead, 0) else 0.5 + 0.5 * ahead) * sun_spread;
         const scattered = light * @as(math.Vec3, @splat(spread_by));
-        const forward = if (view.wide() == 0) @max(ahead, 1e-6) else @max(render.bent(view.wide(), std.math.acos(std.math.clamp(ahead, -1, 1)), ahead), 1e-6);
+        const forward = if (view.wide() == 0) @max(ahead, 1e-6) else @max(view_layer.bent(view.wide(), std.math.acos(std.math.clamp(ahead, -1, 1)), ahead), 1e-6);
         const x = math.dot(ray[0], sun) / math.dot(ray[0], ray[0]) / forward;
         const y = math.dot(ray[1], sun) / math.dot(ray[1], ray[1]) / forward;
         const half_px = proj_px / 2;

@@ -7,7 +7,7 @@ const water = @import("water.zig");
 const live_water = @import("live.zig");
 const Live = live_water.Live;
 const plunge = @import("plunge.zig");
-const View = @import("renderer.zig").View;
+const View = @import("view.zig").View;
 
 pub const Settings = struct {
     pub const Plunge = plunge.Settings;
@@ -534,4 +534,8 @@ test "the grid follows the picture's pixels and the error allowed, and covers th
             try std.testing.expect(@as(f32, @floatFromInt(m.lots[1] * lot)) >= m.finer * (rings[0] + rings[1] + rings[2]) - 0.1);
         }
     }
+}
+
+test "layouts match slangc's reflection" {
+    try @import("shared.zig").expectLayouts("sea", .{.{ Uniform, "sea" }});
 }

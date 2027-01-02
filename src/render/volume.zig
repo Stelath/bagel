@@ -1,6 +1,6 @@
 const std = @import("std");
 const gpu = @import("../gpu.zig");
-const render = @import("renderer.zig");
+const Passes = @import("passes.zig").Passes;
 const shared = @import("shared.zig");
 const flow = @import("flow.zig");
 
@@ -31,11 +31,11 @@ pub const Grid = struct {
         for (self.uniforms) |u| d.destroyBuffer(u);
     }
 
-    pub fn spread(self: *const Grid, d: *gpu.Device, frame: *gpu.Frame, r: *render.Renderer, cell: f32, moved: ?[3]f32, kept: [3]f32, pairs: u32) void {
+    pub fn spread(self: *const Grid, d: *gpu.Device, frame: *gpu.Frame, passes: *Passes, cell: f32, moved: ?[3]f32, kept: [3]f32, pairs: u32) void {
         for (self.uniforms, 0..) |u, i| {
             const by: [3]f32 = if (i == 0) moved orelse @splat(0) else @splat(0);
             d.writeBuffer(u, 0, std.mem.asBytes(&Round{ .size = self.size ++ .{@intFromBool(i == 0 and moved == null)}, .moved = by ++ .{cell}, .lost = kept ++ .{@as(f32, @floatFromInt(i % 2))} }));
         }
-        for (0..2 * pairs) |k| flow.run(frame, r, "volume light", self.pipeline, self.groups[if (k == 0) 0 else 1 + (k + 1) % 2], (self.size[0] * self.size[1] * self.size[2] + 63) / 64);
+        for (0..2 * pairs) |k| flow.run(frame, passes, "volume light", self.pipeline, self.groups[if (k == 0) 0 else 1 + (k + 1) % 2], (self.size[0] * self.size[1] * self.size[2] + 63) / 64);
     }
 };

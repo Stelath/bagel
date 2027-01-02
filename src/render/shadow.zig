@@ -4,6 +4,7 @@ const math = @import("math");
 const baked = @import("baked");
 const shared = @import("shared.zig");
 const render = @import("renderer.zig");
+const view_layer = @import("view.zig");
 const Terrain = @import("terrain.zig").Terrain;
 const Environment = @import("environment.zig").Environment;
 const wind = @import("wind.zig");
@@ -147,8 +148,8 @@ pub fn square(l: math.Vec3, eye: math.Vec3, k: usize, reach: Reach, low: f32, hi
     return .{ .view_proj = m, .centre = centre, .radius = r, .texel = 2 * r / resolution, .depth = depth, .x = x, .y = y };
 }
 
-fn region(view: render.View, back: f32, margin: f32) [6]math.Vec4 {
-    if (view.wide() != 0) return render.everywhere;
+fn region(view: view_layer.View, back: f32, margin: f32) [6]math.Vec4 {
+    if (view.wide() != 0) return view_layer.everywhere;
     const f = view.ray[2];
     const apex = view.lod.eye - f * splat(back);
     const c = corners(view, 1 + margin);
@@ -163,7 +164,7 @@ fn region(view: render.View, back: f32, margin: f32) [6]math.Vec4 {
     return planes;
 }
 
-fn corners(view: render.View, widen: f32) [4]math.Vec3 {
+fn corners(view: view_layer.View, widen: f32) [4]math.Vec3 {
     const a = view.ray[0] * splat(widen);
     const b = view.ray[1] * splat(widen);
     const f = view.ray[2];
@@ -175,8 +176,8 @@ fn blowing(r: *const render.Renderer) shared.Wind {
     return .{};
 }
 
-fn holds(planes: [6]math.Vec4, view: render.View) bool {
-    if (view.wide() != 0) return std.meta.eql(planes, render.everywhere);
+fn holds(planes: [6]math.Vec4, view: view_layer.View) bool {
+    if (view.wide() != 0) return std.meta.eql(planes, view_layer.everywhere);
     for (planes[0..5]) |p| if (math.dot(math.xyz(p), view.lod.eye) + p[3] < 0) return false;
     for (planes[0..4]) |p| for (corners(view, 1)) |c| if (math.dot(math.xyz(p), c) < 0) return false;
     return true;
@@ -192,7 +193,7 @@ pub const Stats = struct {
 
     pub fn of(counts: shared.Counts) Stats {
         var s: Stats = .{ .instances = counts.instances };
-        for (counts.lists[0..render.list_count]) |a| {
+        for (counts.lists[0..shared.list_count]) |a| {
             s.pairs += a.draw.instance_count;
             s.triangles += a.triangles;
             s.overflow = s.overflow or a.pairs > pair_capacity;
@@ -208,8 +209,8 @@ pub const Stats = struct {
 pub const Cascades = struct {
     fine_casters: bool = false,
     reach: Reach = .{},
-    lists: [render.list_count]gpu.RenderPipeline,
-    windy_lists: ?[render.list_count]gpu.RenderPipeline = null,
+    lists: [shared.list_count]gpu.RenderPipeline,
+    windy_lists: ?[shared.list_count]gpu.RenderPipeline = null,
     voxels: [2]gpu.RenderPipeline,
     sweep: gpu.ComputePipeline,
     layer: gpu.RenderPipeline,
@@ -236,7 +237,7 @@ pub const Cascades = struct {
         instances: gpu.Buffer,
         select: [2 * cascade_count][2]gpu.BindGroup,
         far: [2 * cascade_count]gpu.BindGroup,
-        lists: [cascade_count][render.list_count]gpu.BindGroup,
+        lists: [cascade_count][shared.list_count]gpu.BindGroup,
         voxels: [cascade_count][2]gpu.BindGroup,
     };
 
@@ -312,8 +313,8 @@ pub const Cascades = struct {
         return c;
     }
 
-    fn casters(d: *gpu.Device, module: gpu.ShaderModule) ![render.list_count]gpu.RenderPipeline {
-        var lists: [render.list_count]gpu.RenderPipeline = undefined;
+    fn casters(d: *gpu.Device, module: gpu.ShaderModule) ![shared.list_count]gpu.RenderPipeline {
+        var lists: [shared.list_count]gpu.RenderPipeline = undefined;
         for (&lists, 0..) |*p, i| {
             const alpha_tested = i & 2 != 0;
             p.* = try d.createRenderPipeline(.{
@@ -395,7 +396,7 @@ pub const Cascades = struct {
         return k + 1 < cascade_count and stale[k + 1] and kept[k + 1].?.finer > 0 and kept[k + 1].?.turn < kept[k].?.turn;
     }
 
-    pub fn draw(c: *Cascades, r: *render.Renderer, frame: *gpu.Frame, view: render.View, e: Environment) !void {
+    pub fn draw(c: *Cascades, r: *render.Renderer, frame: *gpu.Frame, view: view_layer.View, e: Environment) !void {
         const d = r.device;
         const l = e.sunDirection();
         const size = r.targets.?.size;
@@ -425,7 +426,7 @@ pub const Cascades = struct {
         d.writeBuffer(r.sky.shadows.params, 0, std.mem.asBytes(&p));
     }
 
-    fn drawCascades(c: *Cascades, r: *render.Renderer, frame: *gpu.Frame, view: render.View, l: math.Vec3, p: *Params) !void {
+    fn drawCascades(c: *Cascades, r: *render.Renderer, frame: *gpu.Frame, view: view_layer.View, l: math.Vec3, p: *Params) !void {
         const st = r.stream.?;
         const blows = blowing(r);
         if (wind.on(blows) and c.windy_lists == null) c.windy_lists = try casters(r.device, try r.device.createShaderModule(@embedFile("shaders/visibility_wind")));
@@ -464,7 +465,7 @@ pub const Cascades = struct {
         }
     }
 
-    fn drawOne(c: *Cascades, r: *render.Renderer, frame: *gpu.Frame, view: render.View, l: math.Vec3, k: usize, s: Square) !void {
+    fn drawOne(c: *Cascades, r: *render.Renderer, frame: *gpu.Frame, view: view_layer.View, l: math.Vec3, k: usize, s: Square) !void {
         const d = r.device;
         const st = r.stream.?;
         const blows = blowing(r);
@@ -554,7 +555,7 @@ pub const Cascades = struct {
             r.label(label[0]);
             compute.setPipeline(r.far_pipeline);
             compute.setBindGroup(groups.far[i]);
-            compute.dispatch(render.retest_threads / 64);
+            compute.dispatch(shared.retest_threads / 64);
             compute.end();
         }
         var pass = frame.beginRenderPass(.{ .color = null, .depth = .{ .texture = depth, .layer = layer } });
@@ -591,7 +592,7 @@ pub const Cascades = struct {
     fn build(c: *Cascades, r: *render.Renderer) !void {
         const d = r.device;
         const st = r.stream.?;
-        const draws = try d.createBuffer(.{ .size = render.list_count * pair_capacity * @sizeOf(shared.Pair), .usage = .{ .storage = true } });
+        const draws = try d.createBuffer(.{ .size = shared.list_count * pair_capacity * @sizeOf(shared.Pair), .usage = .{ .storage = true } });
         const far_list = try d.createBuffer(.{ .size = (shared.far_header + @as(u64, st.instance_count)) * 4, .usage = .{ .storage = true } });
         var g: Groups = .{ .instances = st.instances, .select = undefined, .far = undefined, .lists = undefined, .voxels = undefined };
         for (0..2 * cascade_count) |i| {
@@ -784,7 +785,7 @@ test "what moves touches the cascades that draw it, and what stands still in the
 test "a region holds the view it was made from, a small turn, and not a large one" {
     const size: [2]u32 = .{ 1920, 1080 };
     const eye: math.Vec3 = .{ 5, 2, 7 };
-    const v = render.View.init(size, eye, eye + math.Vec3{ 0, 0, -1 }, std.math.pi / 3.0, 0.1);
+    const v = view_layer.View.init(size, eye, eye + math.Vec3{ 0, 0, -1 }, std.math.pi / 3.0, 0.1);
     const planes = region(v, 1, 0.1);
     try std.testing.expect(holds(planes, v));
     const turn = struct {
@@ -792,9 +793,9 @@ test "a region holds the view it was made from, a small turn, and not a large on
             return .{ @sin(angle), 0, -@cos(angle) };
         }
     }.by;
-    try std.testing.expect(holds(planes, render.View.init(size, eye, eye + turn(0.02), std.math.pi / 3.0, 0.1)));
-    try std.testing.expect(!holds(planes, render.View.init(size, eye, eye + turn(0.3), std.math.pi / 3.0, 0.1)));
-    try std.testing.expect(!holds(planes, render.View.init(size, eye + math.Vec3{ 0, 0, 2 }, eye + math.Vec3{ 0, 0, 1 }, std.math.pi / 3.0, 0.1)));
+    try std.testing.expect(holds(planes, view_layer.View.init(size, eye, eye + turn(0.02), std.math.pi / 3.0, 0.1)));
+    try std.testing.expect(!holds(planes, view_layer.View.init(size, eye, eye + turn(0.3), std.math.pi / 3.0, 0.1)));
+    try std.testing.expect(!holds(planes, view_layer.View.init(size, eye + math.Vec3{ 0, 0, 2 }, eye + math.Vec3{ 0, 0, 1 }, std.math.pi / 3.0, 0.1)));
 }
 
 test "in the wind the finest cascade is drawn every frame, or every second, and none of the others is forgotten" {
@@ -820,8 +821,8 @@ test "in the wind the finest cascade is drawn every frame, or every second, and 
 }
 
 test "a head that leans turns the picture and its rays alike" {
-    const level = render.View.init(.{ 1000, 1000 }, @splat(0), .{ 0, 0, -1 }, std.math.pi / 2.0, 0.1);
-    const leant = render.View.tilted(.{ 1000, 1000 }, @splat(0), .{ 0, 0, -1 }, .{ -1, 0, 0 }, std.math.pi / 2.0, 0.1);
+    const level = view_layer.View.init(.{ 1000, 1000 }, @splat(0), .{ 0, 0, -1 }, std.math.pi / 2.0, 0.1);
+    const leant = view_layer.View.tilted(.{ 1000, 1000 }, @splat(0), .{ 0, 0, -1 }, .{ -1, 0, 0 }, std.math.pi / 2.0, 0.1);
     try std.testing.expectApproxEqAbs(0, math.length(leant.ray[1] + level.ray[0]), 1e-6);
     const at = math.mulVec(leant.view_proj, .{ -0.5, 0, -1, 1 });
     try std.testing.expectApproxEqAbs(@as(f32, 0.5), at[1] / at[3], 1e-6);
@@ -829,4 +830,9 @@ test "a head that leans turns the picture and its rays alike" {
 
 test "shaders repeat these constants" {
     try shared.expectMirrored("shadow.slang", .{ .{ "CASCADES", cascade_count }, .{ "EDGE", edge_texels } });
+}
+
+test "layouts match slangc's reflection" {
+    try shared.expectLayouts("resolve", .{.{ Params, "shadow" }});
+    try shared.expectLayouts("terrainshadow", .{.{ Sweep, "sweep" }});
 }

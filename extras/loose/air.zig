@@ -96,8 +96,8 @@ pub const Air = struct {
     pub fn blow(self: *Air, s: *bagel.Stage, before: gpu.Buffer, depth: gpu.Texture, depth_new: bool, solids: gpu.Buffer) !void {
         if (self.step_group == null or depth_new)
             self.step_group = try s.device.createBindGroup(self.step, &.{ .{ .buffer = self.uniform }, .{ .buffer = before }, .{ .texture = depth }, .{ .buffer = solids }, .{ .texture = self.air }, .{ .sampler = self.sampler }, .{ .buffer = self.handed }, .{ .texture = self.next }, .{ .texture = self.thick } });
-        flow.run(s.frame, s.renderer, "air step", self.step, self.step_group.?, cells / 64);
-        self.projection.draw(s.frame, s.renderer, cells, "air pressure");
+        flow.run(s.frame, s.passes, "air step", self.step, self.step_group.?, cells / 64);
+        self.projection.draw(s.frame, s.passes, cells, "air pressure");
         self.row.fresh = 0;
     }
 
@@ -113,8 +113,8 @@ pub const Air = struct {
             self.frost_groups = frosts;
         }
         const k = @intFromBool(s.weather);
-        flow.run(s.frame, s.renderer, "air light", self.light_pipelines[k], self.light_groups.?[k], cells / 64);
-        flow.run(s.frame, s.renderer, "air seen", self.frost_pipelines[k], self.frost_groups.?[k], frost[0] * frost[1] / 64);
+        flow.run(s.frame, s.passes, "air light", self.light_pipelines[k], self.light_groups.?[k], cells / 64);
+        flow.run(s.frame, s.passes, "air seen", self.frost_pipelines[k], self.frost_groups.?[k], frost[0] * frost[1] / 64);
     }
 };
 

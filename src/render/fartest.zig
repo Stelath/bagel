@@ -5,6 +5,7 @@ const math = @import("math");
 const lod = @import("lod.zig");
 const shared = @import("shared.zig");
 const render = @import("renderer.zig");
+const View = @import("view.zig").View;
 const files = @import("files.zig");
 const Environment = @import("environment.zig").Environment;
 
@@ -108,7 +109,7 @@ pub const FarTest = struct {
             .voxels, .voxels_light => .{ .switch_px = 2 * self.pixels(), .band = 0 },
             else => .{ .switch_px = 0 },
         };
-        r.capacity = if (self.step == .background or self.step == .zoomed_background) 0 else render.pair_capacity;
+        r.capacity = if (self.step == .background or self.step == .zoomed_background) 0 else shared.pair_capacity;
         try r.render(self.allocator, &f, self.view(), self.environment());
         switch (self.step) {
             .data => {
@@ -152,11 +153,11 @@ pub const FarTest = struct {
         return l.voxel_size * @as(f32, @floatFromInt(@max(l.dims[0], l.dims[1], l.dims[2])));
     }
 
-    fn view(self: *const FarTest) render.View {
+    fn view(self: *const FarTest) View {
         const size = self.device.size();
         const k = self.kind();
         const c = self.centreOf(k);
-        const native: render.View = .init(size, c + math.Vec3{ 0, 0, 1 }, c, std.math.pi / 3.0, 0.1);
+        const native: View = .init(size, c + math.Vec3{ 0, 0, 1 }, c, std.math.pi / 3.0, 0.1);
         const proj = native.lod.proj_px;
         const dist: f32 = switch (self.step) {
             .data, .distance => first_distance * std.math.pow(f32, 2, @floatFromInt(self.index)),
@@ -173,7 +174,7 @@ pub const FarTest = struct {
         const dir: math.Vec3 = .{ @cos(azimuth), 0, @sin(azimuth) };
         const zoomed = self.step == .zoomed_background or self.step == .reference or self.step == .reference_light;
         const fov: f32 = if (zoomed) 2 * std.math.atan(@tan(std.math.pi / 6.0) / @as(f32, @floatFromInt(self.supersample()))) else std.math.pi / 3.0;
-        var v: render.View = .init(size, c + dir * @as(math.Vec3, @splat(dist)), c, fov, 0.1);
+        var v: View = .init(size, c + dir * @as(math.Vec3, @splat(dist)), c, fov, 0.1);
         if (self.step == .reference or self.step == .reference_light) v.lod.threshold_px = 0.02;
         return v;
     }
@@ -301,9 +302,9 @@ pub const FarTest = struct {
         var voxels: usize = 0;
         var wrong: usize = 0;
         for (ids, 0..) |id, p| {
-            if (id == render.no_id or id == render.terrain_id) continue;
+            if (id == shared.no_id or id == shared.terrain_id) continue;
             const b = bayer[(p / width % 4) * 4 + p % width % 4];
-            if (id >= render.voxel_base) {
+            if (id >= shared.voxel_base) {
                 voxels += 1;
                 wrong += @intFromBool(b >= band_dither);
             } else {

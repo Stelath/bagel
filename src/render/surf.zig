@@ -120,7 +120,7 @@ pub const Surf = struct {
         var indirect: u64 = at_clears;
         for (self.pipelines, self.groups[live.current], counts, 0..) |pipeline, group, count, i| {
             if (count) |n| {
-                flow.run(frame, r, "white water", pipeline, group, if (i == 0 or i == 6) 1 else (n + 255) / 256);
+                flow.run(frame, &r.passes, "white water", pipeline, group, if (i == 0 or i == 6) 1 else (n + 255) / 256);
                 continue;
             }
             var pass = frame.beginComputePass();

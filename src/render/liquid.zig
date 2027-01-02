@@ -1,6 +1,6 @@
 const std = @import("std");
 const gpu = @import("../gpu.zig");
-const Renderer = @import("renderer.zig").Renderer;
+const Passes = @import("passes.zig").Passes;
 const flow = @import("flow.zig");
 const R = gpu.Resource;
 
@@ -86,22 +86,22 @@ pub const Liquid = struct {
         d.destroyTexture(self.after);
     }
 
-    pub fn step(self: *const Liquid, r: *Renderer, frame: *gpu.Frame, side: u1, fresh: bool) void {
-        r.device.writeBuffer(self.active, 0, std.mem.asBytes(&@as(u32, 0)));
-        r.device.writeBuffer(self.args, 0, std.mem.asBytes(&[3]u32{ 0, 1, 1 }));
-        if (fresh) flow.run(frame, r, "liquid clear", self.clear, self.clear_group, cells / 64);
-        flow.run(frame, r, "liquid transfer", self.scatter, self.scatter_groups[side], parcels / 64);
-        flow.run(frame, r, "liquid cells", self.normalize, self.normalize_group, cells / 64);
+    pub fn step(self: *const Liquid, d: *gpu.Device, passes: *Passes, frame: *gpu.Frame, side: u1, fresh: bool) void {
+        d.writeBuffer(self.active, 0, std.mem.asBytes(&@as(u32, 0)));
+        d.writeBuffer(self.args, 0, std.mem.asBytes(&[3]u32{ 0, 1, 1 }));
+        if (fresh) flow.run(frame, passes, "liquid clear", self.clear, self.clear_group, cells / 64);
+        flow.run(frame, passes, "liquid transfer", self.scatter, self.scatter_groups[side], parcels / 64);
+        flow.run(frame, passes, "liquid cells", self.normalize, self.normalize_group, cells / 64);
         for (0..9) |iteration| {
             const i = if (iteration == 0) 0 else 1 + ((iteration - 1) & 1);
-            r.label("liquid pressure");
+            passes.label("liquid pressure");
             var pass = frame.beginComputePass();
             pass.setPipeline(self.project[i]);
             pass.setBindGroup(self.project_groups[i]);
             pass.dispatchIndirect(self.args, 0);
             pass.end();
         }
-        flow.run(frame, r, "liquid velocity", self.apply, self.apply_group, cells / 64);
+        flow.run(frame, passes, "liquid velocity", self.apply, self.apply_group, cells / 64);
     }
 };
 

@@ -5,7 +5,7 @@ const gpu = @import("../gpu.zig");
 const steps = @import("../steps.zig");
 const math = @import("math");
 const shared = @import("shared.zig");
-const View = @import("renderer.zig").View;
+const View = @import("view.zig").View;
 
 pub const offsets: [8][2]f32 = blk: {
     var o: [8][2]f32 = undefined;

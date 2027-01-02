@@ -3,6 +3,7 @@ const baked = @import("baked");
 const gpu = @import("../gpu.zig");
 const math = @import("math");
 const render = @import("renderer.zig");
+const MeshId = @import("mesh.zig").MeshId;
 const gi = @import("gi.zig");
 const rooms = @import("rooms.zig");
 const Environment = @import("environment.zig").Environment;
@@ -238,7 +239,7 @@ pub const RoomTest = struct {
     }
 };
 
-fn addRoom(r: *render.Renderer, allocator: std.mem.Allocator, blocks: []const Block) !render.MeshId {
+fn addRoom(r: *render.Renderer, allocator: std.mem.Allocator, blocks: []const Block) !MeshId {
     var vertices: [with_boxes.len * 24]baked.Vertex = undefined;
     var indices: [with_boxes.len * 36]u32 = undefined;
     for (blocks, 0..) |block, i| for (0..6) |side| {

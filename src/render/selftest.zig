@@ -6,6 +6,7 @@ const cull = @import("cull.zig");
 const lod = @import("lod.zig");
 const shared = @import("shared.zig");
 const render = @import("renderer.zig");
+const View = @import("view.zig").View;
 const mesh = @import("mesh.zig");
 const files = @import("files.zig");
 const Environment = @import("environment.zig").Environment;
@@ -259,7 +260,7 @@ pub const SelfTest = struct {
     triangles: u32 = 0,
     last_triangles: u32 = std.math.maxInt(u32),
     first_triangles: u32 = 0,
-    frozen_args: [2 * render.list_count]shared.ClusterArgs = undefined,
+    frozen_args: [2 * shared.list_count]shared.ClusterArgs = undefined,
     frozen_pairs: []shared.Pair = &.{},
     energy: math.Vec3 = @splat(0),
     leaf_back: f32 = 0,
@@ -502,7 +503,7 @@ pub const SelfTest = struct {
             },
             .done => {},
             else => {
-                r.capacity = if (s == .overflow) tiny_capacity else render.pair_capacity;
+                r.capacity = if (s == .overflow) tiny_capacity else shared.pair_capacity;
                 r.reference = s == .reference_image;
                 r.culling = switch (s) {
                     .pairs, .detail_image, .lod_image, .overflow, .distance_count, .distance_image, .raster => no_occlusion,
@@ -518,7 +519,7 @@ pub const SelfTest = struct {
                 .none => unreachable,
                 .buffer => switch (s) {
                     .count => f.readBuffer(self.renderer.sets.items[0].args, @offsetOf(shared.DrawArgs, "instance_count"), 4),
-                    .id_pairs => f.readBuffer(r.stream.?.draws, 0, render.list_count * render.pair_capacity * @sizeOf(shared.Pair)),
+                    .id_pairs => f.readBuffer(r.stream.?.draws, 0, shared.list_count * shared.pair_capacity * @sizeOf(shared.Pair)),
                     .furnace => f.readBuffer(self.furnace.albedo, 0, furnace_values * 4),
                     else => f.readBuffer(r.stream.?.args, 0, @sizeOf(shared.Counts)),
                 },
@@ -615,7 +616,7 @@ pub const SelfTest = struct {
         };
     }
 
-    fn view(self: *SelfTest) render.View {
+    fn view(self: *SelfTest) View {
         const i = self.index;
         const sun = environment.sunDirection();
         const away = sun * @as(math.Vec3, @splat(probe_distance));
@@ -634,7 +635,7 @@ pub const SelfTest = struct {
             .leaf_front => .{ .eye = probePosition(1) + away, .target = probePosition(1) },
             .texture, .blend, .furnace, .done => cameras[2],
         };
-        var v: render.View = .init(self.device.size(), c.eye, c.target, std.math.pi / 3.0, 0.1);
+        var v: View = .init(self.device.size(), c.eye, c.target, std.math.pi / 3.0, 0.1);
         if (self.step == .unculled_image) v.lod.planes = @splat(.{ 0, 0, 0, 1 });
         if (self.step == .detail_image) v.lod.threshold_px = 0;
         return v;
@@ -679,9 +680,9 @@ pub const SelfTest = struct {
                 var covered: usize = 0;
                 var differ: usize = 0;
                 for (a, b) |x, y| {
-                    first_covered += @intFromBool(x != render.no_id);
-                    covered += @intFromBool(y != render.no_id);
-                    differ += @intFromBool((x != render.no_id) != (y != render.no_id));
+                    first_covered += @intFromBool(x != shared.no_id);
+                    covered += @intFromBool(y != shared.no_id);
+                    differ += @intFromBool((x != shared.no_id) != (y != shared.no_id));
                 }
                 const same_size = a.len == b.len;
                 self.freeFirst();
@@ -700,7 +701,7 @@ pub const SelfTest = struct {
                 const want = lod.countPairs(v.lod, self.lod_mesh, self.lod_renderer.?.farOf(0), self.lodBounds(), self.lod_instances);
                 var exact = true;
                 var overflowed = false;
-                for (std.mem.bytesAsSlice(shared.ClusterArgs, bytes[0 .. 2 * render.list_count * @sizeOf(shared.ClusterArgs)])) |a| {
+                for (std.mem.bytesAsSlice(shared.ClusterArgs, bytes[0 .. 2 * shared.list_count * @sizeOf(shared.ClusterArgs)])) |a| {
                     exact = exact and a.draw.instance_count == @min(a.pairs, tiny_capacity);
                     overflowed = overflowed or a.pairs > tiny_capacity;
                 }
@@ -716,7 +717,7 @@ pub const SelfTest = struct {
                 self.step = .distance_image;
             },
             .distance_image => {
-                const covered = std.mem.bytesAsSlice(u32, bytes).len - countEqual(bytes, std.mem.asBytes(&@as(u32, render.no_id)));
+                const covered = std.mem.bytesAsSlice(u32, bytes).len - countEqual(bytes, std.mem.asBytes(&@as(u32, shared.no_id)));
                 const triangles = self.triangles;
                 const per_pixel = @as(f64, @floatFromInt(triangles)) / @as(f64, @floatFromInt(@max(covered, 1)));
                 const pass = triangles <= self.last_triangles and triangles > 0 and (i + 1 < distance_steps or triangles < self.first_triangles);
@@ -726,7 +727,7 @@ pub const SelfTest = struct {
                 self.step = if (self.index < distance_steps) .distance_count else .id_args;
             },
             .id_args => {
-                self.frozen_args = std.mem.bytesToValue([2 * render.list_count]shared.ClusterArgs, bytes);
+                self.frozen_args = std.mem.bytesToValue([2 * shared.list_count]shared.ClusterArgs, bytes);
                 self.step = .id_pairs;
             },
             .id_pairs => {
@@ -791,7 +792,7 @@ pub const SelfTest = struct {
                 self.step = if (blend) .material_ids else .blend;
             },
             .reference_ids => {
-                self.covered = std.mem.bytesAsSlice(u32, bytes).len - countEqual(bytes, std.mem.asBytes(&@as(u32, render.no_id)));
+                self.covered = std.mem.bytesAsSlice(u32, bytes).len - countEqual(bytes, std.mem.asBytes(&@as(u32, shared.no_id)));
                 self.step = .resolve_image;
             },
             .material_ids => {
@@ -808,7 +809,7 @@ pub const SelfTest = struct {
                     const p = pixelOf(v, size, .{ position[0] + x + offset[0], position[1] + offset[1], 0 });
                     const got = scenePixel(bytes, p);
                     var channels: u3 = 0;
-                    if (ids[p] != render.no_id) inline for (0..3) |c| {
+                    if (ids[p] != shared.no_id) inline for (0..3) |c| {
                         channels = channels << 1 | @intFromBool(got[c] > channel_present * @reduce(.Max, got));
                     };
                     const want = quadrant_channels[quad][quadrant];
@@ -870,7 +871,7 @@ pub const SelfTest = struct {
             },
             .leaf_front => {
                 const front = luminance(scenePixel(bytes, centre(size)));
-                const unit: f32 = render.light_unit;
+                const unit: f32 = shared.light_unit;
                 self.report(self.leaf_back > self.card_back and self.leaf_back <= front and self.leaf_back >= min_transmitted * front, "light through leaves: a leaf lit from behind reads {d:.0} lux per steradian, an opaque card in its place {d:.0}, the leaf lit from the front {d:.0} (from behind at least {d:.0}% of it)", .{ self.leaf_back * unit, self.card_back * unit, front * unit, min_transmitted * 100 });
                 self.step = .done;
             },
@@ -883,14 +884,14 @@ pub const SelfTest = struct {
         var bad: usize = 0;
         var first_bad: ?u32 = null;
         for (ids) |id| {
-            if (id == render.no_id) continue;
+            if (id == shared.no_id) continue;
             drawn += 1;
             const pair = id >> 7;
-            const list = pair / render.pair_capacity;
+            const list = pair / shared.pair_capacity;
             const ok = ok: {
-                if (list >= render.list_count) break :ok false;
-                const at = pair % render.pair_capacity;
-                if (at >= self.frozen_args[list].draw.instance_count and at < render.pair_capacity - self.frozen_args[render.list_count + list].draw.instance_count) break :ok false;
+                if (list >= shared.list_count) break :ok false;
+                const at = pair % shared.pair_capacity;
+                if (at >= self.frozen_args[list].draw.instance_count and at < shared.pair_capacity - self.frozen_args[shared.list_count + list].draw.instance_count) break :ok false;
                 const p = self.frozen_pairs[pair];
                 if (p.instance >= self.lod_instances.len or p.cluster >= self.lod_mesh.clusters.len) break :ok false;
                 const c = self.lod_mesh.clusters[p.cluster & shared.cluster_mask];
@@ -905,10 +906,10 @@ pub const SelfTest = struct {
         }
         var kept: u32 = 0;
         for (self.frozen_args) |a| kept += a.draw.instance_count;
-        self.report(drawn > 0 and bad == 0, "visibility ids, lod camera 2: {d} pixels drawn from {d} pairs in {d} lists, {d} name no kept pair and triangle (first {?x})", .{ drawn, kept, render.list_count, bad, first_bad });
+        self.report(drawn > 0 and bad == 0, "visibility ids, lod camera 2: {d} pixels drawn from {d} pairs in {d} lists, {d} name no kept pair and triangle (first {?x})", .{ drawn, kept, shared.list_count, bad, first_bad });
     }
 
-    fn checkRaster(self: *SelfTest, v: render.View, size: [2]u32, ids: []align(1) const u32) void {
+    fn checkRaster(self: *SelfTest, v: View, size: [2]u32, ids: []align(1) const u32) void {
         const grid: GridMesh(grid_side) = .init(2, white_material);
         const inst = self.raster_renderer.baked_instances.items[0];
         var tris: [grid_side * grid_side * 2][3][2]f32 = undefined;
@@ -932,7 +933,7 @@ pub const SelfTest = struct {
                 clear = clear and d < -edge_margin;
             }
             if (want == null and !clear) continue;
-            const expect = want orelse render.no_id;
+            const expect = want orelse shared.no_id;
             if (want != null) inside += 1 else outside += 1;
             const got = ids[y * size[0] + x];
             if (got != expect) {
@@ -947,7 +948,7 @@ pub const SelfTest = struct {
     }
 
     fn checkEnergy(self: *SelfTest, output: [4]u8) void {
-        const unit: f32 = render.light_unit;
+        const unit: f32 = shared.light_unit;
         const sun = environment.sunLight(self.view().lod.eye[1]);
         const irradiance = self.sky_irradiance * @as(math.Vec3, @splat(unit));
         const albedo: f32 = 0.04 * (0.468 - 1.04 * 0.015) + (1.04 * 0.015 - 0.018);
@@ -971,7 +972,7 @@ pub const SelfTest = struct {
     fn checkSky(self: *SelfTest, got: [probe_count]math.Vec3, noon: bool) void {
         const e = if (noon) environment else sunset;
         const name = if (noon) "noon" else "sunset";
-        const unit: math.Vec3 = @splat(render.light_unit);
+        const unit: math.Vec3 = @splat(shared.light_unit);
         const top: math.Vec3 = @splat(e.sun_illuminance);
         if (!noon) {
             var worst: f32 = 0;
@@ -1010,7 +1011,7 @@ pub const SelfTest = struct {
         const bounce = e.ground_albedo * (level_sun + up / @as(math.Vec3, @splat(e.overhead())));
         var seam: f32 = 0;
         for (0..6) |k| seam = @max(seam, relative(got[Probes.seams + 2 * k], got[Probes.seams + 2 * k + 1]));
-        const meter = @abs(e.sun_illuminance * skyIlluminance(e.sunDirection()[1]) * e.overhead() / render.light_unit / luminance(up) - 1);
+        const meter = @abs(e.sun_illuminance * skyIlluminance(e.sunDirection()[1]) * e.overhead() / shared.light_unit / luminance(up) - 1);
         if (noon) {
             const ratio = luminance(up) / luminance(level_sun);
             self.report(@abs(ratio / sky_reference.sky_to_sun - 1) <= 0.1 and luminance(up + level_sun) > luminance(down) and relative(down, bounce) <= 0.05 and seam <= 0.01 and meter <= 0.05, "sky irradiance at noon: level ground gets {any} lux from the sky, {d:.4} of the sun's (reference port {d}, 10% allowed); facing down {any}, the ground's albedo times sun and sky (5% allowed) and less than up's sun and sky; across its seams at most {d:.2}% apart, 1% allowed; the exposure meter's sky {d:.1}% off it, 5% allowed", .{ up * unit, ratio, sky_reference.sky_to_sun, down * unit, seam * 100, meter * 100 });
@@ -1211,7 +1212,7 @@ fn probePosition(i: usize) math.Vec3 {
 
 fn sum(bytes: []const u8) struct { pairs: u32, kept: u32, triangles: u32 } {
     var s: @typeInfo(@TypeOf(sum)).@"fn".return_type.? = .{ .pairs = 0, .kept = 0, .triangles = 0 };
-    for (std.mem.bytesAsSlice(shared.ClusterArgs, bytes[0 .. 2 * render.list_count * @sizeOf(shared.ClusterArgs)])) |a| {
+    for (std.mem.bytesAsSlice(shared.ClusterArgs, bytes[0 .. 2 * shared.list_count * @sizeOf(shared.ClusterArgs)])) |a| {
         s.pairs += a.pairs;
         s.kept += a.draw.instance_count;
         s.triangles += a.triangles;
@@ -1229,7 +1230,7 @@ fn centre(size: [2]u32) usize {
     return size[1] / 2 * size[0] + size[0] / 2;
 }
 
-fn pixelOf(v: render.View, size: [2]u32, world: math.Vec3) usize {
+fn pixelOf(v: View, size: [2]u32, world: math.Vec3) usize {
     const clip = math.mulVec(v.view_proj, .{ world[0], world[1], world[2], 1 });
     const x: usize = @intFromFloat((clip[0] / clip[3] + 1) / 2 * @as(f32, @floatFromInt(size[0])));
     const y: usize = @intFromFloat((1 - clip[1] / clip[3]) / 2 * @as(f32, @floatFromInt(size[1])));

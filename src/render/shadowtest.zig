@@ -4,6 +4,7 @@ const gpu = @import("../gpu.zig");
 const math = @import("math");
 const format = @import("world_format");
 const render = @import("renderer.zig");
+const View = @import("view.zig").View;
 const shadow = @import("shadow.zig");
 const shared = @import("shared.zig");
 const terrain = @import("terrain.zig");
@@ -195,7 +196,7 @@ pub const ShadowTest = struct {
         return null;
     }
 
-    fn view(self: *const ShadowTest) render.View {
+    fn view(self: *const ShadowTest) View {
         const size = self.device.size();
         const s = horizontal(noon);
         const across = math.cross(.{ 0, 1, 0 }, s);

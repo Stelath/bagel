@@ -44,9 +44,9 @@ pub const VolumeLightTest = struct {
             return pass;
         }
         self.run = true;
-        flow.run(&f, r, "volume layer", self.fill, self.fill_group, layer[0] * layer[1] * layer[2] / 64);
-        self.grid.spread(d, &f, r, 1.0 / 16.0, null, @splat(0), 100);
-        flow.run(&f, r, "volume layer", self.read, self.read_group, 1);
+        flow.run(&f, &r.passes, "volume layer", self.fill, self.fill_group, layer[0] * layer[1] * layer[2] / 64);
+        self.grid.spread(d, &f, &r.passes, 1.0 / 16.0, null, @splat(0), 100);
+        flow.run(&f, &r.passes, "volume layer", self.read, self.read_group, 1);
         f.readBuffer(self.found, 0, 24);
         return null;
     }

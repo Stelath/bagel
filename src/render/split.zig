@@ -54,7 +54,7 @@ pub fn print(app: anytype, device: *gpu.Device) !void {
     r.taa.fixed = .{ 0, 0 };
     defer r.taa.fixed = null;
     const counts = std.mem.bytesToValue(shared.Counts, try readBack(app, device, .{ .buffer = .{ st.args, @sizeOf(shared.Counts) } }));
-    const draws = try gpa.dupe(u8, try readBack(app, device, .{ .buffer = .{ st.draws, render.list_count * render.pair_capacity * @sizeOf(shared.Pair) } }));
+    const draws = try gpa.dupe(u8, try readBack(app, device, .{ .buffer = .{ st.draws, shared.list_count * shared.pair_capacity * @sizeOf(shared.Pair) } }));
     defer gpa.free(draws);
     const ids = try gpa.dupe(u8, try readBack(app, device, .{ .texture = r.targets.?.ids }));
     defer gpa.free(ids);
@@ -64,7 +64,7 @@ pub fn print(app: anytype, device: *gpu.Device) !void {
 
     var won: std.AutoHashMapUnmanaged(u32, [128]u16) = .empty;
     defer won.deinit(gpa);
-    for (std.mem.bytesAsSlice(u32, ids)) |id| if (id < render.voxel_base) {
+    for (std.mem.bytesAsSlice(u32, ids)) |id| if (id < shared.voxel_base) {
         const e = try won.getOrPut(gpa, id >> 7);
         if (!e.found_existing) e.value_ptr.* = @splat(0);
         e.value_ptr[id & 127] +|= 1;
@@ -84,7 +84,7 @@ pub fn print(app: anytype, device: *gpu.Device) !void {
     var kind_light: [kinds.len]f64 = @splat(0);
     const rgba: []align(1) const [4]f16 = std.mem.bytesAsSlice([4]f16, scene);
     for (std.mem.bytesAsSlice(u32, ids), rgba) |id, c| {
-        const k: usize = if (id == render.no_id) 0 else if (id == render.terrain_id) 1 else if (id >= render.voxel_base) 2 else k: {
+        const k: usize = if (id == shared.no_id) 0 else if (id == shared.terrain_id) 1 else if (id >= shared.voxel_base) 2 else k: {
             const global = pairs[id >> 7].cluster & ((1 << 28) - 1);
             const mi = meshOf(starts, global);
             break :k if (foliageOf(meshes[mi].materials[meshes[mi].clusters[global - starts[mi]].material()])) 4 else 3;
@@ -109,10 +109,10 @@ pub fn print(app: anytype, device: *gpu.Device) !void {
     var pair_count: [2]u64 = @splat(0);
     var empty_pairs: [2]u64 = @splat(0);
     var empty_triangles: [2]u64 = @splat(0);
-    for (0..2) |pass| for (0..render.list_count) |l| {
-        const n = counts.lists[pass * render.list_count + l].draw.instance_count;
+    for (0..2) |pass| for (0..shared.list_count) |l| {
+        const n = counts.lists[pass * shared.list_count + l].draw.instance_count;
         for (0..n) |k| {
-            const index: u32 = @intCast(l * render.pair_capacity + if (pass == 0) k else render.pair_capacity - 1 - k);
+            const index: u32 = @intCast(l * shared.pair_capacity + if (pass == 0) k else shared.pair_capacity - 1 - k);
             const p = pairs[index];
             const global = p.cluster & ((1 << 28) - 1);
             const mi = meshOf(starts, global);

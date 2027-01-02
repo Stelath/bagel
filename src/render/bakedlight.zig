@@ -99,7 +99,7 @@ pub fn writeScene(allocator: std.mem.Allocator, io: std.Io, r: *const render.Ren
         try names.appendSlice(allocator, d.name);
         try names.append(allocator, 0);
     }
-    const unit: math.Vec3 = @splat(1.0 / @as(f32, render.light_unit));
+    const unit: math.Vec3 = @splat(1.0 / @as(f32, shared.light_unit));
     const lamps = try allocator.alloc(light.Lamp, e.lamps.len);
     defer allocator.free(lamps);
     for (lamps, e.lamps) |*to, l| to.* = .{ .position = l.position, .radius = l.radius, .light = l.light * unit, .reach = l.reach, .facing = if (l.facing) |f| math.normalize(f) else @splat(0), .spread = if (l.facing != null) @cos(l.spread) else -2 };
@@ -163,4 +163,8 @@ test "baked light gives way as the sun moves" {
 
 test "shaders repeat these constants" {
     try shared.expectMirrored("bakedlight.slang", .{ .{ "BAKED_LEVELS", light.max_levels }, .{ "BAKED_SIDE", light.side } });
+}
+
+test "layouts match slangc's reflection" {
+    try shared.expectLayouts("bakedlight", .{.{ Uniform, "baked" }});
 }

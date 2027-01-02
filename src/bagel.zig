@@ -1,8 +1,7 @@
 const std = @import("std");
 const baked = @import("baked");
 pub const Renderer = @import("render/renderer.zig").Renderer;
-pub const View = @import("render/renderer.zig").View;
-const list_count = @import("render/renderer.zig").list_count;
+pub const View = @import("render/view.zig").View;
 const mesh = @import("render/mesh.zig");
 const shared = @import("render/shared.zig");
 const shadow = @import("render/shadow.zig");
@@ -56,7 +55,7 @@ pub const Shading = @import("render/shading.zig").Shading;
 pub const PictureGroups = @import("render/lens.zig").Lens.Groups;
 pub const flow = @import("render/flow.zig");
 pub const Volume = @import("render/volume.zig").Grid;
-pub const light_unit = @import("render/renderer.zig").light_unit;
+pub const light_unit = shared.light_unit;
 pub const Person = struct { mesh: MeshId, rig: baked.rigged.Header, bend: usize };
 pub const Life = @import("world/life.zig").Life;
 pub const Mood = @import("world/life.zig").Mood;
@@ -65,7 +64,7 @@ pub const Arm = @import("world/limb.zig").Arm;
 pub const Bone = baked.rigged.Bone;
 pub const Stance = baked.rigged.Stance;
 pub const Finish = baked.Finish;
-pub const MeshId = @import("render/renderer.zig").MeshId;
+pub const MeshId = @import("render/mesh.zig").MeshId;
 pub const Environment = environment.Environment;
 pub const Weather = environment.Weather;
 pub const Atmosphere = environment.Atmosphere;
@@ -661,7 +660,7 @@ pub const App = struct {
         }
         if (count == 0) return;
         const a = self.allocator;
-        const limit = @import("render/renderer.zig").max_instances;
+        const limit = shared.max_instances;
         const reserved = if (r.streamed) |*world_| world_.capacity() else 0;
         if (count > limit -| reserved -| r.baked_instances.items.len) return error.TooManyInstances;
         try r.baked_instances.ensureUnusedCapacity(a, count);
@@ -793,10 +792,10 @@ pub const App = struct {
                     }
                     for (args, 0..) |a, l| {
                         self.stats.pairs += a.draw.instance_count;
-                        if (l >= list_count) self.stats.second_pairs += a.draw.instance_count;
+                        if (l >= shared.list_count) self.stats.second_pairs += a.draw.instance_count;
                         self.stats.triangles += a.triangles;
                     }
-                    for (args[0..list_count], args[list_count..]) |a, b| self.stats.overflow = self.stats.overflow or a.pairs + b.pairs > r.capacity;
+                    for (args[0..shared.list_count], args[shared.list_count..]) |a, b| self.stats.overflow = self.stats.overflow or a.pairs + b.pairs > r.capacity;
                 }
                 self.stats_pending = false;
                 i.* += 1;

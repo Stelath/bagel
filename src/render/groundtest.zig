@@ -4,6 +4,7 @@ const gpu = @import("../gpu.zig");
 const math = @import("math");
 const format = @import("world_format");
 const render = @import("renderer.zig");
+const View = @import("view.zig").View;
 const terrain = @import("terrain.zig");
 
 const side = 512;
@@ -290,7 +291,7 @@ pub const GroundTest = struct {
         self.renderer.deinit(self.allocator);
     }
 
-    fn camera(self: *const GroundTest) render.View {
+    fn camera(self: *const GroundTest) View {
         const size = self.device.size();
         return switch (self.step) {
             .mean => .init(size, .{ 0, 800, 400 }, .{ 0, 0, 0 }, std.math.pi / 3.0, 0.5),
@@ -390,7 +391,7 @@ pub const GroundTest = struct {
         }
     }
 
-    fn checkSeams(self: *GroundTest, bytes: []const u8, v: render.View) void {
+    fn checkSeams(self: *GroundTest, bytes: []const u8, v: View) void {
         const size = self.size;
         var inside: std.ArrayList(f32) = .empty;
         defer inside.deinit(self.allocator);
@@ -465,7 +466,7 @@ fn crosses(a: [2]f32, b: [2]f32, period: f32) bool {
     return @floor(a[0] / period) != @floor(b[0] / period) or @floor(a[1] / period) != @floor(b[1] / period);
 }
 
-pub fn project(v: render.View, size: [2]u32, p: math.Vec3) ?[2]usize {
+pub fn project(v: View, size: [2]u32, p: math.Vec3) ?[2]usize {
     const c = math.mulVec(v.view_proj, .{ p[0], p[1], p[2], 1 });
     if (c[3] <= 0) return null;
     const x = (c[0] / c[3] * 0.5 + 0.5) * @as(f32, @floatFromInt(size[0]));

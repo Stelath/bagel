@@ -7,7 +7,7 @@ const Sea = @import("sea.zig").Sea;
 const Live = @import("live.zig").Live;
 const Detail = @import("live.zig").Detail;
 const Terrain = @import("terrain.zig").Terrain;
-const View = @import("renderer.zig").View;
+const View = @import("view.zig").View;
 
 pub const Medium = struct { absorption: [3]f32, scattering: [3]f32 };
 
@@ -477,4 +477,8 @@ test "water exclusion covers negative tile coordinates and overlapping surfaces"
     try std.testing.expectEqual(@as(f32, 2), levels.get(.{ -1, -1 }).?);
     try std.testing.expectEqual(@as(f32, 3), levels.get(.{ 0, 0 }).?);
     try std.testing.expect(levels.get(.{ 1, 1 }) == null);
+}
+
+test "layouts match slangc's reflection" {
+    try @import("shared.zig").expectLayouts("water", .{.{ Uniform, "water" }});
 }

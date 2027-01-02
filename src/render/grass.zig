@@ -411,3 +411,7 @@ pub const Grass = struct {
 test "shaders repeat these constants" {
     try shared.expectMirrored("grassgen.slang", .{ .{ "WEIGHT_FROM", weight_from }, .{ "WEIGHT_TO", weight_to }, .{ "TALLEST", tallest } });
 }
+
+test "layouts match slangc's reflection" {
+    try shared.expectLayouts("grassgen", .{ .{ Params, "grass" }, .{ Tile, "tiles" } });
+}

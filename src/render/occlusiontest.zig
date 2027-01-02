@@ -5,6 +5,7 @@ const lod = @import("lod.zig");
 const cull = @import("cull.zig");
 const shared = @import("shared.zig");
 const render = @import("renderer.zig");
+const View = @import("view.zig").View;
 const Environment = @import("environment.zig").Environment;
 
 const max_differing_per_million = 1;
@@ -34,14 +35,14 @@ pub const OcclusionTest = struct {
     failed: bool = false,
     note: []const u8 = "",
     off_pixels: []u8 = &.{},
-    off_args: [2 * render.list_count]shared.ClusterArgs = undefined,
+    off_args: [2 * shared.list_count]shared.ClusterArgs = undefined,
     far_off: u64 = 0,
     far_on: u64 = 0,
     far_hidden: u64 = 0,
     pairs_hidden: u64 = 0,
     pairs_dropped: u64 = 0,
     far_list: []u32 = &.{},
-    on_args: [2 * render.list_count]shared.ClusterArgs = undefined,
+    on_args: [2 * shared.list_count]shared.ClusterArgs = undefined,
     on_counts: shared.Counts = undefined,
     pairs: []shared.Pair = &.{},
     copy: struct { pipeline: gpu.ComputePipeline, level: gpu.Buffer, buffer: ?gpu.Buffer = null, group: ?gpu.BindGroup = null, depth: ?gpu.Texture = null },
@@ -114,7 +115,7 @@ pub const OcclusionTest = struct {
         switch (self.phase) {
             .off, .on, .again => f.readPixels(),
             .off_args, .on_args => f.readBuffer(r.stream.?.args, 0, @sizeOf(shared.Counts)),
-            .draws => f.readBuffer(r.stream.?.draws, 0, render.list_count * render.pair_capacity * @sizeOf(shared.Pair)),
+            .draws => f.readBuffer(r.stream.?.draws, 0, shared.list_count * shared.pair_capacity * @sizeOf(shared.Pair)),
             .far => f.readBuffer(r.stream.?.far_list, 0, (shared.far_header + @as(u64, r.stream.?.instance_count)) * 4),
             .depth => {
                 const t = r.targets.?;
@@ -223,11 +224,11 @@ pub const OcclusionTest = struct {
         const v = r.taa.frameView(view(shot, size), size);
         var drawn: std.AutoHashMapUnmanaged(u64, void) = .empty;
         defer drawn.deinit(self.allocator);
-        const cap = render.pair_capacity;
-        for (0..render.list_count) |l| {
+        const cap = shared.pair_capacity;
+        for (0..shared.list_count) |l| {
             const list = self.pairs[l * cap ..][0..cap];
             const first = list[0..self.on_args[l].draw.instance_count];
-            const second = list[cap - self.on_args[render.list_count + l].draw.instance_count ..];
+            const second = list[cap - self.on_args[shared.list_count + l].draw.instance_count ..];
             for ([_][]const shared.Pair{ first, second }) |part| for (part) |p| try drawn.put(self.allocator, @as(u64, p.instance) << 32 | (p.cluster & shared.cluster_mask), {});
         }
         var far_drawn: std.AutoHashMapUnmanaged(u32, void) = .empty;
@@ -304,13 +305,13 @@ pub const OcclusionTest = struct {
     }
 };
 
-fn view(shot: Shot, size: [2]u32) render.View {
-    var v: render.View = .init(size, shot.eye, shot.target, std.math.pi / 3.0, 0.1);
+fn view(shot: Shot, size: [2]u32) View {
+    var v: View = .init(size, shot.eye, shot.target, std.math.pi / 3.0, 0.1);
     v.lod.threshold_px = @max(1, v.lod.proj_px / (720.0 / (2.0 * @tan(std.math.pi / 6.0))));
     return v;
 }
 
-fn hidden(v: render.View, size: [2]u32, depth: []const f32, centre: math.Vec3, radius: f32) bool {
+fn hidden(v: View, size: [2]u32, depth: []const f32, centre: math.Vec3, radius: f32) bool {
     const m = v.view_proj;
     const clip = math.mulVec(m, .{ centre[0], centre[1], centre[2], 1 });
     const near_w = clip[3] - radius;
@@ -335,7 +336,7 @@ fn hidden(v: render.View, size: [2]u32, depth: []const f32, centre: math.Vec3, r
     return true;
 }
 
-fn totals(args: [2 * render.list_count]shared.ClusterArgs, capacity: u32) struct { pairs: u32, second: u32, triangles: u32, overflow: bool } {
+fn totals(args: [2 * shared.list_count]shared.ClusterArgs, capacity: u32) struct { pairs: u32, second: u32, triangles: u32, overflow: bool } {
     var pairs: u32 = 0;
     var second: u32 = 0;
     var triangles: u32 = 0;
@@ -343,8 +344,8 @@ fn totals(args: [2 * render.list_count]shared.ClusterArgs, capacity: u32) struct
     for (args, 0..) |a, l| {
         pairs += a.draw.instance_count;
         triangles += a.triangles;
-        if (l >= render.list_count) second += a.draw.instance_count;
+        if (l >= shared.list_count) second += a.draw.instance_count;
     }
-    for (args[0..render.list_count], args[render.list_count..]) |a, b| overflow = overflow or a.pairs + b.pairs > capacity;
+    for (args[0..shared.list_count], args[shared.list_count..]) |a, b| overflow = overflow or a.pairs + b.pairs > capacity;
     return .{ .pairs = pairs, .second = second, .triangles = triangles, .overflow = overflow };
 }

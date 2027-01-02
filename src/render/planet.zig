@@ -124,3 +124,7 @@ pub const Planet = struct {
 fn moved(last_turn: math.Quat, last_radius: f32, turn: math.Quat, air: shared.Air, high: f32) [2][4]f32 {
     return .{ math.product(.{ -last_turn[0], -last_turn[1], -last_turn[2], last_turn[3] }, turn), .{ air.camera_radius, air.ground_radius + high, air.top_radius, air.camera_radius - last_radius } };
 }
+
+test "layouts match slangc's reflection" {
+    try shared.expectLayouts("planet", .{.{ World, "world" }});
+}

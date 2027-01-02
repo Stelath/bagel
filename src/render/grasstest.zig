@@ -3,6 +3,7 @@ const gpu = @import("../gpu.zig");
 const math = @import("math");
 const shared = @import("shared.zig");
 const render = @import("renderer.zig");
+const View = @import("view.zig").View;
 const terrain = @import("terrain.zig");
 const grass = @import("grass.zig");
 const sky = @import("sky.zig");
@@ -117,7 +118,7 @@ pub const GrassTest = struct {
         return null;
     }
 
-    fn view(self: *const GrassTest) render.View {
+    fn view(self: *const GrassTest) View {
         const g = self.world.ground;
         const north = self.step == .counts or self.step == .blades;
         const z: f32 = if (north) 40 else -40;

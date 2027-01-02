@@ -259,3 +259,7 @@ test "far strands keep their water in fewer drops, and the box holds the paths" 
         try std.testing.expect(@reduce(.And, at > box[0]) and @reduce(.And, at < box[1]));
     };
 }
+
+test "layouts match slangc's reflection" {
+    try @import("shared.zig").expectLayouts("falls", .{.{ Uniform, "falls" }});
+}

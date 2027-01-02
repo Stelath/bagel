@@ -5,7 +5,7 @@ const gpu = @import("../gpu.zig");
 const math = @import("math");
 const shared = @import("shared.zig");
 const environment = @import("environment.zig");
-const render = @import("renderer.zig");
+const View = @import("view.zig").View;
 const shadow = @import("shadow.zig");
 const gi = @import("gi.zig");
 const clouds = @import("clouds.zig");
@@ -115,7 +115,7 @@ pub const Sky = struct {
         return [_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .texture = self.tables }, .{ .sampler = self.sampler } } ++ self.shadows.resources() ++ self.gi.resources() ++ (if (round) self.planet.?.resources() else [0]gpu.Resource{});
     }
 
-    pub fn update(self: *Sky, frame: *gpu.Frame, e: environment.Environment, view: render.View, salt: u32) void {
+    pub fn update(self: *Sky, frame: *gpu.Frame, e: environment.Environment, view: View, salt: u32) void {
         const a = e.atmosphere;
         const sun = e.sunDirection();
         const height: f32 = if (e.planet) |p| @floatCast(@max(0, (p.altitude + view.lod.eye[1]) / 1000)) else std.math.clamp(view.lod.eye[1] / 1000, 0, (a.top_radius - a.ground_radius) / 1000 - 1);
@@ -141,14 +141,14 @@ pub const Sky = struct {
         var held = e;
         held.weather = w;
 
-        const unit = splat(1.0 / @as(f32, render.light_unit));
+        const unit = splat(1.0 / @as(f32, shared.light_unit));
         var values: shared.Sky = .{
             .view_proj = @bitCast(view.view_proj),
             .eye = .{ view.lod.eye[0], view.lod.eye[1], view.lod.eye[2], @floatFromInt(salt & 15) },
             .sun_direction = .{ sun[0], sun[1], sun[2], @max(0, e.tree_height) },
             .sun_illuminance = vec4(e.sunLight(height * 1000) * unit)[0..3].* ++ .{@max(0, e.sky_light)},
             .ground_albedo = .{ e.ground_albedo[0], e.ground_albedo[1], e.ground_albedo[2], std.math.clamp(e.foliage_variation, 0, 1) },
-            .top_illuminance = e.sun_illuminance / render.light_unit,
+            .top_illuminance = e.sun_illuminance / shared.light_unit,
             .ground_radius = a.ground_radius / 1000,
             .camera_radius = sky_radius,
             .fog_shadow_range = @max(0, w.fog_shadow_range),

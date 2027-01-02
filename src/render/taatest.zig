@@ -3,6 +3,7 @@ const baked = @import("baked");
 const gpu = @import("../gpu.zig");
 const math = @import("math");
 const render = @import("renderer.zig");
+const View = @import("view.zig").View;
 const taa = @import("taa.zig");
 const Environment = @import("environment.zig").Environment;
 
@@ -93,7 +94,7 @@ pub const TaaTest = struct {
         return null;
     }
 
-    fn view(self: *const TaaTest) render.View {
+    fn view(self: *const TaaTest) View {
         const size = self.device.size();
         const px = pixelMetres(size);
         var eye: math.Vec3 = .{ 0, eye_height, distance };
@@ -109,7 +110,7 @@ pub const TaaTest = struct {
             },
             else => {},
         }
-        const v: render.View = .init(size, eye, target, fov_y, 0.1);
+        const v: View = .init(size, eye, target, fov_y, 0.1);
         if (self.step != .reference) return v;
         const k: f32 = @floatFromInt(self.sampleIndex());
         return taa.jittered(v, size, .{ (@mod(k, 4) + 0.5) / 4 - 0.5, (@floor(k / 4) + 0.5) / 4 - 0.5 });

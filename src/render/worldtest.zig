@@ -5,6 +5,7 @@ const math = @import("math");
 const lod = @import("lod.zig");
 const shared = @import("shared.zig");
 const render = @import("renderer.zig");
+const View = @import("view.zig").View;
 const terrain = @import("terrain.zig");
 const World = @import("../world/world.zig").World;
 const world_files = @import("../world/files.zig");
@@ -219,7 +220,7 @@ pub const WorldTest = struct {
                 const v = self.view();
                 const t = &self.renderer.terrain.?;
                 t.prepare(d, v.view_proj, v.lod, v.ray, size, .{});
-                var pass = f.beginRenderPass(.{ .color = .{ .texture = self.depth.ids, .clear = @splat(render.no_id) }, .depth = .{ .texture = self.depth.target.? } });
+                var pass = f.beginRenderPass(.{ .color = .{ .texture = self.depth.ids, .clear = @splat(shared.no_id) }, .depth = .{ .texture = self.depth.target.? } });
                 t.draw(&pass, self.depth.pipeline, self.depth.group);
                 pass.end();
                 f.readTexture(self.depth.ids.?);
@@ -246,7 +247,7 @@ pub const WorldTest = struct {
                         f.readBuffer(r.stream.?.args, 0, @sizeOf(shared.Counts));
                         r.freeze = true;
                     },
-                    .flight_pairs => f.readBuffer(r.stream.?.draws, 0, render.list_count * render.pair_capacity * @sizeOf(shared.Pair)),
+                    .flight_pairs => f.readBuffer(r.stream.?.draws, 0, shared.list_count * shared.pair_capacity * @sizeOf(shared.Pair)),
                     else => f.readBuffer(r.stream.?.far_list, 0, (shared.far_header + @as(u64, r.stream.?.instance_count)) * 4),
                 }
             },
@@ -268,7 +269,7 @@ pub const WorldTest = struct {
         return null;
     }
 
-    fn view(self: *const WorldTest) render.View {
+    fn view(self: *const WorldTest) View {
         const c: Camera = switch (self.step) {
             .flight, .flight_pairs, .flight_far => flight: {
                 const half = self.world.index.size / 2 * 0.8;
@@ -282,7 +283,7 @@ pub const WorldTest = struct {
             .canopy_ids, .canopy_args, .canopy_far => self.canopyCamera(),
             else => self.cameras[@min(self.index, 2)],
         };
-        var v: render.View = .init(self.device.size(), c.eye, c.target, std.math.pi / 3.0, 0.1);
+        var v: View = .init(self.device.size(), c.eye, c.target, std.math.pi / 3.0, 0.1);
         if (self.step == .flight or self.step == .flight_pairs or self.step == .flight_far) {
             v.lod.planes = @splat(.{ 0, 0, 0, 1 });
             v.lod.threshold_px = v.lod.proj_px / (720.0 / (2.0 * @tan(std.math.pi / 6.0)));
@@ -416,7 +417,7 @@ pub const WorldTest = struct {
                 var checked: usize = 0;
                 try self.with_pairs.resize(self.allocator, self.renderer.stream.?.instance_count, false);
                 self.with_pairs.unsetAll();
-                for (self.flight_counts.lists[0..render.list_count], 0..) |a, l| for (pairs[l * render.pair_capacity ..][0..a.draw.instance_count]) |p| {
+                for (self.flight_counts.lists[0..shared.list_count], 0..) |a, l| for (pairs[l * shared.pair_capacity ..][0..a.draw.instance_count]) |p| {
                     checked += 1;
                     outside += @intFromBool(p.instance < base or s.drawn(p.instance - base) == null);
                     if (p.instance < self.with_pairs.bit_length) self.with_pairs.set(p.instance);
@@ -618,9 +619,9 @@ pub const WorldTest = struct {
             const id = ids[y * size[0] + x];
             if (hitsBox(eye, dir, .{ meadow_centre[0] - crown_half, tree_ground + crown_low, meadow_centre[1] - crown_half }, .{ meadow_centre[0] + crown_half, tree_ground + crown_high, meadow_centre[1] + crown_half })) {
                 crown += 1;
-                covered += @intFromBool(id == render.canopy_id);
+                covered += @intFromBool(id == shared.canopy_id);
             }
-            if (id != render.terrain_id) continue;
+            if (id != shared.terrain_id) continue;
             const half = self.world.index.size / 2;
             var t: f32 = 1;
             while (t < 30_000) : (t += @max(1, t * 0.005)) {
@@ -657,7 +658,7 @@ pub const WorldTest = struct {
                 const ndc: [2]f32 = .{ (@as(f32, @floatFromInt(x)) + 0.5) / @as(f32, @floatFromInt(size[0])) * 2 - 1, 1 - (@as(f32, @floatFromInt(y)) + 0.5) / @as(f32, @floatFromInt(size[1])) * 2 };
                 const ray = v.ray[2] + v.ray[0] * @as(math.Vec3, @splat(ndc[0])) + v.ray[1] * @as(math.Vec3, @splat(ndc[1]));
                 const bits = depth[y * size[0] + x];
-                if (bits == render.no_id) {
+                if (bits == shared.no_id) {
                     if (self.dipsBelowGround(eye, math.normalize(ray))) {
                         required += 1;
                         holes += 1;

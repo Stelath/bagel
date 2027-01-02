@@ -3,6 +3,7 @@ const gpu = @import("../gpu.zig");
 const math = @import("math");
 const format = @import("world_format");
 const render = @import("renderer.zig");
+const View = @import("view.zig").View;
 const sky = @import("sky.zig");
 const clouds = @import("clouds.zig");
 const ground_test = @import("groundtest.zig");
@@ -202,7 +203,7 @@ pub const WeatherTest = struct {
         };
     }
 
-    fn view(self: *const WeatherTest) render.View {
+    fn view(self: *const WeatherTest) View {
         const size = self.device.size();
         return switch (self.step) {
             .shadow, .drift => cloudView(size),
@@ -434,13 +435,13 @@ fn cardAt(aside: f32, height: f32) math.Vec3 {
     return wet_eye * math.Vec3{ 1, 0, 1 } + ahead * splat(card_ahead) + right * splat(aside * card_aside) + math.Vec3{ 0, height, 0 };
 }
 
-fn cloudView(size: [2]u32) render.View {
+fn cloudView(size: [2]u32) View {
     const ahead, _ = wetAxes();
     const eye: math.Vec3 = .{ 0, cloud_height, 0 };
     return .init(size, eye, eye + ahead * splat(@cos(cloud_pitch)) + math.Vec3{ 0, -@sin(cloud_pitch), 0 }, std.math.pi / 3.0, 0.1);
 }
 
-fn pixelOf(v: render.View, size: [2]u32, p: math.Vec3) ?u32 {
+fn pixelOf(v: View, size: [2]u32, p: math.Vec3) ?u32 {
     const clip = math.mulVec(v.view_proj, .{ p[0], p[1], p[2], 1 });
     if (clip[3] <= 0) return null;
     const x = (clip[0] / clip[3] * 0.5 + 0.5) * @as(f32, @floatFromInt(size[0]));

@@ -237,7 +237,6 @@ const Plume = struct {
     fn step(self: *Plume, s: *bagel.Stage) !void {
         const d = s.device;
         const frame = s.frame;
-        const r = s.renderer;
         const e = s.environment;
         const eye = s.unjittered.lod.eye;
         const b = self.box;
@@ -269,11 +268,11 @@ const Plume = struct {
         row.scene = .{ @floatFromInt(s.size[0]), @floatFromInt(s.size[1]), self.time, 0 };
         d.writeBuffer(self.uniform, 0, std.mem.asBytes(row));
         const count = b.cells[0] * b.cells[1] * b.cells[2];
-        if (!self.noisy) flow.run(frame, r, "plume noise", self.make_noise, self.noise_group, noise_side * noise_side * noise_side / 64);
+        if (!self.noisy) flow.run(frame, s.passes, "plume noise", self.make_noise, self.noise_group, noise_side * noise_side * noise_side / 64);
         self.noisy = true;
-        flow.run(frame, r, "plume air", self.step_pipeline, self.step_groups[self.now], count / 64);
-        self.projection.draw(frame, r, count, "plume pressure");
-        flow.run(frame, r, "plume matter", self.carry, self.carry_groups[self.now], (count * 8 + 255) / 256);
+        flow.run(frame, s.passes, "plume air", self.step_pipeline, self.step_groups[self.now], count / 64);
+        self.projection.draw(frame, s.passes, count, "plume pressure");
+        flow.run(frame, s.passes, "plume matter", self.carry, self.carry_groups[self.now], (count * 8 + 255) / 256);
         self.now = ~self.now;
         row.veil = veilOf(b, row.corner[0..3].*, e.sunDirection());
         d.writeBuffer(self.uniform, @offsetOf(Row, "veil"), std.mem.asBytes(&row.veil));
@@ -291,7 +290,6 @@ const Plume = struct {
     fn draw(self: *Plume, s: *bagel.Stage) !void {
         const d = s.device;
         const frame = s.frame;
-        const r = s.renderer;
         const from = s.colour;
         const depth = s.depth;
         const out = d.size();
@@ -312,12 +310,12 @@ const Plume = struct {
         };
         if (self.canvas == null) self.canvas = .{ .size = out, .picture = try d.createTexture(.{ .width = out[0], .height = out[1], .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true } }), .depth = try d.createTexture(.{ .width = out[0], .height = out[1], .format = .depth32_float, .usage = .{ .render_target = true, .sampled = true } }) };
         const w = @intFromBool(s.weather);
-        flow.run(frame, r, "plume light", self.light_pipelines[w], self.light_groups.?[w][self.now], self.box.cells[0] * self.box.cells[1] * self.box.cells[2] / 64);
-        flow.run(frame, r, "plume cells", self.cells, self.cells_groups.?[self.now], (self.box.cells[0] * self.box.cells[1] * self.box.cells[2] / 8 + 63) / 64);
+        flow.run(frame, s.passes, "plume light", self.light_pipelines[w], self.light_groups.?[w][self.now], self.box.cells[0] * self.box.cells[1] * self.box.cells[2] / 64);
+        flow.run(frame, s.passes, "plume cells", self.cells, self.cells_groups.?[self.now], (self.box.cells[0] * self.box.cells[1] * self.box.cells[2] / 8 + 63) / 64);
         var moved: [3]f32 = undefined;
         for (&moved, self.row.shift[0..3]) |*m, by| m.* = 0.5 * @as(f32, @floatFromInt(by));
         const kept: [3]f32 = @as(math.Vec3, @splat(1)) - @as(math.Vec3, self.box.colour);
-        self.light.spread(d, frame, r, 2 * self.box.cell, if (self.row.turn[3] != 0) null else moved, kept, light_rounds);
+        self.light.spread(d, frame, s.passes, 2 * self.box.cell, if (self.row.turn[3] != 0) null else moved, kept, light_rounds);
         if (self.depth == null or !std.meta.eql(self.depth.?, depth)) {
             self.draw_groups = @splat(@splat(.{}));
             self.depth = depth;

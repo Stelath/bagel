@@ -4,6 +4,7 @@ const gpu = @import("../gpu.zig");
 const math = @import("math");
 const format = @import("world_format");
 const render = @import("renderer.zig");
+const View = @import("view.zig").View;
 const mesh = @import("mesh.zig");
 const sky = @import("sky.zig");
 const water = @import("water.zig");
@@ -311,7 +312,7 @@ pub const WaterTest = struct {
         self.index = 0;
     }
 
-    fn view(self: *const WaterTest) render.View {
+    fn view(self: *const WaterTest) View {
         const size = self.device.size();
         return switch (self.step) {
             .probe, .away => .init(size, .{ -245, 1.7, 0 }, .{ -260, 1.7, 0 }, std.math.pi / 3.0, 0.1),
