@@ -1,6 +1,7 @@
 const std = @import("std");
 const bagel = @import("bagel");
 const GrainKind = @import("loose").GrainKind;
+const Solid = @import("loose").Solid;
 const kit = @import("kit.zig");
 const stage = @import("stage.zig");
 const Stage = stage.Stage;
@@ -466,13 +467,34 @@ const Tow = struct {
 
     const looks = [_][4]f32{ .{ 0, 1.3, 1.3, 1.9 }, .{ 3, 2.1, 1.4, 2.3 }, .{ 6, 3.1, 1.4, 2.6 }, .{ 14, 5.5, 1.1, 2.2 }, .{ 17, 6.2, 0.8, 1.7 }, .{ 20, 6.9, 0.5, 1.3 }, .{ 23, 7.8, 0, 0.75 }, .{ 26, 8.6, -0.5, 0.2 }, .{ 30, 9.7, -1, -0.4 } };
 
-    fn look(f: f32) [4]f32 {
+    fn between(comptime n: usize, rows: []const [n]f32, f: f32) [n]f32 {
         var i: usize = 0;
-        while (i + 2 < looks.len and f > looks[i + 1][0]) i += 1;
-        const a: @Vector(4, f32) = looks[i];
-        const b: @Vector(4, f32) = looks[i + 1];
-        return a + (b - a) * @as(@Vector(4, f32), @splat(std.math.clamp((f - a[0]) / (b[0] - a[0]), 0, 1)));
+        while (i + 2 < rows.len and f > rows[i + 1][0]) i += 1;
+        const a: @Vector(n, f32) = rows[i];
+        const b: @Vector(n, f32) = rows[i + 1];
+        return a + (b - a) * @as(@Vector(n, f32), @splat(std.math.clamp((f - a[0]) / (b[0] - a[0]), 0, 1)));
     }
+    const wet = [_]bagel.Lens.Drop{
+        .{ .at = .{ -0.861, -0.204 }, .radius = 0.053, .share = 0.16, .rim = 0.45, .soft = 0.06 },
+        .{ .at = .{ -0.680, -0.144 }, .radius = 0.050, .turn = -0.1, .stretch = 1.4, .share = 0.45, .rim = 0.5, .soft = 0.06 },
+        .{ .at = .{ -0.556, -0.347 }, .radius = 0.042, .stretch = 1.2, .share = 0.07, .rim = 0.06, .soft = 0.12 },
+        .{ .at = .{ -0.081, -0.282 }, .radius = 0.018, .share = 0.26, .soft = 0.2 },
+        .{ .at = .{ 0.106, -0.307 }, .radius = 0.021, .share = 0.45, .soft = 0.18 },
+        .{ .at = .{ 0.593, 0.139 }, .radius = 0.125, .turn = 0.12, .stretch = 2.1, .share = 0.50, .soft = 0.35 },
+        .{ .at = .{ 0.412, 0.213 }, .radius = 0.062, .turn = 0.3, .stretch = 1.5, .share = 0.35, .soft = 0.55 },
+        .{ .at = .{ 0.299, 0.287 }, .radius = 0.034, .turn = 1.2, .stretch = 1.3, .share = 0.50, .soft = 0.22 },
+        .{ .at = .{ 0.218, 0.338 }, .radius = 0.024, .share = 0.24, .soft = 0.25 },
+        .{ .at = .{ 0.292, 0.419 }, .radius = 0.056, .turn = 1.05, .stretch = 1.6, .share = 0.45, .soft = 0.30 },
+        .{ .at = .{ -0.044, 0.347 }, .radius = 0.036, .share = 0.18, .soft = 0.35 },
+        .{ .at = .{ 0.083, 0.361 }, .radius = 0.025, .share = 0.75, .rim = 0.05, .soft = 0.25 },
+        .{ .at = .{ -0.120, 0.159 }, .radius = 0.017, .share = 0.18, .soft = 0.25 },
+        .{ .at = .{ 0.880, 0.324 }, .radius = 0.046, .turn = 1.4, .stretch = 1.8, .share = 0.40, .soft = 0.25 },
+    };
+    var drops = wet;
+    const shakes = [_][4]f32{ .{ 0, 0, 0, 0 }, .{ 9, 0.099, 0.006, 0.012 }, .{ 19, -0.039, -0.009, 0.033 }, .{ 30, 0.02, 0.004, 0.015 } };
+
+    const heaves = [_][2]f32{ .{ -40, 0.2 }, .{ -20, 0.2 }, .{ -14, 0.4 }, .{ -9, 0.2 }, .{ -4, 0.55 }, .{ 0, 0.45 }, .{ 4, 0.6 }, .{ 9, 0.35 }, .{ 15, 0.2 }, .{ 19, 0.5 }, .{ 23, 1 } };
+
     fn side(t: f32) f32 {
         return drifts * t;
     }
@@ -488,10 +510,23 @@ const Tow = struct {
     fn move(s: *Stage, t: f32) !void {
         const frames = std.math.clamp(t - last, 0, 2);
         last = t;
+        const shaken = between(4, &shakes, t);
+        for (&drops, wet) |*d, at| d.at = .{ at.at[0] - shaken[1] * at.at[1] + shaken[2], at.at[1] + shaken[1] * at.at[0] + shaken[3] };
         const z = -pace * t;
         const x = side(t);
         const way: V = .{ 30 * (x - side(t - 1)), 0, -30 * pace };
-        s.app.extras().loose.setSolids(&.{.{ .at = on(x, z - 0.5) + V{ 0, 0.14, 0 }, .half = .{ 0.4, 0.09, 0.5 }, .velocity = way }});
+        var solids: [18]Solid = undefined;
+        solids[0] = .{ .at = on(x, z - 0.5) + V{ 0, 0.14, 0 }, .half = .{ 0.4, 0.09, 0.5 }, .velocity = way };
+        const edge = z - 7.5;
+        solids[1] = .{ .at = on(went(edge) + 1.45 + 0.07 * stage.hills(edge / 1.3, 5), edge) + V{ 0, 0.025 + 0.02 * stage.hills(edge / 0.7, 9), 0 }, .half = .{ 0.06 + 0.02 * stage.noise(edge / 0.9, 7), 0.05, 0.4 }, .turn = turned(slews, 0, 0) };
+        for (solids[2..], 0..) |*dent, n| {
+            const i = @as(i32, @intFromFloat(@floor((8 - z) / 0.06))) + @as(i32, @intCast(n));
+            const far = -0.06 * @as(f32, @floatFromInt(i));
+            const radius = 0.14 + 0.05 * stage.hash(i, 31);
+            const off = 0.5 + 0.5 * stage.hash(i, 33);
+            dent.* = .{ .at = on(went(far) + 1.65 + 1.1 * off, far) + V{ 0, radius - 0.02 - 0.012 * stage.hash(i, 35), 0 }, .radius = radius };
+        }
+        s.app.extras().loose.setSolids(&solids);
 
         const sled = on(0.1 + aside * t, z - rope);
         const heading = turned(slews, 0, 0);
@@ -501,7 +536,7 @@ const Tow = struct {
         if (puller) |i| try s.put(i, .{ .position = rests, .scale = 1, .rotation = heading });
         try s.put(driver, .{ .position = rests, .scale = 1, .rotation = heading });
 
-        if (tube) |i| try s.put(i, .{ .position = on(x, z) + V{ 0, 0, 0.26 }, .scale = 1.05, .rotation = turned(0, 5, 0) });
+        if (tube) |i| try s.put(i, .{ .position = on(x, z), .scale = 1, .rotation = turned(0, 5, 0) });
         const bar = on(x, z) + V{ 0, eye, 0 } + holds;
         const lean = -6.5 + 13 * smooth(0, 14, t) - 28 * smooth(14, 30, t);
         const aim = aims(rests - ahead * splat(1.25) + V{ 0, 0.5, 0 } - bar) - aims(bagel.math.rotate(turned(0, 0, lean), drawn));
@@ -513,45 +548,48 @@ const Tow = struct {
         }
 
         const moved: V = .{ aside * frames, 0, -pace * frames };
-        if (s.app.extras().plume.cloud == null) try s.app.extras().plume.draw(s.app, .{ .cells = .{ 128, 48, 288 }, .cell = 0.08, .from = .{ -7.7, -0.2, -14.5 }, .ground = on(0, z)[1], .torn = 1, .thins = 1.5, .colour = .{ 0.960, 0.953, 0.951 } });
+        if (s.app.extras().plume.cloud == null) try s.app.extras().plume.draw(s.app, .{ .cells = .{ 128, 48, 288 }, .cell = 0.08, .from = .{ -7.7, -0.2, -14.5 }, .ground = on(0, z)[1], .torn = 1, .thins = 1.5, .colour = .{ 0.936, 0.930, 0.922 } });
         s.app.extras().plume.cloud.?.box.ground = on(0, z)[1];
-        const grows = smooth(-8, 8, t);
+        const grows = between(2, &heaves, t)[1];
+        const surge = 1 + 0.25 * stage.noise(t / 3, 3);
         if (frames > 0) {
-            s.app.extras().plume.throw(.{ .at = sled - ahead * splat(0.4) - right * splat(1.05) + V{ 0, 0.35, 0 }, .along = ahead * splat(0.7) - V{ 0, 0.15, 0 }, .round = 0.6 + 0.3 * grows, .moved = moved, .velocity = V{ 0, 4.7 + 0.4 * grows, -3 } + right * splat(3.2 + 1.2 * grows), .turmoil = 8 + 4.5 * grows, .thick = 22, .uneven = 2 });
-            s.app.extras().plume.throw(.{ .at = sled - ahead * splat(0.4) - right * splat(1.05) + V{ 0, 0.35, 0 }, .along = ahead * splat(0.7), .round = 0.8, .moved = moved, .velocity = V{ 0, 6 + 4 * grows, -3 } + right * splat(3.2 + 1.2 * grows), .turmoil = 9, .thick = 1, .uneven = 1.4 });
-            s.app.extras().plume.throw(.{ .at = sled + ahead * splat(0.2) + right * splat(0.6) + V{ 0, 0.12, 0 }, .along = ahead * splat(0.4), .round = 0.4, .moved = moved, .velocity = V{ 0, 0.8, -4 } + right * splat(5), .turmoil = 3, .thick = 20, .uneven = 0.6 });
+            s.app.extras().plume.throw(.{ .at = sled - ahead * splat(0.4) - right * splat(1.05) + V{ 0, 0.35, 0 }, .along = ahead * splat(0.7) - V{ 0, 0.15, 0 }, .round = 0.45 + 0.4 * grows, .moved = moved, .velocity = V{ 0, (2.2 + 3.2 * grows) * surge, -3 } + right * splat(3.2 + 1.2 * grows), .turmoil = 5.5 + 7 * grows, .thick = 18, .uneven = 2 });
+            s.app.extras().plume.throw(.{ .at = sled - ahead * splat(0.4) - right * splat(1.05) + V{ 0, 0.35, 0 }, .along = ahead * splat(0.7), .round = 0.6 + 0.2 * grows, .moved = moved, .velocity = V{ 0, (2.8 + 7.7 * grows) * surge, -3 } + right * splat(3.2 + 1.2 * grows), .turmoil = 7 + 2 * grows, .thick = 1.2, .uneven = 1.4 });
+            s.app.extras().plume.throw(.{ .at = sled + ahead * splat(0.2) + right * splat(0.6) + V{ 0, 0.12, 0 }, .along = ahead * splat(0.4), .round = 0.3, .moved = moved, .velocity = V{ 0, 0.6, -4 } + right * splat(3.5), .turmoil = 3, .thick = 6, .uneven = 0.6 });
         }
-        if (frames > 0) s.app.extras().plume.throw(.{ .at = sled - ahead * splat(0.9) - right * splat(1.5) + V{ 0, 0.7, 0 }, .along = ahead * splat(0.8), .round = 0.9, .moved = moved, .velocity = V{ 0, 2.2, -2 } + right * splat(1.6), .turmoil = 4.5, .thick = 28 * (1 - 0.6 * grows), .uneven = 0.15 });
+        if (frames > 0) s.app.extras().plume.throw(.{ .at = sled - ahead * splat(0.9) - right * splat(1.1) + V{ 0, 0.6, 0 }, .along = ahead * splat(0.8), .round = 0.6 + 0.3 * grows, .moved = moved, .velocity = V{ 0, 1.2 + 0.8 * grows, -2 } + right * splat(3), .turmoil = 4.5, .thick = 20 - 6 * grows, .uneven = 0.3 });
+        const over = smooth(2, 7, t);
+        if (frames > 0 and over > 0) s.app.extras().plume.throw(.{ .at = sled + right * splat(1.1) + V{ 0, 0.4, 0 }, .along = ahead * splat(0.5), .round = 0.6, .moved = moved, .velocity = V{ 0, 4, -3 } + right * splat(8), .turmoil = 11, .thick = 0.6 * over, .uneven = 2 });
         const from = sled - ahead * splat(0.6) - right * splat(0.4) + V{ 0, 0.4, 0 };
         s.app.extras().loose.throw(.{ .kind = 2, .count = @intFromFloat(60 * frames), .at = from, .along = ahead * splat(0.5), .round = 0.2, .moved = moved, .velocity = V{ 0, 5, -4 } - right * splat(2.5), .scatter = 2.2, .size = sizes[2], .uneven = 0.8 });
-        s.app.extras().loose.throw(.{ .kind = 2, .count = @intFromFloat((4800 + 7200 * smooth(8, 20, t)) * frames), .at = on(Tow.went(z - 4) - 1.2, z - 4) + V{ 0, 1.1, 0 }, .along = .{ 0, 0, 5 }, .round = 0.9, .moved = moved, .velocity = .{ -0.8, 1.4, -3 }, .scatter = 1.8, .size = .{ 0.002, 0.012 }, .uneven = 0.9 });
+        s.app.extras().loose.throw(.{ .kind = 2, .count = @intFromFloat((1200 + 2400 * smooth(8, 20, t)) * frames), .at = on(Tow.went(z - 4) - 1.2, z - 4) + V{ 0, 1.1, 0 }, .along = .{ 0, 0, 5 }, .round = 0.9, .moved = moved, .velocity = .{ -0.8, 1.4, -3 }, .scatter = 1.8, .size = .{ 0.004, 0.022 }, .uneven = 0.9 });
+        s.app.extras().loose.throw(.{ .kind = 1, .count = @intFromFloat(3000 * smooth(20, 27, t) * frames), .at = on(x, z - 1.8) + V{ 0, 2, 0 }, .along = .{ 2.2, 0, 0 }, .round = 1.1, .moved = moved, .velocity = .{ 1.5, 1.5, -2 }, .scatter = 2, .size = .{ 0.002, 0.005 }, .uneven = 0.9 });
         s.app.extras().loose.throw(.{ .kind = 1, .count = @intFromFloat(1500 * frames), .at = from, .along = ahead * splat(0.5), .round = 0.3, .moved = moved, .velocity = V{ 0, 4.8, -3 } - right * splat(2.6), .scatter = 1.3, .size = .{ 0.003, 0.009 }, .uneven = 0.9 });
         s.app.extras().loose.throw(.{ .kind = 1, .count = @intFromFloat(45_000 * (1 + 6 * grows) * frames), .at = from, .along = ahead * splat(0.5), .round = 0.3, .moved = moved, .velocity = V{ 0, 5.5, -4 } - right * splat(2.5), .scatter = 2.2, .size = sizes[1], .uneven = 0.8 });
     }
 };
 
 pub fn snowTow(s: *Stage) !void {
-    s.sun(-79.6, 10.4, .{ .cirrus = 0.15, .cirrus_cover = 0.15, .wind_speed = 1.5, .wind_direction = std.math.pi });
+    s.sun(-79.6, 10.4, .{ .cirrus = 0.2, .cirrus_cover = 0.2, .wind_speed = 1.5, .wind_direction = std.math.pi });
     s.environment.atmosphere.rayleigh_scattering = .{ 4.4e-6, 10.3e-6, 25e-6 };
-    s.environment.atmosphere.mie_scattering = 1e-6;
+    s.environment.atmosphere.mie_scattering = 2e-6;
     s.environment.atmosphere.mie_absorption = 0.4e-6;
     s.environment.ground_albedo = @splat(0.8);
     s.environment.grade.white = .{ 0.78, 1, 1.27 };
-    s.environment.sky_tint = .{ 2.24, 1.1, 0.44 };
+    s.environment.sky_tint = .{ 2.1, 1.03, 0.33 };
     s.environment.tone_curve = .aces;
-    s.environment.grade.saturation = 1.3;
-    s.environment.grade.slope = .{ 1.03, 1.03, 0.98 };
-    s.environment.grade.power = .{ 1.25, 1.25, 1.14 };
+    s.environment.grade.saturation = 1.55;
+    s.environment.grade.slope = .{ 1.03, 1.03, 1.01 };
+    s.environment.grade.power = .{ 1.25, 1.25, 1.2 };
     s.environment.exposure -= 0.9;
-    s.environment.lens.droplets = 0.055;
-    s.environment.lens.droplet_blur = 0.022;
-    s.environment.lens.droplet_odd = 1;
+    s.environment.lens.drops = &Tow.drops;
     s.environment.lens.glare = 0.05;
     const lake: V = .{ 20000, 0, 0 };
     const spot: Spot = .{ .at = lake + V{ -180, 0, 0 }, .turn = turned(-289, 0, 0) };
+    Tow.spot = spot;
     if (try stands(s, spot, lake, &.{ "lake", "lake_far" })) {
-        try forest(s, spot, .{ 550, 0, -100 }, 700, 100_000, .{ "far_juniper_a", "far_juniper_b", "far_juniper_c" }, 4.2, 0.06, 4);
-        try forest(s, spot, @splat(0), 1500, 70_000, .{ "far_juniper_a", "far_juniper_b", "far_juniper_c" }, 4.4, 0.06, 4);
+        try forest(s, spot, .{ 550, 0, -100 }, 700, 150_000, .{ "far_pine_a", "far_pine_b", "far_pine_c" }, 1.3, 0.1, 5);
+        try forest(s, spot, @splat(0), 1500, 70_000, .{ "far_pine_a", "far_pine_b", "far_pine_c" }, 1.3, 0.1, 5);
     } else {
         var flat = s.shape();
         try flat.ground(0, -40, 900, 240, struct {
@@ -566,13 +604,13 @@ pub fn snowTow(s: *Stage) !void {
         const f = 3 * @as(f32, @floatFromInt(i)) - 105;
         const x = Tow.side(f);
         const z = -Tow.pace * f;
-        k.* = .{ .frame = f, .at = .{ x, spot.height(x, z) + loose + Tow.eye, z }, .yaw = Tow.look(f)[1], .pitch = Tow.look(f)[2], .roll = Tow.look(f)[3] };
+        const looks = Tow.between(4, &Tow.looks, f);
+        k.* = .{ .frame = f, .at = .{ x, spot.height(x, z) + loose + Tow.eye, z }, .yaw = looks[1], .pitch = looks[2], .roll = looks[3] };
     }
     s.keys = keys;
     const lies: Loose = .{ .spot = spot, .wide = 128, .uneven = 0.0012, .swells = 0.015, .way = Tow.went };
     try lay(s, lies);
     s.snows = true;
-    Tow.spot = spot;
     for ([_][]const u8{ "clod_a", "clod_b", "clod_c" }) |name| if (try s.model(name)) |m| try s.app.setFinish(m, 0, all_snow);
     for (0..1400) |n| {
         const i: i32 = @intCast(n);
@@ -586,8 +624,8 @@ pub fn snowTow(s: *Stage) !void {
     Tow.last = -std.math.inf(f32);
     s.move = Tow.move;
     s.bounce = false;
-    Tow.tube = if (try s.use("tow_tube", .ground, stage.place.still)) s.parts.items.len - 1 else null;
-    Tow.held[0] = if (try s.use("tow_bar", .ground, stage.place.still)) s.parts.items.len - 1 else null;
+    Tow.tube = if (try s.use("tube_ring", .ground, stage.place.still)) s.parts.items.len - 1 else null;
+    Tow.held[0] = if (try s.use("tube_bar", .ground, stage.place.still)) s.parts.items.len - 1 else null;
     if (Tow.sitter == null) Tow.sitter = s.app.addPerson("tuber", 0.06) catch |e| if (e == error.FileNotFound) null else return e;
     if (Tow.sitter) |he| {
         Tow.sits = try s.addAt(he.mesh, stage.place.still);

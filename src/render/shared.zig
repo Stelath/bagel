@@ -418,6 +418,7 @@ pub const Lens = extern struct {
     blur_follow: f32,
     eyes: [4]f32,
     bend: [4]f32,
+    drops: [32][4]f32,
 };
 
 pub const DrawArgs = extern struct {

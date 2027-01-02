@@ -118,13 +118,16 @@ pub const Lens = struct {
     droplets: f32 = 0,
     droplet_blur: f32 = 0,
     droplet_odd: f32 = 0,
+    drops: []const Drop = &.{},
     vignette: f32 = 0,
     shutter: f32 = 0,
     sharpen: f32 = 0,
     grain: f32 = 0,
 
+    pub const Drop = struct { at: [2]f32, radius: f32, turn: f32 = 0, stretch: f32 = 1, share: f32 = 0.5, rim: f32 = 0, soft: f32 = 0.2 };
+
     pub fn on(l: Lens) bool {
-        return l.glare > 0 or l.aperture > 0 or l.softness > 0 or l.corner_softness > 0 or l.distortion != 0 or l.droplets > 0 or l.vignette > 0 or l.shutter > 0 or l.sharpen > 0 or l.grain > 0;
+        return l.drops.len > 0 or l.glare > 0 or l.aperture > 0 or l.softness > 0 or l.corner_softness > 0 or l.distortion != 0 or l.droplets > 0 or l.vignette > 0 or l.shutter > 0 or l.sharpen > 0 or l.grain > 0;
     }
 
     pub fn open(l: Lens, seconds: f32) f32 {

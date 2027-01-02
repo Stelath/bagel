@@ -98,6 +98,33 @@ float4 discs(float2 p, float2 size, float seconds, float wet, float radius) {
     return sum;
 }
 
+float4 laid(float2 p, float2 size) {
+    float4 sum = 0;
+    [loop] for (uint k = 0; k < uint(lens.slope.w); k++) {
+        float4 at = lens.drops[2 * k], look = lens.drops[2 * k + 1];
+        float2 d = (p - at.xy) / at.z;
+        if (dot(d, d) > 4) continue;
+        float2 e = float2(dot(d, float2(cos(at.w), sin(at.w))), dot(d, float2(-sin(at.w), cos(at.w))) * look.x);
+        float round = atan2(e.y, e.x), out = length(e) * (1 + 0.035 * sin(2 * round + 5 * k) + 0.025 * sin(3 * round + 11 * k));
+        float inside = 1 - smoothstep(1 - look.w, 1 + look.w, out);
+        float rim = look.z * exp(-(out - 0.9) * (out - 0.9) / 0.005);
+        float share = saturate(inside * (look.y + rim));
+        if (share <= 0) continue;
+        float mottled = 0.8 + 0.4 * valueNoise(e * 2.6 + 31 * k, 4096);
+        float3 light = 0, weights = 0;
+        [loop] for (uint i = 0; i < 24; i++) {
+            float2 near = sqrt((i + 0.5) / 24) * float2(cos(2.39996323 * i), sin(2.39996323 * i));
+            float2 from = (at.xy - 0.16 * d - 0.44 * near) * float2(size.y / size.x, 1) + 0.5;
+            float3 c = glare.SampleLevel(lens_sampler, saturate(from), 0).rgb;
+            float w = sqrt(dot(c, float3(0.2126, 0.7152, 0.0722))) + 1e-3;
+            light += w * c;
+            weights += w;
+        }
+        sum = sum * (1 - share) + share * float4(light / weights * mottled * (1 + 1.5 * rim), 1);
+    }
+    return sum;
+}
+
 float3 finish(float3 c, float2 pixel) {
     const float3 luma = float3(0.2126, 0.7152, 0.0722);
     c = float3(dot(lens.mix_r.rgb, c), dot(lens.mix_g.rgb, c), dot(lens.mix_b.rgb, c));
@@ -221,6 +248,10 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
     if (lens.white.w > 0) c *= exp2(sharpened(c, uv, lens_size, tone.exposure * exp2(-adapted[0])));
     if (lens.mix_g.w > 0) {
         float4 drops = discs(position.xy / lens_size.y, lens_size, lens.ray_y.w, lens.ray_x.w, lens.mix_g.w);
+        c = c * (1 - drops.a) + drops.rgb * (tone.exposure * exp2(-adapted[0]));
+    }
+    if (lens.slope.w > 0) {
+        float4 drops = laid((position.xy - 0.5 * lens_size) / lens_size.y, lens_size);
         c = c * (1 - drops.a) + drops.rgb * (tone.exposure * exp2(-adapted[0]));
     }
     float3 direct = lens.white.rgb * ((1 - lens.glare) * exp2(-lens.vignette * out2));

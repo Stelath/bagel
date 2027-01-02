@@ -90,18 +90,7 @@ def firs(out):
         glb.write(f'{out}/far_fir_{"abc"[k]}.glb', [part(parts[0], {'factor': (0.022, 0.030, 0.020), 'roughness': 0.9}), part(parts[1], {'factor': (0.86, 0.885, 0.91), 'roughness': 0.6})]); print('fir', k, [len(q) for q in parts])
 
 
-def junipers(out):
-    for k in range(3):
-        r = np.random.default_rng(30 + k); n, m = 9, 14; up, a = np.meshgrid(np.linspace(-0.5, 0.5, n) * np.pi, np.linspace(0, 2 * np.pi, m, endpoint=False), indexing='ij'); way = np.stack([np.cos(up) * np.cos(a), np.sin(up), np.cos(up) * np.sin(a)], -1)
-        at = np.stack([r.normal(0, 0.17, 7), r.uniform(0.22, 0.66, 7), r.normal(0, 0.17, 7)], 1); size = r.uniform(0.24, 0.36, 7) * (1.15 - 0.6 * at[:, 1]); b = np.einsum('ijk,lk->ijl', way, at - [0, 0.42, 0])
-        far = np.nanmax(np.where((d := b * b - ((at - [0, 0.42, 0]) ** 2).sum(1) + size ** 2) > 0, b + np.sqrt(np.maximum(d, 0)), 0.2), 2) * (1 + 0.10 * r.normal(size=(n, m))); far[0], far[-1] = far[0, 0], far[-1, 0]
-        p = way * far[..., None] + [0, 0.42, 0]; p[..., 1] = np.maximum(p[..., 1], -0.05); q = np.roll(p, -1, 1); some = np.concatenate([np.stack([p[:-1], p[1:], q[1:]], 2), np.stack([p[:-1], q[1:], q[:-1]], 2)]).reshape(-1, 3)
-        c = np.cross(some[1::3] - some[::3], some[2::3] - some[::3]); assert (c * (some[::3] - [0, 0.42, 0])).sum() > 0; c /= np.linalg.norm(c, axis=1, keepdims=True) + 1e-9
-        glb.write(f'{out}/far_juniper_{"abc"[k]}.glb', [(some, np.repeat(c, 3, 0), some[:, :2], np.arange(len(some)).reshape(-1, 3), {'factor': [(0.100, 0.098, 0.046), (0.082, 0.082, 0.042), (0.120, 0.106, 0.052)][k], 'roughness': 0.95})]); print('juniper', k, len(some) // 3, some.min(0).round(2), some.max(0).round(2))
-
-
 if __name__ == '__main__':
-    if sys.argv[1] == 'junipers': junipers(sys.argv[2]); sys.exit()
     if sys.argv[1] == 'firs': firs(sys.argv[2]); sys.exit()
     if sys.argv[1] == 'clods': clods(sys.argv[2]); sys.exit()
     path, twigs, out = sys.argv[1:4]

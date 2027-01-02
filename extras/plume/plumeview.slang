@@ -29,15 +29,17 @@ struct Cloud : IVolume {
         float3 carried = matter.SampleLevel(clamped, plumeUv(plume, p), 0).yzw;
         float3 q = (p - carried) / PLUME_TILE;
         float4 torn = noise.SampleLevel(tiled, q, 0);
-        float fine = saturate(1.5 - wide / 0.012);
+        float fine = saturate(1.5 - wide / 0.025);
         float4 finer = fine > 0 ? noise.SampleLevel(tiled, q * 4.7 + 0.31, 0) : 0;
         p += plume.clock.z * (0.16 * torn.yzw + 0.05 * fine * finer.yzw);
         float m = matter.SampleLevel(clamped, plumeUv(plume, p), 0).x;
         float puffed = lerp(torn.x, 0.55 * torn.x + 0.45 * saturate(1.15 - finer.x), fine);
         if (m < 0.01) return 0;
-        float finest = saturate(1.5 - wide / 0.005);
-        if (finest > 0) m *= lerp(1, lerp(0.15, 2.3, smoothstep(0.25, 0.7, noise.SampleLevel(tiled, q * 13.3 + 0.62, 0).x)), plume.clock.z * finest);
-        return plumeWorn(plume, m, puffed);
+        float finest = plume.clock.z * saturate(1.5 - wide / 0.016);
+        float speck = finest > 0 ? noise.SampleLevel(tiled, q * 13.3 + 0.62, 0).x : 0;
+        m *= lerp(1, lerp(0.15, 2.3, smoothstep(0.25, 0.7, speck)), finest);
+        float worn = plumeWorn(plume, m, puffed);
+        return worn * lerp(1, 3 * smoothstep(0.45, 0.75, speck), finest * exp(-worn / 1.5));
     }
     static float coarse(float3 p) {
         float4 m = matter.SampleLevel(clamped, plumeUv(plume, p), 0);

@@ -155,7 +155,8 @@ pub const Lens = struct {
             .mix_r = g.mix[0] ++ .{g.saturation},
             .mix_g = g.mix[1] ++ .{if (l.droplets > 0) l.droplet_blur else 0},
             .mix_b = g.mix[2] ++ .{std.math.clamp(l.droplet_odd, 0, 1)},
-            .slope = g.slope ++ .{0},
+            .slope = g.slope ++ .{@as(f32, @floatFromInt(l.drops.len))},
+            .drops = laid(l.drops),
             .offset = g.offset ++ .{0},
             .power = g.power ++ .{0},
             .white = g.white ++ .{@max(l.sharpen, 0)},
@@ -262,7 +263,7 @@ pub const Lens = struct {
 
     pub fn spread(self: *Lens, s: *const Stage, scene: pictures.Scene, steady: pictures.Steady) !void {
         const l = s.environment.lens;
-        if (l.glare <= 0 and (l.droplets <= 0 or l.droplet_blur <= 0)) return;
+        if (l.glare <= 0 and l.drops.len == 0 and (l.droplets <= 0 or l.droplet_blur <= 0)) return;
         const d = s.device;
         const out = d.size();
         if (self.glare == null) {
@@ -305,6 +306,12 @@ fn draw(s: *const Stage, name: []const u8, to: gpu.Texture, load: gpu.LoadOp, pi
     pass.setBindGroup(group);
     pass.draw(3, 1);
     pass.end();
+}
+
+fn laid(drops: []const environment.Lens.Drop) @FieldType(shared.Lens, "drops") {
+    var rows: @FieldType(shared.Lens, "drops") = @splat(@splat(0));
+    for (drops, 0..) |p, i| rows[2 * i ..][0..2].* = .{ .{ p.at[0], p.at[1], p.radius, p.turn }, .{ p.stretch, p.share, p.rim, p.soft } };
+    return rows;
 }
 
 fn vec4(v: math.Vec3, w: f32) [4]f32 {

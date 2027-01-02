@@ -10,13 +10,13 @@ def covered(h, d, seed, dry):
     n = len(h); gy, gx = np.gradient(blur(h, max(6 / d, 0.4)), d); fine = noise(n, n * d / 7, seed, 4); wide = noise(n, n * d / 90, seed + 1, 5)
     sunny = np.clip(-gy, 0, 1)
     lies = 1.25 - 1.1 * sunny - 0.4 * np.hypot(gx, gy) + 0.25 * wide + 0.25 * fine if dry else 1.6 - 0.8 * np.hypot(gx, gy)
-    shore = smooth(0.4, 1.5, h) * smooth(16, 7, h) * dry; lies -= shore * (0.25 + 0.55 * noise(n, n * d / 40, seed + 2, 4) + 0.5 * fine)
+    shore = smooth(0.4, 1.5, h) * smooth(20, 10, h) * dry; lies -= shore * (0.95 + 0.55 * noise(n, n * d / 40, seed + 2, 4) + 0.5 * fine)
     return h + 0.12 * fine * smooth(0.4, 1.5, h), smooth(-0.15, 0.4, lies), shore
 
 
 def soil(n, d, shore, seed):
     v = np.exp(0.45 * noise(n, n * d / 5, seed, 4) + 0.3 * noise(n, n * d / 60, seed + 1, 4))[..., None]
-    return v * (np.float32([0.110, 0.099, 0.068]) * (1 - shore[..., None]) + np.float32([0.31, 0.25, 0.20]) * shore[..., None])
+    return v * (np.float32([0.160, 0.142, 0.098]) * (1 - shore[..., None]) + np.float32([0.38, 0.31, 0.25]) * shore[..., None])
 
 
 def main():
@@ -24,8 +24,8 @@ def main():
     name, east = (sys.argv[6], float(sys.argv[7])) if len(sys.argv) > 6 else ('lake', LAKE); dry = name == 'lake'; needles = np.float32([0.020, 0.026, 0.012])
     n, m, s = len(near), len(far), 512; level = near[n // 2, n // 2]; h = near - level; f = far - level; d, e = metres / n, wide / m
     small = lambda a: a.reshape(s, n // s, s, n // s).mean((1, 3))
-    top, cover, shore = covered(h, d, 5, dry); low = small(h); stand = smooth(-0.12, 0.12, noise(s, metres / 170, 41, 6, 0.6) + 0.14) * smooth(3, 9, low)
-    wood = cv2.resize(stand, (n, n), interpolation=cv2.INTER_CUBIC); cover *= 1 - 0.35 * wood; colour = soil(n, d, shore, 9)
+    top, cover, shore = covered(h, d, 5, dry); low = small(h); stand = smooth(-0.12, 0.12, noise(s, metres / 170, 41, 6, 0.6) + (0.55 if dry else 0.14)) * smooth(*((7, 13) if dry else (3, 9)), low)
+    wood = cv2.resize(stand, (n, n), interpolation=cv2.INTER_CUBIC); cover *= 1 - (0.75 if dry else 0.35) * wood; colour = soil(n, d, shore, 9)
     if not dry: colour = np.tile(needles, (n, n, 1))
     at = np.linspace(0, n - 1, n // 4)
     p, nn, uv, index, _ = grid(at, top, d)

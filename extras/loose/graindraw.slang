@@ -69,14 +69,15 @@ void shade(float3 at, float radius, float many) {
         return;
     }
     float blurred = 0.00465 / VEIL_TEXEL * max(at.y - flight.ground, 0) / max(sky.sun_direction.y, 0.05);
-    many *= px * px / ((px + blurred) * (px + blurred));
-    px = min(px, 12);
+    float dark = many * px * px / ((px + blurred) * (px + blurred));
+    float thick = -log(1 - min(dark, 0.98)) * THICK_UNIT;
+    px = min(px + blurred, 12);
     int2 from = int2(p - px);
     int2 to = int2(p + px);
     [loop] for (int y = from.y; y <= to.y; y++)
         [loop] for (int x = from.x; x <= to.x; x++) {
             float hidden = saturate(0.85 * px + 0.5 - length(float2(x, y) + 0.5 - p));
-            if (hidden > 0) veil[uint(y) * VEIL_SIDE + uint(x)].add(uint(hidden * many * 4 * THICK_UNIT));
+            if (hidden > 0) veil[uint(y) * VEIL_SIDE + uint(x)].add(uint(hidden * thick));
         }
 }
 

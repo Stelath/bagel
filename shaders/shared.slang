@@ -1139,6 +1139,7 @@ struct Lens {
     float blur_follow;
     float4 eyes;
     float4 bend;
+    float4 drops[32];
 };
 
 float2 unbent(float4 bend, float2 ndc) {

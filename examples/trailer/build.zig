@@ -30,6 +30,12 @@ pub fn build(b: *std.Build) void {
         })) catch @panic("OOM");
         if (std.mem.eql(u8, w[0], "spruce_laden")) ladenWith(b, laden, meshes.items[meshes.items.len - 1], "laden");
     }
+    for ([_][]const u8{ "far_pine_a", "far_pine_b", "far_pine_c" }, [_]bagel.Life{ .{}, .{ .seed = 2, .age = 0.75 }, .{ .seed = 3, .age = 1.3 } }) |name, life| {
+        var pine = bagel.makePlant(b, name, b.path("plants/far_pine.zig"), life);
+        pine.max_texture_size = 512;
+        pine.voxel_side = 64;
+        meshes.append(b.allocator, pine) catch @panic("OOM");
+    }
 
     if (assets) |root| {
         const folder = b.pathJoin(&.{ root, "made" });
@@ -91,6 +97,14 @@ pub fn build(b: *std.Build) void {
     }, 2048);
     for ([_][]const u8{ "module", "capsule", "arm", "socket", "globe" }, [_][]const bagel.MeshSource.MaterialUse{ looks[0..17], looks[11..], ours(b, "materials", &.{ "dull_panel", "white_panel", "red_paint", "thermal_cloth", "soot", "bare_metal" }, 2048), ours(b, "materials", &.{ "grey_panel", "bare_metal", "soot", "dark_metal", "dull_panel" }, 2048), ours(b, "materials", &.{"globe"}, 2048) }) |name, worn|
         meshes.append(b.allocator, .{ .name = name, .source = craft.path(b, b.fmt("{s}.gltf", .{name})), .materials = worn }) catch @panic("OOM");
+    const tow = b.addRunArtifact(b.addExecutable(.{ .name = "tow", .root_module = b.createModule(.{
+        .root_source_file = b.path("tools/tow.zig"),
+        .target = b.graph.host,
+        .optimize = .ReleaseSafe,
+        .imports = &.{.{ .name = "material", .module = bagel.materialModule(b) }},
+    }) })).addOutputDirectoryArg("tow");
+    meshes.append(b.allocator, .{ .name = "tube_ring", .source = tow.path(b, "tube.gltf"), .materials = ours(b, "materials", &.{ "tube_red", "tube_red_snowed", "black_webbing", "slate_panel" }, 2048) }) catch @panic("OOM");
+    meshes.append(b.allocator, .{ .name = "tube_bar", .source = tow.path(b, "bar.gltf"), .materials = ours(b, "materials", &.{ "bar_carbon", "black_webbing" }, 2048) }) catch @panic("OOM");
     const model = b.option([]const u8, "model", "The folder with the head model's files, an absolute path (docs/people.md): the rider at the ramp, the man in the tube and the surfer are then ours");
     if (model) |from| {
         for ([_]bagel.MeshSource{
@@ -206,9 +220,6 @@ const wood = [_]struct { []const u8, []const u8, bagel.Life }{
     .{ "crumbs", "crumbs", .{} },
     .{ "grass", "grass", .{ .age = 2, .wilt = 0.35 } },
     .{ "grass_dead", "grass", .{ .seed = 2, .wilt = 0.95 } },
-    .{ "dry_pine", "dry_pine", .{} },
-    .{ "dry_pine_small", "dry_pine", .{ .seed = 2, .age = 0.75 } },
-    .{ "dry_pine_large", "dry_pine", .{ .seed = 3, .age = 1.3 } },
 };
 
 const Worn = struct { []const u8, []const u8, u32 };

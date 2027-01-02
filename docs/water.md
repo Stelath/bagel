@@ -45,7 +45,7 @@ try water.drawStreams(app, .{ .absorption = .{ 0.9, 0.35, 0.25 }, .scattering = 
 
 `plunge` asks for one large wave that turns over and breaks along its crest, to be seen from inside its tube as well as from outside. `height` is from its foot to its crest, `direction` the way it rolls, `peel` how fast the breaking runs along the crest, and `at` where its lip comes down when the clock is at 0. It rolls on as fast as a wave of its size does over deep water, or at `roll` metres a second, as over a reef. `plunge.velocity()` says how fast the whole goes, for a lens that rides along. `App.setBreak` moves `at` while the game runs, for breaking that runs on faster or slower as it goes. `foam` asks for the foam that the wave before it has left, so many metres before where the lip comes down, or behind that below 0. Its shape is worked out once, by the build. Without it nothing of it is made or run.
 
-Below the still level the camera sees light attenuated by the water on the way down and on the way back. The sky is visible through a refracted cone at the surface. Set `app.environment.lens.droplets` from 0 to 1 for spray on the glass. The game controls the amount.
+Below the still level the camera sees light attenuated by the water on the way down and on the way back. The sky is visible through a refracted cone at the surface. Set `app.environment.lens.droplets` from 0 to 1 for spray on the glass. The game controls the amount. `lens.drops` lists single drops that stay where they are put, such as melted snow, up to 16 of them.
 
 ## How it works
 
