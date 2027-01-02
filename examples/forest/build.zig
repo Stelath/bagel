@@ -12,7 +12,7 @@ pub fn build(b: *std.Build) void {
     })).step);
     const stand_in_meshes = [_]bagel.MeshSource{
         standIn(b, "tree", "plants/tree.zig", 1, null, 0.95),
-        standIn(b, "conifer", "plants/conifer.zig", 1, 160_000, 2),
+        standIn(b, "conifer", "plants/conifer.zig", 1, null, 0.95),
         standIn(b, "shrub", "plants/shrub.zig", 1, 25_000, 2),
         standIn(b, "rock", "../plants/plants/boulder.zig", 1, 25_000, 2),
     };
@@ -32,7 +32,7 @@ pub fn build(b: *std.Build) void {
     const all = b.allocator.alloc(bagel.MeshSource, count + extra.len + undergrowth.len + 1 + meadow.len) catch @panic("OOM");
     var meshes = all[0..count];
     @memcpy(meshes[0..base.len], base);
-    if (assets == null) meshes[1].max_texture_size = 1024;
+    if (assets == null) meshes[1].voxel_side = 32;
     meshes[base.len] = standIn(b, "fern", "../plants/plants/fern.zig", 1, 25_000, 2);
     meshes[base.len + 1] = stand_in_meshes[3];
     meshes[base.len + 1].name = "stump";

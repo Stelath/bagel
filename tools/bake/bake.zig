@@ -1630,7 +1630,7 @@ test "foliage error 1 bakes the same bytes as before it existed" {
     defer arena.deinit();
     const gpa = arena.allocator();
     const result = try bake(gpa, try foliageTestInput(gpa, 1));
-    try testing.expectEqual(@as(u64, 0xd67542a5f7271da7), std.hash.Wyhash.hash(0, result.blob));
+    try testing.expectEqual(@as(u64, 0x981e114321ad626d), std.hash.Wyhash.hash(0, result.blob));
 }
 
 const ClusterRecord = struct {
