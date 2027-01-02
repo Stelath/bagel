@@ -356,7 +356,6 @@ pub const Grains = struct {
             c.front = try d.createBindGroup(self.front, large[0..7]);
             c.large = try d.createBindGroup(self.large_pipeline, &large);
             c.depth = depth;
-            c.lay = .{};
         }
         try self.air.light(s, light, self.view);
         run(frame, self.clear, c.clear, f.tiles[0] * f.tiles[1]);
@@ -370,7 +369,7 @@ pub const Grains = struct {
             pass.dispatchIndirect(self.tally, 3 * 4);
             pass.end();
         }
-        const lay_group = try c.lay.get(d, self.lay, picture, &([_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .buffer = self.view }, .{ .texture = depth }, .{ .buffer = c.sums }, .{ .buffer = c.reached }, .{ .buffer = self.veil }, .{ .buffer = self.air.uniform }, .{ .texture = self.air.lit }, .{ .texture = self.air.frost }, .{ .sampler = self.air.sampler }, .{ .texture = picture } } ++ light.resources()));
+        const lay_group = try c.lay.get(d, self.lay, picture, depth, &([_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .buffer = self.view }, .{ .texture = depth }, .{ .buffer = c.sums }, .{ .buffer = c.reached }, .{ .buffer = self.veil }, .{ .buffer = self.air.uniform }, .{ .texture = self.air.lit }, .{ .texture = self.air.frost }, .{ .sampler = self.air.sampler }, .{ .texture = picture } } ++ light.resources()));
         var pass = frame.beginRenderPass(.{ .color = .{ .texture = c.picture } });
         pass.setPipeline(self.lay);
         pass.setBindGroup(lay_group);

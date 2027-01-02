@@ -122,7 +122,6 @@ const Plume = struct {
     draw_pipelines: [2]gpu.RenderPipeline,
     canvas: ?struct { size: [2]u32, picture: gpu.Texture, depth: gpu.Texture } = null,
     draw_groups: [2][2]bagel.PictureGroups = @splat(@splat(.{})),
-    depth: ?gpu.Texture = null,
 
     pub fn init(d: *gpu.Device, box: Box) !Plume {
         const sky_bindings = &bagel.light_bindings;
@@ -316,11 +315,7 @@ const Plume = struct {
         for (&moved, self.row.shift[0..3]) |*m, by| m.* = 0.5 * @as(f32, @floatFromInt(by));
         const kept: [3]f32 = @as(math.Vec3, @splat(1)) - @as(math.Vec3, self.box.colour);
         self.light.spread(d, frame, s.passes, 2 * self.box.cell, if (self.row.turn[3] != 0) null else moved, kept, light_rounds);
-        if (self.depth == null or !std.meta.eql(self.depth.?, depth)) {
-            self.draw_groups = @splat(@splat(.{}));
-            self.depth = depth;
-        }
-        const group = try self.draw_groups[w][self.now].get(d, self.draw_pipelines[w], from, &([_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .buffer = self.view }, .{ .texture = depth }, .{ .texture = from }, .{ .texture = self.matter[self.now] }, .{ .texture = self.lit }, .{ .texture = self.light.many }, .{ .texture = self.noise }, .{ .sampler = self.clamped }, .{ .sampler = self.tiled } } ++ light.resources()));
+        const group = try self.draw_groups[w][self.now].get(d, self.draw_pipelines[w], from, depth, &([_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .buffer = self.view }, .{ .texture = depth }, .{ .texture = from }, .{ .texture = self.matter[self.now] }, .{ .texture = self.lit }, .{ .texture = self.light.many }, .{ .texture = self.noise }, .{ .sampler = self.clamped }, .{ .sampler = self.tiled } } ++ light.resources()));
         var pass = frame.beginRenderPass(.{ .color = .{ .texture = self.canvas.?.picture }, .depth = .{ .texture = self.canvas.?.depth } });
         s.passes.label("plume");
         pass.setPipeline(self.draw_pipelines[w]);
