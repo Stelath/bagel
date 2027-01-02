@@ -199,6 +199,11 @@ void cs_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                         if (variant == BLADE_STALK) height *= 1.38;
                         if (variant == BLADE_TURF) height *= 0.74;
                     }
+                    if (grass.layers[layer].ears.a > 0) {
+                        variant = hash01(uint2(i, seed), 82) < lerp(0.7, 1, smoothstep(8, 18, d)) ? BLADE_FLOWER : BLADE_LEAF;
+                        height = grass.layers[layer].colour.a * (0.84 + 0.18 * hash01(uint2(i, seed), 9) + 0.14 * valueNoise(xz * 0.4, 4096, 72)) * lerp(0.5, 1, saturate(total / grass.layers[layer].far.a)) * grow * end;
+                        if (variant == BLADE_LEAF) height *= 0.55 + 0.3 * hash01(uint2(i, seed), 81);
+                    }
                     float2 away = xz - centre;
                     float ra = hash01(uint2(i, seed), 10) * 2 * PI;
                     float sr, cr;
@@ -228,7 +233,7 @@ void cs_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                     float lod_at = 0.8 + 0.4 * hash01(uint2(i, seed), 11);
                     if (variant == BLADE_LONG) lod_at *= 1.2;
                     level = d < grass.lod1 * lod_at ? 0 : (d < grass.lod2 * lod_at ? 1 : 2);
-                    if (variant == BLADE_FLOWER) level = min(level, 1);
+                    if (variant == BLADE_FLOWER && grass.layers[layer].ears.a == 0) level = min(level, 1);
                     blade = uint4(asuint(root), packBlade(height, angle, layer, t.bank.y, variant));
 #ifdef WIND
                     blade.w |= grassSway(view.wind, blade) << 24;

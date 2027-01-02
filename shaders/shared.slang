@@ -981,6 +981,7 @@ struct GrassLayer {
     float4 colour;
     float4 far;
     float4 flowers;
+    float4 ears;
 };
 
 struct Grass {
@@ -1022,7 +1023,7 @@ float bladeBend(uint4 b) {
     if (variant == BLADE_ROSETTE) return 0.62 + 0.28 * hash01(uint2(b.x, (b.w >> 10) & 63), 44);
     float bend = 0.21 + 0.57 * h;
     if (variant == BLADE_LEAF) bend += 0.22;
-    if (variant == BLADE_FLOWER) bend *= 0.4;
+    if (variant == BLADE_FLOWER) bend *= 0.4 * min(1, 0.45 / max(bladeHeight(b.w), 0.01));
     return bend;
 }
 

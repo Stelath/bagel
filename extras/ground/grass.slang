@@ -13,6 +13,12 @@ StructuredBuffer<uint4> light;
 Texture2D<float4> contact;
 
 static const uint SEGMENTS[3] = { 7, 3, 1 };
+static const float3 EARS[3][7] = {
+    { float3(0, 0.45, 0), float3(0.24, 1, 0), float3(0.5, 0.8, 0), float3(1, 0, 1.5), float3(0.38, 0.6, 0), float3(0.92, 0, -1.6), 0 },
+    { float3(0, 0.4, 0), float3(0.32, 1.2, 0), float3(1, 0, 0.5), 0, 0, 0, 0 },
+    { float3(0.5, 1.3, 0), 0, 0, 0, 0, 0, 0 },
+};
+static const uint STEMS[3] = { 2, 1, 0 };
 
 struct VsOut {
     float4 position : SV_Position;
@@ -40,15 +46,26 @@ VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     float side = tip ? 0.0 : ((v & 1) != 0 ? 1.0 : -1.0);
     VsOut o;
     float3 face;
-    bool flower = k.variant == BLADE_FLOWER && level < 2;
+    bool eared = k.ear > 0;
+    float3 part = 0;
+    if (eared) {
+        uint row = v / 2;
+        bool stalk = level == 2 ? tip : row < STEMS[level];
+        if (!stalk) part = EARS[level][row - STEMS[level]];
+        t = stalk ? (level == 2 ? 0.4 : 0.7 * float(row) / float(STEMS[level])) : 0.74 + 0.26 * part.x;
+        if (stalk) part.y = level == 2 ? 0 : STEM / EAR;
+    }
+    bool flower = k.variant == BLADE_FLOWER && level < 2 && !eared;
     uint stem = level == 0 ? 3 : 0;
     float along = flower && v / 2 >= stem ? 1 : flower ? float(v / 2) / 3 : t;
+    if (eared) along = part.y == 0 && level == 2 ? 0 : t <= 0.7 ? t / 0.7 * (1 - k.ear) : 1 - k.ear * (1 - part.x);
     float3 p = grassAlong(k, along, face);
 #ifdef WIND
     o.motion = along * along;
 #endif
     float width = k.width * (1 - t * t);
     if (k.variant == BLADE_ROSETTE) width = k.width * (level == 2 ? 0.68 : 0.06 + 3.8 * t * (1 - t) * (0.95 + 0.05 * sin(t * 38)));
+    if (eared) width = k.width * part.y;
     float3 across = k.across;
     if (flower) {
         bool mixed = grass.layers[k.layer].flowers.w > 0;
@@ -65,7 +82,7 @@ VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
             t = level == 0 ? 0.72 + row * 0.28 : 1;
         } else t *= 0.38;
     }
-    p += across * (side * 0.5 * width);
+    p += across * (side * 0.5 * width + k.width * part.z);
     o.position = projectRelative(view, p - view.eye.xyz);
     o.world = p;
     o.t = t;
@@ -73,7 +90,7 @@ VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     o.lit = 0;
     if (level > 0) {
         uint4 l = light[index - grass.first[1]];
-        o.lit = lerp(float3(unpackHalf(l.x), unpackHalf(l.x >> 16), unpackHalf(l.y)), float3(unpackHalf(l.z), unpackHalf(l.z >> 16), unpackHalf(l.w)), k.variant == BLADE_FLOWER && level == 2 ? t * 0.18 : t);
+        o.lit = lerp(float3(unpackHalf(l.x), unpackHalf(l.x >> 16), unpackHalf(l.y)), float3(unpackHalf(l.z), unpackHalf(l.z >> 16), unpackHalf(l.w)), k.variant == BLADE_FLOWER && level == 2 && !eared ? t * 0.18 : t);
     }
     o.blade = index;
     return o;

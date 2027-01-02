@@ -12,10 +12,14 @@ pub const Blades = struct {
     rosettes: bool = false,
     mixed: bool = false,
     colour: [3]f32 = .{ 0.075, 0.13, 0.03 },
+    /// Cereal: stems of one height with a bearded ear on top, over few leaves.
+    ears: ?Ears = null,
+
+    pub const Ears = struct { long: f32 = 0.17, colour: [3]f32 = .{ 0.2, 0.28, 0.07 } };
 };
 
 pub const Params = extern struct {
-    layers: [terrain.max_layers]extern struct { colour: [4]f32, far: [4]f32, flowers: [4]f32 = @splat(0) },
+    layers: [terrain.max_layers]extern struct { colour: [4]f32, far: [4]f32, flowers: [4]f32 = @splat(0), ears: [4]f32 = @splat(0) },
     sun: [4]f32,
     first: [4]u32,
     layer_count: u32,
@@ -132,6 +136,7 @@ pub const Grass = struct {
             try growing.append(allocator, @intCast(i));
             const m = t.ground.mean[i];
             params.layers[i] = .{ .colour = .{ b.colour[0], b.colour[1], b.colour[2], b.height }, .flowers = .{ t.ground.tiling[i][2], @floatFromInt(@intFromBool(b.rosettes)), 0, @floatFromInt(@intFromBool(b.mixed)) }, .far = .{ m[0], m[1], m[2], b.density } };
+            if (b.ears) |e| params.layers[i].ears = .{ e.colour[0], e.colour[1], e.colour[2], e.long };
             params.density = @max(params.density, b.density);
             high = @max(high, b.height * tallest * @as(f32, if (l.flowers != null) 1.52 else 1));
         };
@@ -274,7 +279,7 @@ pub const Grass = struct {
         g.params.lod1 = lod1 * scale;
         g.params.lod2 = lod2 * scale;
         g.params.sun = .{ sun[0], sun[1], sun[2], for (g.params.layers) |l| {
-            if (l.flowers[3] > 0) break 1;
+            if (l.flowers[3] > 0 or l.ears[3] > 0) break 1;
         } else 0 };
         g.wind = w.field[1] > 0;
         if (g.wind and g.windy == null) g.windy = try makePipelines(d, "_wind");

@@ -7,6 +7,8 @@ static const float ROUND = 0.6;
 static const float UP = 1;
 static const float ROOT_COLOUR = 0.7;
 static const float SPECULAR = 0.25;
+static const float STEM = 0.0036;
+static const float EAR = 0.0065;
 
 struct GrassBlade {
     float3 root;
@@ -19,6 +21,7 @@ struct GrassBlade {
     uint layer;
     uint variant;
     float fade;
+    float ear;
 #ifdef WIND
     float2 wind;
     float sheen;
@@ -50,6 +53,16 @@ GrassBlade grassBlade(Grass g, Wind w, uint4 b, float3 eye) {
     if (k.variant == BLADE_ROSETTE) {
         k.width = k.height * (0.25 + 0.18 * k.hue);
     }
+    k.ear = 0;
+    if (g.layers[k.layer].ears.a > 0) {
+        float grown = pow(max(d, g.near) / g.near, 0.82) / grassKept(g, d);
+        k.width = (k.variant == BLADE_FLOWER ? EAR : 1.2 * EAR) * (0.8 + 0.4 * hash01(b.xz, 13)) * grown;
+        if (k.variant == BLADE_FLOWER) {
+            k.ear = min(g.layers[k.layer].ears.a * (0.8 + 0.4 * k.hue) / max(k.height, 1e-3), 0.5);
+            float2 to = k.root.xz - eye.xz;
+            k.across = normalize(float3(-to.y, 1e-6, to.x));
+        }
+    }
 #ifdef WIND
     float sway = float(b.w >> 24) / 255.0 * GRASS_SWAY;
     k.wind = grassPush(w, b, sway);
@@ -62,6 +75,7 @@ float3 grassAlong(GrassBlade k, float t, out float3 face) {
     float3 up = float3(0, 1, 0);
     float3 p1 = k.root + up * k.height;
     if (k.variant >= BLADE_LONG) p1 = k.root + (up * (1 - 0.26 * k.bend) + k.lean * ((k.variant == BLADE_LONG ? 0.26 : 0.56) * k.bend)) * k.height;
+    if (k.ear > 0) p1 = k.root + up * (0.5 * k.height);
     if (k.variant == BLADE_ROSETTE) p1 = k.root + (up * 0.63 + k.lean * 0.22) * k.height;
 #ifdef WIND
     float3 p2 = k.root + k.height * bladeTip(k.lean.xz * k.bend, k.wind);
@@ -96,6 +110,14 @@ Surface grassSurface(Grass g, GrassBlade k, float3 p, float3 face, float3 round,
         float open = smoothstep(0.22, 1.12, t * k.height / closes);
         s.base_color *= lerp(variation * lerp(1, lerp(0.22, 1.35, open), apart) * lerp(0.62, 1.38, clump), float3(1), k.fade * k.fade) * lerp(1, tussock(k.root.xz, l.flowers.w > 0), smoothstep(8, 24, d));
     }
+    if (l.ears.a > 0) {
+        float deep = lerp(0.16, 1, pow(saturate(t * k.height / l.colour.a), 1.6));
+        float field = 0.88 + 0.24 * valueNoise(k.root.xz * float2(0.10, 0.16), 1024, 195);
+        float3 green = l.colour.rgb * lerp(float3(0.75, 0.9, 1.15), float3(1.2, 1.1, 0.85), k.hue);
+        float3 eared = l.ears.rgb * lerp(float3(0.84, 0.92, 0.9), float3(1.15, 1.08, 1.05), k.hue);
+        float3 own = k.ear > 0 ? lerp(green, eared, smoothstep(0.66, 0.74, t)) : green;
+        s.base_color = lerp(own * deep * field, l.far.rgb, k.fade);
+    }
     if (k.variant >= BLADE_LONG) {
         float dry = smoothstep(0.96, 1, hash01(asuint(k.root.xz), 17));
         float3 own = lerp(float3(0.72, 0.92, 1.15), float3(1.02, 1.04, 0.9), k.hue);
@@ -106,7 +128,7 @@ Surface grassSurface(Grass g, GrassBlade k, float3 p, float3 face, float3 round,
         s.base_color = lerp(s.base_color, float3(0.30, 0.25, 0.10) * (0.4 + 0.6 * t), dry * 0.8 * (1 - k.fade));
     }
     if (k.variant == BLADE_LEAF && l.flowers.w > 0) s.base_color *= lerp(float3(0.74, 0.88, 0.85), float3(1), k.fade);
-    if (k.variant == BLADE_FLOWER) {
+    if (k.variant == BLADE_FLOWER && k.ear == 0) {
         float valley = flowerValley(k.root.xz);
         float3 petal = lerp(float3(0.80, 0.29, 0.012), float3(0.76, 0.56, 0.115), saturate(valley + 0.7 * (k.hue - 0.5)));
         if (l.flowers.w > 0) petal = lerp(float3(0.88, 0.40, 0.07), lerp(float3(0.95, 0.60, 0.06), float3(0.98, 0.74, 0.20), k.hue), valley);

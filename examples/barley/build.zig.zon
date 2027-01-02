@@ -1,0 +1,8 @@
+.{
+    .name = .barley,
+    .version = "0.0.1",
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{ .bagel = .{ .path = "../.." } },
+    .paths = .{""},
+    .fingerprint = 0xe1045d268d209af8,
+}
