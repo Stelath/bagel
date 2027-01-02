@@ -97,6 +97,8 @@ pub const Layer = struct {
     renewed: u32 = 0,
     on: bool = true,
 
+    pub const see_through = true;
+
     const Under = struct { colour: gpu.Texture, depth: gpu.Texture, copies: [3]gpu.BindGroup, pieces: [][3]gpu.BindGroup };
 
     pub fn deinit(self: *Layer, d: *gpu.Device, allocator: std.mem.Allocator) void {

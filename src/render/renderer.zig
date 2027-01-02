@@ -15,6 +15,7 @@ const Change = @import("../world/world.zig").Change;
 
 pub fn Renderer(comptime Frame: type) type {
     comptime extras_layer.expectFrame(Frame);
+    comptime extras_layer.expectOrder();
     return struct {
         device: *gpu.Device,
         passes: Passes = .{},
