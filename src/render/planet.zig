@@ -23,6 +23,8 @@ pub const World = extern struct {
     map_ahead: [4]f32,
     map_up: [4]f32,
     sea: [4]f32,
+    pane: [4]f32,
+    pane_light: [4]f32,
 };
 
 const Stretch = extern struct {
@@ -93,6 +95,8 @@ pub const Planet = struct {
             .map_ahead = stretch.ahead,
             .map_up = stretch.up,
             .sea = .{ p.sea[0], p.sea[1], p.sea[2], 0.003 + 0.00512 * @max(0, p.weather.wind_speed) },
+            .pane = @as([3]f32, math.normalize(p.pane.towards)) ++ .{1 / (p.pane.wide * p.pane.wide)},
+            .pane_light = @as([3]f32, p.pane.light * @as(math.Vec3, @splat(1.0 / @as(f32, shared.light_unit)))) ++ .{0},
         }));
         const again = e.planet != null and !std.meta.eql(old, self.made);
         if (self.filled and !again) return;

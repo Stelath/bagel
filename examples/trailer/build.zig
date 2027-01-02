@@ -3,6 +3,7 @@ const bagel = @import("bagel");
 
 pub fn build(b: *std.Build) void {
     const assets = b.option([]const u8, "assets", "A folder of models (see README.md); a shot without its own is blocked out in plain shapes");
+    const only = b.option([]const []const u8, "only", "A model to make, by its name or how it begins; give it once for each (without it, all are made)");
     const written = b.addWriteFiles();
     const cube = written.add("cube.obj", box(0.5));
     const rod = written.add("rod.obj", box(0.03));
@@ -101,6 +102,16 @@ pub fn build(b: *std.Build) void {
             part.materials = std.mem.concat(b.allocator, bagel.MeshSource.MaterialUse, &.{ part.materials, &.{.{ .material = "trousers", .textures = bagel.makeMaterial(b, b.path("../materials/materials/shell_cloth.zig"), 1024) }} }) catch @panic("OOM");
             meshes.append(b.allocator, part) catch @panic("OOM");
         }
+    }
+
+    if (only) |names| {
+        var kept: usize = 0;
+        for (meshes.items) |m| for (names) |name| if (std.mem.startsWith(u8, m.name, name)) {
+            meshes.items[kept] = m;
+            kept += 1;
+            break;
+        };
+        meshes.shrinkRetainingCapacity(kept);
     }
 
     const world = b.createModule(.{ .root_source_file = b.path("tools/world.zig"), .target = b.graph.host, .imports = &.{.{ .name = "world_format", .module = bagel.worldFormatModule(b) }} });

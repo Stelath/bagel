@@ -286,6 +286,7 @@ pub const Planet = struct {
     cirrus_height: f32 = 10_000,
     stillness: f32 = 0.5,
     sea: Vec3 = .{ 0.003, 0.018, 0.05 },
+    pane: struct { towards: Vec3 = .{ 0, 0, -1 }, wide: f32 = 0.06, light: Vec3 = @splat(0) } = .{},
 
     pub fn under(p: Planet, eye: Vec3, radius: f32) math.Quat {
         const turn = p.turn / @as(math.Quat, @splat(@sqrt(@reduce(.Add, p.turn * p.turn))));
