@@ -44,7 +44,7 @@ Shaded fs_main(float4 position : SV_Position) : SV_Target {
     uint id = ids.Load(int3(int2(position.xy), 0));
     if (id == NO_ID) return shaded(skyBehind(viewRay(view, position.xy)));
     if (id == TERRAIN_ID || id == CANOPY_ID || isGrass(id)) discard;
-    if (id >= VOXEL_BASE) return shaded(voxel(id - VOXEL_BASE));
+    if (id >= VOXEL_BASE) return shaded(voxel(splatIn(id)));
     Pair p = draws[id >> 7];
     Cluster cl = clusters[p.cluster & CLUSTER_MASK];
     Instance inst = instances[p.instance];

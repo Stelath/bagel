@@ -105,6 +105,7 @@ float4 projectRelative(View v, float3 p) {
     return throughLens(v.view_proj, mul(v.view_proj, float4(p, 0)) + float4(0,0,v.near,0), p);
 }
 
+static const uint MESH_SLICES = 4;
 struct BakedMesh {
     float4 bounds;
     uint cluster_base;
@@ -116,6 +117,7 @@ struct BakedMesh {
     float switch_px;
     float minimum_px;
     float4 wind;
+    float4 slices[2 * MESH_SLICES];
 };
 
 struct FarLevel {
@@ -254,6 +256,9 @@ static const uint CANOPY_ID = 0xfffffffd;
 static const uint GRASS_ID = 0xf8000000;
 bool isGrass(uint id) { return (id >> 26) == (GRASS_ID >> 26); }
 static const uint VOXEL_BASE = 1u << 29;
+static const uint VOXEL_WOOD = 1u << 30;
+bool isWood(uint id) { return (id >> 29) == 3; }
+uint splatIn(uint id) { return (id & ~VOXEL_WOOD) - VOXEL_BASE; }
 
 
 struct DrawArgs {
@@ -1246,8 +1251,8 @@ float valueNoise(float2 p, uint period, uint salt) {
     return lerp(lerp(a, b, f.x), lerp(d, e, f.x), f.y);
 }
 
-float tussock(float2 p) {
-    return 0.46 + 1.08 * smoothstep(0.22, 0.78, 0.65 * valueNoise(p * 0.8, 4096, 47) + 0.35 * valueNoise(p * 1.9, 4096, 48));
+float tussock(float2 p, bool mixed) {
+    return 1 + (mixed ? 1.08 : 0.45) * (-0.5 + smoothstep(0.22, 0.78, 0.65 * valueNoise(p * 0.8, 4096, 47) + 0.35 * valueNoise(p * 1.9, 4096, 48)));
 }
 
 float swardDepth(float d) {

@@ -69,7 +69,7 @@ const Outline = struct {
     }
 
     fn draw(o: *Outline, s: *const bagel.Stage, scene: bagel.Scene) !void {
-        const group = try o.groups.get(s.device, o.pipeline, scene.depth, &.{ .{ .buffer = s.uniform }, .{ .texture = scene.depth } });
+        const group = try o.groups.get(s.device, o.pipeline, scene.depth, null, &.{ .{ .buffer = s.uniform }, .{ .texture = scene.depth } });
         s.passes.label("outline");
         var pass = s.frame.beginRenderPass(.{ .color = .{ .texture = scene.colour, .load = .load } });
         pass.setPipeline(o.pipeline);

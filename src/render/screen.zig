@@ -23,7 +23,7 @@ pub const Screen = struct {
 
     pub fn draw(self: *Screen, s: *const Stage, steady: pictures.Steady, bright: Bright, lens: ?*Lens, to: ?gpu.Texture) !void {
         const d = s.device;
-        const group = if (lens) |l| try l.toneGroup(d, steady.colour, bright) else try self.groups.get(d, self.pipeline, steady.colour, &bright.resources(steady.colour));
+        const group = if (lens) |l| try l.toneGroup(d, steady.colour, bright) else try self.groups.get(d, self.pipeline, steady.colour, null, &bright.resources(steady.colour));
         if (steady.worn) |worn| d.writeBuffer(bright.uniform, @offsetOf(shared.Tone, "regain"), std.mem.asBytes(&worn));
         var pass = s.frame.beginRenderPass(.{ .color = .{ .texture = to } });
         s.passes.label("tone");

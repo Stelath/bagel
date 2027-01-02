@@ -62,7 +62,7 @@ pub const Meter = struct {
     }
 
     pub fn measure(m: *Meter, s: *const Stage, scene: pictures.Scene) !Bright {
-        const group = try m.groups.get(s.device, m.pipeline, scene.colour, &m.bright.resources(scene.colour));
+        const group = try m.groups.get(s.device, m.pipeline, scene.colour, null, &m.bright.resources(scene.colour));
         s.passes.label("meter");
         var pass = s.frame.beginComputePass();
         pass.setPipeline(m.pipeline);

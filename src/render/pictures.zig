@@ -14,13 +14,13 @@ pub const Steady = struct { colour: gpu.Texture, depth: gpu.Texture, motion: ?gp
 pub const Cover = struct { depth: gpu.Texture };
 
 pub const PictureGroups = struct {
-    items: [4]?struct { texture: gpu.Texture, group: gpu.BindGroup } = @splat(null),
+    items: [4]?struct { picture: gpu.Texture, depth: ?gpu.Texture, group: gpu.BindGroup } = @splat(null),
     next: usize = 0,
 
-    pub fn get(self: *PictureGroups, d: *gpu.Device, pipeline: anytype, texture: gpu.Texture, resources: []const gpu.Resource) !gpu.BindGroup {
-        for (self.items) |item| if (item) |i| if (std.meta.eql(i.texture, texture)) return i.group;
+    pub fn get(self: *PictureGroups, d: *gpu.Device, pipeline: anytype, picture: gpu.Texture, depth: ?gpu.Texture, resources: []const gpu.Resource) !gpu.BindGroup {
+        for (self.items) |item| if (item) |i| if (std.meta.eql(i.picture, picture) and std.meta.eql(i.depth, depth)) return i.group;
         const group = try d.createBindGroup(pipeline, resources);
-        self.items[self.next] = .{ .texture = texture, .group = group };
+        self.items[self.next] = .{ .picture = picture, .depth = depth, .group = group };
         self.next = (self.next + 1) % self.items.len;
         return group;
     }

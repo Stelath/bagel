@@ -24,7 +24,7 @@ void cs_main(uint3 tid : SV_DispatchThreadID) {
     settings.frame = 0;
     settings.cones = 8;
     Cells cells;
-    float3 light = gather(cells,settings,point,n,asuint(world.xz),asuint(world.y)*7u+face);
+    float3 light = gather(cells,settings,settings.cones,point,n,asuint(world.xz),asuint(world.y)*7u+face);
     int i = cellIndex(params,0,point);
     float visibility = i < 0 ? 0 : exp(-grid[max(i,0)].a * params.cell.x);
     probes[probeIndex(world) + face] = float4(light,visibility);

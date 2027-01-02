@@ -48,7 +48,8 @@ const tallest = 3.7;
 
 fn offsets(scale: f32) [4]u32 {
     var first: [4]u32 = @splat(0);
-    for (capacity, 0..) |c, l| first[l + 1] = first[l] + @as(u32, @intFromFloat(@ceil(@as(f32, @floatFromInt(c)) * std.math.clamp(scale, 1, 2) / batch))) * batch;
+    const s = std.math.clamp(scale, 1, 2);
+    for (capacity, [3]f32{ s * s, s * s, 0.7 + 0.3 * s }, 0..) |c, more, l| first[l + 1] = first[l] + @as(u32, @intFromFloat(@ceil(@as(f32, @floatFromInt(c)) * more / batch))) * batch;
     return first;
 }
 
@@ -269,7 +270,8 @@ pub const Grass = struct {
         g.picked = 0;
         const scale = @min(2, v.proj_px / reference_px);
         g.params.first = offsets(scale);
-        g.params.radius = radius * scale * std.math.clamp(g.range_scale, 0.5, 2.6);
+        g.params.radius = radius * @min(scale, 1) * std.math.clamp(g.range_scale, 0.5, 2.6);
+        g.params.near = near * @max(scale, 1);
         g.params.lod1 = lod1 * scale;
         g.params.lod2 = lod2 * scale;
         g.params.sun = .{ sun[0], sun[1], sun[2], for (g.params.layers) |l| {
@@ -340,7 +342,7 @@ pub const Grass = struct {
                     const box_hi: math.Vec3 = .{ ox + tile_side + lean, hi + lean, oz + tile_side + lean };
                     const dist = math.length(std.math.clamp(e, box_lo, box_hi) - e);
                     if (dist > r or !terrain.boxInFrustum(.{ box_lo, box_hi }, v.planes)) continue;
-                    const candidates: u32 = @intFromFloat(@min(@ceil(most * near / @max(dist, near) * tile_side * tile_side), 65536));
+                    const candidates: u32 = @intFromFloat(@min(@ceil(most * g.params.near / @max(dist, g.params.near) * tile_side * tile_side), 65536));
                     const level = levels.get(.{ tx, tz }) orelse -std.math.floatMax(f32);
                     var shelter: f32 = 0;
                     if (g.wind) {

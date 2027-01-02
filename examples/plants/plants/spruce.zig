@@ -17,7 +17,7 @@ pub const materials = .{
     .shoot = Shoot(190),
 };
 
-pub const young = plant.Bark(.{ .size = .{ 0.08, 0.16 }, .texels = 512, .ridge = .{ 0.005, 0.012 }, .deep = 0.0002, .plate = .{ 0.004, 0.006 }, .lift = 0.0002, .furrow = .{ 0.070, 0.042, 0.026 }, .side = .{ 0.175, 0.090, 0.046 }, .crest = .{ 0.225, 0.125, 0.068 }, .algae = 0.1, .lichen = 0.35 });
+pub const young = plant.Bark(.{ .size = .{ 0.08, 0.16 }, .texels = 512, .ridge = .{ 0.005, 0.012 }, .deep = 0.0002, .plate = .{ 0.004, 0.006 }, .lift = 0.0002, .furrow = .{ 0.070, 0.042, 0.026 }, .side = .{ 0.200, 0.095, 0.042 }, .crest = .{ 0.265, 0.140, 0.066 }, .algae = 0.1, .lichen = 0.12 });
 
 pub fn Shoot(comptime needles: u32) type {
     return plant.Leaf(.{
@@ -30,12 +30,13 @@ pub fn Shoot(comptime needles: u32) type {
         .needles = 58,
         .needle = 0.00625 * std.math.pow(f32, @max(1, 320 / @as(f32, needles)), 0.7),
         .round = needles,
-        .slant = 1.05,
+        .slant = 1.15,
         .curl = 0.25,
         .roll = 0,
         .fold = 0,
         .wave = 0,
         .through = .{ 1, 0.85, 0.3 },
+        .roughness = 0.4,
         .tones = &.{
             .{ .young = .{ 0.033, 0.072, 0.021 }, .old = .{ 0.042, 0.084, 0.024 }, .vein = .{ 0.27, 0.12, 0.045 } },
             .{ .young = .{ 0.040, 0.082, 0.022 }, .old = .{ 0.052, 0.098, 0.026 }, .vein = .{ 0.31, 0.15, 0.06 } },
@@ -52,6 +53,8 @@ pub const Shape = struct {
     load: f32 = 0,
     bare: f32 = 0.3,
     between: f32 = 0.45,
+    cone: f32 = 0,
+    hang: f32 = 0.7,
     twigs: f32 = 0.078,
     full: f32 = 1,
     kinds: u32 = 24,
@@ -77,8 +80,9 @@ pub fn crown(p: *plant.Plant, trunk: plant.Axis, shape: Shape, from: f32) !void 
     try needled(p, shape.shoot, trunk, top);
     const each = 6;
     const lengths = shape.kinds / each;
-    const kinds = try p.gpa.alloc([2]?u32, lengths * each);
-    @memset(kinds, .{ null, null });
+    const kinds = try p.gpa.alloc(?u32, lengths * each);
+    @memset(kinds, null);
+    var twigs: Twigs = @splat(@splat(null));
     const shortest = 0.25 * shape.wide;
     const step = std.math.pow(f32, 1.2 * shape.wide / shortest, 1 / @as(f32, @floatFromInt(@max(lengths, 1))));
     const small_too = shape.between > 0;
@@ -91,9 +95,15 @@ pub fn crown(p: *plant.Plant, trunk: plant.Axis, shape: Shape, from: f32) !void 
         b.at = trunk.at(b.t);
         const low = 1 - b.t;
         const share = if (small_one) shape.between * p.between(0.75, 1.3) else 1;
-        const long = share * (shape.wide * std.math.pow(f32, top - b.t, 0.75) * (1.15 - 0.5 * b.t) * p.between(0.7, 1.1) + 0.06);
+        const slim = std.math.pow(f32, top - b.t, 0.75) * (1.15 - 0.5 * b.t);
+        const taper = std.math.lerp(slim, std.math.pow(f32, top - b.t, 0.6), shape.cone);
+        const long = share * (shape.wide * taper * p.between(0.7, 1.1) + 0.06);
         if (p.random.float(f32) < 2.5 * @max(0, shape.bare - 0.3) * @max(0, low - 0.4)) {
             try dead(p, shape.bark, b, 0.7 * long, 0.0028 + 0.0045 * long);
+            continue;
+        }
+        if (b.at[1] < p.between(2.8, 3.6)) {
+            try nearBough(p, shape, b, low, long, &twigs);
             continue;
         }
         const nth = @log(@max(long / shortest, 0.5)) / @log(step);
@@ -103,15 +113,14 @@ pub fn crown(p: *plant.Plant, trunk: plant.Axis, shape: Shape, from: f32) !void 
         }
         const row = @min(@as(u32, @intFromFloat(nth)), lengths - 1);
         const drawn = shortest * std.math.pow(f32, step, @as(f32, @floatFromInt(row)) + 0.5);
-        const high = b.at[1] > p.between(2.8, 3.6);
-        const kind = &kinds[row * each + (i + 2 * (i / each)) % @as(usize, if (high) each else each / 2)][@intFromBool(high)];
-        if (kind.* == null) kind.* = try p.once(if (high) 10 else 0, Bough{ .shape = shape, .low = low, .long = drawn, .near = !high }, bough);
+        const kind = &kinds[row * each + (i + 2 * (i / each)) % each];
+        if (kind.* == null) kind.* = try p.once(10, Bough{ .shape = shape, .low = low, .long = drawn }, bough);
         const side = plant.cross(b.out, b.way);
         try p.put(kind.*.?, b.at, b.out + b.way * plant.splat(p.between(-0.2, 0.25)), b.way + side * plant.splat(p.between(-0.3, 0.3)), long / drawn);
     }
 }
 
-const Bough = struct { shape: Shape, low: f32, long: f32, near: bool = false };
+const Bough = struct { shape: Shape, low: f32, long: f32 };
 
 fn bough(p: *plant.Plant, b: Bough) anyerror!void {
     const shape = b.shape;
@@ -122,18 +131,57 @@ fn bough(p: *plant.Plant, b: Bough) anyerror!void {
     const limb = try p.grow(.{ .way = .{ @sin(lean), @cos(lean), 0 }, .long = long, .thick = .{ 0.0028 + 0.0053 * long, 0.002 }, .wander = 0.18, .pull = .{ 0, (0.1 + 0.4 * low) * (1 - load) - 1.1 * load, 0 }, .steps = 8 });
     try p.wood(shape.bark, limb);
     const from = 0.04 + shape.bare * low;
-    const pairs: u32 = @intFromFloat(@max(3, long * (1 - from) / (shape.twigs * @as(f32, if (b.near) 1.25 else 1))));
+    const pairs: u32 = @intFromFloat(@max(3, long * (1 - from) / shape.twigs));
     try needled(p, shape.shoot, limb, from + 0.1);
     for (try p.along(limb, .{ .count = 2 * pairs, .from = from, .turn = std.math.pi, .start = 0 })) |t| {
-        const reach = @min(0.16 + 0.25 * shape.full * long * (1 - t.t), 0.75, 0.05 + 0.6 * long) * p.between(0.75, 1.15);
-        const twig = try p.grow(.{ .at = t.at, .way = t.lean(0.95), .long = reach, .thick = .{ 0.0032, 0.0014 }, .pull = .{ 0, -0.7 * low, 0 }, .steps = 3 });
+        const reach = twigLength(shape, long, t.t) * p.between(0.75, 1.15);
+        const twig = try p.grow(.{ .at = t.at, .way = t.lean(0.95), .long = reach, .thick = .{ 0.0032, 0.0014 }, .pull = .{ 0, -shape.hang * low, 0 }, .steps = 3 });
         try p.wood(shape.bark, twig);
         try needled(p, shape.shoot, twig, 0.1);
-        const shoots: u32 = @intFromFloat(@max(2, reach / @as(f32, if (b.near) 0.072 else 0.043)));
+        const shoots: u32 = @intFromFloat(@max(2, reach / 0.043));
         for (try p.along(twig, .{ .count = shoots, .from = 0.12, .turn = 3.14, .start = 0, .stray = 0.5 })) |s| {
             const way = s.lean(if (s.t == 1) 0 else 0.75);
             try p.leaf(shape.shoot, s.at, way, plant.up + p.stray(0.3), p.between(0.13, 0.19));
         }
+    }
+}
+
+fn twigLength(shape: Shape, long: f32, t: f32) f32 {
+    return @min(0.16 + 0.25 * shape.full * long * (1 - t), 0.75, 0.05 + 0.6 * long);
+}
+
+const twig_lengths = [_]f32{ 0.15, 0.26, 0.42, 0.66 };
+const twig_kinds = 4;
+const Twigs = [twig_lengths.len][twig_kinds]?u32;
+
+fn nearBough(p: *plant.Plant, shape: Shape, b: plant.Place, low: f32, long: f32, twigs: *Twigs) !void {
+    const load = shape.load * p.between(0.55, 1.15);
+    var limb = try p.grow(.{ .at = b.at, .way = b.lean(angle(low * shape.high) + p.between(-0.2, 0.2)), .long = b.thick + long, .thick = .{ 0.0028 + 0.0053 * long, 0.002 }, .wander = 0.18, .pull = .{ 0, (0.1 + 0.4 * low) * (1 - load) - 1.1 * load, 0 }, .steps = 8 });
+    limb.collar = 1.7;
+    try p.wood(shape.bark, limb);
+    const from = 0.04 + shape.bare * low;
+    const pairs: u32 = @intFromFloat(@max(3, long * (1 - from) / (1.3 * shape.twigs)));
+    for (try p.along(limb, .{ .count = 2 * pairs, .from = from, .turn = std.math.pi, .start = 0 })) |t| {
+        const reach = twigLength(shape, long, t.t) * p.between(0.75, 1.15);
+        var row: usize = 0;
+        while (row + 1 < twig_lengths.len and reach > @sqrt(twig_lengths[row] * twig_lengths[row + 1])) row += 1;
+        const twig = &twigs[row][p.random.uintLessThan(usize, twig_kinds)];
+        if (twig.* == null) twig.* = try p.once(0, Twig{ .shape = shape, .long = twig_lengths[row] }, twigged);
+        try p.put(twig.*.?, t.at, t.lean(if (t.t == 1) 0 else 0.95) - plant.up * plant.splat(if (t.t == 1) 0 else 0.6 * @max(shape.hang - 0.7, 0) * low), plant.up + p.stray(0.15), reach / twig_lengths[row]);
+    }
+    try needled(p, shape.shoot, limb, @max(from + 0.1, 1 - 1.1 / long));
+}
+
+const Twig = struct { shape: Shape, long: f32 };
+
+fn twigged(p: *plant.Plant, t: Twig) anyerror!void {
+    const twig = try p.grow(.{ .way = .{ 1, 0, 0 }, .long = t.long, .thick = .{ 0.001 + 0.0032 * t.long, 0.0008 }, .pull = .{ 0, -0.5, 0 }, .steps = 3 });
+    try p.wood(t.shape.bark, twig);
+    const years = @max(1, @round(t.long / 0.075));
+    for (try p.along(twig, .{ .count = @intFromFloat(years), .each = 2, .from = 0.03, .to = 1 - 0.97 / years, .turn = 0, .start = 0, .stray = 0.15 }), 0..) |s, i| {
+        const up = plant.up + p.stray(0.15);
+        if (i % 2 == 0) try p.leaf(t.shape.shoot, s.at, s.way, up, t.long / years * p.between(0.95, 1.1));
+        if (i >= 2) try p.leaf(t.shape.shoot, s.at, s.lean(0.95 + 0.12 * p.random.floatNorm(f32)), up, @min(0.115, 0.03 + 0.8 * t.long * (1 - s.t)) * p.between(0.75, 1.15));
     }
 }
 

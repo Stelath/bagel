@@ -91,6 +91,10 @@ pub const Joints = extern struct {
         return @max(c[0] << 22 | c[1] << 12 | c[2] << 2 | class, 2);
     }
 
+    pub fn footOf(code: u32) [3]f32 {
+        return .{ (@as(f32, @floatFromInt(code >> 22)) - 512) / 25, (@as(f32, @floatFromInt(code >> 12 & 1023)) - 128) / 25, (@as(f32, @floatFromInt(code >> 2 & 1023)) - 512) / 25 };
+    }
+
     fn coded(foot: @Vector(3, f32), steps: @Vector(3, f32), middle: @Vector(3, f32), most: @Vector(3, f32)) [3]u32 {
         return @as(@Vector(3, u32), @intFromFloat(@max(@as(@Vector(3, f32), @splat(1)), @min(@round(foot * steps) + middle, most))));
     }
@@ -155,6 +159,7 @@ pub const Finish = extern struct {
 pub const Made = struct {
     size: [2]f32,
     finish: Finish = .{},
+    lying: bool = false,
     relief: f32 = 0,
     shaped: f32 = 0,
 };
@@ -180,7 +185,7 @@ pub const Material = extern struct {
 
     pub fn sends(m: Material) [3]f32 {
         var o: [3]f32 = undefined;
-        for (&o, m.through) |*x, t| x.* = (1 + usually_through * t) / (1 + usually_through);
+        for (&o, m.through, m.finish.under[0..3]) |*x, t, under| x.* = ((1 + if (m.finish_masked != 0) under else 1) / 2 + usually_through * t) / (1 + usually_through);
         return o;
     }
 };
@@ -384,6 +389,13 @@ pub const Mesh = struct {
             .textures = m.textures,
             .texture_data = m.texture_data,
         };
+    }
+
+    pub fn standIn(m: Mesh) ?u32 {
+        if (m.parts.len == 0) return null;
+        const last: u32 = @intCast(m.parts.len - 1);
+        for (m.places) |p| if (p.part == last) return null;
+        return last;
     }
 
     pub fn textureLevel(m: Mesh, texture: u32, level: u32) []const u8 {

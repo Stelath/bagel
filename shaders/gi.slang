@@ -48,6 +48,11 @@ bool sunken(float3 local) {
 #else
 #define NORMAL surfaceNormal
 #endif
+
+bool ofSplat(uint id) {
+    return id >= VOXEL_BASE && id != TERRAIN_ID && !isGrass(id);
+}
+
 #ifdef ROOMS
 ConstantBuffer<Rooms> rooms;
 StructuredBuffer<uint> room_cells;
@@ -411,7 +416,7 @@ bool looksFrom(int2 px, out float3 local, out float3 n, out bool leaf, out bool 
     if (sunken(local)) return false;
     uint id = ids.Load(int3(px, 0));
     n = isGrass(id) ? float3(0, 1, 0) : NORMAL(depth, view, px, local);
-    leaf = id >= VOXEL_BASE && id != TERRAIN_ID && !isGrass(id);
+    leaf = ofSplat(id);
     if (id < VOXEL_BASE) {
         Material m = materials[materialIndex(clusters[draws[id >> 7].cluster & CLUSTER_MASK])];
         cloth = m.two_sided == 2;
@@ -547,7 +552,7 @@ void cs_rays(uint3 group : SV_GroupID, uint of : SV_GroupIndex) {
     }
     float3 p = view.eye.xyz + local;
     float dist = length(local);
-    if (open_air && dist > params.cell.z) {
+    if (open_air && (dist > params.cell.z || ofSplat(ids.Load(int3(px, 0))))) {
         h.from = packWay(n);
         holding[heldAt(slot, gp)] = h;
         return;
@@ -1005,7 +1010,8 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
 #endif
     uint id = ids.Load(int3(px, 0));
     if (isGrass(id)) n = float3(0, 1, 0);
-    bool foliage = id >= VOXEL_BASE && id != TERRAIN_ID && !isGrass(id);
+    bool foliage = ofSplat(id);
+    if (isWood(id)) n = -normalize(local);
     bool cloth = false;
     if (id < VOXEL_BASE) {
         Material m = materials[materialIndex(clusters[draws[id >> 7].cluster & CLUSTER_MASK])];
@@ -1019,7 +1025,7 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
     float age = 0;
 #ifdef RAYS
     float open = foldless(id, foliage) ? 1 : unfolded(px, local, planeNormal(depth, view, px, local), FOLD_LINES, uint2(gp));
-    float4 near = float4(heldLight(gp, p, n, foliage), open_air ? raysFind(params, length(local)) : 1);
+    float4 near = float4(heldLight(gp, p, n, foliage), open_air ? (ofSplat(id) ? 0 : raysFind(params, length(local))) : 1);
     blend = lerp(blend, 1 / float(max(heldAge(held[heldAt(params.frame & 1, gp)]), 1)), near.w);
     const bool fine = false;
 #else
@@ -1043,11 +1049,16 @@ float4 fs_gather(float4 position : SV_Position) : SV_Target {
     if (near.w < 1) {
 #endif
     Cells cells;
-    e = gather(cells, params, p, n, uint2(px), 11);
-    if (foliage) e += gather(cells, params, p, -n, uint2(px), 13);
+    uint cones = params.cones;
+#ifndef RAYS
+    if (foliage && !isWood(id)) cones = max(cones, 4);
+#endif
+    e = gather(cells, params, cones, p, n, uint2(px), 11);
+    if (foliage && !isWood(id)) e += gather(cells, params, cones, p, -n, uint2(px), 13);
     if (params.inverse_world>0 && (id==TERRAIN_ID || isGrass(id)))
         e=lerp(e,groundTransfer(p,n),lerp(0.22,0.56,smoothstep(28,180,length(local))));
-    if (params.probe_origin.w == 1) e=volumeLight(p,n,foliage,e);
+    if (params.probe_origin.w == 1) e=volumeLight(p,n,foliage && !isWood(id),e);
+    if (isWood(id)) e *= 2;
 #ifdef ROOMS
     if (fine && !isGrass(id)) {
         float4 about = roomLightAbout(kept, rooms, p);

@@ -208,8 +208,8 @@ pub const Lens = struct {
             };
         }
         const f = &self.field.?;
-        const coc_group = try f.coc_groups.get(d, self.coc, scene.colour, &.{ .{ .buffer = self.uniform }, .{ .texture = scene.colour }, .{ .texture = scene.depth } });
-        const over_group = try f.over_groups.get(d, self.over, scene.colour, &.{ .{ .buffer = self.uniform }, .{ .texture = scene.colour }, .{ .texture = scene.depth }, .{ .texture = f.half }, .{ .texture = f.gathered } });
+        const coc_group = try f.coc_groups.get(d, self.coc, scene.colour, scene.depth, &.{ .{ .buffer = self.uniform }, .{ .texture = scene.colour }, .{ .texture = scene.depth } });
+        const over_group = try f.over_groups.get(d, self.over, scene.colour, scene.depth, &.{ .{ .buffer = self.uniform }, .{ .texture = scene.colour }, .{ .texture = scene.depth }, .{ .texture = f.half }, .{ .texture = f.gathered } });
         draw(s, "depth of field", f.half, .clear, self.coc, coc_group);
         s.passes.label("depth of field");
         var compute = s.frame.beginComputePass();
@@ -248,7 +248,7 @@ pub const Lens = struct {
             };
         }
         const x = &self.smeared.?;
-        const over = try x.over_groups.get(d, self.smear_over, steady.colour, &.{ .{ .buffer = self.uniform }, .{ .texture = motion }, .{ .texture = steady.depth }, .{ .buffer = x.tiles }, .{ .texture = steady.colour } });
+        const over = try x.over_groups.get(d, self.smear_over, steady.colour, steady.depth, &.{ .{ .buffer = self.uniform }, .{ .texture = motion }, .{ .texture = steady.depth }, .{ .buffer = x.tiles }, .{ .texture = steady.colour } });
         s.passes.label("motion blur");
         var compute = s.frame.beginComputePass();
         compute.setPipeline(self.smear_tiles);
@@ -280,10 +280,10 @@ pub const Lens = struct {
         s.passes.label("glare");
         var compute = s.frame.beginComputePass();
         compute.setPipeline(self.sun);
-        compute.setBindGroup(try self.sun_groups.get(d, self.sun, scene.colour, &.{ .{ .buffer = self.uniform }, .{ .texture = scene.colour }, .{ .texture = scene.depth }, .{ .buffer = self.sun_seen } }));
+        compute.setBindGroup(try self.sun_groups.get(d, self.sun, scene.colour, scene.depth, &.{ .{ .buffer = self.uniform }, .{ .texture = scene.colour }, .{ .texture = scene.depth }, .{ .buffer = self.sun_seen } }));
         compute.dispatch(1);
         compute.end();
-        const first = try self.down_groups.get(d, self.down, steady.colour, &.{ .{ .texture = steady.colour }, .{ .sampler = self.sampler } });
+        const first = try self.down_groups.get(d, self.down, steady.colour, null, &.{ .{ .texture = steady.colour }, .{ .sampler = self.sampler } });
         for (0..g.count) |k| draw(s, "glare", g.levels[k], .clear, self.down, if (k == 0) first else g.groups[k - 1]);
         var k = g.count - 1;
         while (k > 1) : (k -= 1) draw(s, "glare", g.levels[k - 1], .load, self.up, g.groups[k]);
@@ -291,7 +291,7 @@ pub const Lens = struct {
 
     pub fn toneGroup(self: *Lens, d: *gpu.Device, picture: gpu.Texture, bright: Bright) !gpu.BindGroup {
         const glare = if (self.glare) |g| g.levels[@min(1, g.count - 1)] else self.black;
-        return self.tone_groups.get(d, self.tone, picture, &.{
+        return self.tone_groups.get(d, self.tone, picture, null, &.{
             .{ .buffer = bright.uniform }, .{ .texture = picture },      .{ .buffer = bright.adapted },    .{ .buffer = self.uniform },
             .{ .texture = glare },         .{ .sampler = self.sampler }, .{ .buffer = self.eyes.regions }, .{ .buffer = self.sun_seen },
         });

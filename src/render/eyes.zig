@@ -37,7 +37,7 @@ pub const Eyes = struct {
     pub fn draw(self: *Eyes, s: *const Stage, lens: gpu.Buffer, bright: Bright, bounced: *const Bounced, scene: gpu.Texture) !void {
         const d = s.device;
         if (self.blend_group == null) self.blend_group = try d.createBindGroup(self.blend, &.{ .{ .buffer = self.sums }, .{ .buffer = lens }, .{ .buffer = self.regions } });
-        const sum_group = try self.sum_groups.get(d, self.sum, scene, &.{ .{ .buffer = self.sums }, .{ .buffer = bright.uniform }, .{ .buffer = bright.adapted }, .{ .texture = scene }, .{ .buffer = bounced.uniform }, .{ .texture = bounced.texture } });
+        const sum_group = try self.sum_groups.get(d, self.sum, scene, null, &.{ .{ .buffer = self.sums }, .{ .buffer = bright.uniform }, .{ .buffer = bright.adapted }, .{ .texture = scene }, .{ .buffer = bounced.uniform }, .{ .texture = bounced.texture } });
         dispatch(s, self.clear, self.clear_group, 4 * count);
         dispatch(s, self.sum, sum_group, (s.size[0] + 1) / 4 * ((s.size[1] + 1) / 4));
         dispatch(s, self.blend, self.blend_group.?, count);

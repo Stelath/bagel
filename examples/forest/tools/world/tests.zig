@@ -25,7 +25,7 @@ test {
 
 const size = 1024;
 
-const expected = "8704a84d3b9e328bd3fc9e9dd4e43aa852b2d527182248d937474826a4bfebb1";
+const expected = "03e24c0b86b193b51d3074dfa33c787a5aacf0790e06f9bc1689f46a82bbf90c";
 
 test "same seed, same bytes, for 1, 3 and 10 threads" {
     const gpa = testing.allocator;
