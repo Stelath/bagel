@@ -453,6 +453,7 @@ const Canopy = struct {
             .{ .light = .{ 1, 0.9, 1 }, .soft = 4, .corners = &.{ .{ 808, 186 }, .{ 960, 100 }, .{ 1160, -20 }, .{ 1460, -20 }, .{ 1100, 130 }, .{ 850, 223 } } },
             .{ .light = .{ 0.5, 0.5, 0.5 }, .soft = 14, .corners = &.{ .{ 520, 370 }, .{ 640, 250 }, .{ 800, 178 }, .{ 1100, 10 }, .{ 1160, 10 }, .{ 840, 215 }, .{ 680, 300 } } },
             .{ .light = .{ 0.2, 3.4, 0.8 }, .soft = 10, .corners = &.{ .{ 858, 486 }, .{ 905, 470 }, .{ 950, 478 }, .{ 977, 514 }, .{ 946, 600 }, .{ 902, 634 }, .{ 846, 626 }, .{ 846, 560 } } },
+            .{ .light = .{ 16, 62, 55 }, .soft = 14, .corners = &.{ .{ 1500, 925 }, .{ 1860, 920 }, .{ 1860, 924 }, .{ 1500, 929 } } },
             .{ .light = .{ 10, 8, 4 }, .soft = 16, .corners = &.{ .{ 440, 480 }, .{ 500, 455 }, .{ 560, 440 }, .{ 500, 500 } } },
         },
     }, .{
@@ -592,10 +593,11 @@ const Canopy = struct {
 
 pub fn overShoulder(s: *Stage) !void {
     s.sun(42.5, 45.5, .clear);
-    s.environment.atmosphere = .{ .rayleigh_scattering = .{ 1.29e-6, 3.02e-6, 7.38e-6 }, .mie_scattering = 0.15e-6, .mie_absorption = 0.05e-6, .mie_scale_height = 4000, .ozone_center = 13_000, .eclipse = .{ 90_000, 58_000, 21_000 } };
+    s.environment.atmosphere = .{ .rayleigh_scattering = .{ 1.29e-6, 3.02e-6, 7.38e-6 }, .mie_scattering = 0.15e-6, .mie_absorption = 0.05e-6, .mie_scale_height = 4000, .ozone_center = 13_000, .eclipse = .{ 78_000, 35_000, 35_000 } };
     s.environment.ground_albedo = @splat(0.6);
     s.environment.exposure = 6;
     s.environment.lens.glare = 0.004;
+    s.environment.lens.sharpen = 1.5;
     s.environment.grade.white = .{ 1.06, 0.95, 0.73 };
     s.environment.grade.power = @splat(1.5);
     s.environment.grade.saturation = 0.92;
@@ -616,7 +618,7 @@ pub fn overShoulder(s: *Stage) !void {
     }.move;
     const cabin: bagel.Instance = .{ .position = s.eye(30).at, .scale = 1, .rotation = s.eye(30).turn };
     s.environment.sky_light = 0.4;
-    s.lamps = try s.a.dupe(bagel.Lamp, &.{.{ .position = bagel.math.rotate(cabin.rotation, .{ -0.6, -0.2, 0.35 }), .light = .{ 90, 94, 106 }, .radius = 0.15, .reach = 3, .highlight = 0.4 }});
+    s.lamps = try s.a.dupe(bagel.Lamp, &.{.{ .position = bagel.math.rotate(cabin.rotation, .{ -0.65, -0.15, 0.2 }), .light = .{ 90, 94, 106 }, .radius = 0.15, .reach = 3, .highlight = 0.4 }});
     if (!try s.use("cockpit", .ground, cabin)) return;
     _ = try s.use("cockpit_deck", .ground, place.still);
     try Canopy.lay(s, cabin);
