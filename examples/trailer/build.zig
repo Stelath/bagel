@@ -85,11 +85,11 @@ pub fn build(b: *std.Build) void {
         .imports = &.{.{ .name = "material", .module = bagel.materialModule(b) }},
     }) })).addOutputDirectoryArg("craft");
     const looks = ours(b, "materials", &.{
-        "grey_panel",   "warm_panel", "tank_skin",  "primer",     "scorched_band", "thermal_cloth", "foil",        "black_foil",  "dull_panel",  "rose_cloth",
-        "white_panel",  "bare_metal", "dark_metal", "old_brass",  "soot",          "yellow_tape",   "satin_metal", "slate_panel", "mirror_tape", "dark_tape",
-        "turned_metal", "dark_tiles", "blue_tiles", "navy_tiles", "grey_tiles",    "murky_tiles",   "teal_tiles",  "black_glass",
+        "crimson_paint", "grey_panel", "warm_panel", "tank_skin",  "primer",      "scorched_band", "thermal_cloth", "foil",        "black_foil",  "dull_panel", "rose_cloth",
+        "white_panel",   "bare_metal", "dark_metal", "old_brass",  "soot",        "yellow_tape",   "satin_metal",   "slate_panel", "mirror_tape", "dark_tape",  "turned_metal",
+        "dark_tiles",    "blue_tiles", "navy_tiles", "grey_tiles", "murky_tiles", "teal_tiles",    "black_glass",
     }, 2048);
-    for ([_][]const u8{ "module", "capsule", "arm", "socket", "globe" }, [_][]const bagel.MeshSource.MaterialUse{ looks[0..16], looks[10..], ours(b, "materials", &.{ "dull_panel", "white_panel", "red_paint", "thermal_cloth", "soot", "bare_metal" }, 2048), ours(b, "materials", &.{ "grey_panel", "bare_metal", "soot", "dark_metal", "dull_panel" }, 2048), ours(b, "materials", &.{"globe"}, 2048) }) |name, worn|
+    for ([_][]const u8{ "module", "capsule", "arm", "socket", "globe" }, [_][]const bagel.MeshSource.MaterialUse{ looks[0..17], looks[11..], ours(b, "materials", &.{ "dull_panel", "white_panel", "red_paint", "thermal_cloth", "soot", "bare_metal" }, 2048), ours(b, "materials", &.{ "grey_panel", "bare_metal", "soot", "dark_metal", "dull_panel" }, 2048), ours(b, "materials", &.{"globe"}, 2048) }) |name, worn|
         meshes.append(b.allocator, .{ .name = name, .source = craft.path(b, b.fmt("{s}.gltf", .{name})), .materials = worn }) catch @panic("OOM");
     const model = b.option([]const u8, "model", "The folder with the head model's files, an absolute path (docs/people.md): the rider at the ramp, the man in the tube and the surfer are then ours");
     if (model) |from| {

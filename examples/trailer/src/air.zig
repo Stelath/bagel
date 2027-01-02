@@ -114,10 +114,19 @@ fn about(spin: V, t: f32) math.Quat {
     return math.axisAngle(math.normalize(spin), math.length(spin) * t / shots.rate);
 }
 
+fn below(s: *const Stage, x: f32, y: f32) V {
+    const planet = s.environment.planet.?;
+    const ground = s.environment.atmosphere.ground_radius;
+    const from = V{ 0, ground + @as(f32, @floatCast(planet.altitude)), 0 };
+    const way = s.seen(0, x / 1920, y / 1080, 1) - s.eye(0).at;
+    const rise = math.dot(way, from);
+    return math.rotate(planet.turn, from - way * splat(rise + @sqrt(rise * rise - math.dot(from, from) + ground * ground)));
+}
+
 pub fn orbit(s: *Stage) !void {
     s.turns = &.{};
     s.keys = &.{.{ .pitch = -24.33, .roll = 156.5 }};
-    s.sun(19.2, -0.5, .clear);
+    s.sun(19.2, 0.3, .clear);
     s.environment.exposure = 13.61;
     const air = &s.environment.atmosphere;
     air.* = .measured;
@@ -136,9 +145,23 @@ pub fn orbit(s: *Stage) !void {
     s.environment.planet = .{
         .altitude = 165_000,
         .turn = .{ 0.51307, -0.03559, -0.37396, -0.77178 },
-        .weather = .{ .cloud_cover = 0.72, .cloud_height = 700, .cloud_thickness = 2800, .cloud_depth = 92, .cirrus = 0, .wind_speed = 5.5 },
-        .stillness = 2.6,
+        .weather = .{ .cloud_cover = 0.35, .cloud_height = 2000, .cloud_thickness = 4000, .cloud_depth = 92, .cirrus = 0.004, .cirrus_cover = 0.3, .wind_speed = 6.5 },
+        .stillness = 0.5,
     };
+    s.environment.planet.?.fronts = try s.a.dupe(bagel.Planet.Front, &.{
+        .{ .over = below(s, 800, 130), .reach = 45, .cover = 5, .stillness = 6 },
+        .{ .over = below(s, 350, 150), .reach = 90, .cover = 5, .stillness = 6 },
+        .{ .over = below(s, 400, 350), .reach = 100, .cover = 5, .stillness = 6 },
+        .{ .over = below(s, 620, 460), .reach = 80, .cover = 4, .stillness = 5 },
+        .{ .over = below(s, 1200, 260), .reach = 55, .cover = -2.5 },
+        .{ .over = below(s, 1550, 180), .reach = 45, .cover = -2 },
+        .{ .over = below(s, 1250, 20), .reach = 16, .cover = 1.5 },
+        .{ .over = below(s, 1200, 480), .reach = 30, .cover = 1.2 },
+        .{ .over = below(s, 1720, 580), .reach = 45, .cover = 1 },
+        .{ .over = below(s, 700, 680), .reach = 220, .cover = 3, .stillness = 5, .ice = 0.7 },
+        .{ .over = below(s, 1150, 880), .reach = 150, .cover = 2, .stillness = 4, .ice = 0.9 },
+        .{ .over = below(s, 1550, 900), .reach = 90, .cover = 0.2, .ice = 0.7 },
+    });
     const seen = try s.a.alloc([4]f32, 300);
     for (seen, 0..) |*turn, i| turn.* = about(.{ 0.000492, 0.002729, 0.000969 }, @floatFromInt(i));
     s.turns = seen;

@@ -33,6 +33,11 @@ fn set(target: anytype, path: []const u8, value: f32) !void {
             if (i >= a.len) return error.NoSuchValue;
             try set(&target[i], rest, value);
         },
+        .pointer => {
+            const i = try std.fmt.parseInt(usize, path[0..dot], 10);
+            if (i >= target.len) return error.NoSuchValue;
+            try set(@constCast(&target.*[i]), rest, value);
+        },
         .optional => if (target.*) |*x| try set(x, path, value) else return error.NoSuchValue,
         .vector => |v| {
             var all: [v.len]v.child = target.*;

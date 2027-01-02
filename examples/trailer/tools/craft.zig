@@ -89,6 +89,7 @@ fn module(m: *Mesh) !void {
         }
     }
     try cover(m, outside, .{ 0.294, 0.36 }, .{ 0.42, 0.56 });
+    try word(m, "BAGEL", outside, .{ 0.45, 0.2 }, 0.46);
     const fairing = outside.at(.{ 0.1, 0.86 }, .{ 0, 0 }, -0.03);
     try turned(m, "white_panel", .along(fairing.p, .{ 1, 0, 0 }, fairing.n), &.{ .{ .x = 0, .r = 0 }, .{ .x = 0, .r = 0.17, .round = 0.02 }, .{ .x = 0.46, .r = 0.05, .round = 0.1 }, .{ .x = 0.52, .r = 0 } }, .{ .sides = 64, .tile = .{ 2, 2 } });
     try plate(m, "soot", outside, .{ 0.075, 0.82 }, .{ .size = .{ 0.05, 0.22 }, .thick = 0.15, .corner = 0.01, .bevel = 0.004 });
@@ -179,6 +180,33 @@ fn module(m: *Mesh) !void {
         try turned(m, "yellow_tape", wide, &.{ .{ .x = 0.59, .r = 0.206 }, .{ .x = 0.635, .r = 0.21, .round = 0.004 }, .{ .x = 0.635, .r = 0.17 } }, .{ .sides = 128, .tile = .{ 0.2, 0.2 }, .cell = 0.02, .relief = eightSided });
         try turned(m, "soot", wide, &.{ .{ .x = 0.63, .r = 0.18 }, .{ .x = 0.4, .r = 0.08, .round = 0.05 }, .{ .x = 0.4, .r = 0 } }, .{ .sides = 48 });
     }
+}
+
+const Bar = struct { from: [2]f32, to: [2]f32 };
+
+fn letter(of: u8) []const Bar {
+    const left: Bar = .{ .from = .{ 0, 0 }, .to = .{ 0.19, 1 } };
+    const foot: Bar = .{ .from = .{ 0, 0 }, .to = .{ 0.74, 0.19 } };
+    const head: Bar = .{ .from = .{ 0, 0.81 }, .to = .{ 0.74, 1 } };
+    const waist: Bar = .{ .from = .{ 0, 0.42 }, .to = .{ 0.7, 0.6 } };
+    return switch (of) {
+        'A' => &.{ left, head, waist, .{ .from = .{ 0.55, 0 }, .to = .{ 0.74, 1 } } },
+        'B' => &.{ left, foot, head, waist, .{ .from = .{ 0.55, 0.05 }, .to = .{ 0.76, 0.47 } }, .{ .from = .{ 0.53, 0.55 }, .to = .{ 0.72, 0.95 } } },
+        'E' => &.{ left, foot, head, waist },
+        'G' => &.{ left, foot, head, .{ .from = .{ 0.55, 0 }, .to = .{ 0.74, 0.55 } }, .{ .from = .{ 0.36, 0.38 }, .to = .{ 0.74, 0.55 } } },
+        'L' => &.{ left, foot },
+        else => unreachable,
+    };
+}
+
+fn word(m: *Mesh, text: []const u8, on: Skin, middle: [2]f32, high: f32) !void {
+    const step = 0.9;
+    const start = -0.5 * (step * @as(f32, @floatFromInt(text.len)) - (step - 0.74));
+    for (text, 0..) |of, i| for (letter(of)) |bar| {
+        const across = start + step * @as(f32, @floatFromInt(i)) + 0.5 * (bar.from[0] + bar.to[0]);
+        const up = 0.5 * (bar.from[1] + bar.to[1]) - 0.5;
+        try plate(m, "crimson_paint", on, .{ middle[0] + high * up, middle[1] + high * across / ring_r }, .{ .size = .{ high * (bar.to[1] - bar.from[1]), high * (bar.to[0] - bar.from[0]) }, .thick = 0.003, .corner = 0.012 });
+    };
 }
 
 fn fan(m: *Mesh, place: Place, r: f32) !void {
