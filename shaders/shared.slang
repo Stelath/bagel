@@ -983,7 +983,7 @@ struct Grass {
 };
 
 static const float GRASS_SWAY = 0.9;
-static const float TUFT = 0.3;
+static const float TUFTS[2] = { 0.35, 0.9 };
 
 static const uint BLADE_LEAF = 1;
 static const uint BLADE_FLOWER = 2;
@@ -1030,24 +1030,26 @@ uint grassSway(Wind w, uint4 b) {
     float3 root = asfloat(b.xyz);
     float strength = w.field.y;
     if (strength <= 0) return 0;
-    float2 spot = 2 * float2(valueNoise(root.xz / 0.5, 2048), valueNoise(root.xz / 0.5 + 77, 2048)) - 1;
-    float eddy = clamp(1.6 * dot(spot, wander(w, 60, 2).xy), -1, 1);
-    return uint(saturate(strength * grassFlex(b) * grassPress(w, root.xz, eddy) / GRASS_SWAY) * 255 + 0.5);
+    float wave = 3.2 * valueNoise((root.xz - w.drift.xy * 0.5) / 2.5, 512) - 1.6;
+    return uint(saturate(strength * grassFlex(b) * grassPress(w, root.xz, wave) / GRASS_SWAY) * 255 + 0.5);
 }
 
 // A stem gives way along the wind with each gust and swings across it at a rate of its own, whatever the wind's speed
 // (Monti et al. 2023, https://arxiv.org/abs/2303.10009).
 float2 grassPush(Wind w, uint4 b, float sway) {
     uint blade = windHash(b.x ^ b.z * 0x85ebca6bu);
-    int2 tuft = int2(floor(asfloat(b.xz) / TUFT + 0.35 * float2(share(blade, 0), share(blade, 10))));
-    uint seed = windHash(uint(tuft.x) ^ uint(tuft.y) * 0x85ebca6bu);
+    float2 ragged = 0.3 * float2(share(blade, 0), share(blade, 10));
+    float late = 0.1 * share(blade, 20);
     uint kind = bladeVariant(b.w);
-    float cycles = floor(64 * (kind == BLADE_FLOWER || kind == BLADE_STALK ? 1.4 : 2.2) * (0.7 + 0.6 * share(seed, 0)));
-    float slower = cycles - 5 - floor(12 * share(seed, 12));
-    float late = 0.15 * share(blade, 20);
-    float2 swing = sin(2 * PI * frac(cycles * w.drift.z + float2(share(seed, 4), share(seed, 8)) + late))
-                 + sin(2 * PI * frac(slower * w.drift.z + float2(share(seed, 14), share(seed, 18)) + late));
-    return sway * ((1 + 0.2 * swing.x) * w.field.xz + 0.25 * swing.y * float2(w.field.z, -w.field.x));
+    float often = kind == BLADE_FLOWER || kind == BLADE_STALK ? 1.4 : 2.2;
+    float2 swing = 0;
+    for (uint i = 0; i < 2; i++) {
+        int2 tuft = int2(floor(asfloat(b.xz) / TUFTS[i] + ragged));
+        uint seed = windHash(uint(tuft.x) ^ uint(tuft.y) * 0x85ebca6bu) + i;
+        float cycles = floor(64 * often * (0.65 + 0.6 * share(seed, 0)));
+        swing += sin(2 * PI * frac(cycles * w.drift.z + float2(share(seed, 4), share(seed, 8)) + late));
+    }
+    return sway * ((1 + 0.28 * swing.x) * w.field.xz + 0.32 * swing.y * float2(w.field.z, -w.field.x));
 }
 
 static const float GRASS_SHRINK = 0.25;
