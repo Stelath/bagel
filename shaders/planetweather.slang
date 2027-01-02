@@ -192,13 +192,13 @@ void make(uint3 at) {
     float x = closed * x_closed + streets * x_streets + open * x_open + gravel * x_gravel + sugar * x_sugar + flowers * x_flowers;
     float heap = gravel + sugar;
     float rough = (closed + streets) * lerp(0.7, 0.25, saturate(x / 1.5)) + open * 0.3 + heap * 0.65 + flowers * 0.2;
-    float full = (closed * 0.17 + streets * 0.12) * exp(0.15 * waves(p, 120, max(cell, 10), 580)) + (open * 0.2 + flowers * 0.25) * exp(0.45 * waves(p, 120, cell, 580)) + heap * 0.3;
+    float full = (closed * 0.17 + streets * 0.12) * exp(0.15 * waves(p, 120, max(cell, 10), 580)) + (open * 0.2 + flowers * 0.25) * exp(0.45 * waves(p, 120, cell, 580)) + heap * 0.2;
     float grows = (closed + streets) * 2.2 + (open + flowers) * 1.6 + heap * 0.6;
     float relief = (0.026 - 0.022 * closed - 0.016 * streets) * exp(0.6 * waves(p, 200, cell, 560));
 
     float ripples = (closed + streets) * (0.03 * lanes + 0.005 * within(-0.5, 1, waves(p, 90, cell, 570)) * drawn(p, 4.5, 5, true, cell, 900));
 
-    float ice = 0.8 * drawn(here + 60 * stirs(here, 900, cell, 600), 40, 10, false, cell, 1000) + 0.35 * wander * waves(here, 900, cell, 660) + 0.6 * wet - 0.3 + brought.z;
+    float ice = 1.1 * drawn(here + 60 * stirs(here, 900, cell, 600), 30, 3, false, cell, 1000) + 0.35 * wander * waves(here, 900, cell, 660) + 0.6 * wet - 0.3 + brought.z;
 
     maps.Store(at, float4(x, rough, grows, full));
     maps.Store(at + uint3(0, 0, LEVELS), float4(ripples, heap, ice, relief));
