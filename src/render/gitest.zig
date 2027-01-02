@@ -302,7 +302,7 @@ pub const GiTest = struct {
                 };
                 const n: f64 = @floatFromInt(@max(counted, 1));
                 const share = @sqrt(squares / n) / @max(sum / n, 1e-9);
-                self.report(counted > 0 and share <= max_noise, "indirect light (i4): after {d} still frames, 2 cones a side with the history {d:.1}% (root mean square) from 64 over {d} texels ({d}% allowed)", .{ settle, share * 100, counted, max_noise * 100 });
+                self.report(counted > 0 and share <= max_noise, "indirect light (i4): after {d} still frames, 2 cones a side, at least 4 on leaves, with the history {d:.1}% (root mean square) from 64 over {d} texels ({d}% allowed)", .{ settle, share * 100, counted, max_noise * 100 });
                 self.next();
             },
             .flicker_on, .flicker_off => {
@@ -364,7 +364,7 @@ pub const GiTest = struct {
         const crown = scene.crown();
         const filled = try crownVoxels(self.allocator, mesh);
         defer self.allocator.free(filled);
-        const l = mesh.voxel_levels[0];
+        const l = crownLevel(mesh);
         for (&self.reference, &self.expected, 0..) |*p, *want, k| {
             var at: math.Vec3 = undefined;
             var n: math.Vec3 = .{ 0, 1, 0 };
@@ -401,8 +401,13 @@ fn sphere(random: std.Random) math.Vec3 {
     }
 }
 
+fn crownLevel(mesh: baked.Mesh) baked.VoxelLevel {
+    for (mesh.voxel_levels) |l| if (@reduce(.Max, @as(@Vector(3, u32), l.dims)) <= 16) return l;
+    unreachable;
+}
+
 fn crownVoxels(allocator: std.mem.Allocator, mesh: baked.Mesh) ![]math.Vec3 {
-    const l = mesh.voxel_levels[0];
+    const l = crownLevel(mesh);
     var out: std.ArrayList(math.Vec3) = .empty;
     errdefer out.deinit(allocator);
     const bd = l.brickDims();
@@ -437,18 +442,8 @@ const Tracer = struct {
     fn init(allocator: std.mem.Allocator, mesh: baked.Mesh) !Tracer {
         var list: std.ArrayList(Triangle) = .empty;
         errdefer list.deinit(allocator);
-        for (mesh.clusters) |c| {
-            if (c.self_error != 0) continue;
-            for (0..c.triangleCount()) |t| {
-                var tri: Triangle = .{ .p = undefined, .uv = undefined, .material = c.material() };
-                for (0..3) |k| {
-                    const v = mesh.vertices[mesh.indices[c.index_offset + t * 3 + k]];
-                    tri.p[k] = v.position;
-                    tri.uv[k] = .{ v.u, v.v };
-                }
-                try list.append(allocator, tri);
-            }
-        }
+        try gather(allocator, &list, mesh, null);
+        for (mesh.places) |place| try gather(allocator, &list, mesh.part(place.part), place);
         var t: Tracer = .{ .triangles = try list.toOwnedSlice(allocator), .textures = try allocator.alloc([]u8, mesh.materials.len), .sizes = try allocator.alloc([2]u32, mesh.materials.len), .materials = mesh.materials };
         for (t.textures, t.sizes, mesh.materials) |*tex, *size, m| {
             tex.* = &.{};
@@ -468,6 +463,21 @@ const Tracer = struct {
         allocator.free(t.triangles);
         t.triangles = sorted;
         return t;
+    }
+
+    fn gather(allocator: std.mem.Allocator, list: *std.ArrayList(Triangle), mesh: baked.Mesh, place: ?baked.Place) !void {
+        for (mesh.clusters) |c| {
+            if (c.self_error != 0) continue;
+            for (0..c.triangleCount()) |t| {
+                var tri: Triangle = .{ .p = undefined, .uv = undefined, .material = c.material() };
+                for (0..3) |k| {
+                    const v = mesh.vertices[mesh.indices[c.index_offset + t * 3 + k]];
+                    tri.p[k] = if (place) |at| at.point(v.position) else v.position;
+                    tri.uv[k] = .{ v.u, v.v };
+                }
+                try list.append(allocator, tri);
+            }
+        }
     }
 
     fn deinit(t: *Tracer, allocator: std.mem.Allocator) void {

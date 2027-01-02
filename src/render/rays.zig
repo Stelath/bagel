@@ -10,6 +10,7 @@ const detail_share = 0.001;
 pub const reach = 160;
 const spans = 60;
 const near = 10;
+const in_parts = 25;
 const stride = 4;
 const most_streamed = 1 << 17;
 const terrain_quads = 1024;
@@ -80,6 +81,7 @@ pub const Rays = struct {
                     for (m.places) |p| if (p.part == k - 1) {
                         widest = @max(widest, p.scale);
                     };
+                    if (widest == 0) widest = 1;
                 }
                 const id = if (own) n else first_part + k - 1;
                 for (&starts[id], [2]bool{ false, true }) |*s, holes| {
@@ -242,12 +244,19 @@ pub const Rays = struct {
             for (s.kinds, 0..) |kind, k| {
                 const mesh = kind.mesh orelse continue;
                 const radius = solids.baked.items[mesh].bounds[3] * kind.scale;
+                const whole = solids.baked.items[mesh].standIn();
                 for (s.instances[starts[k]..starts[k + 1]]) |instance| {
                     const away = math.length(@as(math.Vec3, instance.position) - eye);
                     if (instance.scale == 0 or away > @min(reach + 40, near + spans * radius * instance.scale)) continue;
-                    if (self.streamed.items.len + 1 + solids.baked.items[mesh].places.len > most_streamed) return true;
                     var i = instance;
                     i.scale *= kind.scale;
+                    if (away > in_parts) if (whole) |part| {
+                        if (self.streamed.items.len == most_streamed) return true;
+                        const id = self.parts[mesh] + part;
+                        try self.streamed.append(allocator, .{ .transform = rows(i), .mesh = id, .id = id, .mask = mask(solids, mesh) });
+                        continue;
+                    };
+                    if (self.streamed.items.len + 1 + solids.baked.items[mesh].places.len > most_streamed) return true;
                     try self.put(allocator, &self.streamed, solids, i, mesh);
                 }
             }

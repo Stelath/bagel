@@ -121,7 +121,7 @@ float4 windMotion(int2 p, float2 ndc, float d, out bool is_grass) {
     is_grass = false;
     uint id = ids.Load(int3(p, 0));
     if (d <= 0 || id < VOXEL_BASE || id == NO_ID || id == TERRAIN_ID || id == CANOPY_ID || isGrass(id)) discard;
-    Splat s = splatOf(far_list, voxels, id - VOXEL_BASE);
+    Splat s = splatOf(far_list, voxels, splatIn(id));
     Instance inst = instances[s.instance];
     uint at = voxels[taa.motion_count.z + s.record / 4][s.record % 4];
     if (crawls(float4(s.level.wind.xzw, 0), voxelCentre(s.level, inst, at).y - inst.position.y, d)) discard;

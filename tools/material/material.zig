@@ -46,7 +46,7 @@ pub const rigged = @import("baked").rigged;
 pub const Finish = baked.Finish;
 
 pub fn write(arena: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, comptime recipe: type, texels: usize) !void {
-    var about: baked.Made = .{ .size = recipe.size, .finish = if (@hasDecl(recipe, "finish")) recipe.finish else .{} };
+    var about: baked.Made = .{ .size = recipe.size, .finish = if (@hasDecl(recipe, "finish")) recipe.finish else .{}, .lying = @hasDecl(recipe, "lying") and recipe.lying };
     if (!about.finish.valid()) return error.InvalidFinish;
     const m: Maker = .{ .gpa = arena, .side = texels, .size = recipe.size };
     const surface = try recipe.make(m);

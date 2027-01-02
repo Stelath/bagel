@@ -1,3 +1,4 @@
+const std = @import("std");
 const bagel = @import("bagel");
 const reserve = @import("reference.zig");
 const camera = @import("camera.zig");
@@ -15,9 +16,10 @@ const world_radius = handover + 100;
 pub fn init(app: *bagel.App) !void {
     const world = try app.openWorld(world_radius);
     const reference = world.populated("pasture_oak");
-    const broad: @FieldType(bagel.WorldKind, "wind") = .{ .wood = .{ .bend = 1, .branch = 3.5 }, .foliage = .{ .bend = 1, .branch = 3.5, .flutter = 1 } };
+    const broad: @FieldType(bagel.WorldKind, "wind") = .{ .wood = .{ .bend = 1, .branch = 3.2 }, .foliage = .{ .bend = 1, .branch = 3.2, .flutter = 1 } };
+    const fine = 160;
     const kinds = [_]bagel.WorldKind{
-        .{ .kind = "broadleaf", .mesh = "tree", .wind = broad },
+        .{ .kind = "broadleaf", .mesh = "tree", .switch_px = fine, .wind = broad },
         .{ .kind = "conifer", .mesh = "conifer", .wind = .{ .wood = .{ .bend = 0.8, .branch = 0.7 }, .foliage = .{ .bend = 0.8, .branch = 0.7, .flutter = 0.5 } } },
         .{ .kind = "shrub", .mesh = "shrub", .wind = .{ .wood = .{ .bend = 6, .branch = 3 }, .foliage = .{ .bend = 6, .branch = 3, .flutter = 1.5 } } },
         .{ .kind = "fern", .mesh = "fern", .minimum_px = 4, .wind = .{ .wood = .{ .bend = 6, .branch = 3 }, .foliage = .{ .bend = 6, .branch = 3, .flutter = 1.5 } } },
@@ -32,12 +34,12 @@ pub fn init(app: *bagel.App) !void {
         .{ .kind = "layered_tree", .mesh = "layered_tree", .wind = broad },
         .{ .kind = "airy_tree", .mesh = "airy_tree", .wind = broad },
         .{ .kind = "bush_tree", .mesh = "bush_tree", .wind = broad },
-        .{ .kind = "tall_tree", .mesh = "tall_tree", .wind = broad },
-        .{ .kind = "tall_tree_light", .mesh = "tall_tree_light", .wind = broad },
-        .{ .kind = "tall_tree_dark", .mesh = "tall_tree_dark", .wind = broad },
-        .{ .kind = "broadleaf_2", .mesh = "tree_2", .wind = broad },
-        .{ .kind = "broadleaf_3", .mesh = "tree_3", .wind = broad },
-        .{ .kind = "broadleaf_4", .mesh = "tree_4", .wind = broad },
+        .{ .kind = "tall_tree", .mesh = "tall_tree", .switch_px = fine, .wind = broad },
+        .{ .kind = "tall_tree_light", .mesh = "tall_tree_light", .switch_px = fine, .wind = broad },
+        .{ .kind = "tall_tree_dark", .mesh = "tall_tree_dark", .switch_px = fine, .wind = broad },
+        .{ .kind = "broadleaf_2", .mesh = "tree_2", .switch_px = fine, .wind = broad },
+        .{ .kind = "broadleaf_3", .mesh = "tree_3", .switch_px = fine, .wind = broad },
+        .{ .kind = "broadleaf_4", .mesh = "tree_4", .switch_px = fine, .wind = broad },
     };
     var used: [kinds.len]bagel.WorldKind = undefined;
     var count: usize = 0;
@@ -49,7 +51,7 @@ pub fn init(app: *bagel.App) !void {
     const ground = &app.extras().ground;
     try ground.draw(app, &.{
         .{ .set = "litter", .map = "ground_litter", .relief = 0.026, .varied = !reference, .blades = if (reference) .{ .rosettes = true, .density = 14, .height = 0.185, .colour = .{ 0.056, 0.138, 0.026 } } else null },
-        .{ .set = "meadow", .map = "ground_meadow", .flowers = "density_flowers", .blades = if (reference) .{ .mixed = true, .density = 640, .height = 0.45, .colour = .{ 0.064, 0.138, 0.0120 } } else .{ .density = 400, .height = 0.35, .colour = .{ 0.085, 0.175, 0.026 } } },
+        .{ .set = "meadow", .map = "ground_meadow", .flowers = "density_flowers", .blades = if (reference) .{ .mixed = true, .density = 640, .height = 0.45, .colour = .{ 0.064, 0.138, 0.0120 } } else .{ .density = 1200, .height = 0.35, .colour = .{ 0.120, 0.163, 0.027 } } },
         .{ .set = "moss", .map = "ground_moss" },
         .{ .set = "rock", .map = "ground_rock", .excludes_grass = true, .relief = 0.036 },
         .{ .set = "pebbles", .map = "ground_pebbles", .excludes_grass = true, .relief = 0.054 },
@@ -96,6 +98,14 @@ pub fn init(app: *bagel.App) !void {
         app.environment.exposure_compensation = 1.17;
         app.environment.exposure = app.environment.meteredExposure();
     }
+    for (bagel.mesh_names) |name| if (std.mem.eql(u8, name, "litter")) {
+        const mask = try world.readMap(app.allocator, "ground_litter");
+        defer app.allocator.free(mask);
+        try app.addGroundCover(mask, &.{
+            .{ .mesh = try app.addDetailMesh(name, .{ .minimum_px = 40 }), .rule = .{ .groups = 90, .scale = 1.1, .align_normal = true, .seed = 21 } },
+            .{ .mesh = try app.addDetailMesh("sticks", .{ .minimum_px = 24 }), .rule = .{ .groups = 26, .align_normal = true, .seed = 22 } },
+        });
+    };
     camera.init(app, world, reference);
     try sound.init(app, world, reference);
 }

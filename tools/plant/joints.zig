@@ -12,6 +12,7 @@ const none: [4]f32 = @splat(0);
 const cell = 0.25;
 const near = 0.1;
 const stiff = 5;
+const clump = 1.5;
 
 const Limb = struct {
     axis: plant.Axis,
@@ -59,15 +60,16 @@ const Limbs = struct {
     }
 
     fn feet(l: Limbs, i: u32) [2][4]f32 {
-        var twig = i;
-        while (l.all[twig].cover) twig = l.all[twig].on.?;
-        if (l.all[twig].stem) return .{ none, none };
-        var bough = twig;
+        var bough = i;
+        while (l.all[bough].cover) bough = l.all[bough].on.?;
+        if (l.all[bough].stem) return .{ none, none };
+        var twig: ?u32 = if (l.all[bough].bears) null else bough;
         while (l.all[bough].on) |on| {
             if (l.all[on].stem) break;
+            if (l.all[bough].long <= clump and !l.all[bough].cover) twig = bough;
             bough = on;
         }
-        return .{ if (twig == bough or l.all[twig].bears) none else l.foot(twig), l.foot(bough) };
+        return .{ if (twig == null or twig == bough) none else l.foot(twig.?), l.foot(bough) };
     }
 
     fn foot(l: Limbs, i: u32) [4]f32 {
@@ -76,7 +78,7 @@ const Limbs = struct {
     }
 };
 
-pub fn of(gpa: std.mem.Allocator, m: material.Mesh, grown: []const Grown, placed: bool) !?[]([3][4]f32) {
+pub fn of(gpa: std.mem.Allocator, m: material.Mesh, grown: []const Grown, placed: bool, bears: []const V) !?[]([3][4]f32) {
     if (grown.len == 0) return null;
     var limbs: Limbs = .{ .all = &.{} };
     var all: std.ArrayList(Limb) = .empty;
@@ -103,6 +105,10 @@ pub fn of(gpa: std.mem.Allocator, m: material.Mesh, grown: []const Grown, placed
     for (limbs.all) |*l| {
         const on_stem = if (l.on) |on| limbs.all[on].stem else true;
         l.stem = on_stem and !l.cover and (l.bears and l.long > stiff or l.on == null and !placed and roots == 1);
+    }
+    for (bears) |q| {
+        var next = limbs.at(q, limbs.all.len);
+        while (next) |i| : (next = limbs.all[i].on) limbs.all[i].stem = true;
     }
 
     const joints = try gpa.alloc([3][4]f32, m.positions.items.len);
@@ -154,28 +160,43 @@ test "a leaf hangs on its twig, that on its bough, and the bough on a trunk that
     _ = try Draw.limbOf(&p, @splat(0), plant.up, 0.5, 0.11);
     const at: V = .{ 0, 2, 0 };
     const first = try Draw.bough(&p, at);
-    const j = (try of(gpa, p.mesh, p.grown.items, false)).?;
+    const j = (try of(gpa, p.mesh, p.grown.items, false, &.{})).?;
     try std.testing.expectEqual(p.mesh.positions.items.len, j.len);
     try std.testing.expectEqual([3][4]f32{ none, none, none }, j[0]);
     try std.testing.expectEqual([3][4]f32{ none, none, none }, j[moss]);
     try std.testing.expectEqual([3][4]f32{ none, none, .{ 0, 2, 0, j[first[0]][2][3] } }, j[first[0]]);
     try std.testing.expectApproxEqAbs(2, j[first[0]][2][3], 1e-3);
-    try std.testing.expectEqual(j[first[0]], j[first[1]]);
-    try std.testing.expectApproxEqAbs(1, j[first[2]][1][0], 1e-3);
-    try std.testing.expectApproxEqAbs(0.4, j[first[2]][1][3], 1e-3);
+    try std.testing.expectApproxEqAbs(1, j[first[1]][1][0], 1e-3);
+    try std.testing.expectApproxEqAbs(1, j[first[1]][1][3], 1e-3);
+    try std.testing.expectEqual(j[first[0]][2], j[first[1]][2]);
+    try std.testing.expectEqual(j[first[1]], j[first[2]]);
     try std.testing.expectEqual(j[first[2]][1..3].*, j[first[3]][1..3].*);
     try std.testing.expectEqual(1, j[first[3]][0][3]);
     try std.testing.expectApproxEqAbs(1.2, j[first[3]][0][0], 1e-3);
     var q: plant.Plant = try .init(gpa, random.random(), .{ .bark = plant.Bark(.{ .texels = 64 }), .leaf = plant.Leaf(.{ .texels = 64 }) });
     _ = try Draw.bough(&q, @splat(0));
-    try std.testing.expectApproxEqAbs(2, (try of(gpa, q.mesh, q.grown.items, true)).?[0][2][3], 1e-3);
-    try std.testing.expectEqual(null, try of(gpa, q.mesh, &.{}, false));
+    try std.testing.expectApproxEqAbs(2, (try of(gpa, q.mesh, q.grown.items, true, &.{})).?[0][2][3], 1e-3);
+    try std.testing.expectEqual(null, try of(gpa, q.mesh, &.{}, false, &.{}));
+    const from: u32 = @intCast(q.mesh.positions.items.len);
+    const branch = try Draw.limbOf(&q, .{ 1.5, 0, 0 }, .{ 0, 0, 1 }, clump + 0.5, 0.012);
+    const twig: u32 = @intCast(q.mesh.positions.items.len);
+    _ = try Draw.limbOf(&q, branch.at(0.5), .{ 1, 0, 0 }, 0.4, 0.004);
+    const long = (try of(gpa, q.mesh, q.grown.items, true, &.{})).?;
+    try std.testing.expectEqual(long[0], long[from]);
+    try std.testing.expectApproxEqAbs(0.4, long[twig][1][3], 1e-3);
+    try std.testing.expectEqual(long[0][2], long[twig][2]);
     var r: plant.Plant = try .init(gpa, random.random(), .{ .bark = plant.Bark(.{ .texels = 64 }), .leaf = plant.Leaf(.{ .texels = 64 }) });
     _ = try Draw.limbOf(&r, @splat(0), plant.up, 8, 0.1);
     const limb: u32 = @intCast(r.mesh.positions.items.len);
     const on = try Draw.bough(&r, (try Draw.limbOf(&r, .{ 0, 4, 0 }, .{ 0, 0, 1 }, stiff + 1, 0.05)).at(0.5));
-    const k = (try of(gpa, r.mesh, r.grown.items, false)).?;
+    const k = (try of(gpa, r.mesh, r.grown.items, false, &.{})).?;
     try std.testing.expectEqual([3][4]f32{ none, none, none }, k[limb]);
     try std.testing.expectApproxEqAbs(0.5 * (stiff + 1.0), k[on[0]][2][2], 1e-3);
     try std.testing.expectEqual(k[on[0]][2], k[on[3]][2]);
+    const middle: V = r.mesh.positions.items[on[1]];
+    const held = (try of(gpa, r.mesh, r.grown.items, false, &.{middle})).?;
+    try std.testing.expectEqual([3][4]f32{ none, none, none }, held[on[0]]);
+    try std.testing.expectApproxEqAbs(1, held[on[1]][2][3], 1e-3);
+    try std.testing.expectApproxEqAbs(0.4, held[on[2]][1][3], 1e-3);
+    try std.testing.expectEqual(held[on[1]][2], held[on[3]][2]);
 }

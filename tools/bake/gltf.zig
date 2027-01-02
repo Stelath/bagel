@@ -274,6 +274,7 @@ const Reader = struct {
             for (&out.through, made.finish.through) |*x, share| x.* = share / baked.Material.usually_through;
             out.finish.through = @splat(0);
         }
+        if (made.lying) out.two_sided = 2;
         return out;
     }
 
@@ -491,8 +492,7 @@ const Reader = struct {
                 try r.note("ignored: {s} (vertex colours are not drawn)", .{name});
             } else if (std.mem.startsWith(u8, name, "TEXCOORD_")) {
                 try r.note("ignored: {s} (no texture reads it)", .{name});
-            } else if (std.mem.eql(u8, name, "_LEAF") or std.mem.eql(u8, name, "_TWIG") or std.mem.eql(u8, name, "_BOUGH")) {
-            } else if (std.mem.eql(u8, name, "TANGENT")) {
+            } else if (std.mem.eql(u8, name, "_LEAF") or std.mem.eql(u8, name, "_TWIG") or std.mem.eql(u8, name, "_BOUGH")) {} else if (std.mem.eql(u8, name, "TANGENT")) {
                 try r.note("ignored: TANGENT (normal maps take their frame from screen-space derivatives)", .{});
             } else if (name[0] == '_') {
                 try r.note("ignored: {s} (an application's own attribute)", .{name});
@@ -1297,6 +1297,9 @@ test "textures from code take the place of a material's own, which are not read"
     try testing.expectEqual(@as(f32, 0.5), plate.alpha_cutoff);
     try testing.expectEqual([3]f32{ 0.5, 1, 0 }, plate.through);
     try testing.expectEqual([3]f32{ 0, 0, 0 }, plate.finish.through);
+    try tmp.dir.writeFile(io, .{ .sub_path = "bark/material.json", .data = "{\"size\": [1, 1], \"lying\": true}" });
+    const fallen = try load(gpa, io, tmp.dir, "t.gltf", .{ .made = &.{.{ .material = "wood", .folder = "bark" }} }, &detail);
+    try testing.expectEqual(@as(u32, 2), fallen.input.materials[0].two_sided);
     const grey = try png.decode(gpa, @embedFile("testdata/grey8.png"));
     const both = plated.input.textures[plate.metallic_roughness_texture].image;
     for (0..25) |i| try testing.expectEqual(grey.pixels[i * 4], both.pixels[i * 4 + 2]);

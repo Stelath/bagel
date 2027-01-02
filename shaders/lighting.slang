@@ -324,6 +324,35 @@ float blockedArea(uint4 r, float3 v) {
     return shadow * (1 - exp(-length(tau * v) / shadow));
 }
 
+float solidShare(uint4 r) {
+    return saturate(2 - 2 * (unorm8(r.y, 16) + unorm8(r.y, 24) + unorm8(r.z, 0)));
+}
+
+uint splatId(uint splat, uint4 r) {
+    return (VOXEL_BASE + splat) | (solidShare(r) < 0.5 ? 0 : VOXEL_WOOD);
+}
+
+void layWood(uint4 r, float3 x, float3 y, float voxel, inout float2 u, inout float2 v, inout float2 shift) {
+    float3 md = float3(unorm8(r.y, 16), unorm8(r.y, 24), unorm8(r.z, 0));
+    float wood = solidShare(r);
+    if (wood < 0.5) return;
+    float3 mo = 0.5 * float3(snorm8(r.z, 8), snorm8(r.z, 16), snorm8(r.z, 24));
+    float3x3 m = float3x3(md.x, mo.x, mo.y, mo.x, md.y, mo.z, mo.y, mo.z, md.z);
+    float3 mx = mul(m, x), my = mul(m, y);
+    float both = dot(x, mx) + dot(y, my);
+    float2 twice = float2(dot(x, mx) - dot(y, my), 2 * dot(y, mx));
+    float most = length(twice);
+    float2 across = float2(twice.x + most, twice.y);
+    across = dot(across, across) > 1e-10 ? normalize(across) : float2(0, 1);
+    float area = u.x * v.y;
+    float full = saturate(2 * area / (voxel * voxel));
+    float along = lerp(u.x, voxel, full * wood * most / max(both, 1e-5));
+    u = across * (area / along);
+    v = float2(-across.y, across.x) * along;
+    float3 n = float3(snorm8(r.w, 0), snorm8(r.w, 8), snorm8(r.w, 16));
+    shift = lerp(shift, across * (-0.5 * max(voxel - area / along, 0) * clamp(dot(float2(dot(n, x), dot(n, y)), across) / wood, -1, 1)), full);
+}
+
 /// Heitz, Dupuy, Crassin and Dachsbacher 2015, "The SGGX Microflake Distribution".
 struct SggxBasis {
     float3 k;

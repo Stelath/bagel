@@ -93,6 +93,60 @@ pub fn meshWind(responses: []const Response) [4]f32 {
     return .{ (lo + hi) / 2, (hi - lo) / 2, branch, flutter };
 }
 
+pub fn branchShare(m: baked.Mesh, vertices: []const shared.FoliageVertex, c: baked.Cluster, place: ?baked.Place) u16 {
+    const spins = 1.66;
+    const bough_spins = 1.6;
+    const limb_sway = 1.3;
+    const twig_share = 0.5;
+    const wanders = 1.3;
+    const gives: [4]f32 = .{ 0.09, 0.35, 0.92, 1.15 };
+    const all = bough_spins * gives[3] + spins * limb_sway + wanders * twig_share;
+    var most: f32 = 0;
+    var leaning: f32 = 0;
+    var last: ?baked.Joints = null;
+    for (m.indices[c.index_offset..][0 .. 3 * c.triangleCount()]) |i| {
+        const j = vertices[i].joints;
+        const known = j.bough > baked.Joints.none;
+        if (known) if (last) |l| if (l.bough == j.bough and l.twig == j.twig) continue;
+        last = j;
+        const guessed = j.bough == baked.Joints.unknown;
+        var goes: f32 = if (known) bough_spins * gives[j.bough & 3] else 0;
+        if (j.twig > baked.Joints.none) goes += wanders * @min(@as(f32, if (guessed) 0.11 else twig_share), 2 * gives[j.twig & 3]);
+        var foot: math.Vec3 = if (known) baked.Joints.footOf(j.bough) else vertices[i].position;
+        if (place) |p| foot = @as(math.Vec3, p.position) + math.rotate(p.rotation, foot) * @as(math.Vec3, @splat(p.scale));
+        const reach = std.math.hypot(foot[0], foot[2]);
+        const arm = std.math.hypot(reach, @max(0.35 * reach, -foot[1]));
+        const sway: f32 = if (guessed) 1.15 * 1.53 else spins * limb_sway;
+        most = @max(most, goes + sway * @min(arm / 3.5, 1) * @min(reach / 4, 1));
+        leaning = @max(leaning, sway * 0.54 * @abs(foot[1]));
+    }
+    return @as(u16, @intFromFloat(@ceil(@min(most / all, 1) * 255))) | @as(u16, @intFromFloat(@ceil(@min(leaning / all * 32, 255)))) << 8;
+}
+
+test "a cluster's branches go by the length of its limbs and by how far out they stand" {
+    var verts: [3]shared.FoliageVertex = undefined;
+    var c = std.mem.zeroes(baked.Cluster);
+    c.triangle_count_material = baked.Cluster.pack(1, 0);
+    var m = std.mem.zeroes(baked.Mesh);
+    m.clusters = &.{c};
+    m.indices = &.{ 0, 1, 2 };
+    const of_bough = struct {
+        fn share(mesh: baked.Mesh, v: *[3]shared.FoliageVertex, foot: [3]f32, long: f32, place: ?baked.Place) u16 {
+            v.* = @splat(.{ .position = @splat(0), .u = 0, .normal = .{ 0, 1, 0 }, .v = 0, .joints = .{ .twig = baked.Joints.none, .bough = baked.Joints.limb(foot, long) } });
+            return branchShare(mesh, v, mesh.clusters[0], place) & 0xff;
+        }
+    }.share;
+    const inner = of_bough(m, &verts, .{ 0, 2, 0 }, 1.6, null);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.92 * 1.6 / 4.648), @as(f32, @floatFromInt(inner)) / 255, 5e-3);
+    try std.testing.expect(of_bough(m, &verts, .{ 0, 2, 0 }, 1, null) < inner);
+    const outer = of_bough(m, &verts, .{ 5, 2, 0 }, 1.6, null);
+    try std.testing.expect(outer > inner);
+    try std.testing.expect(of_bough(m, &verts, .{ 5, 2, 0 }, 6, null) > outer);
+    try std.testing.expectEqual(outer, of_bough(m, &verts, .{ 0, 0, 0 }, 1.6, .{ .position = .{ 5, 2, 0 }, .scale = 1, .rotation = .{ 0, 0, 0, 1 }, .part = 0 }));
+    _ = of_bough(m, &verts, .{ 0, 2, 0 }, 1.6, null);
+    try std.testing.expectApproxEqAbs(@as(f32, 2.158 * 0.54 * 2 / 4.648), @as(f32, @floatFromInt(branchShare(m, &verts, m.clusters[0], null) >> 8)) / 32, 1.0 / 32.0);
+}
+
 test "still air is no wind, and phases stay exact far into a run" {
     try std.testing.expect(!on(of(.{}, @splat(0), 935)));
     var e: Environment = .{ .weather = .{ .wind_speed = 10 } };

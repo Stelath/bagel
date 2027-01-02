@@ -86,6 +86,8 @@ pub const Taa = extern struct {
     ball: [4]f32 = @splat(0),
 };
 
+pub const mesh_slices = 4;
+
 pub const BakedMesh = extern struct {
     bounds: [4]f32,
     cluster_base: u32,
@@ -97,6 +99,7 @@ pub const BakedMesh = extern struct {
     switch_px: f32 = 0,
     minimum_px: f32 = 0,
     wind: [4]f32 = @splat(0),
+    slices: [2 * mesh_slices][4]f32 = @splat(@splat(0)),
 };
 
 pub const Material = extern struct {
@@ -505,12 +508,20 @@ fn number(text: []const u8) !f64 {
 }
 
 test "shaders repeat these constants" {
-    try expectMirrored("shared.slang", .{ .{ "NO_ID", no_id }, .{ "VOXEL_BASE", voxel_base }, .{ "TERRAIN_ID", terrain_id }, .{ "CANOPY_ID", canopy_id }, .{ "GRASS_ID", grass_id }, .{ "SLOT_BIT", @ctz(@as(u32, max_instances)) }, .{ "RETEST_THREADS", retest_threads }, .{ "FAR_SLOTS", far_slots }, .{ "BEATS", beats }, .{ "BEAT_KINDS", beat_kinds }, .{ "CLUSTER_MASK", cluster_mask }, .{ "MOVES", moves } });
+    try expectMirrored("shared.slang", .{ .{ "NO_ID", no_id }, .{ "VOXEL_BASE", voxel_base }, .{ "TERRAIN_ID", terrain_id }, .{ "CANOPY_ID", canopy_id }, .{ "GRASS_ID", grass_id }, .{ "SLOT_BIT", @ctz(@as(u32, max_instances)) }, .{ "RETEST_THREADS", retest_threads }, .{ "MESH_SLICES", mesh_slices }, .{ "FAR_SLOTS", far_slots }, .{ "BEATS", beats }, .{ "BEAT_KINDS", beat_kinds }, .{ "CLUSTER_MASK", cluster_mask }, .{ "MOVES", moves } });
     try expectMirrored("sky.slang", .{ .{ "MAX_LAMPS", max_lamps }, .{ "MAX_DUST", max_dust } });
     try expectMirrored("voxel_mesh.metal", .{.{ "FAR_SLOTS", far_slots }});
-    inline for (.{ .{ "voxel_mesh.metal", &.{ "VOXEL_BASE", "FAR_PIECE" } }, .{ "visibility_mesh.metal", &.{"CLUSTER_MASK"} }, .{ "wind.metal", &.{ "PI", "GUST_CELL", "GUST_PERIOD", "BEND", "GUST_HEIGHT", "BRANCH", "BRANCH_REACH", "FLUTTER", "TWIG", "UNREST", "BOUGH_UNREST", "LIMB_SWAY", "LIMB_STREAM", "LULL", "PUFFS", "LIMB_USUAL", "BOB_MOST", "LIMP", "BEATS" } } }) |mesh| inline for (mesh[1]) |name| {
+    inline for (.{ .{ "voxel_mesh.metal", &.{ "VOXEL_BASE", "VOXEL_WOOD", "FAR_PIECE" } }, .{ "visibility_mesh.metal", &.{"CLUSTER_MASK"} }, .{ "wind.metal", &.{ "PI", "GUST_CELL", "GUST_PERIOD", "BEND", "GUST_HEIGHT", "BRANCH", "BRANCH_REACH", "FLUTTER", "TWIG", "UNREST", "BOUGH_UNREST", "LIMB_SWAY", "LIMB_STREAM", "LULL", "PUFFS", "LIMB_USUAL", "BOB_MOST", "LIMP", "BEATS" } } }) |mesh| inline for (mesh[1]) |name| {
         try std.testing.expectEqual(try number(try written(@embedFile("shared.slang"), name)), try number(try written(@embedFile(mesh[0]), name)));
     };
+    inline for (.{
+        .{ "LIMB_GIVES", "float4(0.09, 0.35, 0.92, 1.15)" },
+        .{ "LIMB_SWAY", "1.3" },
+        .{ "TWIG", "0.5" },
+        .{ "WANDERS", "1.3" },
+        .{ "BRANCH_REACH", "4" },
+        .{ "BRANCH_MOST", "(1.6 * LIMB_GIVES.w + 1.66 * LIMB_SWAY + WANDERS * TWIG) * BRANCH" },
+    }) |c| try std.testing.expectEqualStrings(c[1], try written(@embedFile("shared.slang"), c[0]));
 }
 
 test "layouts match slangc's reflection" {

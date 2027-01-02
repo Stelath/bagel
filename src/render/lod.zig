@@ -25,10 +25,11 @@ pub const Far = struct {
     switch_px: f32 = 32,
     minimum_px: f32 = 0,
     landmark: bool = false,
-    voxel_limit_px: f32 = 2,
+    voxel_limit_px: f32 = 3,
     band: f32 = 15,
     handover: f32 = 0,
     handover_band: f32 = 100,
+    throw: u32 = 0,
 };
 
 pub const FarClass = struct {
@@ -532,7 +533,7 @@ test "voxel levels obey the view footprint independently of the mesh switch" {
     const beyond = farClass(view, mesh, .{ .handover = 500, .landmark = true }, identity);
     try testing.expect(beyond.clusters and !beyond.voxels and beyond.dither == 0);
     try testing.expect(!farClass(view, mesh, .{ .handover = 500 }, identity).voxels);
-    try testing.expectEqual(0, farClass(view, mesh, .{}, identity).level);
+    try testing.expectEqual(0, farClass(view, mesh, .{ .voxel_limit_px = 2 }, identity).level);
     try testing.expectEqual(1, farClass(view, mesh, .{ .voxel_limit_px = 2.5 }, identity).level);
     try testing.expect(farClass(view, mesh, .{ .voxel_limit_px = 3, .switch_px = 18 }, identity).clusters);
 }

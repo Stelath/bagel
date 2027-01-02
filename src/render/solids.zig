@@ -38,6 +38,7 @@ const max_levels = 16;
 
 const max_far_levels = shared.far_slots / 2;
 const max_level_records = 1 << 18;
+const usual_voxel_side = 16;
 
 pub const Far = lod.Far;
 
@@ -87,7 +88,7 @@ pub const Solids = struct {
     handover_start: f32 = 0,
     wind_now: shared.Wind = .{},
     renewed: u32 = 0,
-    detail: std.ArrayList(struct { name: []const u8 = "", switch_px: f32 = 0, minimum_px: f32 = 0, mineral: bool = false, voxels: bool = true }) = .empty,
+    detail: std.ArrayList(struct { name: []const u8 = "", switch_px: f32 = 0, minimum_px: f32 = 0, mineral: bool = false, voxels: bool = true, slices: [2 * shared.mesh_slices][4]f32 = @splat(@splat(0)) }) = .empty,
     wind: std.ArrayList([]wind.Response) = .empty,
     meshes: std.ArrayList(GpuMesh) = .empty,
     sets: std.ArrayList(Set) = .empty,
@@ -394,7 +395,6 @@ pub const Solids = struct {
 
     pub fn setQuality(self: *Solids, quality: Quality) void {
         if (self.far.switch_px > 0) self.far.switch_px = self.voxel_switch * @as(f32, if (quality == .high) 50.0 / 32.0 else 1);
-        self.far.voxel_limit_px = if (quality == .high) 3 else 2;
         if (self.handover_start > 0) self.far.handover = self.handover_start * @as(f32, switch (quality) {
             .high => 0.75,
             .fast => 0.68,
@@ -638,7 +638,9 @@ pub const Solids = struct {
     pub fn farOf(self: *const Solids, i: usize) lod.Far {
         const own = self.detail.items[i].switch_px;
         const fits = self.hasFarLevels(i);
-        return .{ .landmark = own < 0, .minimum_px = self.detail.items[i].minimum_px, .switch_px = if (!fits or !(self.far.switch_px > 0)) 0 else if (own > 0) own else self.far.switch_px, .band = self.far.band, .voxel_limit_px = self.far.voxel_limit_px, .handover = self.far.handover, .handover_band = self.far.handover_band };
+        const levels = self.baked.items[i].voxel_levels;
+        const finer = if (levels.len > 0) @as(f32, @floatFromInt(levels[0].dims[0])) / usual_voxel_side else 1;
+        return .{ .landmark = own < 0, .minimum_px = self.detail.items[i].minimum_px, .switch_px = if (!fits or !(self.far.switch_px > 0)) 0 else if (own > 0) own else self.far.switch_px * finer, .band = self.far.band, .voxel_limit_px = self.far.voxel_limit_px, .handover = self.far.handover, .handover_band = self.far.handover_band };
     }
 
     pub fn addInstances(self: *Solids, allocator: std.mem.Allocator, light: Lighting, mesh: MeshId, instances: []const Instance) !void {
@@ -733,7 +735,7 @@ pub const Solids = struct {
             .far_positions = stream.far_positions,
             .walk_threads = self.walkThreads(),
             .dither = s.dither,
-            .frame = s.salt,
+            .frame = s.salt +% self.far.throw,
             .handover = self.far.handover,
             .handover_band = self.far.handover_band,
             .wind = s.wind,
@@ -1089,10 +1091,17 @@ pub const Solids = struct {
         meshes[self.baked.items.len] = .{ .bounds = @splat(0), .cluster_base = 0, .cluster_count = 0 };
         var base: @Vector(4, u32) = @splat(0);
         for (self.baked.items, self.bounds.items, self.places.items, self.wind.items, meshes[0..self.baked.items.len], 0..) |m, bounds, places, responses, *gpu_mesh, number| {
+            const mesh_wind = wind.meshWind(responses);
+            const shares = try allocator.alloc(u16, m.clusters.len);
+            defer allocator.free(shares);
+            @memset(shares, std.math.maxInt(u16));
             if (m.vertices.len > 0) {
                 const uploaded = try wind.attachments(allocator, m, responses);
                 defer allocator.free(uploaded);
                 try hairs.shade(allocator, m, uploaded);
+                if (mesh_wind[2] > 0 and m.follows.len == 0) for (shares, m.clusters, 0..) |*to, c, k| {
+                    to.* = wind.branchShare(m, uploaded, c, if (places.len > 0) places[k] else null);
+                };
                 d.writeBuffer(vertices, base[0] * @sizeOf(shared.FoliageVertex), std.mem.sliceAsBytes(uploaded));
                 if (self.bender) |*b| try b.lay(d, number, m, uploaded, vertices, base[0]);
             }
@@ -1112,21 +1121,21 @@ pub const Solids = struct {
             if (m.clusters.len > 0) d.writeBuffer(clusters, base[2] * @sizeOf(shared.Cluster), std.mem.sliceAsBytes(moved_clusters));
             const select = try allocator.alloc(shared.Selectable, m.clusters.len);
             defer allocator.free(select);
-            for (select, m.clusters, bounds) |*to, c, b| {
+            for (select, m.clusters, bounds, shares) |*to, c, b, share| {
                 const material = m.materials[c.material()];
                 to.* = .{
                     .self_sphere = c.self_sphere,
                     .parent_sphere = c.parent_sphere,
                     .self_error = c.self_error,
                     .parent_error = c.parent_error,
-                    .triangles = c.triangleCount(),
+                    .triangles = c.triangleCount() | @as(u32, share) << 16,
                     .list = @as(u32, if (material.alpha_cutoff != 0) 2 else 0) + @intFromBool(material.two_sided != 0),
                     .sphere = b.sphere,
                     .cone = b.cone,
                 };
             }
             if (m.clusters.len > 0) d.writeBuffer(selectables, base[2] * @sizeOf(shared.Selectable), std.mem.sliceAsBytes(select));
-            gpu_mesh.* = .{ .bounds = m.bounds, .cluster_base = base[2], .cluster_count = @intCast(m.clusters.len), .wind = wind.meshWind(responses) };
+            gpu_mesh.* = .{ .bounds = m.bounds, .cluster_base = base[2], .cluster_count = @intCast(m.clusters.len), .wind = mesh_wind };
             base += @Vector(4, u32){ @intCast(m.vertices.len), @intCast(m.indices.len), @intCast(m.clusters.len), @intCast(m.materials.len) };
         }
         var far_levels: std.ArrayList(shared.FarLevel) = .empty;
@@ -1136,7 +1145,7 @@ pub const Solids = struct {
         var positions: std.ArrayList(u32) = .empty;
         defer positions.deinit(allocator);
         var far_records: [max_far_levels]u32 = @splat(0);
-        for (self.baked.items, self.detail.items, meshes[0..self.baked.items.len]) |m, detail, *gpu_mesh| {
+        for (self.baked.items, self.detail.items, meshes[0..self.baked.items.len]) |m, *detail, *gpu_mesh| {
             gpu_mesh.minimum_px = detail.minimum_px;
             const px = detail.switch_px;
             gpu_mesh.switch_px = px;
@@ -1150,7 +1159,7 @@ pub const Solids = struct {
             gpu_mesh.far_base = @intCast(far_levels.items.len);
             gpu_mesh.far_levels = @intCast(levels.len);
             gpu_mesh.voxel = l0.voxel_size;
-            gpu_mesh.size = l0.voxel_size * @as(f32, @floatFromInt(@max(l0.dims[0], l0.dims[1], l0.dims[2])));
+            gpu_mesh.size = l0.voxel_size * @as(f32, if (px > 0) @floatFromInt(l0.dims[0]) else usual_voxel_side);
             const first: u32 = @intCast(records.items.len);
             for (levels, 0..) |l, k| {
                 const end = if (k + 1 < levels.len) levels[k + 1].first_voxel else m.voxels.len;
@@ -1175,7 +1184,9 @@ pub const Solids = struct {
                         try positions.append(allocator, (at % b[0] * 4 + bit % 4) | (at / b[0] % b[1] * 4 + bit / 4 % 4) << 10 | (at / (b[0] * b[1]) * 4 + bit / 16) << 20);
                     }
                 }
+                if (k == 0) detail.slices = slicesOf(l, positions.items[positions.items.len - count ..]);
             }
+            gpu_mesh.slices = detail.slices;
             try records.appendSlice(allocator, @as([]const baked.Voxel, @alignCast(m.voxels)));
             std.debug.assert(positions.items.len == records.items.len);
         }
@@ -1506,6 +1517,39 @@ fn moreParts(clusters: usize) u32 {
 
 test "a mesh takes a part for every 8192 clusters, up to 32" {
     for ([_]usize{ 0, 1, 8192, 8193, 202_178, 262_144, 1 << 24 }, [_]u32{ 0, 0, 0, 1, 24, 31, 31 }) |clusters, more| try std.testing.expectEqual(more, moreParts(clusters));
+}
+
+fn slicesOf(l: baked.VoxelLevel, positions: []const u32) [2 * shared.mesh_slices][4]f32 {
+    var lo: [shared.mesh_slices]@Vector(3, u32) = @splat(@splat(1024));
+    var hi: [shared.mesh_slices]@Vector(3, u32) = @splat(@splat(0));
+    var least: u32 = 1023;
+    var most: u32 = 0;
+    for (positions) |p| {
+        least = @min(least, p >> 10 & 1023);
+        most = @max(most, p >> 10 & 1023);
+    }
+    for (positions) |p| {
+        const at: @Vector(3, u32) = .{ p & 1023, p >> 10 & 1023, p >> 20 };
+        const s = (at[1] - least) * shared.mesh_slices / (most - least + 1);
+        lo[s] = @min(lo[s], at);
+        hi[s] = @max(hi[s], at + @as(@Vector(3, u32), @splat(1)));
+    }
+    var out: [2 * shared.mesh_slices][4]f32 = undefined;
+    for (lo, hi, 0..) |a, b, s| for ([_]@Vector(3, u32){ a, b }, 0..) |corner, k| {
+        const c = @as(math.Vec3, l.origin) + @as(math.Vec3, @floatFromInt(corner)) * @as(math.Vec3, @splat(l.voxel_size));
+        out[2 * s + k] = .{ c[0], c[1], c[2], 0 };
+    };
+    return out;
+}
+
+test "the slices of a voxel form hold each its share of the height, and one with nothing is inside out" {
+    const l: baked.VoxelLevel = .{ .origin = .{ -4, 0, -4 }, .voxel_size = 0.5, .dims = .{ 16, 16, 16 }, .first_brick = 0, .first_voxel = 0 };
+    const s = slicesOf(l, &.{ 8 | 2 << 10 | 8 << 20, 8 | 3 << 10 | 8 << 20, 3 | 12 << 10 | 5 << 20, 14 | 13 << 10 | 9 << 20 });
+    try std.testing.expectEqual([4]f32{ 0, 1, 0, 0 }, s[0]);
+    try std.testing.expectEqual([4]f32{ 0.5, 2, 0.5, 0 }, s[1]);
+    for ([_]usize{ 1, 2 }) |k| try std.testing.expect(s[2 * k][0] > s[2 * k + 1][0]);
+    try std.testing.expectEqual([4]f32{ -2.5, 6, -1.5, 0 }, s[6]);
+    try std.testing.expectEqual([4]f32{ 3.5, 7, 1, 0 }, s[7]);
 }
 
 fn vec4(v: math.Vec3) [4]f32 {

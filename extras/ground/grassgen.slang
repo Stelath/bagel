@@ -178,7 +178,7 @@ void cs_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                         float patch = valueNoise(xz * float2(0.32, 0.21), 1024, 72);
                         float tuft = valueNoise(xz * 1.75, 1024, 196);
                         float swath = valueNoise(xz * float2(0.11,0.19),1024,195);
-                        height *= mgrow * lerp(0.29,1.12,smoothstep(0.22,0.76,0.52*patch+0.30*tuft+0.18*swath)) * (0.42 + 0.60 * tussock(xz));
+                        height *= mgrow * lerp(0.29,1.12,smoothstep(0.22,0.76,0.52*patch+0.30*tuft+0.18*swath)) * (0.42 + 0.60 * tussock(xz, grass.layers[layer].flowers.w > 0));
                         float form = hash01(uint2(i, seed), 81);
                         bool mixed = grass.layers[layer].flowers.w > 0;
                         if (mixed) variant = species(xz, hash01(uint2(i, seed), 82), clump, inside);

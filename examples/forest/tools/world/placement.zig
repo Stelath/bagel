@@ -268,11 +268,16 @@ fn closed(w: World, x: f32, z: f32) f32 {
     return if (w.reference) 1 - @max(site.weight(x, z), site.rimWeight(x, z)) else 0;
 }
 
+fn standing(h: u32) f32 {
+    const u = noise.unit(noise.mix(h +% 81));
+    return if (noise.unit(noise.mix(h +% 82)) < 0.04) 1.3 + 0.25 * u else 0.8 + 0.6 * u * @sqrt(u);
+}
+
 /// Older stands hold larger trees and so fewer (Yoda et al. 1963).
 fn treeScale(w: World, h: u32, x: f32, z: f32) f32 {
     const stand = 1 + 0.25 * noise.fbm(x / 60, z / 60, w.seed +% 500, 3, 0.5);
     const u = noise.unit(noise.mix(h +% 81));
-    const own = if (noise.unit(noise.mix(h +% 82)) < 0.04) 1.3 + 0.25 * u else 0.8 + 0.6 * u * @sqrt(u);
+    const own = standing(h);
     const density_here = w.maps.at(.broadleaf, x, z) + w.maps.at(.conifer, x, z);
     const alone = 1 - std.math.clamp(density_here * 3, 0, 1);
     const wood = closed(w, x, z);
@@ -392,7 +397,7 @@ fn selectTrees(gpa: std.mem.Allocator, w: World, trees: poisson.Layer, kinds: *s
         if (wood and (kind == .broadleaf or w.ground.slope(p[0], p[1]) > rules.get(.conifer).max_slope)) kind = woodland(w, p, h, scale);
         if (kind == .broadleaf and w.reference and noise.unit(noise.mix(h +% 28)) < bushy(w, p[0], p[1])) kind = .field_beech;
         if (kind == .broadleaf and w.mixed and isBeech(p, h, w.seed)) kind = .beech;
-        if (kind == .broadleaf and w.tall and crowded(w, p[0], p[1])) kind = ([_]Kind{ .tall_tree, .tall_tree_light, .tall_tree_dark })[noise.mix(h +% 29) % 3];
+        if (kind == .broadleaf and w.tall and crowded(w, p[0], p[1])) kind = if (standing(h) < 0.87) .tall_tree_light else if (standing(h) > 1.2) .tall_tree_dark else .tall_tree;
         if (kind == .broadleaf and w.tall) {
             shape.* = unlike(trees, shapes, p, h);
             kind = Kind.open[shape.*];

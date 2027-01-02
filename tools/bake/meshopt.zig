@@ -70,7 +70,8 @@ pub extern fn clodDefaultConfig(max_triangles: usize) Config;
 pub extern fn clodBuild(config: Config, mesh: Mesh, context: ?*anyopaque, output: Output) void;
 pub extern fn clodBuildTextured(config: Config, mesh: Mesh, context: ?*anyopaque, output: Output) void;
 pub extern fn clodBuildFoliage(config: Config, mesh: Mesh, context: ?*anyopaque, output: Output) void;
-pub extern fn clodSimplify(config: Config, mesh: Mesh, target_index_count: usize, destination: [*]u32, @"error": *f32) usize;
+pub extern fn clodBuildSolidFoliage(config: Config, mesh: Mesh, context: ?*anyopaque, output: Output) void;
+pub extern fn clodSimplify(config: Config, mesh: Mesh, target_index_count: usize, thin: bool, destination: [*]u32, @"error": *f32) usize;
 
 /// meshopt_SimplifyVertex_Lock, for `Mesh.vertex_lock`: the simplifier never moves the vertex.
 pub const vertex_lock = 1;
