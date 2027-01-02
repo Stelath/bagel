@@ -455,7 +455,7 @@ pub fn gardenTrain(s: *Stage) !void {
     s.environment.grade.power = @splat(1.95);
     s.keys = &.{ .{ .at = .{ 0.067, 0.118, 0.075 }, .pitch = -2 }, .{ .frame = 44, .at = .{ -0.015, 0.118, 0.04 + 44 * line.speed }, .pitch = -2 } };
     inline for (.{ "train_ground", "train_garden" }) |name| _ = try s.use(name, .ground, place.still);
-    try s.plant(&.{ .{ "saxifrage", "saxifrage_other" }, .{ "sword_fern", "sword_fern_other" }, .{ "meadow", "meadow_other" }, .{ "box_tree", "box_tree_other" }, .{ "oak_live", "oak_live_other" }, .{ "granite", "granite_other" }, .{ "oak", "oak_other" } }, &beds);
+    try s.plant(&.{ .{ "saxifrage", "saxifrage_other" }, .{ "sword_fern", "sword_fern_other" }, .{ "meadow", "meadow_other" }, .{ "box_tree", "box_tree_other" }, .{ "oak_live", "oak_live_other" }, .{ "granite", "granite_other" } }, &beds);
     const engine = try s.model("train_engine") orelse return;
     try s.app.setFinish(engine, 4, .{ .glow = .{ 9000, 5200, 1500 } });
     s.movers[0] = try s.addAt(engine, place.still);
