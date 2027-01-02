@@ -18,6 +18,7 @@ const Change = @import("../world/world.zig").Change;
 const wind = @import("wind.zig");
 const hairs = @import("hairs.zig");
 const Bender = @import("bend.zig").Bender;
+const Last = @import("pictures.zig").Last;
 
 pub const Mesh = struct {
     vertices: []const Vertex,
@@ -954,6 +955,11 @@ pub const Solids = struct {
             .{ .buffer = s.draws },          .{ .buffer = s.indices }, .{ .buffer = s.vertices },  .{ .buffer = s.materials },
             .{ .buffer = s.far_list },       .{ .buffer = s.voxels },
         } ++ self.materialResources(s) ++ light.resources()));
+    }
+
+    pub fn drawn(self: *const Solids) Last {
+        const t = self.targets.?;
+        return .{ .colour = t.scene, .depth = t.depth };
     }
 
     pub fn materialResources(self: *const Solids, s: *const Stream) [kinds.len * size_classes + 1]gpu.Resource {

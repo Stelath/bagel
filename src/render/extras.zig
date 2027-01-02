@@ -1,93 +1,140 @@
 const std = @import("std");
 const gpu = @import("../gpu.zig");
-const math = @import("math");
-const lod = @import("lod.zig");
-const shadow = @import("shadow.zig");
-const Environment = @import("environment.zig").Environment;
-const lighting = @import("lighting.zig");
-const Stage = @import("stage.zig").Stage;
-const Solids = @import("solids.zig").Solids;
-const Clipmap = @import("gi.zig").Clipmap;
-const Terrain = @import("terrain.zig").Terrain;
-const View = @import("view.zig").View;
-const Rooms = @import("rooms.zig").Rooms;
-const glazing_layer = @import("glazing.zig");
-const Passes = @import("passes.zig").Passes;
 
 pub const Extras = @import("packages").Extras;
+const names = @typeInfo(Extras).@"struct".field_names;
 
-pub const Moment = enum { simulate, depth, shadow, surface, colour, seeThrough, afterSmoothing };
-
-pub const Quality = enum { auto, ultra, native, high, balanced, fast };
-
-pub const Given = struct {
-    base: *const Stage,
-    solids: *const Solids,
-    bounce: *Clipmap,
-    ground: ?*Terrain,
-    told_veil: *?shadow.Veil,
-    device: *gpu.Device,
-    frame: *gpu.Frame,
-    allocator: std.mem.Allocator,
-    view: lod.View,
-    ray: [3]math.Vec3,
-    unjittered: View,
-    size: [2]u32,
-    seconds: f32,
-    shutter: f32,
-    environment: *const Environment,
-    quality: Quality,
-    uniform: gpu.Buffer,
-    light: lighting.Lighting,
-    rooms: ?*const Rooms,
-    glazing: []const glazing_layer.Glazing,
-    weather: bool,
-    guides: bool,
-    colour: gpu.Texture,
-    depth: gpu.Texture,
-    covered: bool = false,
-    renewed: u32,
-    passes: *Passes,
-
-    pub const light_bindings = lighting.bindings;
-    pub const room_bindings = Rooms.bindings;
-    pub const copy_shader = @embedFile("shaders/watercopy");
-
-    pub fn mirror(s: *Given, order: []const glazing_layer.GlazingId, to: gpu.Texture) !void {
-        return s.bounce.mirrorGlazing(s.base, s.solids, s.light, order, to);
-    }
-
-    pub fn veil(s: *Given, v: shadow.Veil) void {
-        s.told_veil.* = v;
-    }
-
-    pub fn moveMarks(s: *Given, squares: [2][4]f32) void {
-        s.ground.?.moveMarks(s.device, squares);
-    }
-};
+pub const Place = enum { simulate, depth, shadow, surface, colour, seeThrough, afterSmoothing };
 
 pub fn LayerOf(comptime extra: type) type {
     if (!@hasDecl(extra, "Layer")) return struct {};
-    inline for (comptime std.enums.values(Moment)) |m| if (@hasDecl(extra.Layer, @tagName(m))) return extra.Layer;
-    @compileError(@typeName(extra) ++ ".Layer draws in no moment a frame has; Moment in src/render/extras.zig lists them");
+    inline for (comptime std.enums.values(Place)) |p| if (@hasDecl(extra.Layer, @tagName(p))) return extra.Layer;
+    @compileError(@typeName(extra) ++ ".Layer draws at no place a frame has; Place in src/render/extras.zig lists them");
 }
 
-pub fn each(extras: *Extras, comptime moment: Moment, given: anytype) !void {
-    inline for (@typeInfo(Extras).@"struct".field_names) |name| {
+pub fn Facts(comptime place: Place) type {
+    return struct {
+        made: Made = none,
+
+        const Self = @This();
+        const Made = made: {
+            var types: [names.len]type = undefined;
+            for (&types, 0..) |*T, i| T.* = ?fact(i, place);
+            break :made @Tuple(&types);
+        };
+        const none = none: {
+            var all: Made = undefined;
+            for (0..names.len) |i| all[i] = null;
+            break :none all;
+        };
+
+        pub fn of(self: Self, comptime T: type) ?T {
+            return if (comptime maker(T, place)) |i| self.made[i] else null;
+        }
+    };
+}
+
+pub fn ask(extras: *Extras, comptime place: Place, given: anytype) !Facts(place) {
+    var facts: Facts(place) = .{};
+    inline for (names, 0..) |name, i| if (comptime has(i, place)) {
+        const answer = @field(@FieldType(Extras, name), @tagName(place));
+        var args: std.meta.ArgsTuple(@TypeOf(answer)) = undefined;
+        args[0] = &@field(extras, name);
+        inline for (1..args.len) |k| args[k] = hand(@TypeOf(args[k]), i, place, given, facts);
+        const made = try @call(.auto, answer, args);
+        if (@TypeOf(made) != void) facts.made[i] = made;
+    };
+    return facts;
+}
+
+fn hand(comptime P: type, comptime i: usize, comptime place: Place, given: anytype, facts: Facts(place)) P {
+    const maybe = @typeInfo(P) == .optional;
+    const T = if (maybe) @typeInfo(P).optional.child else P;
+    return switch (comptime source(T, maybe, i, place, @TypeOf(given))) {
+        .given => |k| given[k],
+        .earlier => |k| given[k].of(T) orelse if (maybe) null else unreachable,
+        .here => facts.of(T) orelse if (maybe) null else unreachable,
+        .nobody => null,
+    };
+}
+
+const Source = union(enum) { given: usize, earlier: usize, here, nobody };
+
+fn source(comptime T: type, comptime maybe: bool, comptime i: usize, comptime place: Place, comptime Given: type) Source {
+    const who = names[i] ++ "." ++ @tagName(place);
+    const types = @typeInfo(Given).@"struct".field_types;
+    for (types, 0..) |G, k| {
+        if (G == T or (maybe and G == ?T)) return .{ .given = k };
+        if (@typeInfo(G) == .pointer and T == *const @typeInfo(G).pointer.child) return .{ .given = k };
+    }
+    for (std.enums.values(Place)) |p| if (maker(T, p)) |at| {
+        if (!maybe and !always(at, p)) @compileError(who ++ " needs " ++ short(T) ++ ", which " ++ names[at] ++ " doesn't always make. Take ?" ++ short(T) ++ ".");
+        if (p != place) {
+            for (types, 0..) |G, k| if (G == Facts(p)) return .{ .earlier = k };
+            continue;
+        }
+        if (at < i) return .here;
+        @compileError(who ++ " takes " ++ short(T) ++ ", which " ++ names[at] ++ " makes later. List " ++ names[at] ++ " before " ++ names[i] ++ " in `use`.");
+    };
+    if (maybe) return .nobody;
+    @compileError(who ++ " needs " ++ short(T) ++ ", and neither the frame nor another extra in `use` gives it.");
+}
+
+fn maker(comptime T: type, comptime place: Place) ?usize {
+    var found: ?usize = null;
+    for (names, 0..) |name, i| if (fact(i, place) == T) {
+        if (found) |first| @compileError(names[first] ++ " and " ++ name ++ " both make " ++ short(T) ++ ". Take one of them out of `use`.");
+        found = i;
+    };
+    return found;
+}
+
+fn fact(comptime i: usize, comptime place: Place) type {
+    if (!has(i, place)) return void;
+    const T = answerOf(i, place);
+    return if (@typeInfo(T) == .optional) @typeInfo(T).optional.child else T;
+}
+
+fn always(comptime i: usize, comptime place: Place) bool {
+    return @typeInfo(answerOf(i, place)) != .optional;
+}
+
+fn answerOf(comptime i: usize, comptime place: Place) type {
+    const answer = @TypeOf(@field(@FieldType(Extras, names[i]), @tagName(place)));
+    return @typeInfo(@typeInfo(answer).@"fn".return_type.?).error_union.payload;
+}
+
+fn has(comptime i: usize, comptime place: Place) bool {
+    return @hasDecl(@FieldType(Extras, names[i]), @tagName(place));
+}
+
+pub fn expectPlaces(comptime Stage: type) void {
+    @setEvalBranchQuota(100_000);
+    for (names) |name| {
         const Layer = @FieldType(Extras, name);
-        if (@hasDecl(Layer, @tagName(moment))) try @call(.auto, @field(Layer, @tagName(moment)), .{&@field(extras, name)} ++ given);
+        for (@typeInfo(Layer).@"struct".decl_names) |decl| {
+            const D = @TypeOf(@field(Layer, decl));
+            if (@typeInfo(D) != .@"fn" or std.meta.stringToEnum(Place, decl) != null) continue;
+            for (@typeInfo(D).@"fn".param_types) |P| if (P == *const Stage)
+                @compileError(name ++ "." ++ decl ++ " takes the Stage, and a frame has no place of that name.");
+        }
     }
 }
 
+fn short(comptime T: type) []const u8 {
+    const full = @typeName(T);
+    return full[if (std.mem.findScalarLast(u8, full, '.')) |dot| dot + 1 else 0..];
+}
+
 pub fn restart(extras: *Extras, app: anytype) !void {
-    inline for (@typeInfo(Extras).@"struct".field_names) |name| {
+    inline for (names) |name| {
         if (@hasDecl(@FieldType(Extras, name), "restart")) try @field(extras, name).restart(app);
     }
 }
 
 pub const tests = list: {
     var all: []const type = &.{};
-    for (@typeInfo(Extras).@"struct".field_names) |name| {
+    for (names) |name| {
         const Layer = @FieldType(Extras, name);
         if (@hasDecl(Layer, "tests")) all = all ++ Layer.tests;
     }
@@ -95,7 +142,7 @@ pub const tests = list: {
 };
 
 pub fn deinit(extras: *Extras, d: *gpu.Device, allocator: std.mem.Allocator) void {
-    inline for (@typeInfo(Extras).@"struct".field_names) |name| {
+    inline for (names) |name| {
         if (@hasDecl(@FieldType(Extras, name), "deinit")) @field(extras, name).deinit(d, allocator);
     }
 }

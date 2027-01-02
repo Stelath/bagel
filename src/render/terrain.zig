@@ -251,6 +251,8 @@ pub const Selection = struct {
     }
 };
 
+pub const Marks = struct { squares: [2][4]f32 };
+
 pub const Terrain = struct {
     on: bool = true,
     selection: Selection,
@@ -404,8 +406,8 @@ pub const Terrain = struct {
         t.group = try d.createBindGroup(t.pipeline.light, &(t.resources() ++ sky_resources));
     }
 
-    pub fn moveMarks(t: *Terrain, d: *gpu.Device, squares: [2][4]f32) void {
-        t.ground.marks = squares;
+    pub fn moveMarks(t: *Terrain, d: *gpu.Device, marks: Marks) void {
+        t.ground.marks = marks.squares;
         d.writeBuffer(t.ground_buffer, 0, std.mem.asBytes(&t.ground));
     }
 

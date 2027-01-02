@@ -5,7 +5,8 @@ const shared = @import("shared.zig");
 const MeshId = @import("mesh.zig").MeshId;
 const View = @import("view.zig").View;
 const Environment = @import("environment.zig").Environment;
-const Stage = @import("stage.zig").Stage;
+const stage_layer = @import("stage.zig");
+const Stage = stage_layer.Stage;
 const pictures = @import("pictures.zig");
 const Solids = @import("solids.zig").Solids;
 const lighting = @import("lighting.zig");
@@ -70,7 +71,7 @@ pub const Renderer = struct {
     grade_on: bool = true,
     show: shared.Show = .picture,
     frame_seconds: f32 = 1.0 / 60.0,
-    quality: extras_layer.Quality = .auto,
+    quality: stage_layer.Quality = .auto,
 
     pub const Targets = struct {
         water: ?water.Water.Target,
@@ -219,6 +220,8 @@ pub const Renderer = struct {
             .frame = frame,
             .allocator = allocator,
             .passes = &self.passes,
+            .extras = &self.extras,
+            .quality = self.quality,
             .environment = &environment,
             .uniform = self.view_buffer,
             .view = unjittered,
@@ -232,37 +235,29 @@ pub const Renderer = struct {
         const solids = &self.solids;
         const light = self.lights();
         const ground: ?*const Terrain = if (self.terrain) |*t| t else null;
-        var veil: ?shadow.Veil = null;
-        var given = self.give(&stage, &veil);
-        try extras_layer.each(&self.extras, .simulate, .{&given});
+        const moved = try stage.gather(.simulate, .{ &stage, self.sky.tables(), solids.drawn() });
+        if (moved.of(terrain.Marks)) |marks| self.terrain.?.moveMarks(stage.device, marks);
         const wet = try self.moveWater(&stage);
         if (solids.bender) |*b| b.draw(stage.device, frame);
 
         self.before_sky = self.passes.count;
         self.sky.update(frame, environment, unjittered, stage.salt);
         stage.weather = self.sky.weather;
-        given.weather = self.sky.weather;
-        const seen = try self.find(&stage, &given);
-        try self.shadows.draw(&stage, solids, light, ground, veil, self.bounce.weigh(&stage, self.sky.clouds));
+        const seen = try self.find(&stage);
+        try self.shadows.draw(&stage, solids, light, ground, moved.of(shadow.Veil), self.bounce.weigh(&stage, self.sky.clouds));
         try self.bounce.draw(&stage, solids, light, ground, if (self.canopy) |c| c.horizons else null, self.hides());
         if (self.drawnGrass()) |g| {
             self.passes.label("grass light");
             g.lightBlades(frame, stage.weather);
         }
-        given.rooms = if (self.bounce.settings.enabled and self.bounce.settings.rooms) if (self.bounce.rooms) |*x| &x.near else null else null;
-        self.bounce.glazing.mirrored = false;
-        try extras_layer.each(&self.extras, .shadow, .{&given});
+        var mirrors: gi.Mirrors = .{ .bounce = &self.bounce, .solids = solids, .light = light };
+        try stage.ask(.shadow, .{ &stage, light, self.bounce.inside(), &mirrors });
 
-        var scene = try self.colour(&stage, &given, seen);
-        try extras_layer.each(&self.extras, .colour, .{&given});
-        std.debug.assert(std.meta.eql(given.colour, scene.colour) and std.meta.eql(given.depth, scene.depth));
+        var scene = try self.colour(&stage, seen);
+        try stage.ask(.colour, .{ &stage, seen, light, &scene });
         if (wet.any) try self.layWater(&stage, wet, seen, &scene);
         scene.flow = self.flow(&stage, wet);
-        given.colour = scene.colour;
-        given.depth = scene.depth;
-        try extras_layer.each(&self.extras, .seeThrough, .{&given});
-        scene.colour = given.colour;
-        scene.depth = given.depth;
+        try stage.ask(.seeThrough, .{ &stage, seen, light, &scene });
 
         const bright = try self.meter.measure(&stage, scene);
         const lens = try Lens.ready(&self.lens, &stage);
@@ -270,11 +265,8 @@ pub const Renderer = struct {
         self.smoothing.wants_motion = environment.lens.shutter > 0 or self.between.wanted();
         var steady = try self.smoothing.draw(&stage, solids, scene, bright, if (self.drawnGrass()) |g| g.blades else null, if (self.sky.planet) |p| p.motion else @splat(@splat(0)));
         if (lens) |l| try l.smear(&stage, &steady);
-        given.colour = steady.colour;
-        given.depth = seen.depth;
-        try extras_layer.each(&self.extras, .afterSmoothing, .{&given});
-        steady.colour = given.colour;
-        if (given.covered) scene.colour = steady.colour;
+        const over = try stage.gather(.afterSmoothing, .{ &stage, seen, light, &steady });
+        if (over.of(pictures.Cover) != null) scene.colour = steady.colour;
         if (lens) |l| try l.spread(&stage, scene, steady);
         const to = try self.between.target(stage.device, frame, self.smoothing.told());
         try self.screen.draw(&stage, steady, bright, lens, to);
@@ -373,38 +365,6 @@ pub const Renderer = struct {
         solids.prepare(s);
     }
 
-    fn give(self: *Renderer, s: *const Stage, veil: *?shadow.Veil) extras_layer.Given {
-        const solid = self.solids.targets.?;
-        return .{
-            .base = s,
-            .solids = &self.solids,
-            .bounce = &self.bounce,
-            .ground = if (self.terrain) |*t| t else null,
-            .told_veil = veil,
-            .device = s.device,
-            .frame = s.frame,
-            .allocator = s.allocator,
-            .view = s.view.lod,
-            .ray = s.view.ray,
-            .unjittered = s.unjittered,
-            .size = s.size,
-            .seconds = s.seconds,
-            .shutter = lens_layer.smeared(s.environment.lens.shutter, s.seconds),
-            .environment = s.environment,
-            .quality = self.quality,
-            .uniform = s.uniform,
-            .light = self.lights(),
-            .rooms = null,
-            .glazing = self.bounce.glazing.list(),
-            .weather = s.weather,
-            .guides = s.guides,
-            .colour = solid.scene,
-            .depth = solid.depth,
-            .renewed = s.renewed,
-            .passes = s.passes,
-        };
-    }
-
     fn drawnGrass(self: *Renderer) ?*Grass {
         const g = if (self.grass) |*g| g else return null;
         return if (g.drawn()) g else null;
@@ -445,7 +405,7 @@ pub const Renderer = struct {
         return -1e9;
     }
 
-    fn find(self: *Renderer, s: *const Stage, given: *extras_layer.Given) !pictures.Seen {
+    fn find(self: *Renderer, s: *const Stage) !pictures.Seen {
         const solids = &self.solids;
         const solid = solids.targets.?;
         const grass = self.drawnGrass();
@@ -461,7 +421,7 @@ pub const Renderer = struct {
         });
         self.passes.label("visibility 1");
         if (self.terrain) |*t| t.draw(&pass, t.id_pipeline, t.id_group);
-        try extras_layer.each(&self.extras, .depth, .{ given, &pass });
+        try s.ask(.depth, .{&pass});
         if (self.canopy) |*c| c.draw(&pass, c.id_pipeline, c.id_group);
         if (grass) |g| g.draw(&pass, g.pipelines().id, g.id_group);
         solids.drawFound(s, &pass);
@@ -474,7 +434,7 @@ pub const Renderer = struct {
         return .{ .depth = solid.depth, .ids = solid.ids };
     }
 
-    fn colour(self: *Renderer, s: *const Stage, given: *extras_layer.Given, seen: pictures.Seen) !pictures.Scene {
+    fn colour(self: *Renderer, s: *const Stage, seen: pictures.Seen) !pictures.Scene {
         const solids = &self.solids;
         const scene: pictures.Scene = .{ .colour = solids.targets.?.scene, .depth = seen.depth };
         const beside: [3]gpu.ColorTarget = if (self.smoothing.guides) |g| g.targets() else undefined;
@@ -486,7 +446,7 @@ pub const Renderer = struct {
         self.passes.label("resolve and forward");
         solids.colour(s, &pass);
         if (self.terrain) |*t| t.draw(&pass, (if (s.weather) t.weather_pipeline else t.pipeline).of(s.guides), t.group);
-        try extras_layer.each(&self.extras, .surface, .{ given, &pass });
+        try s.ask(.surface, .{ &pass, s.variant() });
         if (self.canopy) |*c| c.draw(&pass, (if (s.weather) c.weather_pipeline else c.pipeline).of(s.guides), c.group);
         if (self.drawnGrass()) |g| g.draw(&pass, (if (s.weather) g.pipelines().weather_draw else g.pipelines().draw).of(s.guides), g.group);
         pass.end();

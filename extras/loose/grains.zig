@@ -150,7 +150,7 @@ pub const Grains = struct {
     };
 
     pub fn init(d: *gpu.Device, kinds: []const Kind) !Grains {
-        const sky_bindings = &bagel.Stage.light_bindings;
+        const sky_bindings = &bagel.light_bindings;
         if (kinds.len == 0 or kinds.len > max_kinds) return error.GrainKinds;
         var flight: Flight = .{};
         var lasts: f32 = 0;
@@ -285,14 +285,14 @@ pub const Grains = struct {
         self.seen = null;
     }
 
-    pub fn move(self: *Grains, s: *bagel.Stage, ground: f32) !void {
+    pub fn move(self: *Grains, s: *const bagel.Stage, depth: gpu.Texture, ground: f32) !void {
         const d = s.device;
         const frame = s.frame;
         const view = s.unjittered;
         const f = &self.flight;
         f.seconds = @min(s.seconds, 0.05);
         f.time += f.seconds;
-        f.open = s.shutter;
+        f.open = s.environment.lens.open(s.seconds);
         const weather = s.environment.weather;
         const speed = weather.wind_speed;
         f.wind = .{ speed * @cos(weather.wind_direction), 0, speed * @sin(weather.wind_direction), 0.15 + 0.12 * speed };
@@ -301,7 +301,6 @@ pub const Grains = struct {
         f.stamp +%= 1;
         f.ground = ground;
         const seen = self.seen;
-        const depth = s.depth;
         f.known = @intFromBool(self.before != null and seen != null and std.meta.eql(seen.?.depth, depth));
         if (seen) |last| f.scene = .{ @floatFromInt(last.size[0]), @floatFromInt(last.size[1]) };
         const out = d.size();
@@ -325,11 +324,10 @@ pub const Grains = struct {
         self.seen = .{ .depth = depth, .size = s.size };
     }
 
-    pub fn draw(self: *Grains, s: *bagel.Stage) !void {
+    pub fn draw(self: *Grains, s: *const bagel.Stage, depth: gpu.Texture, light: bagel.Lighting, steady: *bagel.Steady) !void {
         const d = s.device;
         const frame = s.frame;
-        const picture = s.colour;
-        const depth = s.depth;
+        const picture = steady.colour;
         const out = d.size();
         const f = &self.flight;
         const now = s.unjittered.row(out);
@@ -353,14 +351,14 @@ pub const Grains = struct {
         const c = &self.canvas.?;
         if (c.depth == null or !std.meta.eql(c.depth.?, depth)) {
             const own = [_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .buffer = self.view }, .{ .buffer = self.before_view }, .{ .texture = depth }, .{ .buffer = self.grains }, .{ .buffer = c.sums }, .{ .buffer = c.reached }, .{ .buffer = self.tally }, .{ .buffer = self.large }, .{ .buffer = self.large_tiles }, .{ .buffer = self.air.uniform }, .{ .texture = self.air.lit }, .{ .texture = self.air.frost }, .{ .sampler = self.air.sampler }, .{ .buffer = self.veil } };
-            for (&c.draw, self.draw_pipelines) |*g, p| g.* = try d.createBindGroup(p, &(own ++ s.light.resources()));
+            for (&c.draw, self.draw_pipelines) |*g, p| g.* = try d.createBindGroup(p, &(own ++ light.resources()));
             const large = [_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .buffer = self.view }, .{ .texture = depth }, .{ .buffer = self.large }, .{ .buffer = self.large_tiles }, .{ .buffer = self.tally }, .{ .buffer = c.sums }, .{ .buffer = c.reached } };
             c.front = try d.createBindGroup(self.front, large[0..7]);
             c.large = try d.createBindGroup(self.large_pipeline, &large);
             c.depth = depth;
             c.lay = .{};
         }
-        try self.air.light(s, self.view);
+        try self.air.light(s, light, self.view);
         run(frame, self.clear, c.clear, f.tiles[0] * f.tiles[1]);
         run(frame, self.veil_pipeline, self.veil_group, veil_side * veil_side / 256);
         const k = @intFromBool(s.weather);
@@ -372,7 +370,7 @@ pub const Grains = struct {
             pass.dispatchIndirect(self.tally, 3 * 4);
             pass.end();
         }
-        const lay_group = try c.lay.get(d, self.lay, picture, &([_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .buffer = self.view }, .{ .texture = depth }, .{ .buffer = c.sums }, .{ .buffer = c.reached }, .{ .buffer = self.veil }, .{ .buffer = self.air.uniform }, .{ .texture = self.air.lit }, .{ .texture = self.air.frost }, .{ .sampler = self.air.sampler }, .{ .texture = picture } } ++ s.light.resources()));
+        const lay_group = try c.lay.get(d, self.lay, picture, &([_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .buffer = self.view }, .{ .texture = depth }, .{ .buffer = c.sums }, .{ .buffer = c.reached }, .{ .buffer = self.veil }, .{ .buffer = self.air.uniform }, .{ .texture = self.air.lit }, .{ .texture = self.air.frost }, .{ .sampler = self.air.sampler }, .{ .texture = picture } } ++ light.resources()));
         var pass = frame.beginRenderPass(.{ .color = .{ .texture = c.picture } });
         pass.setPipeline(self.lay);
         pass.setBindGroup(lay_group);
@@ -381,7 +379,7 @@ pub const Grains = struct {
         for ([_][]const u8{ "grains clear", "grains clear", "grains draw", "grains large", "grains large", "grains lay" }) |name| s.passes.label(name);
         self.before = now;
         f.fresh = 0;
-        s.colour = c.picture;
+        steady.colour = c.picture;
     }
 };
 

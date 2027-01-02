@@ -89,6 +89,23 @@ pub const Indoors = struct {
     ray_stride: u32 = 2,
 };
 
+pub const Mirrors = struct {
+    bounce: *Clipmap,
+    solids: *const Solids,
+    light: Lighting,
+    drawn: bool = false,
+
+    pub fn pane(m: *const Mirrors, id: glazing.GlazingId) glazing.Glazing {
+        return m.bounce.glazing.list()[id];
+    }
+
+    pub fn draw(m: *Mirrors, s: *const Stage, order: []const glazing.GlazingId, to: gpu.Texture) !void {
+        if (m.drawn) return error.GlazingMirroredTwice;
+        m.drawn = true;
+        return m.bounce.mirrorGlazing(s, m.solids, m.light, order, to);
+    }
+};
+
 pub const Clipmap = struct {
     pub const Counts = [level_count]u32;
     pub const max_contributors = list_capacity;
@@ -502,7 +519,12 @@ pub const Clipmap = struct {
         c.frame +%= 1;
     }
 
-    pub fn mirrorGlazing(c: *Clipmap, s: *const Stage, solids: *const Solids, light: Lighting, order: []const glazing.GlazingId, to: gpu.Texture) !void {
+    pub fn inside(c: *const Clipmap) ?*const Rooms {
+        if (!c.settings.enabled or !c.settings.rooms) return null;
+        return if (c.rooms) |*x| &x.near else null;
+    }
+
+    fn mirrorGlazing(c: *Clipmap, s: *const Stage, solids: *const Solids, light: Lighting, order: []const glazing.GlazingId, to: gpu.Texture) !void {
         const count = try c.glazing.arrange(s.device, order);
         s.passes.label("glazing mirror");
         if (!c.settings.enabled or !c.traces()) return c.glazing.mirror(s, solids.targets.?.scene, solids.targets.?.depth, light, count, to);

@@ -170,7 +170,7 @@ pub const Lens = struct {
             .grain = l.grain,
             .grain_cell = @max(1.4 * rows, 1),
             .frame = self.frame,
-            .bend = .{ l.distortion, std.math.pow(f32, @as(f32, @floatFromInt(out[0])) / @as(f32, @floatFromInt(out[1])), 2), smeared(l.shutter, s.seconds), @max(1, smear_most * @as(f32, @floatFromInt(s.size[1]))) },
+            .bend = .{ l.distortion, std.math.pow(f32, @as(f32, @floatFromInt(out[0])) / @as(f32, @floatFromInt(out[1])), 2), l.open(s.seconds), @max(1, smear_most * @as(f32, @floatFromInt(s.size[1]))) },
             .eyes = if (e.eyes) |eyes| .{ eyes.bright, eyes.dark, eyes.white, if (s.fresh) 1 else 1 - @exp(-10 * @max(s.seconds, 0.001)) } else @splat(0),
             .blur_follow = if (self.last) |last| if (std.meta.eql(last, view.unjittered)) 0.2 else 1 else 0,
         }));
@@ -307,10 +307,6 @@ fn draw(s: *const Stage, name: []const u8, to: gpu.Texture, load: gpu.LoadOp, pi
     pass.end();
 }
 
-pub fn smeared(shutter: f32, seconds: f32) f32 {
-    return if (seconds > 0) @min(shutter / seconds, 1) else 0;
-}
-
 fn vec4(v: math.Vec3, w: f32) [4]f32 {
     return .{ v[0], v[1], v[2], w };
 }
@@ -340,9 +336,6 @@ test "the sun's glare adds up to the light taken for it, and a lens or grade is 
     try std.testing.expect(Lens.wanted(e));
     e = .{ .lens = .{ .shutter = 1.0 / 48.0 } };
     try std.testing.expect(Lens.wanted(e));
-    try std.testing.expectApproxEqAbs(@as(f32, 0.625), smeared(1.0 / 48.0, 1.0 / 30.0), 1e-6);
-    try std.testing.expectEqual(@as(f32, 1), smeared(1.0 / 48.0, 1.0 / 60.0));
-    try std.testing.expectEqual(@as(f32, 0), smeared(1.0 / 48.0, 0));
 }
 
 test "shaders repeat these constants" {

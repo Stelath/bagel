@@ -93,7 +93,7 @@ pub const Air = struct {
         d.writeBuffer(self.uniform, 0, std.mem.asBytes(r));
     }
 
-    pub fn blow(self: *Air, s: *bagel.Stage, before: gpu.Buffer, depth: gpu.Texture, depth_new: bool, solids: gpu.Buffer) !void {
+    pub fn blow(self: *Air, s: *const bagel.Stage, before: gpu.Buffer, depth: gpu.Texture, depth_new: bool, solids: gpu.Buffer) !void {
         if (self.step_group == null or depth_new)
             self.step_group = try s.device.createBindGroup(self.step, &.{ .{ .buffer = self.uniform }, .{ .buffer = before }, .{ .texture = depth }, .{ .buffer = solids }, .{ .texture = self.air }, .{ .sampler = self.sampler }, .{ .buffer = self.handed }, .{ .texture = self.next }, .{ .texture = self.thick } });
         flow.run(s.frame, s.passes, "air step", self.step, self.step_group.?, cells / 64);
@@ -101,13 +101,13 @@ pub const Air = struct {
         self.row.fresh = 0;
     }
 
-    pub fn light(self: *Air, s: *bagel.Stage, view: gpu.Buffer) !void {
+    pub fn light(self: *Air, s: *const bagel.Stage, from: bagel.Lighting, view: gpu.Buffer) !void {
         if (self.light_groups == null) {
             var lights: [2]gpu.BindGroup = undefined;
             var frosts: [2]gpu.BindGroup = undefined;
             for (0..2) |k| {
-                lights[k] = try s.device.createBindGroup(self.light_pipelines[k], &([_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .texture = self.thick }, .{ .sampler = self.sampler }, .{ .texture = self.lit } } ++ s.light.resources()));
-                frosts[k] = try s.device.createBindGroup(self.frost_pipelines[k], &([_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .buffer = view }, .{ .texture = self.thick }, .{ .texture = self.lit }, .{ .sampler = self.sampler }, .{ .texture = self.frost } } ++ s.light.resources()));
+                lights[k] = try s.device.createBindGroup(self.light_pipelines[k], &([_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .texture = self.thick }, .{ .sampler = self.sampler }, .{ .texture = self.lit } } ++ from.resources()));
+                frosts[k] = try s.device.createBindGroup(self.frost_pipelines[k], &([_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .buffer = view }, .{ .texture = self.thick }, .{ .texture = self.lit }, .{ .sampler = self.sampler }, .{ .texture = self.frost } } ++ from.resources()));
             }
             self.light_groups = lights;
             self.frost_groups = frosts;

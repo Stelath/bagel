@@ -143,7 +143,7 @@ pub const Pack = struct {
     pub fn init(r: *bagel.Renderer, allocator: std.mem.Allocator, desc: Desc) !Pack {
         if (bagel.in_browser) return error.PackOnTheWeb;
         const d = r.device;
-        const sky_bindings = &bagel.Stage.light_bindings;
+        const sky_bindings = &bagel.light_bindings;
         const sky = &r.lights().resources();
         const laid: Laid = try .of(allocator, desc);
         errdefer allocator.free(laid.desc.heights);
@@ -297,9 +297,9 @@ pub const Pack = struct {
         return self.traded.?;
     }
 
-    pub fn move(self: *Pack, s: *bagel.Stage, detail: Detail, flying: ?*const grains.Grains) !void {
+    pub fn move(self: *Pack, s: *const bagel.Stage, detail: Detail, flying: ?*const grains.Grains) !void {
         const d = s.device;
-        const view = s.view;
+        const view = s.view.lod;
         const p = &self.row;
         try self.select(s.allocator, view, detail.cell);
         d.writeBuffer(self.node_rows, 0, std.mem.sliceAsBytes(self.nodes.items));
@@ -342,9 +342,9 @@ pub const Pack = struct {
         p.fresh = 0;
     }
 
-    pub fn draw(self: *const Pack, pass: *gpu.RenderPass, weather: ?bool, guides: bool) void {
-        pass.setPipeline(if (weather) |w| self.shade[@intFromBool(w)].of(guides) else self.id);
-        pass.setBindGroup(if (weather != null) self.shade_group else self.id_group);
+    pub fn draw(self: *const Pack, pass: *gpu.RenderPass, variant: ?bagel.Variant) void {
+        pass.setPipeline(if (variant) |v| self.shade[@intFromBool(v.weather)].of(v.guides) else self.id);
+        pass.setBindGroup(if (variant != null) self.shade_group else self.id_group);
         pass.setIndexBuffer(self.indices);
         pass.drawIndexedIndirect(self.args, 0);
     }
@@ -385,7 +385,7 @@ pub const Pack = struct {
         return self.desc.heights[at[1] * self.desc.size[0] + at[0]];
     }
 
-    fn each(self: *const Pack, s: *bagel.Stage, what: Pass) void {
+    fn each(self: *const Pack, s: *const bagel.Stage, what: Pass) void {
         var pass = s.frame.beginComputePass();
         s.passes.label("pack");
         pass.setPipeline(what.pipeline);
@@ -395,7 +395,7 @@ pub const Pack = struct {
     }
 };
 
-fn run(s: *bagel.Stage, what: Pack.Pass, count: u32) void {
+fn run(s: *const bagel.Stage, what: Pack.Pass, count: u32) void {
     var pass = s.frame.beginComputePass();
     s.passes.label("pack");
     pass.setPipeline(what.pipeline);

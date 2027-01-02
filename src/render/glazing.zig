@@ -43,7 +43,6 @@ pub const Layer = struct {
     count: u32 = 0,
     rows: gpu.Buffer,
     screen: ?struct { pipeline: gpu.RenderPipeline, group: gpu.BindGroup, renewed: u32 } = null,
-    mirrored: bool = false,
 
     pub fn init(d: *gpu.Device) !Layer {
         return .{ .rows = try d.createBuffer(.{ .size = most * @sizeOf(Glazing.Row), .usage = .{ .storage = true, .copy_dst = true } }) };
@@ -67,8 +66,6 @@ pub const Layer = struct {
     }
 
     pub fn arrange(self: *Layer, d: *gpu.Device, order: []const GlazingId) !u32 {
-        if (self.mirrored) return error.GlazingMirroredTwice;
-        self.mirrored = true;
         var rows: [most]Glazing.Row = undefined;
         for (order, rows[0..order.len]) |id, *row| row.* = self.all[id].row();
         d.writeBuffer(self.rows, 0, std.mem.sliceAsBytes(rows[0..order.len]));

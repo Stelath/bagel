@@ -78,29 +78,29 @@ pub const Layer = struct {
         if (self.spare) |*p| p.deinit(d, allocator);
     }
 
-    pub fn simulate(self: *Layer, stage: *bagel.Stage) !void {
-        const detail = detailAt(stage.quality);
+    pub fn simulate(self: *Layer, s: *const bagel.Stage, last: bagel.Last) !void {
+        const detail = detailAt(s.quality);
         self.flying = false;
         if (self.grains) |*g| {
-            if (self.pack) |*p| if (p.throws(stage.environment.weather.wind_speed)) g.keepUp();
+            if (self.pack) |*p| if (p.throws(s.environment.weather.wind_speed)) g.keepUp();
             g.detail = detail.grains;
             self.flying = g.about();
-            const eye = stage.unjittered.lod.eye;
-            if (self.flying) try g.move(stage, if (self.pack) |*p| p.height(eye[0], eye[2]) else std.math.floatMax(f32)) else g.forget();
+            const eye = s.unjittered.lod.eye;
+            if (self.flying) try g.move(s, last.depth, if (self.pack) |*p| p.height(eye[0], eye[2]) else std.math.floatMax(f32)) else g.forget();
         }
-        if (self.pack) |*p| try p.move(stage, detail, if (self.flying) &self.grains.? else null);
+        if (self.pack) |*p| try p.move(s, detail, if (self.flying) &self.grains.? else null);
     }
 
-    pub fn depth(self: *Layer, _: *bagel.Stage, pass: *gpu.RenderPass) !void {
-        if (self.pack) |*p| p.draw(pass, null, false);
+    pub fn depth(self: *Layer, pass: *gpu.RenderPass) !void {
+        if (self.pack) |*p| p.draw(pass, null);
     }
 
-    pub fn surface(self: *Layer, stage: *bagel.Stage, pass: *gpu.RenderPass) !void {
-        if (self.pack) |*p| p.draw(pass, stage.weather, stage.guides);
+    pub fn surface(self: *Layer, pass: *gpu.RenderPass, variant: bagel.Variant) !void {
+        if (self.pack) |*p| p.draw(pass, variant);
     }
 
-    pub fn afterSmoothing(self: *Layer, stage: *bagel.Stage) !void {
-        if (self.flying) try self.grains.?.draw(stage);
+    pub fn afterSmoothing(self: *Layer, s: *const bagel.Stage, seen: bagel.Seen, cover: ?bagel.Cover, light: bagel.Lighting, steady: *bagel.Steady) !void {
+        if (self.flying) try self.grains.?.draw(s, if (cover) |c| c.depth else seen.depth, light, steady);
     }
 };
 

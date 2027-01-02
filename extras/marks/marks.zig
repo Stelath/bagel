@@ -35,8 +35,9 @@ pub const Layer = struct {
         if (self.marks) |*m| m.deinit(d);
     }
 
-    pub fn simulate(self: *Layer, stage: *bagel.Stage) !void {
-        if (self.marks) |*m| if (m.follow(stage.device, stage.frame, stage.view.eye)) |squares| stage.moveMarks(squares);
+    pub fn simulate(self: *Layer, s: *const bagel.Stage) !?bagel.Marks {
+        const m = if (self.marks) |*m| m else return null;
+        return .{ .squares = m.follow(s.device, s.frame, s.view.lod.eye) orelse return null };
     }
 };
 

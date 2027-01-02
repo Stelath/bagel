@@ -26,6 +26,8 @@ pub const cloud_step = 0.5;
 const height_step = 0.01;
 const height_share = 0.1;
 
+pub const Tables = struct { texture: gpu.Texture };
+
 pub const Sky = struct {
     device: *gpu.Device,
     uniform: gpu.Buffer,
@@ -33,7 +35,7 @@ pub const Sky = struct {
     transmittance: gpu.Texture,
     multiscattering: gpu.Texture,
     sky_view: gpu.Texture,
-    tables: gpu.Texture,
+    atlas: gpu.Texture,
     sampler: gpu.Sampler,
     planet: ?planets.Planet = null,
     dome: ?struct { texture: gpu.Texture, pipeline: gpu.RenderPipeline, group: gpu.BindGroup } = null,
@@ -63,7 +65,7 @@ pub const Sky = struct {
             .transmittance = try d.createTexture(.{ .width = transmittance_size[0], .height = transmittance_size[1], .format = .rgba16_float, .usage = target }),
             .multiscattering = try d.createTexture(.{ .width = multiscattering_size, .height = multiscattering_size, .format = .rgba16_float, .usage = target }),
             .sky_view = try d.createTexture(.{ .width = sky_view_size[0], .height = sky_view_size[1], .format = .rgba16_float, .usage = target }),
-            .tables = try d.createTexture(.{ .width = tables_size[0], .height = tables_size[1], .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true, .copy_dst = true } }),
+            .atlas = try d.createTexture(.{ .width = tables_size[0], .height = tables_size[1], .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true, .copy_dst = true } }),
             .sampler = try d.createSampler(.{ .mip_filter = .nearest, .address_mode = .clamp_to_edge }),
             .pipelines = undefined,
             .skylight_weather = undefined,
@@ -83,14 +85,14 @@ pub const Sky = struct {
         }
         self.skylight_weather = try d.createRenderPipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/skylight_weather")), .vertex_entry = "vs_main", .fragment_entry = "fs_main", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &.{ .uniform, .texture, .sampler } });
         self.haze_pipeline = try d.createRenderPipeline(.{ .module = module, .vertex_entry = "vs_main", .fragment_entry = "fs_haze", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &all });
-        const tables = [_]gpu.Resource{ .{ .buffer = self.air }, .{ .texture = self.transmittance }, .{ .sampler = self.sampler }, .{ .texture = self.multiscattering } };
+        const inputs = [_]gpu.Resource{ .{ .buffer = self.air }, .{ .texture = self.transmittance }, .{ .sampler = self.sampler }, .{ .texture = self.multiscattering } };
         for (self.groups[0..4], self.pipelines, [_]usize{ 1, 3, 4, 3 }, 0..) |*g, p, count, i| {
-            g.* = try d.createBindGroup(p, if (i == 3) &.{ .{ .buffer = self.air }, .{ .texture = self.sky_view }, .{ .sampler = self.sampler } } else tables[0..count]);
+            g.* = try d.createBindGroup(p, if (i == 3) &.{ .{ .buffer = self.air }, .{ .texture = self.sky_view }, .{ .sampler = self.sampler } } else inputs[0..count]);
         }
-        self.groups[4] = try d.createBindGroup(self.haze_pipeline, &tables);
+        self.groups[4] = try d.createBindGroup(self.haze_pipeline, &inputs);
         if (round) {
             const pipeline = try d.createRenderPipeline(.{ .module = module, .vertex_entry = "vs_main", .fragment_entry = "fs_dome", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &all });
-            self.dome = .{ .texture = try d.createTexture(.{ .width = dome_size, .height = dome_size, .format = .rgba16_float, .usage = target }), .pipeline = pipeline, .group = try d.createBindGroup(pipeline, &tables) };
+            self.dome = .{ .texture = try d.createTexture(.{ .width = dome_size, .height = dome_size, .format = .rgba16_float, .usage = target }), .pipeline = pipeline, .group = try d.createBindGroup(pipeline, &inputs) };
             self.planet = try .init(d, .{ self.transmittance, self.multiscattering, self.dome.?.texture });
         }
         const allocator = std.heap.page_allocator;
@@ -100,12 +102,16 @@ pub const Sky = struct {
         defer allocator.free(texels);
         @memset(texels, 0);
         for (0..clouds.side) |j| @memcpy(texels[((cloud_row + j) * tables_size[0]) * 4 ..][0 .. clouds.side * 4], map[j * clouds.side * 4 ..][0 .. clouds.side * 4]);
-        d.writeTexture(self.tables, 0, 0, std.mem.sliceAsBytes(texels));
+        d.writeTexture(self.atlas, 0, 0, std.mem.sliceAsBytes(texels));
         return self;
     }
 
+    pub fn tables(self: *const Sky) Tables {
+        return .{ .texture = self.atlas };
+    }
+
     pub fn resources(self: *const Sky) [bindings.len]gpu.Resource {
-        return .{ .{ .buffer = self.uniform }, .{ .texture = self.tables }, .{ .sampler = self.sampler } };
+        return .{ .{ .buffer = self.uniform }, .{ .texture = self.atlas }, .{ .sampler = self.sampler } };
     }
 
     pub fn update(self: *Sky, frame: *gpu.Frame, e: environment.Environment, view: View, salt: u32) void {
@@ -208,8 +214,8 @@ pub const Sky = struct {
             if (self.dome) |x| draw(frame, x.texture, x.pipeline, x.group);
         }
         if (sky_changed) draw(frame, self.sky_view, self.pipelines[2], self.groups[2]);
-        if (clouds_changed) draw(frame, self.tables, if (self.weather) self.skylight_weather else self.pipelines[3], self.groups[3]);
-        draw(frame, self.tables, self.haze_pipeline, self.groups[4]);
+        if (clouds_changed) draw(frame, self.atlas, if (self.weather) self.skylight_weather else self.pipelines[3], self.groups[3]);
+        draw(frame, self.atlas, self.haze_pipeline, self.groups[4]);
     }
 
     fn draw(frame: *gpu.Frame, texture: gpu.Texture, pipeline: gpu.RenderPipeline, group: gpu.BindGroup) void {

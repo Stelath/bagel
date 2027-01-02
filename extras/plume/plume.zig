@@ -76,13 +76,13 @@ pub const Layer = struct {
         if (self.cloud) |*p| p.deinit(d);
     }
 
-    pub fn simulate(self: *Layer, stage: *bagel.Stage) !void {
+    pub fn simulate(self: *Layer, s: *const bagel.Stage, sky: bagel.Tables) !?bagel.Veil {
         self.about = if (self.cloud) |*p| p.left > 0 else false;
-        if (self.about) try self.cloud.?.step(stage);
+        return if (self.about) self.cloud.?.step(s, sky) else null;
     }
 
-    pub fn afterSmoothing(self: *Layer, stage: *bagel.Stage) !void {
-        if (self.about) try self.cloud.?.draw(stage);
+    pub fn afterSmoothing(self: *Layer, s: *const bagel.Stage, seen: bagel.Seen, light: bagel.Lighting, steady: *bagel.Steady) !?bagel.Cover {
+        return if (self.about) try self.cloud.?.draw(s, seen, light, steady) else null;
     }
 };
 
@@ -125,7 +125,7 @@ const Plume = struct {
     depth: ?gpu.Texture = null,
 
     pub fn init(d: *gpu.Device, box: Box) !Plume {
-        const sky_bindings = &bagel.Stage.light_bindings;
+        const sky_bindings = &bagel.light_bindings;
         const count = box.cells[0] * box.cells[1] * box.cells[2];
         if (count == 0 or box.cells[0] % 2 != 0 or box.cells[1] % 2 != 0 or box.cells[2] % 2 != 0 or count % 128 != 0) return error.PlumeCells;
         const uniform = try d.createBuffer(.{ .size = @sizeOf(Row), .usage = .{ .uniform = true, .copy_dst = true } });
@@ -234,7 +234,7 @@ const Plume = struct {
         return rows;
     }
 
-    fn step(self: *Plume, s: *bagel.Stage) !void {
+    fn step(self: *Plume, s: *const bagel.Stage, sky: bagel.Tables) ?bagel.Veil {
         const d = s.device;
         const frame = s.frame;
         const e = s.environment;
@@ -276,32 +276,32 @@ const Plume = struct {
         self.now = ~self.now;
         row.veil = veilOf(b, row.corner[0..3].*, e.sunDirection());
         d.writeBuffer(self.uniform, @offsetOf(Row, "veil"), std.mem.asBytes(&row.veil));
-        var pass = frame.beginRenderPass(.{ .color = .{ .texture = s.light.sky.tables, .load = .load } });
+        var pass = frame.beginRenderPass(.{ .color = .{ .texture = sky.texture, .load = .load } });
         s.passes.label("plume shadow");
         pass.setPipeline(self.veil_pipeline);
         pass.setBindGroup(self.veil_groups[self.now]);
         pass.draw(12, 1);
         pass.end();
-        if (self.left > 0) s.veil(.{ .rows = row.veil, .glow = row.glow });
         self.fresh = false;
         self.jet_count = 0;
+        return if (self.left > 0) .{ .rows = row.veil, .glow = row.glow } else null;
     }
 
-    fn draw(self: *Plume, s: *bagel.Stage) !void {
+    fn draw(self: *Plume, s: *const bagel.Stage, seen: bagel.Seen, light: bagel.Lighting, steady: *bagel.Steady) !bagel.Cover {
         const d = s.device;
         const frame = s.frame;
-        const from = s.colour;
-        const depth = s.depth;
+        const from = steady.colour;
+        const depth = seen.depth;
         const out = d.size();
         d.writeBuffer(self.view, 0, std.mem.asBytes(&s.unjittered.row(out)));
         if (self.light_groups == null) {
             var groups: [2][2]gpu.BindGroup = undefined;
             for (0..2) |w| for (0..2) |k| {
-                groups[w][k] = try d.createBindGroup(self.light_pipelines[w], &([_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .texture = self.matter[k] }, .{ .texture = self.noise }, .{ .sampler = self.clamped }, .{ .sampler = self.tiled }, .{ .texture = self.lit } } ++ s.light.resources()));
+                groups[w][k] = try d.createBindGroup(self.light_pipelines[w], &([_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .texture = self.matter[k] }, .{ .texture = self.noise }, .{ .sampler = self.clamped }, .{ .sampler = self.tiled }, .{ .texture = self.lit } } ++ light.resources()));
             };
             self.light_groups = groups;
             var cells: [2]gpu.BindGroup = undefined;
-            for (&cells, self.matter) |*g, m| g.* = try d.createBindGroup(self.cells, &([_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .texture = m }, .{ .texture = self.lit }, .{ .texture = self.light.many }, .{ .sampler = self.clamped }, .{ .texture = self.light.cells } } ++ s.light.resources()));
+            for (&cells, self.matter) |*g, m| g.* = try d.createBindGroup(self.cells, &([_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .texture = m }, .{ .texture = self.lit }, .{ .texture = self.light.many }, .{ .sampler = self.clamped }, .{ .texture = self.light.cells } } ++ light.resources()));
             self.cells_groups = cells;
         }
         if (self.canvas) |c| if (!std.meta.eql(c.size, out)) {
@@ -320,16 +320,15 @@ const Plume = struct {
             self.draw_groups = @splat(@splat(.{}));
             self.depth = depth;
         }
-        const group = try self.draw_groups[w][self.now].get(d, self.draw_pipelines[w], from, &([_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .buffer = self.view }, .{ .texture = depth }, .{ .texture = from }, .{ .texture = self.matter[self.now] }, .{ .texture = self.lit }, .{ .texture = self.light.many }, .{ .texture = self.noise }, .{ .sampler = self.clamped }, .{ .sampler = self.tiled } } ++ s.light.resources()));
+        const group = try self.draw_groups[w][self.now].get(d, self.draw_pipelines[w], from, &([_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .buffer = self.view }, .{ .texture = depth }, .{ .texture = from }, .{ .texture = self.matter[self.now] }, .{ .texture = self.lit }, .{ .texture = self.light.many }, .{ .texture = self.noise }, .{ .sampler = self.clamped }, .{ .sampler = self.tiled } } ++ light.resources()));
         var pass = frame.beginRenderPass(.{ .color = .{ .texture = self.canvas.?.picture }, .depth = .{ .texture = self.canvas.?.depth } });
         s.passes.label("plume");
         pass.setPipeline(self.draw_pipelines[w]);
         pass.setBindGroup(group);
         pass.draw(3, 1);
         pass.end();
-        s.colour = self.canvas.?.picture;
-        if (std.meta.eql(out, s.size)) s.depth = self.canvas.?.depth;
-        s.covered = true;
+        steady.colour = self.canvas.?.picture;
+        return .{ .depth = if (std.meta.eql(out, s.size)) self.canvas.?.depth else depth };
     }
 };
 

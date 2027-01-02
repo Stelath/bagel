@@ -52,21 +52,35 @@ An extra gets what a game gets, `bagel`, and the core modules `audio`, `math` an
 
 ### Extras that draw
 
-An extra that draws has a public `Layer`, a struct whose fields all have defaults, and a function in it for each moment of a frame it takes part in. A game finds it as `app.extras().forge`.
+An extra that draws has a public `Layer`, a struct whose fields all have defaults, and a function in it for each place in the frame where it takes part. A game finds it as `app.extras().forge`.
 
-| Moment | When it is called | What it may do |
+| Place | When it is called | What the frame can hand it |
 | --- | --- | --- |
-| `simulate(layer, stage)` | Before anything is drawn | Move what moves by itself: `stage.seconds`, `stage.environment`. `stage.colour` and `stage.depth` still hold the last frame |
-| `depth(layer, stage, pass)` | With what is solid, before the shadows | Draw its own solids into the pass, for their depth |
-| `shadow(layer, stage)` | After the shadows and the bounced light, before anything has its colour | Work out light of its own. `stage.mirror` draws what flat glazing mirrors |
-| `surface(layer, stage, pass)` | With what is solid, when it gets its colour | Draw the same solids again, lit |
-| `colour(layer, stage)` | After all that is solid has its colour, before the water | Draw onto `stage.colour` |
-| `seeThrough(layer, stage)` | After the water, before the lens | Draw a new picture from `stage.colour` and `stage.depth` and put it in their place |
-| `afterSmoothing(layer, stage)` | After the anti-aliasing and the motion blur | The same, for what smoothing would wipe out. Set `stage.covered` if it hides what lies behind |
+| `simulate` | Before anything is drawn | `*const bagel.Stage`, `bagel.Last` (the last frame's picture and depth), `bagel.Tables` |
+| `depth` | With what is solid, before the shadows | `*gpu.RenderPass`, to draw its own solids into |
+| `shadow` | After the shadows and the bounced light, before anything has its colour | `*const bagel.Stage`, `bagel.Lighting`, `?*const bagel.Rooms`, `*bagel.Mirrors`, which draws what flat glazing mirrors |
+| `surface` | With what is solid, when it gets its colour | `*gpu.RenderPass` and `bagel.Variant`, to draw the same solids again, lit |
+| `colour` | After all that is solid has its colour, before the water | `*const bagel.Stage`, `bagel.Seen`, `bagel.Lighting`, `*bagel.Scene`, the picture to draw on |
+| `seeThrough` | After the water, before the lens | The same. An extra that draws a new picture puts it into the `Scene` |
+| `afterSmoothing` | After the anti-aliasing and the motion blur | `*const bagel.Stage`, `bagel.Seen`, `bagel.Lighting`, `*bagel.Steady`, for what smoothing would wipe out |
 
-`bagel.Stage` holds the device, the frame, the camera, the light and the pictures so far. `stage.renewed` changes when those pictures are made anew, as after a change of size; what an extra made to fit them has to go then. `stage.passes.label` names a pass for `--passes`, one call for each. A `deinit(layer, device, allocator)` is called at the end, and a `restart(layer, app)` when the game starts over. `tests`, a list of structs with `init`, `frame` and `deinit`, joins the self-test.
+A function takes only what it needs, in any order. The build looks each parameter up by its type:
 
-A cloud that dims the sun for others hands `stage.veil` the map of what it lets through, and sets `.veils = true` in its package; the shaders of games without one never ask.
+```zig
+pub fn afterSmoothing(layer: *Layer, s: *const bagel.Stage, light: bagel.Lighting, steady: *bagel.Steady) !void
+```
+
+What an extra has to tell others it returns, and the frame or a later extra takes it by type in the same way:
+
+| Returned | From | Says |
+| --- | --- | --- |
+| `bagel.Veil` | `simulate` | What a cloud lets through of the sun. Its package sets `.veils = true`; the shaders of games without one never ask |
+| `bagel.Marks` | `simulate` | Where the pictures of prints lie on the ground now |
+| `bagel.Cover` | `afterSmoothing` | It hides what lies behind, as far as this depth |
+
+`!?bagel.Veil` is for what isn't there in every frame; who takes it takes a `?bagel.Veil`. Two extras that make the same thing, one that takes what nobody makes, and one listed in `use` before the one it needs don't build, and the message says what to change.
+
+`bagel.Stage` holds the device, the frame, the camera and the time. `s.renewed` changes when the pictures are made anew, as after a change of size; what an extra made to fit them has to go then. `s.passes.label` names a pass for `--passes`, one call for each. A `deinit(layer, device, allocator)` is called at the end, and a `restart(layer, app)` when the game starts over. `tests`, a list of structs with `init`, `frame` and `deinit`, joins the self-test.
 
 Its shaders lie beside its file and are listed in its package, `.shaders = &.{.{ .name = "forge" }}`; the extra reads one with `@embedFile("shaders/forge")`. They can import the engine's.
 
