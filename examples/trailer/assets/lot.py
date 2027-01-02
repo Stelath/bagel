@@ -3,6 +3,7 @@ import sys
 import cv2
 import numpy as np
 from scipy.ndimage import gaussian_filter, map_coordinates
+from scipy.spatial import ConvexHull
 import glb
 from sculpt import boxed, text
 
@@ -408,11 +409,8 @@ def country():
     return painted(c * (1 + 0.12 * tone + 0.10 * grain)[..., None], np.full((64, 64), 0.9, np.float32))
 
 
-TRACKED, SUNK = (0.8, 9.0), 1.0
-
-
 def tracks(height, tone, half=13.0, step=0.02):
-    n = int(2 * half / step) + 1; mid = np.array(TRACKED); c = np.arange(n) * step - half; x, z = np.meshgrid(c + mid[0], c + mid[1]); h = height(x, z).astype(np.float32); r = np.random.default_rng(21); cut = np.zeros((n, n), np.float32); rim = np.zeros((n, n), np.float32)
+    n = int(2 * half / step) + 1; mid = np.array((0.8, 9.0)); c = np.arange(n) * step - half; x, z = np.meshgrid(c + mid[0], c + mid[1]); h = height(x, z).astype(np.float32); r = np.random.default_rng(21); cut = np.zeros((n, n), np.float32); rim = np.zeros((n, n), np.float32)
     def roll(points, wide, deep, pitch):
         d = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))]); s = np.arange(0, d[-1], 0.012); p = np.stack([np.interp(s, d, points[:, i]) for i in (0, 1)], 1); way = np.gradient(p, axis=0); way /= np.linalg.norm(way, axis=1, keepdims=True) + 1e-9; side = np.stack([-way[:, 1], way[:, 0]], 1); keep = deep * np.clip(1.0 + 0.5 * np.interp(s / 0.9, np.arange(80), r.normal(size=80)), 0.1, 1.7)
         for e in np.arange(-wide * 1.7, wide * 1.7, 0.010):
@@ -420,11 +418,6 @@ def tracks(height, tone, half=13.0, step=0.02):
             if inner: knob = (np.mod(s[ok] / pitch + (0.5 if e > 0 else 0), 1) < 0.55) if abs(e) > 0.25 * wide else (np.mod(s[ok] / pitch + 0.25, 1) < 0.5); np.maximum.at(cut, (q[:, 1], q[:, 0]), keep[ok] * (0.62 + 0.38 * knob))
             else: np.maximum.at(rim, (q[:, 1], q[:, 0]), 0.55 * keep[ok] * np.exp(-((abs(e) - 1.25 * wide) / (0.25 * wide)) ** 2))
     u = np.linspace(0, 1, 60)[:, None]
-    if SUNK > 1:
-        for k in range(26):
-            a = np.array([r.uniform(-18, -8), r.uniform(-2, 5)]) if k % 3 else mid + r.uniform(-half, half, 2); w = r.uniform(-0.3, 2.4) if k % 3 else r.uniform(0, 6.3); b = a + r.uniform(12, 26) * np.array([np.cos(w), np.sin(w)]); m = (a + b) / 2 + r.normal(0, 3.0, 2); line = (1 - u) ** 2 * a + 2 * u * (1 - u) * m + u * u * b
-            way = np.gradient(line, axis=0); way /= np.linalg.norm(way, axis=1, keepdims=True) + 1e-9; off = np.stack([-way[:, 1], way[:, 0]], 1)
-            for s in ((-0.8, 0.8) if k % 2 else (0,)): roll(line + s * off, 0.12 if k % 2 else 0.055, r.uniform(0.003, 0.006), 0.095 if k % 2 else 0.055)
     for _ in range(4):
         a = np.array([r.normal(0, 3.2), 24.0]); b = np.array([r.normal(0, 0.75), r.uniform(-0.6, 0.4)]); m = (a + b) / 2 + [r.normal(0, 1.2), 0]; roll((1 - u) ** 2 * a + 2 * u * (1 - u) * m + u * u * b, r.uniform(0.042, 0.055), r.uniform(0.0008, 0.0025), 0.055)
     for _ in range(5): a, m, b = (np.array(k) + r.normal(0, 1.5, 2) for k in ((-14.0, 12.0), (1.0, r.uniform(3.5, 12)), (15.0, r.uniform(4, 20)))); roll((1 - u) ** 2 * a + 2 * u * (1 - u) * m + u * u * b, r.uniform(0.042, 0.055), r.uniform(0.0008, 0.0025), 0.055)
@@ -437,7 +430,7 @@ def tracks(height, tone, half=13.0, step=0.02):
     return (v, nn, t, w, kind), lambda p: (np.abs(p[..., [0, 2]] - mid) < half - 0.05).all((1, 2))
 
 
-def lot(name='lot'):
+def lot():
     x, z, h, at = ground(); n, size = len(x), x[0, -1] - x[0, 0]; r = lambda s, *k: lumps(n, s, *k); rng = np.random.default_rng(8); bank = mound(x, z); h = h + bank
     for x0, x1, z0, z1, deep in ((EDGES[0] - 0.1, EDGES[1] + 0.1, -12.0, 4.6, 0.06), (LOWER['left'] - 0.1, LOWER['right'], -10.5, -0.9, 0.06)): h = np.where((x > x0) & (x < x1) & (z > z0) & (z < z1), np.minimum(h, -deep), h)
     h -= 0.25 * np.clip((inside(x, z) - 0.3) / 0.5, 0, 1); q = Parts(); v, nn, t, w = sheet(np.stack([x, h, z], -1), np.stack([x, z], -1) / TILE, flip=True)
@@ -546,10 +539,10 @@ def horizon():
     far_country(p); p.write('horizon')
 
 
-def far_country(p):
+def far_country(p, soil=TRODDEN, uv=lambda x, z: np.stack([x, z], -1) / TILE):
     m = 260; c = np.linspace(-1, 1, m); c = np.sign(c) * np.abs(c) ** 2 * 1500; x, z = np.meshgrid(c, c); away = np.hypot(x, z); far = -0.25 + 0.0 * x; hills = lumps(m, 12, (5, 1), (11, 0.5), (24, 0.25)); far += np.clip((away - 700) / 700, 0, 1) ** 1.4 * (4 + 7 * hills)
-    scrub = country(); near = away.reshape(-1); v, nn, t, w = sheet(np.stack([x, far, z], -1), np.stack([x, z], -1) / TILE, flip=True); w = np.where(near[:, None] < 150, w, w * TILE / 3000 + 0.5); k = near[t].mean(1) < 150; blue = near[t].mean(1) > 620
-    for m_, ts in ((TRODDEN, t[k]), (scrub, t[~k & ~blue]), (plain((0.30, 0.34, 0.48), 0.95), t[blue])): used, index = np.unique(ts, return_inverse=True); p.add(m_, (v[used], nn[used], index.reshape(-1, 3), w[used]))
+    scrub = country(); near = away.reshape(-1); v, nn, t, w = sheet(np.stack([x, far, z], -1), np.stack([x, z], -1) / TILE, flip=True); w = np.where(near[:, None] < 150, uv(v[:, 0], v[:, 2]), w * TILE / 3000 + 0.5); k = near[t].mean(1) < 150; blue = near[t].mean(1) > 620
+    for m_, ts in ((soil, t[k]), (scrub, t[~k & ~blue]), (plain((0.30, 0.34, 0.48), 0.95), t[blue])): used, index = np.unique(ts, return_inverse=True); p.add(m_, (v[used], nn[used], index.reshape(-1, 3), w[used]))
 
 
 def stands():
@@ -614,53 +607,71 @@ def yard_ramps(name='yard_ramps', dim=1.0):
     p.write(name)
 
 
+YARD_GROUND = {'name': 'yard_ground'}
+
+
+def yard_uv(x, z):
+    return np.stack([(x + 32) / 48, (z + 34) / 48], -1)
+
+
+def chunk(r):
+    v = r.normal(size=(r.integers(12, 20), 3)); v *= r.uniform(0.75, 1.0, (len(v), 1)) * r.uniform(0.55, 1.0, 3) / np.linalg.norm(v, axis=1, keepdims=True); hull = ConvexHull(v); t = v[hull.simplices]; n = hull.equations[:, :3]
+    turned = np.einsum('ij,ij->i', np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), n) < 0; t[turned] = t[turned][:, ::-1]; return t.reshape(-1, 3), np.repeat(n, 3, 0), np.arange(3 * len(t)).reshape(-1, 3)
+
+
+def strewn(r, kinds, height, spots, sizes):
+    many = []
+    for (a, b), size in zip(spots, sizes):
+        v, n, t = kinds[r.integers(len(kinds))]; m = turn(*r.uniform(-180, 180, 3)); many.append((v @ m.T * size + (a, height(a, b) + r.uniform(-0.15, 0.35) * size, b), n @ m.T, t, v[:, [0, 2]] * size / 48 + r.uniform(0, 1, 2)))
+    return joined(many)
+
+
 def yard_bank():
-    p = Parts(); x, z = np.meshgrid(np.arange(-28, -4.4, 0.035), np.arange(-15, 6.5, 0.035)); f = lambda size, k, a=x, b=z: field(k)(a, b, size); u = z + 7.3 - 0.11 * (x + 13.5); front = np.interp(u, (-0.4, 0.3, 1.5, 3, 5, 7, 8.5, 10.5), (3.85, 3.78, 3.25, 2.45, 1.45, 0.58, 0.10, -0.25)) + 0.10 * f(2.6, 3) + 0.05 * f(1.1, 4)
-    fold = -19.35 - 0.24 * np.clip(u, 0, 8) + 0.30 * f(1.6, 5) + 0.12 * f(0.5, 6); left = front + 0.10 - 0.86 * np.maximum(fold - x, 0) ** 1.05; right = 3.9 - 1.35 * np.maximum(x + 8.35 - 0.10 * np.clip(u, 0, 8), 0) - 0.02 * np.clip(u, 0, 8); behind = 3.8 - 0.8 * np.maximum(-u - 1.2, 0)
-    low = lambda a, b, k: (lambda t_: b * (1 - t_) + a * t_ - k * t_ * (1 - t_))(np.clip(0.5 + 0.5 * (b - a) / k, 0, 1)); h = low(low(low(front, left, 0.45), right, 0.3), behind, 0.4); rough = np.clip((fold + 0.25 - x) / 0.5, 0, 1) * np.clip((h + 0.1) / 0.3, 0, 1)
-    wx, wz = x + 0.10 * f(0.3, 7), z + 0.10 * f(0.3, 8); gap, own, dx, dz = broken_up(wx, wz, 0.42, 9); gap2, own2, dx2, dz2 = broken_up(wx, wz, 0.17, 10); h += rough * (0.17 * (own - 0.4) + 0.35 * ((own * 7 % 1 - 0.5) * dx + (own * 13 % 1 - 0.5) * dz) + 0.07 * (own2 - 0.5) + 0.10 * f(0.9, 11) - 0.05 * np.exp(-(gap / 0.02) ** 2)) + 0.03 * np.exp(-((x - fold) / 0.35) ** 2) * (1 + f(0.35, 12))
-    ruts = 0 * x; r = np.random.default_rng(63)
-    for k in range(11):
-        mid, fan, w = r.uniform(-18.4, -9.6), r.normal(0, 0.16), r.uniform(0.07, 0.13)
-        for off in (0, 1.6) if k % 2 else (0,): d = (x - mid - off - (fan + 0.012 * u) * np.maximum(u, 0) - 0.05 * f(1.5, 30 + k)) / w; ruts += np.clip(1 + 0.7 * f(1.2, 50 + k), 0.1, 1.6) * (0.012 * np.exp(-((np.abs(d) - 1.9) / 0.7) ** 2) - 0.032 * np.exp(-d ** 4))
-    on = (1 - rough) * np.clip((h + 0.05) / 0.3, 0, 1); h += on * (0.030 * field(13)(x * 1.0, z * 0.25, 0.9) + 0.010 * field(14)(x, z * 0.2, 0.16) + 0.010 * f(0.15, 15) + ruts)
-    ridge = 1.15 * np.exp(-((z + 17.5 + 0.35 * (x + 26) + 0.5 * f(2.2, 16)) / 1.3) ** 2) * np.clip((x + 38) / 3, 0, 1); lies = np.clip(rough * (0.35 + 0.65 * np.clip(f(0.8, 17) + 0.6, 0, 1)), 0, 1)
-    v, n, t, w_ = sheet(np.stack([x, h - 0.04, z], -1), np.stack([x, z], -1) / TILE, flip=True); keep = (h.reshape(-1)[t] > -0.3).any(1); loose = (rough.reshape(-1)[t].mean(1) + 0.3 * f(0.25, 18).reshape(-1)[t].mean(1)) > 0.5
-    for m_, k in ((YARD_EARTH[0], keep & ~loose), (YARD_EARTH[1], keep & loose)): used, index = np.unique(t[k], return_inverse=True); p.add(m_, (v[used], n[used], index.reshape(-1, 3), w_[used]))
-    X, Z = np.meshgrid(np.arange(-46, -21, 0.07), np.arange(-26, -10, 0.07)); g = lambda size, k: field(k)(X, Z, size); line = -18.2 + 0.10 * (X + 26) + 0.7 * g(3.0, 16); H = 1.05 * np.exp(-((Z - line) / 1.25) ** 2) * np.clip((X + 45) / 5, 0, 1) * np.clip((-21.5 - X) / 1.5, 0, 1) * (1 + 0.25 * g(1.8, 19)) + 0.05 * g(0.35, 20) * np.exp(-((Z - line) / 1.6) ** 2) - 0.06; p.add(YARD_EARTH[1], sheet(np.stack([X, H, Z], -1), np.stack([X, Z], -1) / TILE, flip=True))
-    r = np.random.default_rng(62); squat = lambda q, by: (q[0] * [1, by, 1], unit_rows(q[1] / [1, by, 1]), q[2]); kinds = [squat(pebble(r, 2, 11, (0.45, 0.85)), r.uniform(0.45, 0.9)) for k in range(16)] + [pebble(r, 1, 8, (0.5, 0.85)) for k in range(20)]; many = []; at = lambda q, a, b: q[int(np.clip((b + 15) / 0.035, 0, x.shape[0] - 1)), int(np.clip((a + 28) / 0.035, 0, x.shape[1] - 1))]
-    while len(many) < 15000:
-        a, b = r.uniform(-25.5, -18.2), r.uniform(-13, 2.5); size = min(0.020 * (1 - r.uniform()) ** -0.52, 0.19)
-        if r.uniform() > at(lies, a, b) ** 1.2 + 0.03 * (at(h, a, b) < 0.4) * (size < 0.06): continue
-        many.append(clod(r, kinds[r.integers(16) if size > 0.07 else 16 + r.integers(20)], lambda da, db: np.array([a + da, max(at(h, a + da, b + db), 0) - 0.2 * size, b + db]), size))
-    p.add(YARD_EARTH[1], joined(many)); p.write('yard_bank')
-
-
-YARD_EARTH = [{**m, 'factor': f} for m, f in ((TRODDEN, (1.00, 0.95, 0.92)), (LOOSE, (0.80, 0.74, 0.74)))]
+    p = Parts(); step = 0.03; x, z = np.meshgrid(np.arange(-28, -4.4, step), np.arange(-15, 6.5, step)); f = lambda size, k, a=x, b=z: field(k)(a, b, size); unit = lambda v: np.clip(v, 0, 1); low = lambda a, b, k: (lambda t_: b * (1 - t_) + a * t_ - k * t_ * (1 - t_))(unit(0.5 + 0.5 * (b - a) / k))
+    u = z + 7.3 - 0.11 * (x + 13.5); down = np.clip(u, 0, 8); along_ = -14 + (x + 14) / (1 + 0.045 * np.maximum(u, 0)); front = np.interp(u, (-0.4, 0.3, 1.5, 3, 5, 7, 8.5, 10.5), (3.85, 3.78, 3.25, 2.45, 1.45, 0.58, 0.10, -0.25)) + 0.10 * f(2.6, 3) + 0.05 * f(1.1, 4)
+    fold = -19.35 - 0.20 * down + 0.26 * f(1.6, 5) + 0.10 * f(0.5, 6); out = np.maximum(fold - x, 0); left = front + 0.06 - np.interp(out, (0, 0.35, 2.1, 2.9, 4.4, 7), (0, 0.24, 2.35, 2.95, 3.6, 4.4)); right = 3.9 - 1.35 * np.maximum(x + 8.35 - 0.10 * down, 0) - 0.02 * down; behind = 3.8 - 0.8 * np.maximum(-u - 1.2, 0)
+    h = low(low(low(front, left, 0.30), right, 0.3), behind, 0.4); lies = unit(h / 0.25 + 0.3); rough = unit((fold + 0.15 - x) / 0.35) * lies; shoulder = unit((x + 8.5 - 0.10 * down) / 0.4) * lies; broken = np.maximum(rough, shoulder)
+    wx, wz = x + 0.08 * f(0.3, 7), z + 0.08 * f(0.3, 8); lumps_ = 0.06 * f(0.9, 11) + 0.022 * f(0.16, 21) + 0.012 * f(0.07, 22)
+    for size, seed, much in ((0.55, 9, 1.0), (0.23, 10, 0.9), (0.10, 23, 0.8)): gap, own, dx, dz = broken_up(wx, wz, size, seed); lumps_ += much * ((own > 0.45) * size * 0.30 * (own - 0.45) + 0.55 * ((own * 7 % 1 - 0.5) * dx + (own * 13 % 1 - 0.5) * dz) * np.exp(-0.6 * (own < 0.3)) - 0.06 * size * np.exp(-(gap / (0.08 * size)) ** 2))
+    h += broken * lumps_ * (0.45 + 0.55 * unit(1.3 - out / 3))
+    lip = np.exp(-((u - 0.35 - 0.25 * f(0.9, 24)) / 0.40) ** 2) * (1 - broken); gap, own, dx, dz = broken_up(wx, wz, 0.20, 25); h += lip * (0.03 + 0.05 * f(0.5, 26) + 0.05 * (own - 0.4) + 0.25 * ((own * 7 % 1 - 0.5) * dx + (own * 13 % 1 - 0.5) * dz))
+    smooth_ = (1 - broken) * lies; h += smooth_ * (0.016 * field(13)(along_, z * 0.20, 0.55) + 0.009 * field(14)(along_, z * 0.12, 0.17) + 0.007 * f(0.28, 15))
+    for a, b, off, deep in ((4.6, 7.2, 0.40, 0.20), (5.6, 9.0, 0.95, 0.24), (1.0, 4.0, 0.55, 0.05), (3.4, 7.6, 1.9, 0.035)): h -= deep * np.exp(-((x - fold - off - 0.08 * f(0.6, 27)) / 0.13) ** 2) * unit((u - a) / 0.8) * unit((b - u) / 0.8)
+    v, n, t = sheet(np.stack([x, h - 0.04, z], -1), flip=True); t = t[(h.reshape(-1)[t] > -0.3).any(1)]; p.add(YARD_GROUND, (v, n, t, yard_uv(v[:, 0], v[:, 2])))
+    X, Z = np.meshgrid(np.arange(-46, -21, 0.07), np.arange(-26, -10, 0.07)); g = lambda size, k: field(k)(X, Z, size); line = -18.2 + 0.10 * (X + 26) + 0.7 * g(3.0, 16); H = 1.05 * np.exp(-((Z - line) / 1.25) ** 2) * np.clip((X + 45) / 5, 0, 1) * np.clip((-21.5 - X) / 1.5, 0, 1) * (1 + 0.25 * g(1.8, 19)) + 0.05 * g(0.35, 20) * np.exp(-((Z - line) / 1.6) ** 2) - 0.06; v, n, t = sheet(np.stack([X, H, Z], -1), flip=True); p.add(YARD_GROUND, (v, n, t, yard_uv(v[:, 0], v[:, 2])))
+    r = np.random.default_rng(62); kinds = [chunk(r) for _ in range(60)]; at = lambda q: lambda a, b: q[int(np.clip((b + 15) / step, 0, x.shape[0] - 1)), int(np.clip((a + 28) / step, 0, x.shape[1] - 1))]; lay = lambda a, b: max(at(h)(a, b) - 0.04, 0) if -28 < a < -4.5 and -15 < b < 6.4 else 0.0; spots, sizes = [], []
+    while len(spots) < 9000:
+        a, b = r.uniform(-25.5, -4.5), r.uniform(-13, 3.5); size = min(0.022 * (1 - r.uniform()) ** -0.62, 0.19); here = at(broken)(a, b)
+        if r.uniform() > here * (0.35 + 0.65 * (at(lumps_)(a, b) < 0.02)) + 0.10 * (at(h)(a, b) < 0.5) * (a < -18) * (size < 0.07) * np.exp(-((a + 20.5) / 2.5) ** 2): continue
+        spots.append((a, b)); sizes.append(size)
+    for _ in range(5200): spots.append((r.uniform(-27, -3) if _ % 2 else r.normal(-19.5, 2.2), r.uniform(-9, 9) if _ % 2 else r.normal(1.2, 2.0))); sizes.append(min(0.009 * (1 - r.uniform()) ** -0.42, 0.045))
+    p.add(YARD_GROUND, strewn(r, kinds, lay, spots, sizes)); p.write('yard_bank')
 
 
 def yard_lot():
-    global DRIVEN, EDGES, LOWER, mound, inside, TRACKED, SUNK; kept = DRIVEN, EDGES, LOWER, mound, inside, TRACKED, SUNK; DRIVEN, EDGES, LOWER, mound, inside, TRACKED, SUNK = YARD_EARTH, (YARD['left'], YARD['right']), YARD_LOWER, lambda x, z: 0 * x, lambda x, z: 0 * x, (-14.0, 3.0), 2.0
-    try: lot('yard_lot')
-    finally: DRIVEN, EDGES, LOWER, mound, inside, TRACKED, SUNK = kept
+    x, z, h, _ = ground(); p = Parts()
+    for x0, x1, z0, z1 in ((YARD['left'] - 0.1, YARD['right'] + 0.1, -12.0, 4.6), (YARD_LOWER['left'] - 0.1, YARD_LOWER['right'], -10.5, -0.9)): h = np.where((x > x0) & (x < x1) & (z > z0) & (z < z1), np.minimum(h, -0.06), h)
+    v, n, t = sheet(np.stack([x, h, z], -1), flip=True); p.add(YARD_GROUND, (v, n, t, yard_uv(x, z).reshape(-1, 2))); p.write('yard_lot')
 
 
-def yard_crane():
+def yard_crane(name='yard_crane', tip=(-3.41, 26.77, -15.71), cage=(-5.59, 25.95, -17.13), mast=(-8.36, -12.07), lean=(-0.021, 0.001), yaw=46):
     p = Parts(); red, steel, black, white = plain((0.42, 0.010, 0.014), 0.35, dust=0.06), plain((0.020, 0.022, 0.028), 0.6, 0.0, 0.02), plain((0.010, 0.010, 0.012), 0.8, dust=0.0), plain((0.7, 0.7, 0.68), 0.5, dust=0.05)
-    foot, tip, top = np.array([11.35, 1.5, -15.3]), np.array([-4.5, 26.1, -15.2]), np.array([-7.4, 24.9, -15.1]); way = tip - foot; far = np.linalg.norm(way); way /= far; m = np.stack([np.cross(way, np.cross(way, [0, 1, 0])), way, np.cross(way, [0, 1, 0])], 1); m /= np.linalg.norm(m, axis=0)
-    for a, b, w, c in ((0, 0.36, 0.62, red), (0.33, 0.68, 0.48, steel), (0.66, 1.0, 0.36, steel)): p.add(c, box(foot + way * far * (a + b) / 2, (w, far * (b - a), w * 0.8), m)); p.add(black, box(foot + way * far * b, (w * 1.12, 0.10, w * 0.9), m))
-    p.add(white, box(foot + way * far * 0.20 + m @ [0, 0, 0.26], (0.3, 2.2, 0.02), m)); p.add(red, pipe([tip, tip + [-0.9, -0.5, 0], top + [0.9, -0.3, 0]], 0.13, 10)); p.add(red, box((top + [0, -0.75, 0]), (2.2, 0.12, 0.95)))
-    for y in (-0.5, -0.1, 0.35): p.add(red, pipe([top + k for k in ((-1.1, y, -0.47), (1.1, y, -0.47), (1.1, y, 0.47), (-1.1, y, 0.47), (-1.1, y, -0.47))], 0.028, 8))
-    for a in (-1.1, -0.37, 0.37, 1.1):
-        for b in (-0.47, 0.47): p.add(red, pipe([top + (a, -0.75, b), top + (a, 0.35, b)], 0.026, 8))
-    p.add(red, box((12.4, 1.25, -15.4), (4.6, 1.3, 2.3))); p.add(black, box((13.4, 2.1, -15.4), (1.8, 0.5, 2.0)))
-    for a in (10.9, 13.9):
-        for b in (-14.2, -16.6): p.add(black, pipe([(a, 0.62, b - 0.24), (a, 0.62, b - 0.2), (a, 0.62, b + 0.2), (a, 0.62, b + 0.24)], [0.50, 0.62, 0.62, 0.50], 28))
-    o = lambda y: np.array([-5.93 - 0.014 * (y - 15), y, -14.96 - 0.0 * y]); way = turn(46)
-    for k in range(7):
-        low = 0.3048 * (10 * k + 45); high = low + 3.02 if k < 6 else 33.8; art = np.zeros((1024, 256, 3), np.float32) + np.float32((0.006, 0.006, 0.008)); rows = 1024 / 3.02; y = int((high - 0.3048 * (10 * k + 50)) * rows); words = str(10 * k + 50); wide = cv2.getTextSize(words, cv2.FONT_HERSHEY_DUPLEX, 90 / 21.0, 17)[0][0]; text(art, words, (128 - wide / 2, y - 10), 90, (0.85, 0.85, 0.82)); cv2.rectangle(art, (24, y), (232, y + 14), (0.85, 0.85, 0.82), -1)
-        q = quad(*(o(b) + way @ np.array([a, 0, 0.03]) for a, b in ((-0.31, low), (0.31, low), (0.31, high), (-0.31, high)))); q[3][:, 1] *= (high - low) / 3.02; p.add(painted(cv2.resize(art, (1024, 1024)), np.full((64, 64), 0.6, np.float32)), q); p.add(black, box(o((low + high) / 2), (0.62, high - low, 0.05), way))
-    p.write('yard_crane')
+    foot, tip, cage = np.array([3.04, 2.4, -9.66]), np.array(tip), np.array(cage); way = tip - foot; far = np.linalg.norm(way); way /= far; m = np.stack([np.cross(way, np.cross(way, [0, 1, 0])), way, np.cross(way, [0, 1, 0])], 1); m /= np.linalg.norm(m, axis=0)
+    for a, b, w, c in ((0, 0.43, 0.62, red), (0.42, 0.71, 0.46, steel), (0.70, 1.0, 0.34, steel)): p.add(c, box(foot + way * far * (a + b) / 2, (w, far * (b - a), w * 0.8), m)); p.add(c, box(foot + way * far * b, (w * 1.12, 0.10, w * 0.9), m))
+    for s in (-1, 1): p.add(white, box(foot + way * far * 0.32 + m @ [0, 0, 0.255 * s], (0.3, 2.0, 0.02), m))
+    k = turn(10); low = cage + [0, -0.62, 0]; p.add(red, pipe([tip, tip + 0.45 * (low - tip) + [0, 0.05, 0], low + k @ [0.3, 0.05, 0.9]], 0.11, 10)); p.add(red, box(low, (0.95, 0.16, 2.1), k))
+    for y in (0.35, 0.8, 1.15): p.add(red, pipe([low + k @ np.array(q) for q in ((-0.46, y, -1.03), (0.46, y, -1.03), (0.46, y, 1.03), (-0.46, y, 1.03), (-0.46, y, -1.03))], 0.024, 8))
+    for a in (-0.46, 0.46):
+        for b in (-1.03, -0.34, 0.34, 1.03): p.add(red, pipe([low + k @ np.array((a, 0, b)), low + k @ np.array((a, 1.15, b))], 0.022, 8))
+    for q in (low + k @ [0.2, 0.6, 0.85], low + k @ [-0.2, 0.3, 0.2]): p.add(black, box(q, (0.45, 0.5, 0.25), k))
+    body = foot * [1, 0, 1]; p.add(red, box(body + [0.3, 1.45, -0.4], (4.4, 1.0, 2.2))); p.add(black, box(body + [0.3, 0.85, -0.4], (4.6, 0.35, 1.6))); p.add(black, box(body + [1.4, 2.1, -0.4], (1.8, 0.4, 1.9)))
+    for a in (-1.4, 2.0):
+        for b in (-1.5, 0.75): o = body + [a, 0.60, b]; p.add(black, pipe([o + [0, 0, q] for q in (-0.21, -0.17, 0.17, 0.21)], [0.48, 0.60, 0.60, 0.48], 28)); p.add(plain((0.50, 0.44, 0.30), 0.6), pipe([o + [0, 0, q] for q in (-0.22, 0.22)], 0.28, 20)); [p.add(plain((0.50, 0.44, 0.30), 0.6), sheet(np.array([[o + [r_ * np.cos(t), r_ * np.sin(t), 0.22] for t in np.linspace(0, 2 * np.pi, 21)] for r_ in (0.0, 0.28)]), flip=f)) for f in (False, True)]
+    o = lambda y: np.array([mast[0] + lean[0] * (y - 14.02), y, mast[1] + lean[1] * (y - 14.02)]); way = turn(yaw); mark = lambda feet: 14.02 + 0.3048 * (feet - 50)
+    for k in range(6):
+        low = mark(10 * k + 46); high = low + 3.02 if k < 5 else mark(102.5); art = np.zeros((1024, 256, 3), np.float32) + np.float32((0.006, 0.006, 0.008)); rows = 1024 / 3.02; y = int((high - mark(10 * k + 50)) * rows); words = str(10 * k + 50); wide = cv2.getTextSize(words, cv2.FONT_HERSHEY_DUPLEX, 90 / 21.0, 17)[0][0]; text(art, words, (128 - wide / 2, y - 10), 90, (0.85, 0.85, 0.82)); cv2.rectangle(art, (24, y), (232, y + 14), (0.85, 0.85, 0.82), -1)
+        q = quad(*(o(b) + way @ np.array([a, 0, 0.16]) for a, b in ((-0.31, low), (0.31, low), (0.31, high), (-0.31, high)))); q[3][:, 1] *= (high - low) / 3.02; p.add(painted(cv2.resize(art, (1024, 1024)), np.full((64, 64), 0.6, np.float32)), q); p.add(black, box(o((low + high) / 2), (0.62, high - low, 0.30), way))
+    p.write(name)
 
 
 def yard_town():
@@ -704,12 +715,12 @@ def yard_town():
     s = np.linspace(0, 1, 40)[:, None]; p.add(C((0.55, 0.52, 0.48), 0.7), (lambda q: (q[0], np.tile([0, 1.0, 0], (len(q[0]), 1)), q[2]))(sheet(np.stack([np.array([-46, 0.05, -14.0]) * (1 - s) + np.array([6, 0.05, -40.0]) * s + [0, 0, d] for d in (-0.07, 0.07)], 1), flip=True)))
     for x, z in ((-5.2, 6.3), (-4.2, 6.7)): o = np.array([x, 0, z]); p.add(black, box(o + [0, 0.02, 0], (0.36, 0.04, 0.36))); q = [o + [0, 0.03 + 0.092 * k, 0] for k in range(10)]; w = np.linspace(0.14, 0.03, 10); p.add(orange, pipe(q, w, 24)); p.add(pale, pipe(q[5:7], w[5:7] + 0.002, 24)); p.add(pale, pipe(q[7:9], w[7:9] + 0.002, 24))
     o = np.array([27.8, 0, -15.3]); p.add(black, box(o + [0, 0.9, 0], (2.4, 1.2, 1.6))); p.add(yellow, box(o + [-0.2, 1.0, 0.85], (1.5, 0.5, 0.1))); p.add(black, box(o + [0.1, 1.9, 0], (1.1, 0.9, 1.2))); [p.add(black, pipe([o + (a, 0.42, b - 0.15), o + (a, 0.42, b + 0.15)], 0.42, 18)) for a in (-0.7, 0.7) for b in (-0.85, 0.85)]; p.add(black, box(o + [-1.7, 0.4, 0], (0.8, 0.7, 1.8)))
-    far_country(p); long = C((0.42, 0.45, 0.50))
+    far_country(p, YARD_GROUND, yard_uv); long = C((0.42, 0.45, 0.50))
     for az0, az1, el, far in ((-3.5, 9, 0.02, 700), (10, 20, 0.12, 620), (56, 63, 0.25, 520), (64.5, 68, 0.35, 420), (79, 87, -0.15, 420)): house(long if az0 < 60 else pale, az0, az1, el, far, 30)
     q = np.linspace(55, 125, 220); high = np.clip(0.38 + 0.30 * lumps(220, 77, (7, 1), (19, 0.6), (45, 0.3))[0], 0.02, 2) * np.interp(q, (55, 74, 79, 88, 100, 125), (0.15, 0.3, 1.0, 1.0, 0.4, 0.2)); g = np.stack([np.stack([there(a, 1450) + [0, y, 0] for a, y in zip(q, np.where(k, tall(high, 1450), -5.0))]) for k in (1, 0)], 0); hill = plain((0.16, 0.20, 0.30), 0.95); p.add(hill, sheet(g)); p.add(hill, sheet(g, flip=True)); p.write('yard_town')
 
 
 if __name__ == '__main__':
     BANNER += [board([w], ink=i, w=2048, h=512, size=min(250, 2300 / len(w))) for w, i in (('BAGEL HIGH AIR', (0.62, 0.40, 0.05)), ('BAGEL', (0.72, 0.72, 0.70)), ('NO ENGINE BUT OURS', (0.10, 0.45, 0.42)), ('BUILT BY HAND', (0.72, 0.72, 0.70)))]
-    want = sys.argv[3:]; jobs = dict(yard_ramps=yard_ramps, yard_ramps_dim=lambda: yard_ramps('yard_ramps_dim', 0.28), yard_bank=yard_bank, yard_lot=yard_lot, yard_crane=yard_crane, yard_town=yard_town, clutter=clutter, takeoff=takeoff, heap=heap, ramps=ramps, horizon=horizon, lot=lot, crane=crane, lid=lid, stands=stands, cars=lambda: [car(*a) for a in (('car_white', (0.6, 0.6, 0.58), 'car'), ('car_dark', (0.02, 0.022, 0.03), 'car'), ('car_red', (0.3, 0.015, 0.012), 'car'), ('van', (0.62, 0.62, 0.6), 'van'), ('truck', (0.5, 0.5, 0.5), 'truck'), ('truck_dark', (0.03, 0.035, 0.05), 'truck'))])
+    want = sys.argv[3:]; jobs = dict(yard_ramps=yard_ramps, yard_ramps_dim=lambda: yard_ramps('yard_ramps_dim', 0.28), yard_bank=yard_bank, yard_lot=yard_lot, yard_crane=yard_crane, side_crane=lambda: yard_crane('side_crane', (-3.80, 25.67, -17.06), (-5.77, 25.49, -17.65), (-6.31, -14.08), (-0.011, -0.112), 10), yard_town=yard_town, clutter=clutter, takeoff=takeoff, heap=heap, ramps=ramps, horizon=horizon, lot=lot, crane=crane, lid=lid, stands=stands, cars=lambda: [car(*a) for a in (('car_white', (0.6, 0.6, 0.58), 'car'), ('car_dark', (0.02, 0.022, 0.03), 'car'), ('car_red', (0.3, 0.015, 0.012), 'car'), ('van', (0.62, 0.62, 0.6), 'van'), ('truck', (0.5, 0.5, 0.5), 'truck'), ('truck_dark', (0.03, 0.035, 0.05), 'truck'))])
     for k in want or jobs: jobs[k]()

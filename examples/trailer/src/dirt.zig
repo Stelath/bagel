@@ -487,7 +487,7 @@ pub fn rampFoot(s: *Stage) !void {
 }
 
 pub fn rampWide(s: *Stage) !void {
-    s.sun(118, 36.5, .clear);
+    s.sun(115, 30, .clear);
     s.environment.atmosphere.rayleigh_scattering *= V{ 0.4, 0.72, 0.95 };
     s.environment.lens.glare = 0.06;
     s.environment.exposure -= 0.81;
@@ -495,11 +495,27 @@ pub fn rampWide(s: *Stage) !void {
     s.environment.lens.sharpen = 1;
     s.environment.grade = .{ .white = .{ 0.88, 1, 1.05 }, .mix = .{ .{ 0.994, 0.120, -0.148 }, .{ -0.077, 1.061, -0.020 }, .{ -0.209, 0.026, 1.124 } }, .saturation = 1.05, .power = @splat(1.12) };
     for (yard) |name| if (!try s.use(name, .ground, place.still)) return;
-    for (0..260) |k| {
+    for (0..240) |k| {
         const i: i32 = @intCast(k);
-        const belt = k < 200;
-        const at: V = if (belt) .{ -30 - 50 * @abs(stage.hash(i, 1)) - 1.5 * stage.hash(i, 5), -0.3, -64 - 34 * @abs(stage.hash(i, 2)) } else .{ 220 * stage.hash(i, 1) + 60, -0.4, -190 - 60 * @abs(stage.hash(i, 2)) };
-        _ = try s.use("lot_scrub", .ground, .{ .position = at, .scale = (if (belt) @as(f32, 1.25) else 1.6) + 0.45 * stage.hash(i, 3), .rotation = turned(180 * stage.hash(i, 4), 0, 0) });
+        const a = std.math.degreesToRadians(-24 + 112 * @as(f32, @floatFromInt(k)) / 240 + stage.hash(i, 1));
+        const r = 330 + 110 * stage.hash(i, 2);
+        _ = try s.use("lot_scrub", .ground, .{ .position = .{ -28 + r * @sin(a), -0.4, 8 - r * @cos(a) }, .scale = 2.0 + 0.7 * stage.hash(i, 3), .rotation = turned(180 * stage.hash(i, 4), 0, 0) });
+    }
+    for (0..90) |k| {
+        const i: i32 = @intCast(k);
+        _ = try s.use("lot_scrub", .ground, .{ .position = .{ -61 + 24 * stage.hash(i, 11), -0.3, -98 + 17 * stage.hash(i, 12) }, .scale = 1.75 + 0.4 * stage.hash(i, 13), .rotation = turned(180 * stage.hash(i, 14), 0, 0) });
+    }
+    for (0..210) |k| {
+        const i: i32 = @intCast(k);
+        const row: f32 = @floatFromInt(k % 6);
+        const x = -32 - 1.15 * @as(f32, @floatFromInt(k / 6)) - 1.4 * row + 0.3 * stage.hash(i, 21);
+        _ = try s.use("lot_sapling", .ground, .{ .position = .{ x, 0, -52.5 + 0.38 * x - 2.1 * row + 0.25 * stage.hash(i, 22) }, .scale = 1.05 + 0.3 * stage.hash(i, 23), .rotation = turned(180 * stage.hash(i, 24), 0, 0) });
+    }
+    for (0..120) |k| {
+        const i: i32 = @intCast(k);
+        const x = -37 + 10 * stage.hash(i, 31);
+        const at: V = if (k < 95) .{ x, -0.02, -50.2 + 0.38 * x + 1.1 * stage.hash(i, 32) } else .{ -26 + 3.5 * stage.hash(i, 33), -0.02, -60 + 2.2 * stage.hash(i, 34) };
+        _ = try s.use("lot_weed", .ground, .{ .position = at, .scale = 1.1 + 0.45 * stage.hash(i, 35), .rotation = turned(180 * stage.hash(i, 36), 0, 0) });
     }
     for ([_][3]f32{ .{ -26.6, -9.9, 0.16 }, .{ -36.5, -28.4, 0.2 }, .{ -34, -11, 0.12 }, .{ -33, -58, 0.3 }, .{ -28, -62, 0.25 }, .{ 40, 20, 0.35 }, .{ 48, 28, 0.4 }, .{ 53, 34, 0.4 } }, 0..) |b, k|
         _ = try s.use("lot_scrub", .ground, .{ .position = .{ b[0], -0.05, b[1] }, .scale = b[2], .rotation = turned(77 * @as(f32, @floatFromInt(k)), 0, 0) });
