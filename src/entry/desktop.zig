@@ -1,6 +1,7 @@
 const std = @import("std");
 const bagel = @import("bagel");
 const game = @import("game");
+const steps = bagel.steps;
 
 const Window = bagel.platform.Window;
 
@@ -262,23 +263,29 @@ pub fn main(init: std.process.Init) !u8 {
         return 2;
     };
     if (handover) |metres| {
-        if (metres > app.renderer.canopy_start) return usage();
-        app.renderer.solids.far.handover = metres;
+        if (metres > app.renderer.steps.solids.handover_start) return usage();
+        app.renderer.steps.solids.far.handover = metres;
     }
-    app.renderer.solids.culling = culling;
+    app.renderer.steps.solids.culling = culling;
     app.setEffects(effects);
-    if (!shadows.cache) app.renderer.shadows.settings.cache = false;
+    if (app.renderer.step(steps.Shadows)) |c| {
+        if (!shadows.cache) c.settings.cache = false;
+    }
     app.renderer.show = show;
-    if (rays) |n| app.renderer.bounce.settings.rays = n;
+    if (app.renderer.step(steps.Bounce)) |c| {
+        if (rays) |n| c.settings.rays = n;
+    }
     if (!lens) app.renderer.lens_on = false;
     if (!grade) app.renderer.grade_on = false;
-    if (scale) |s| app.renderer.smoothing.scale = s;
+    if (app.renderer.step(steps.Smoothing)) |t| {
+        if (scale) |s| t.scale = s;
+    }
     if (error_px) |px| app.error_px = px;
     if (relax) |r| {
         app.steady = null;
         app.relax = r;
     }
-    if (switch_px) |px| app.renderer.solids.far.switch_px = px;
+    if (switch_px) |px| app.renderer.steps.solids.far.switch_px = px;
     if (passes) device.timePasses(true);
 
     if (shot.path) |path| return writeFrames(&app, &device, init.io, path, shot);
@@ -298,7 +305,7 @@ pub fn main(init: std.process.Init) !u8 {
         if (bench and frames == bench_frames) {
             try printBench(&app, &device, offscreen, start, frames, gpu_seconds, gpu_frames);
             std.mem.sort(u64, &samples, {}, std.sort.asc(u64));
-            const internal = app.renderer.smoothing.sceneSize(device.size());
+            const internal = app.renderer.sceneSize();
             std.debug.print("scene {d}x{d}, what is far relaxed by {d:.3}, frame intervals ms: p50 {d:.2}, p95 {d:.2}, p99 {d:.2}, worst {d:.2}\n", .{ internal[0], internal[1], app.relax, milliseconds(samples[149]), milliseconds(samples[284]), milliseconds(samples[296]), milliseconds(samples[299]) });
             if (passes) breakdown.print();
             if (split) try bagel.split.print(&app, &device);
@@ -334,7 +341,7 @@ pub fn main(init: std.process.Init) !u8 {
             gpu_seconds += t;
             gpu_frames += 1;
         }
-        if (passes) breakdown.add(device.passTimes(), app.renderer.passLabels(), app.renderer.before_sky);
+        if (passes) breakdown.add(device.passTimes(), app.renderer.passLabels());
         _ = finished.fetchAdd(1, .monotonic);
     }
     return 0;
@@ -347,23 +354,19 @@ const Breakdown = struct {
     frames: u32 = 0,
     waiting: [lag + 1][128][]const u8 = undefined,
     waits: [lag + 1]?usize = @splat(null),
-    firsts: [lag + 1]usize = @splat(0),
     begun: usize = 0,
 
     const lag = bagel.gpu.Device.pass_lag;
 
-    fn add(b: *Breakdown, times: ?[]const f64, new: []const []const u8, first: usize) void {
+    fn add(b: *Breakdown, times: ?[]const f64, new: []const []const u8) void {
         @memcpy(b.waiting[b.begun % (lag + 1)][0..new.len], new);
         b.waits[b.begun % (lag + 1)] = new.len;
-        b.firsts[b.begun % (lag + 1)] = first;
         b.begun += 1;
         const own = b.begun % (lag + 1);
         const t = times orelse return;
         const labels = b.waiting[own][0 .. b.waits[own] orelse return];
         if (t.len < labels.len) return;
-        const sky = t.len - labels.len;
-        const before = b.firsts[own];
-        for (t, 0..) |seconds, i| b.at(if (i < before) labels[i] else if (i < before + sky) "sky" else labels[i - sky]).* += seconds;
+        for (t, 0..) |seconds, i| b.at(if (i < labels.len) labels[i] else "unnamed").* += seconds;
         b.frames += 1;
     }
 
@@ -432,13 +435,12 @@ fn writeFrame(app: *bagel.App, device: *bagel.gpu.Device, io: std.Io, path: []co
     }
     try app.loadWorld();
     for (0..4) |_| try app.render();
-    if (app.renderer.bounce.rooms) |*rooms| if (!shot.reference) {
+    if (app.renderer.step(steps.Bounce)) |c| if (c.rooms) |*rooms| if (!shot.reference) {
         rooms.near.hurry = true;
         for (0..bagel.settled_frames) |_| try app.render();
         rooms.near.hurry = false;
     };
-    app.renderer.smoothing.cut();
-    if (app.renderer.smoothing.on and !shot.reference) for (0..15) |_| try app.render();
+    if (app.renderer.step(steps.Smoothing)) |t| if (shot.reference) t.cut() else try settle(app, t);
     if (shot.times) return writeTimes(app, device, io, path, shot);
     const size = device.size();
     const average = try app.allocator.alloc(u8, @as(usize, size[0]) * size[1] * 4);
@@ -463,7 +465,7 @@ fn writeFrame(app: *bagel.App, device: *bagel.gpu.Device, io: std.Io, path: []co
         const name = if (shot.sequence == 0) path else try numbered(app.allocator, path, "_{d:0>3}", n);
         defer if (shot.sequence > 0) app.allocator.free(name);
         _ = try writePpm(device, io, name, if (shot.reference) try supersample(app, device, average) else try capture(app, device));
-        if (app.renderer.between.made()) |made| if (shot.sequence > 0) {
+        if (app.made()) |made| if (shot.sequence > 0) {
             const earlier = try numbered(app.allocator, path, "_between_{d:0>3}", n);
             defer app.allocator.free(earlier);
             var frame = try device.beginFrame() orelse return error.NoReadback;
@@ -484,14 +486,18 @@ fn writeFrame(app: *bagel.App, device: *bagel.gpu.Device, io: std.Io, path: []co
     for (shot.also) |show| {
         app.renderer.show = show;
         app.frame_seconds = 0;
-        app.renderer.smoothing.cut();
-        if (app.renderer.smoothing.on) for (0..15) |_| try app.render();
+        if (app.renderer.step(steps.Smoothing)) |t| try settle(app, t);
         const extension = std.fs.path.extension(path);
         const name = try std.fmt.allocPrint(app.allocator, "{s}_{s}{s}", .{ path[0 .. path.len - extension.len], @tagName(show), extension });
         defer app.allocator.free(name);
         _ = try writePpm(device, io, name, try capture(app, device));
     }
     return 0;
+}
+
+fn settle(app: *bagel.App, smoothing: *steps.Smoothing) !void {
+    smoothing.cut();
+    if (smoothing.on) for (0..15) |_| try app.render();
 }
 
 fn writeTimes(app: *bagel.App, device: *bagel.gpu.Device, io: std.Io, path: []const u8, shot: Shot) !u8 {
@@ -558,7 +564,7 @@ fn writeWav(allocator: std.mem.Allocator, io: std.Io, path: []const u8, samples:
 fn supersample(app: *bagel.App, device: *bagel.gpu.Device, average: []u8) ![]const u8 {
     const step = app.frame_seconds;
     defer app.frame_seconds = step;
-    const t = &app.renderer.smoothing;
+    const t = app.renderer.step(steps.Smoothing) orelse return error.FrameHasNoSmoothing;
     const on = t.on;
     const scale = t.scale;
     defer {
@@ -613,7 +619,7 @@ fn writePpm(device: *bagel.gpu.Device, io: std.Io, path: []const u8, bytes: []co
 
 fn startBenchView(app: *bagel.App, v: u32, shot: Shot) !void {
     app.bench_view = v;
-    app.renderer.smoothing.cut();
+    if (app.renderer.step(steps.Smoothing)) |t| t.cut();
     try game.update(app, 0);
     if (shot.look) |l| lookFrom(app, l);
     if (shot.wind) |speed| app.environment.weather.wind_speed = speed;
@@ -623,8 +629,10 @@ fn startBenchView(app: *bagel.App, v: u32, shot: Shot) !void {
     }
     try app.loadWorld();
     for (0..warm_frames) |_| try app.render();
-    app.renderer.shadows.redraws = 0;
-    app.renderer.shadows.sweeps = 0;
+    if (app.renderer.step(steps.Shadows)) |c| {
+        c.redraws = 0;
+        c.sweeps = 0;
+    }
 }
 
 fn lookFrom(app: *bagel.App, l: [6]f32) void {
@@ -662,7 +670,7 @@ fn printBench(app: *bagel.App, device: *bagel.gpu.Device, offscreen: bool, start
         std.debug.print("GPU time unavailable, ", .{})
     else
         std.debug.print("{d:.2} ms of GPU time per frame on average over {d} timed frames, ", .{ gpu_seconds * std.time.ms_per_s / @as(f64, @floatFromInt(gpu_frames)), gpu_frames });
-    if (app.renderer.between.made() != null) std.debug.print("{d:.1} frames drawn a second and {d:.1} made to be shown, ", .{ std.time.ms_per_s / ms, 2 * std.time.ms_per_s / ms });
+    if (app.made() != null) std.debug.print("{d:.1} frames drawn a second and {d:.1} made to be shown, ", .{ std.time.ms_per_s / ms, 2 * std.time.ms_per_s / ms });
     app.requestDrawStats();
     const stats = for (0..100) |_| {
         try app.render();
@@ -673,11 +681,12 @@ fn printBench(app: *bagel.App, device: *bagel.gpu.Device, offscreen: bool, start
         stats.instances,         stats.pairs,           stats.second_pairs,  stats.triangles, if (stats.overflow) "OVERFLOWED" else "did not overflow", stats.terrain_patches,
         stats.terrain_triangles, stats.world_instances, stats.far_instances, stats.splats,
     });
-    if (app.renderer.solids.streamed) |*s| std.debug.print("stream: {d} reserved, {d} dispatched including gaps, {d} loaded\n", .{ s.capacity(), s.activeEnd(), s.loaded() });
-    for (stats.cascades, 0..) |c, k| std.debug.print("shadow cascade {d}, {d:.1} m: {d} instances, {d} cluster pairs with {d} triangles, {d} drawn as voxels with {d} splats, draw list {s}\n", .{
-        k, if (app.renderer.shadows.drawn[k]) |d| d.square.radius else 0, c.instances, c.pairs, c.triangles, c.far_instances, c.splats, if (c.overflow) "OVERFLOWED" else "did not overflow",
+    if (app.renderer.steps.solids.streamed) |*s| std.debug.print("stream: {d} reserved, {d} dispatched including gaps, {d} loaded\n", .{ s.capacity(), s.activeEnd(), s.loaded() });
+    const shadowed = app.renderer.step(steps.Shadows);
+    if (shadowed) |x| for (stats.cascades, x.drawn, 0..) |c, drawn, k| std.debug.print("shadow cascade {d}, {d:.1} m: {d} instances, {d} cluster pairs with {d} triangles, {d} drawn as voxels with {d} splats, draw list {s}\n", .{
+        k, if (drawn) |d| d.square.radius else 0, c.instances, c.pairs, c.triangles, c.far_instances, c.splats, if (c.overflow) "OVERFLOWED" else "did not overflow",
     });
-    if (app.renderer.grass) |*g| if (g.drawn()) {
+    if (app.renderer.step(bagel.grass.Grass)) |g| if (g.drawn()) {
         g.read = true;
         const counts = for (0..100) |_| {
             try app.render();
@@ -689,9 +698,9 @@ fn printBench(app: *bagel.App, device: *bagel.gpu.Device, offscreen: bool, start
             g.picked, counts[0], counts[1], counts[2], cap[0], cap[1], cap[2], (counts[0] -| cap[0]) + (counts[1] -| cap[1]) + (counts[2] -| cap[2]),
         });
     };
-    if (app.renderer.bounce.settings.enabled) {
-        const Clipmap = @TypeOf(app.renderer.bounce);
-        app.read = .{ .buffer = .{ app.renderer.bounce.list, @sizeOf(Clipmap.Counts) } };
+    if (app.renderer.step(steps.Bounce)) |bounce| if (bounce.settings.enabled) {
+        const Clipmap = steps.Bounce;
+        app.read = .{ .buffer = .{ bounce.list, @sizeOf(Clipmap.Counts) } };
         const counts = for (0..100) |_| {
             try app.render();
             _ = finished.fetchAdd(1, .monotonic);
@@ -700,8 +709,8 @@ fn printBench(app: *bagel.App, device: *bagel.gpu.Device, offscreen: bool, start
         var excess: u64 = 0;
         for (counts) |n| excess += n -| Clipmap.max_contributors;
         std.debug.print("indirect light: last build per level {any}, {d} dropped\n", .{ counts, excess });
-    }
-    std.debug.print("since the view began, shadow cascades redrawn {d} times, the terrain's shadow swept {d}\n", .{ app.renderer.shadows.redraws, app.renderer.shadows.sweeps });
+    };
+    if (shadowed) |x| std.debug.print("since the view began, shadow cascades redrawn {d} times, the terrain's shadow swept {d}\n", .{ x.redraws, x.sweeps });
 }
 
 fn parseSize(text: []const u8) ?[2]u32 {

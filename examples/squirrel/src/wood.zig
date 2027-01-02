@@ -83,7 +83,7 @@ pub fn grow(app: *bagel.App) !Loose {
     for ([_][]const u8{ "home", "limb", "landing", "neighbour", "room", "floor", "log" }) |name| {
         const mesh = try app.addBakedMesh(name);
         const neighbour = std.mem.eql(u8, name, "neighbour");
-        if (neighbour or std.mem.eql(u8, name, "home")) app.renderer.solids.setWind(mesh, 1, leaves_sway);
+        if (neighbour or std.mem.eql(u8, name, "home")) app.renderer.steps.solids.setWind(mesh, 1, leaves_sway);
         try w.put(if (neighbour) tree(layout.neighbour) else place.still);
         try w.done(mesh);
     }
@@ -120,7 +120,7 @@ fn trees(w: *Strewer) !void {
         for (layout.trees[1..]) |t| if (t.kind == kind) try w.put(tree(t));
         for (far) |t| if (t.kind == kind) try w.put(tree(t));
         const mesh = try w.app.addBakedMesh(name);
-        w.app.renderer.solids.setWind(mesh, 1, leaves_sway);
+        w.app.renderer.steps.solids.setWind(mesh, 1, leaves_sway);
         try w.done(mesh);
     }
     for ([_][]const u8{ "sapling_a", "sapling_b" }) |name| {
@@ -135,7 +135,7 @@ fn trees(w: *Strewer) !void {
             k += 1;
         }
         const mesh = try w.app.addBakedMesh(name);
-        w.app.renderer.solids.setWind(mesh, 1, leaves_sway);
+        w.app.renderer.steps.solids.setWind(mesh, 1, leaves_sway);
         try w.done(mesh);
     }
     const On = struct { s: f32, round: f32, up: f32, scale: f32 };
@@ -145,7 +145,7 @@ fn trees(w: *Strewer) !void {
         for (home, 0..) |o, i| if (i % 4 == kind) try w.put(pointing(layout.limb(o.s), 0.8 * layout.limbRadius(o.s), o.round, o.up, o.scale));
         for (away, 0..) |o, i| if ((i + 3) % 4 == kind) try w.put(pointing(layout.landing(o.s), 0, o.round, o.up, o.scale));
         const mesh = try w.app.addDetailMesh(name, .{});
-        w.app.renderer.solids.setWind(mesh, 0, leaves_sway);
+        w.app.renderer.steps.solids.setWind(mesh, 0, leaves_sway);
         try w.done(mesh);
     }
     const Off = struct { at: V, round: f32, up: f32, scale: f32, kind: u8 };
@@ -153,7 +153,7 @@ fn trees(w: *Strewer) !void {
     for ([_][]const u8{ "branch_0", "branch_1", "branch_2" }, 0..) |name, kind| {
         for (branches, 0..) |o, i| if (o.kind == kind) try w.put(stand(o.at, toward(o.round, o.up), 1.7 * @as(f32, @floatFromInt(i)), o.scale));
         const mesh = try w.app.addDetailMesh(name, .{});
-        w.app.renderer.solids.setWind(mesh, 0, leaves_sway);
+        w.app.renderer.steps.solids.setWind(mesh, 0, leaves_sway);
         try w.done(mesh);
     }
 }
@@ -318,7 +318,7 @@ fn plants(w: *Strewer) !void {
     }
     for ([_][]const u8{ "frond_0", "frond_1", "frond_2", "frond_3" }, fronds) |name, f| {
         const mesh = try w.app.addDetailMesh(name, .{ .minimum_px = 2 });
-        w.app.renderer.solids.setWind(mesh, 0, .{ .flutter = 0.4 });
+        w.app.renderer.steps.solids.setWind(mesh, 0, .{ .flutter = 0.4 });
         try w.app.addInstances(mesh, f.items);
     }
 

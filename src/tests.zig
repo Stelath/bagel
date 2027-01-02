@@ -32,6 +32,7 @@ test {
     _ = @import("render/steady.zig");
     _ = @import("render/mesh.zig");
     _ = @import("render/rays.zig");
+    _ = @import("render/realistic.zig");
     _ = @import("render/renderer.zig");
     _ = @import("render/rooms.zig");
     _ = @import("render/shared.zig");

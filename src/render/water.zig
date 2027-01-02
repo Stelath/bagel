@@ -203,7 +203,6 @@ pub const Water = struct {
     levels: format.StreamLevels,
     on: bool = true,
     ripples: bool = true,
-    step: f32 = clock_step,
     time: f32 = 0,
     hills: bool = true,
     medium: Medium,
@@ -288,7 +287,12 @@ pub const Water = struct {
         };
     }
 
-    pub fn deinit(self: *Water, allocator: std.mem.Allocator) void {
+    pub fn restart(self: *Water, _: *gpu.Device) void {
+        self.time = 0;
+        self.live.restart();
+    }
+
+    pub fn deinit(self: *Water, _: *gpu.Device, allocator: std.mem.Allocator) void {
         self.levels.deinit(allocator);
         allocator.free(self.chunks);
         allocator.free(self.visible);
@@ -309,9 +313,9 @@ pub const Water = struct {
         };
     }
 
-    pub fn prepare(self: *Water, d: *gpu.Device, view: View, seconds: f64) bool {
+    pub fn prepare(self: *Water, d: *gpu.Device, view: View, seconds: f64, step: f32) bool {
         const v = view.lod;
-        self.time += self.step;
+        self.time += step;
         self.visible_count = if (self.on) visibleChunks(self.chunks, if (self.hills) self.ground else null, v, self.visible) else 0;
         const sea = if (self.sea) |*s| self.on and s.prepare(d, view, seconds, self.ripples) else false;
         if (self.visible_count == 0 and !sea) return false;

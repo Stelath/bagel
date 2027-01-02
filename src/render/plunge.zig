@@ -93,7 +93,7 @@ pub const Plunge = struct {
         };
     }
 
-    pub fn deinit(self: *Plunge, d: *gpu.Device) void {
+    pub fn deinit(self: *Plunge, d: *gpu.Device, _: std.mem.Allocator) void {
         d.destroyBuffer(self.rows);
         d.destroyTexture(self.gap);
         d.destroyTexture(self.label);

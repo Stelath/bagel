@@ -3,7 +3,7 @@ const baked = @import("baked");
 const gpu = @import("../gpu.zig");
 const math = @import("math");
 const format = @import("world_format");
-const render = @import("renderer.zig");
+const render = @import("realistic.zig");
 const lighting = @import("lighting.zig");
 const View = @import("view.zig").View;
 const mesh = @import("mesh.zig");
@@ -101,8 +101,8 @@ pub const WaterTest = struct {
     pub fn init(allocator: std.mem.Allocator, device: *gpu.Device) !WaterTest {
         var r = try render.Renderer.init(device);
         errdefer r.deinit(allocator);
-        r.smoothing.on = false;
-        r.shadows.settings.cache = false;
+        r.steps.smoothing.on = false;
+        r.steps.shadows.settings.cache = false;
         const words = try allocator.alloc(u16, samples * samples);
         defer allocator.free(words);
         for (words, 0..) |*w, i| {
@@ -137,8 +137,8 @@ pub const WaterTest = struct {
         const weights = try allocator.alloc(u8, @as(usize, index.texels) * index.texels);
         defer allocator.free(weights);
         @memset(weights, 255);
-        r.terrain = try .init(device, allocator, index, ground, &.{.{ .set = set.mesh(), .weights = weights }}, 64, lighting.bindings, r.lights().resources());
-        const id = try r.solids.addMesh(allocator, cardMesh());
+        r.steps.terrain = try .init(device, allocator, index, ground, &.{.{ .set = set.mesh(), .weights = weights }}, 64, lighting.bindings, r.steps.lights().resources());
+        const id = try r.steps.solids.addMesh(allocator, cardMesh());
         try r.addInstances(allocator, id, &.{.{ .position = card, .scale = 1, .rotation = .{ 0, 0, 0, 1 } }});
 
         const points = try allocator.alloc(format.StreamPoint, 4 * stream_end + 1);
@@ -153,7 +153,7 @@ pub const WaterTest = struct {
             .line = try allocator.dupe(format.StreamLine, &.{.{ .source_reach = 0, .points = points }}),
             .probe = undefined,
         };
-        try self.renderer.drawWater(allocator, self.line, ground, medium, null);
+        try self.renderer.steps.drawWater(allocator, self.line, ground, medium, null);
 
         const pipeline = try device.createComputePipeline(.{
             .module = try device.createShaderModule(@embedFile("shaders/waterprobe")),
@@ -203,40 +203,40 @@ pub const WaterTest = struct {
         if (self.step == .done) return !self.failed;
         if (self.pending) return null;
         const r = &self.renderer;
-        const w = &r.water.?;
+        const w = &r.steps.water.?;
         if (self.index == 0) switch (self.step) {
             .bare, .mirror => {
                 w.ripples = false;
                 const at = if (self.step == .bare) card_away else card;
-                d.writeBuffer(r.solids.sets.items[0].instances, 0, std.mem.asBytes(&render.Instance{ .position = at, .scale = 1, .rotation = .{ 0, 0, 0, 1 } }));
+                d.writeBuffer(r.steps.solids.sets.items[0].instances, 0, std.mem.asBytes(&@import("shared.zig").Instance{ .position = at, .scale = 1, .rotation = .{ 0, 0, 0, 1 } }));
             },
             .frozen => {
                 w.ripples = true;
-                r.smoothing.on = true;
-                r.smoothing.cut();
+                r.steps.smoothing.on = true;
+                r.steps.smoothing.cut();
             },
-            .running => r.smoothing.cut(),
+            .running => r.steps.smoothing.cut(),
             .dry => {
-                r.smoothing.cut();
-                r.live_detail = .{ .side = 256, .foam_side = 1024 };
+                r.steps.smoothing.cut();
+                r.steps.live_detail = .{ .side = 256, .foam_side = 1024 };
             },
             .still => {
-                r.live_detail = .{};
+                r.steps.live_detail = .{};
                 w.live.restart();
             },
             .ring => w.live.setPours(&.{.{ .at = .{ pour[0], pour[2] }, .radius = pour_radius, .weight = 0.1 }}),
-            .sea_still => try r.setSea(self.allocator, self.ground, .{ .level = sea_level, .swell = 0 }),
+            .sea_still => try r.steps.setSea(self.allocator, self.ground, .{ .level = sea_level, .swell = 0 }),
             .sea_ring => w.live.setPours(&.{.{ .at = .{ sea_pour[0], sea_pour[2] }, .radius = pour_radius, .weight = 0.1 }}),
             .sea_spray => {
                 w.live.setPours(&.{});
-                try r.setSea(self.allocator, self.ground, .{ .level = sea_level, .swell = spray_swell });
+                try r.steps.setSea(self.allocator, self.ground, .{ .level = sea_level, .swell = spray_swell });
             },
-            .sea_off, .fallen => try r.setSea(self.allocator, self.ground, null),
-            .falling => try r.setSea(self.allocator, self.ground, .{ .level = fall_level, .swell = 0, .cascade = fall }),
+            .sea_off, .fallen => try r.steps.setSea(self.allocator, self.ground, null),
+            .falling => try r.steps.setSea(self.allocator, self.ground, .{ .level = fall_level, .swell = 0, .cascade = fall }),
             .heads => {
                 var c = fall;
                 c.heads = true;
-                try r.setSea(self.allocator, self.ground, .{ .level = fall_level, .swell = 0, .cascade = c });
+                try r.steps.setSea(self.allocator, self.ground, .{ .level = fall_level, .swell = 0, .cascade = c });
             },
             else => {},
         };
@@ -268,7 +268,7 @@ pub const WaterTest = struct {
                 self.next();
             },
             .bare, .mirror => if (self.index == settle) {
-                f.readTexture(r.targets.?.water.?.texture);
+                f.readTexture(r.steps.targets.?.water.?.texture);
                 self.pending = true;
             },
             .frozen, .running, .dry => if (self.index >= settle) {
@@ -291,11 +291,11 @@ pub const WaterTest = struct {
                 self.next();
             },
             .falling => if (self.index >= fall_seconds * 60) {
-                f.readBuffer(r.cascade.?.liquid.?.particles, 0, liquid.parcels * @sizeOf(liquid.Parcel));
+                f.readBuffer(r.steps.cascade.?.liquid.?.particles, 0, liquid.parcels * @sizeOf(liquid.Parcel));
                 self.pending = true;
             },
             .heads => if (self.index >= heads_seconds * 60) {
-                f.readTexture(r.cascade.?.fog.?[0]);
+                f.readTexture(r.steps.cascade.?.fog.?[0]);
                 self.pending = true;
             },
             .fallen => {
@@ -414,7 +414,7 @@ pub const WaterTest = struct {
     }
 
     fn checkSea(self: *WaterTest, texels: []align(1) const [4]f16) !void {
-        const l = &self.renderer.water.?.live;
+        const l = &self.renderer.steps.water.?.live;
         var most: f32 = 0;
         var ring: f32 = 0;
         for (texels, 0..) |t, i| {
@@ -439,7 +439,7 @@ pub const WaterTest = struct {
     }
 
     fn checkSpray(self: *WaterTest, clumps: []align(1) const live.Clump) void {
-        const l = &self.renderer.water.?.live;
+        const l = &self.renderer.steps.water.?.live;
         for (clumps) |c| {
             if (c.age == 0) continue;
             if (c.age < 0) self.landed += 1 else self.flown += 1;
@@ -500,7 +500,7 @@ pub const WaterTest = struct {
     }
 
     fn checkLive(self: *WaterTest, texels: []align(1) const [4]f16) !void {
-        const l = &self.renderer.water.?.live;
+        const l = &self.renderer.steps.water.?.live;
         var most: f32 = 0;
         var white: f32 = 0;
         var reached: f32 = 0;

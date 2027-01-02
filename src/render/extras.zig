@@ -108,6 +108,16 @@ fn has(comptime i: usize, comptime place: Place) bool {
     return @hasDecl(@FieldType(Extras, names[i]), @tagName(place));
 }
 
+pub fn expectFrame(comptime Frame: type) void {
+    const frame = short(Frame);
+    if (!@hasField(Frame, "solids")) @compileError(frame ++ " has no `solids: bagel.steps.Solids`, which holds the game's meshes.");
+    if (!@hasDecl(Frame, "places")) @compileError(frame ++ " has no `pub const places`, the places it asks the extras at.");
+    for (names, 0..) |name, i| for (std.enums.values(Place)) |p| {
+        if (has(i, p) and std.mem.findScalar(Place, Frame.places, p) == null)
+            @compileError(name ++ " draws at ." ++ @tagName(p) ++ ", a place " ++ frame ++ " doesn't have. Ask there and add it to `places`, or take " ++ name ++ " out of `use`.");
+    };
+}
+
 pub fn expectPlaces(comptime Stage: type) void {
     @setEvalBranchQuota(100_000);
     for (names) |name| {
@@ -126,9 +136,19 @@ fn short(comptime T: type) []const u8 {
     return full[if (std.mem.findScalarLast(u8, full, '.')) |dot| dot + 1 else 0..];
 }
 
-pub fn restart(extras: *Extras, app: anytype) !void {
-    inline for (names) |name| {
-        if (@hasDecl(@FieldType(Extras, name), "restart")) try @field(extras, name).restart(app);
+pub fn each(of: anytype, comptime what: []const u8, given: anytype) !void {
+    const Of = @typeInfo(@TypeOf(of)).pointer.child;
+    inline for (@typeInfo(Of).@"struct".field_names) |name| {
+        const F = @FieldType(Of, name);
+        const T = if (@typeInfo(F) == .optional) @typeInfo(F).optional.child else F;
+        if (comptime @typeInfo(T) == .@"struct" and @hasDecl(T, what)) {
+            const field = &@field(of, name);
+            const there: ?*T = if (F == T) field else if (field.*) |*x| x else null;
+            if (there) |x| {
+                const made = @call(.auto, @field(T, what), .{x} ++ given);
+                if (@TypeOf(made) != void) try made;
+            }
+        }
     }
 }
 
@@ -140,9 +160,3 @@ pub const tests = list: {
     }
     break :list all;
 };
-
-pub fn deinit(extras: *Extras, d: *gpu.Device, allocator: std.mem.Allocator) void {
-    inline for (names) |name| {
-        if (@hasDecl(@FieldType(Extras, name), "deinit")) @field(extras, name).deinit(d, allocator);
-    }
-}

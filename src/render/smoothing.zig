@@ -7,6 +7,7 @@ const math = @import("math");
 const shared = @import("shared.zig");
 const View = @import("view.zig").View;
 const Stage = @import("stage.zig").Stage;
+const Quality = @import("stage.zig").Quality;
 const Solids = @import("solids.zig").Solids;
 const pictures = @import("pictures.zig");
 const Bright = @import("meter.zig").Bright;
@@ -40,6 +41,7 @@ const upsample_sharpness = 2.29;
 
 pub const Smoothing = struct {
     on: bool = true,
+    shaken: bool = false,
     packages: []const steps.Step = &.{},
     open: ?steps.Open = null,
     picture: steps.Picture = undefined,
@@ -114,7 +116,18 @@ pub const Smoothing = struct {
         };
     }
 
-    pub fn deinit(self: *Smoothing, d: *gpu.Device) void {
+    pub fn setQuality(self: *Smoothing, quality: Quality) void {
+        self.share = 1;
+        self.scale = switch (quality) {
+            .auto => null,
+            .ultra, .native => 1,
+            .high, .fast => 2.0 / 3.0,
+            .balanced => 0.85,
+        };
+        self.cut();
+    }
+
+    pub fn deinit(self: *Smoothing, d: *gpu.Device, _: std.mem.Allocator) void {
         self.close(d);
     }
 
@@ -182,7 +195,9 @@ pub const Smoothing = struct {
         return .{ @bitReverse(@as(u4, @truncate(self.index))), self.index +% 1 };
     }
 
-    pub fn shake(self: *Smoothing, s: *Stage) void {
+    pub fn shake(self: *Smoothing, s: *Stage) error{ShakenNeverSmoothed}!void {
+        if (self.shaken) return error.ShakenNeverSmoothed;
+        self.shaken = true;
         if (!self.on) self.cut();
         s.size = self.sceneSize(s.size);
         s.view = self.frameView(s.unjittered, s.device.size());
@@ -194,6 +209,7 @@ pub const Smoothing = struct {
     }
 
     pub fn draw(self: *Smoothing, s: *const Stage, solids: *const Solids, scene: pictures.Scene, bright: Bright, blades: ?gpu.Buffer, ball: [2][4]f32) !pictures.Steady {
+        self.shaken = false;
         if (!self.on) return .{ .colour = scene.colour, .depth = scene.depth };
         const d = s.device;
         const view = s.unjittered;

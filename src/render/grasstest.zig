@@ -2,7 +2,7 @@ const std = @import("std");
 const gpu = @import("../gpu.zig");
 const math = @import("math");
 const shared = @import("shared.zig");
-const render = @import("renderer.zig");
+const render = @import("realistic.zig");
 const lighting = @import("lighting.zig");
 const View = @import("view.zig").View;
 const terrain = @import("terrain.zig");
@@ -48,7 +48,7 @@ pub const GrassTest = struct {
         errdefer w.deinit();
         var r = try render.Renderer.init(device);
         errdefer r.deinit(allocator);
-        r.solids.texture_size = 16;
+        r.steps.solids.texture_size = 16;
         const kinds = try allocator.alloc(@import("streamed.zig").Kind, w.index.kinds.count);
         defer allocator.free(kinds);
         @memset(kinds, .{ .mesh = null, .scale = 1 });
@@ -65,7 +65,7 @@ pub const GrassTest = struct {
             weights[1][k * texels + i] = if (grows) 255 else 0;
             weights[0][k * texels + i] = 255 - weights[1][k * texels + i];
         };
-        try r.drawWorld(allocator, w, kinds, &.{ .{ .set = bare.mesh(), .weights = weights[0] }, .{ .set = meadow.mesh(), .weights = weights[1], .flowers = weights[0], .blades = .{ .mixed = true } } });
+        try r.steps.drawWorld(allocator, w, kinds, &.{ .{ .set = bare.mesh(), .weights = weights[0] }, .{ .set = meadow.mesh(), .weights = weights[1], .flowers = weights[0], .blades = .{ .mixed = true } } });
         var self: GrassTest = .{ .allocator = allocator, .device = device, .world = w, .renderer = r, .weights = weights };
         self.checkBindings();
         return self;
@@ -90,12 +90,12 @@ pub const GrassTest = struct {
         if (self.step == .done) return !self.failed;
         if (self.pending) return null;
         const r = &self.renderer;
-        const g = &r.grass.?;
+        const g = &r.steps.grass.?;
         if (self.index == 0) switch (self.step) {
-            .counts => r.smoothing.on = false,
+            .counts => r.steps.smoothing.on = false,
             .still, .high, .bare => {
-                r.smoothing.on = true;
-                r.smoothing.cut();
+                r.steps.smoothing.on = true;
+                r.steps.smoothing.cut();
                 g.on = self.step != .bare;
             },
             else => {},
@@ -133,9 +133,9 @@ pub const GrassTest = struct {
             .counts => {
                 self.counts = grass.Grass.counts(bytes);
                 const c = self.counts;
-                const cap = self.renderer.grass.?.lists();
+                const cap = self.renderer.steps.grass.?.lists();
                 self.report(c[0] > 0 and c[1] > 0 and c[2] > 0 and c[0] <= cap[0] and c[1] <= cap[1] and c[2] <= cap[2], "grass (g3): {d} / {d} / {d} blades near to far over {d} tiles, in lists of {d} / {d} / {d}: {d} dropped", .{
-                    c[0], c[1], c[2], self.renderer.grass.?.picked, cap[0], cap[1], cap[2], (c[0] -| cap[0]) + (c[1] -| cap[1]) + (c[2] -| cap[2]),
+                    c[0], c[1], c[2], self.renderer.steps.grass.?.picked, cap[0], cap[1], cap[2], (c[0] -| cap[0]) + (c[1] -| cap[1]) + (c[2] -| cap[2]),
                 });
                 self.step = .blades;
             },
@@ -173,7 +173,7 @@ pub const GrassTest = struct {
             },
             .bare => {
                 try self.checkBands(bytes);
-                self.renderer.grass.?.on = true;
+                self.renderer.steps.grass.?.on = true;
                 self.step = .done;
             },
             .done => unreachable,
@@ -181,8 +181,8 @@ pub const GrassTest = struct {
     }
 
     fn checkBlades(self: *GrassTest, blades: []align(1) const [4]u32) void {
-        const g = &self.renderer.grass.?;
-        const t = &self.renderer.terrain.?;
+        const g = &self.renderer.steps.grass.?;
+        const t = &self.renderer.steps.terrain.?;
         const eye = self.view().lod.eye;
         var total: usize = 0;
         for (0..3) |l| total += @min(self.counts[l], g.lists()[l]);
@@ -209,7 +209,7 @@ pub const GrassTest = struct {
     }
 
     fn meadowWeight(self: *const GrassTest, x: f32, z: f32) f32 {
-        const u = self.renderer.terrain.?.selection.uniform;
+        const u = self.renderer.steps.terrain.?.selection.uniform;
         const last: f32 = @floatFromInt(u.map_texels - 1);
         const f: [2]f32 = .{ std.math.clamp((x - u.origin) / u.map_spacing, 0, last), std.math.clamp((z - u.origin) / u.map_spacing, 0, last) };
         const i: [2]usize = .{ @min(@as(usize, @intFromFloat(f[0])), u.map_texels - 2), @min(@as(usize, @intFromFloat(f[1])), u.map_texels - 2) };
@@ -258,7 +258,7 @@ pub const GrassTest = struct {
         }
         const v = self.view();
         const g = self.world.ground;
-        const radius = self.renderer.grass.?.params.radius;
+        const radius = self.renderer.steps.grass.?.params.radius;
         var end_sum: f32 = 0;
         var end_rows: usize = 0;
         for (rows, 0..) |r, row| {

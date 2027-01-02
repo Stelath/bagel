@@ -4,6 +4,7 @@ const math = @import("math");
 const baked = @import("baked");
 const shared = @import("shared.zig");
 const Stage = @import("stage.zig").Stage;
+const Quality = @import("stage.zig").Quality;
 const Solids = @import("solids.zig").Solids;
 const lighting = @import("lighting.zig");
 const shadowmaps = @import("shadowmaps.zig");
@@ -279,15 +280,30 @@ pub const Cascades = struct {
         return lists;
     }
 
+    pub fn restart(c: *Cascades, _: *gpu.Device) void {
+        c.drawn = @splat(null);
+        c.swept = null;
+        c.next = 0;
+    }
+
+    pub fn setQuality(c: *Cascades, quality: Quality) void {
+        c.settings.behind = switch (quality) {
+            .auto, .ultra, .native => 0.5,
+            else => 2,
+        };
+    }
+
     pub fn invalidate(c: *Cascades) void {
         for (&c.drawn) |*x| if (x.*) |*dr| {
             dr.dirty = true;
         };
     }
 
-    pub fn moved(c: *Cascades, spheres: [2]math.Vec4, way: f32, apart: bool) void {
-        touch(&c.drawn, spheres, way, apart);
+    pub fn moved(c: *Cascades, m: Solids.Moved) void {
+        touch(&c.drawn, m.spheres, m.way, m.apart);
     }
+
+    pub const stirred = moved;
 
     fn touch(kept: *[cascade_count]?Drawn, spheres: [2]math.Vec4, way: f32, apart: bool) void {
         const there = spheres[0][3] > 0 and spheres[1][3] > 0;

@@ -2,7 +2,8 @@ const std = @import("std");
 const gpu = @import("../gpu.zig");
 const math = @import("math");
 const shared = @import("shared.zig");
-const render = @import("renderer.zig");
+const Solids = @import("solids.zig").Solids;
+const Smoothing = @import("smoothing.zig").Smoothing;
 
 const distance_bands = [_]f32{ 4, 8, 16, 32, 64, 128, 256, std.math.inf(f32) };
 const area_bands = [_]f32{ 0.25, 1, 4, 16, std.math.inf(f32) };
@@ -48,17 +49,19 @@ fn pct(x: u64, n: f64) f64 {
 pub fn print(app: anytype, device: *gpu.Device) !void {
     const r = &app.renderer;
     const gpa = app.allocator;
-    const st = r.solids.stream.?;
-    r.solids.freeze = true;
-    defer r.solids.freeze = false;
-    r.smoothing.fixed = .{ 0, 0 };
-    defer r.smoothing.fixed = null;
+    const st = r.steps.solids.stream.?;
+    r.steps.solids.freeze = true;
+    defer r.steps.solids.freeze = false;
+    if (r.step(Smoothing)) |t| t.fixed = .{ 0, 0 };
+    defer if (r.step(Smoothing)) |t| {
+        t.fixed = null;
+    };
     const counts = std.mem.bytesToValue(shared.Counts, try readBack(app, device, .{ .buffer = .{ st.args, @sizeOf(shared.Counts) } }));
     const draws = try gpa.dupe(u8, try readBack(app, device, .{ .buffer = .{ st.draws, shared.list_count * shared.pair_capacity * @sizeOf(shared.Pair) } }));
     defer gpa.free(draws);
-    const ids = try gpa.dupe(u8, try readBack(app, device, .{ .texture = r.solids.targets.?.ids }));
+    const ids = try gpa.dupe(u8, try readBack(app, device, .{ .texture = r.steps.solids.targets.?.ids }));
     defer gpa.free(ids);
-    const scene = try gpa.dupe(u8, try readBack(app, device, .{ .texture = r.solids.targets.?.scene }));
+    const scene = try gpa.dupe(u8, try readBack(app, device, .{ .texture = r.steps.solids.targets.?.scene }));
     defer gpa.free(scene);
     const pairs: []align(1) const shared.Pair = std.mem.bytesAsSlice(shared.Pair, draws);
 
@@ -70,7 +73,7 @@ pub fn print(app: anytype, device: *gpu.Device) !void {
         e.value_ptr[id & 127] +|= 1;
     };
 
-    const meshes = r.solids.baked.items;
+    const meshes = r.steps.solids.baked.items;
     const starts = try gpa.alloc(u32, meshes.len + 1);
     defer gpa.free(starts);
     starts[0] = 0;
@@ -93,7 +96,7 @@ pub fn print(app: anytype, device: *gpu.Device) !void {
         kind_light[k] += 0.2126 * @as(f64, c[0]) + 0.7152 * @as(f64, c[1]) + 0.0722 * @as(f64, c[2]);
     }
 
-    const size = r.solids.targets.?.size;
+    const size = r.steps.solids.targets.?.size;
     const c = app.camera;
     const aspect = @as(f32, @floatFromInt(size[0])) / @as(f32, @floatFromInt(size[1]));
     const vp = math.mul(math.perspective(c.fov_y, aspect, c.near), math.lookAt(c.position, c.target, c.up));
@@ -118,7 +121,7 @@ pub fn print(app: anytype, device: *gpu.Device) !void {
             const mi = meshOf(starts, global);
             const m = meshes[mi];
             const cl = m.clusters[global - starts[mi]];
-            const inst = instanceOf(r, p.instance) orelse continue;
+            const inst = instanceOf(&r.steps.solids, p.instance) orelse continue;
             const material = m.materials[cl.material()];
             const foliage = foliageOf(material);
             const pixels = won.get(index) orelse @as([128]u16, @splat(0));
@@ -178,10 +181,10 @@ fn meshOf(starts: []const u32, global: u32) usize {
     }.order) - 1;
 }
 
-fn instanceOf(r: *const render.Renderer, i: u32) ?shared.Instance {
-    const own = r.solids.baked_instances.items.len;
-    if (i < own) return r.solids.baked_instances.items[i];
-    const s = if (r.solids.streamed) |*s| s else return null;
+fn instanceOf(solids: *const Solids, i: u32) ?shared.Instance {
+    const own = solids.baked_instances.items.len;
+    if (i < own) return solids.baked_instances.items[i];
+    const s = if (solids.streamed) |*s| s else return null;
     return (s.drawn(i - own) orelse return null)[0];
 }
 

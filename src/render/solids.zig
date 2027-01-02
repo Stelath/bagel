@@ -11,6 +11,7 @@ const Vertex = mesh_layer.Vertex;
 const Instance = shared.Instance;
 const View = @import("view.zig").View;
 const Stage = @import("stage.zig").Stage;
+const Quality = @import("stage.zig").Quality;
 const lighting = @import("lighting.zig");
 const Lighting = lighting.Lighting;
 const streamed = @import("streamed.zig");
@@ -19,6 +20,8 @@ const wind = @import("wind.zig");
 const hairs = @import("hairs.zig");
 const Bender = @import("bend.zig").Bender;
 const Last = @import("pictures.zig").Last;
+const Seen = @import("pictures.zig").Seen;
+const Scene = @import("pictures.zig").Scene;
 
 pub const Mesh = struct {
     vertices: []const Vertex,
@@ -79,6 +82,10 @@ pub const Solids = struct {
     history: ?shared.Occlusion = null,
     culling: shared.Culling = .{},
     far: Far = .{},
+    voxel_switch: f32 = 32,
+    handover_start: f32 = 0,
+    wind_now: shared.Wind = .{},
+    renewed: u32 = 0,
     detail: std.ArrayList(struct { name: []const u8 = "", switch_px: f32 = 0, minimum_px: f32 = 0, mineral: bool = false, voxels: bool = true }) = .empty,
     wind: std.ArrayList([]wind.Response) = .empty,
     meshes: std.ArrayList(GpuMesh) = .empty,
@@ -172,7 +179,8 @@ pub const Solids = struct {
         pyramid_groups: [4]gpu.BindGroup,
     };
 
-    pub fn init(d: *gpu.Device, view_buffer: gpu.Buffer) !Solids {
+    pub fn init(d: *gpu.Device) !Solids {
+        const view_buffer = try d.createBuffer(.{ .size = @sizeOf(shared.View), .usage = .{ .uniform = true, .copy_dst = true } });
         const indices = try d.createBuffer(.{ .size = @sizeOf(@TypeOf(cluster_indices)), .usage = .{ .index = true, .copy_dst = true } });
         d.writeBuffer(indices, 0, std.mem.asBytes(&cluster_indices));
         const visibility = try d.createShaderModule(@embedFile("shaders/visibility"));
@@ -383,7 +391,18 @@ pub const Solids = struct {
     pub const resolve_bindings = [_]gpu.Binding{ .uniform, .texture, .storage, .storage, .storage, .storage, .storage, .storage, .storage, .storage } ++ material_bindings;
     pub const reference_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .storage, .storage, .storage, .storage, .storage } ++ material_bindings;
 
-    pub fn deinit(self: *Solids, allocator: std.mem.Allocator) void {
+    pub fn setQuality(self: *Solids, quality: Quality) void {
+        if (self.far.switch_px > 0) self.far.switch_px = self.voxel_switch * @as(f32, if (quality == .high) 50.0 / 32.0 else 1);
+        self.far.voxel_limit_px = if (quality == .high) 3 else 2;
+        if (self.handover_start > 0) self.far.handover = self.handover_start * @as(f32, switch (quality) {
+            .high => 0.75,
+            .fast => 0.68,
+            .balanced => 0.85,
+            else => 1,
+        });
+    }
+
+    pub fn deinit(self: *Solids, _: *gpu.Device, allocator: std.mem.Allocator) void {
         for (self.baked.items) |m| freeMesh(allocator, m);
         self.baked.deinit(allocator);
         self.detail.deinit(allocator);
@@ -660,6 +679,80 @@ pub const Solids = struct {
         return self.selects() and self.culling.occludes();
     }
 
+    pub fn ready(self: *Solids, s: *Stage, light: Lighting) !void {
+        if (self.stale) try self.build(s.allocator, light);
+        if (self.targets == null or !std.meta.eql(self.targets.?.size, s.size)) try self.resize(s.size, light);
+        try self.begin(s);
+        self.prepare(s);
+    }
+
+    pub fn begin(self: *Solids, s: *Stage) !void {
+        const view = s.view;
+        const v = view.lod;
+        const stream = self.stream.?;
+        const blowing = wind.of(s.environment.*, v.eye, v.proj_px);
+        s.went = wind.way(self.wind_now, blowing);
+        s.wind = blowing;
+        if (self.blows(blowing)) {
+            try self.prepareWind();
+            s.wind.field[3] = @floatFromInt(stream.instance_count);
+        }
+        self.wind_now = s.wind;
+        s.last_wind.field[3] = s.wind.field[3];
+        s.last_wind.drift[3] = 1;
+        s.renewed = self.renewed;
+        self.device.writeBuffer(self.view_buffer, 0, std.mem.asBytes(&shared.View{
+            .view_proj = @bitCast(view.view_proj),
+            .planes = @bitCast(v.planes),
+            .eye = .{ v.eye[0], v.eye[1], v.eye[2], self.far.voxel_limit_px },
+            .ray_x = .{ view.ray[0][0], view.ray[0][1], view.ray[0][2], 1.0 / math.length(view.ray[0]) },
+            .ray_y = .{ view.ray[1][0], view.ray[1][1], view.ray[1][2], 1.0 / math.length(view.ray[1]) },
+            .ray_z = vec4(view.ray[2])[0..3].* ++ .{v.relax},
+            .size = .{ @floatFromInt(s.size[0]), @floatFromInt(s.size[1]) },
+            .proj_px = v.proj_px,
+            .threshold_px = v.threshold_px,
+            .near = v.near,
+            .instance_total = self.activeCount(),
+            .capacity = @min(self.capacity, shared.pair_capacity),
+            .stride = shared.pair_capacity,
+            .band = self.far.band,
+            .switch_px = self.far.switch_px,
+            .far_positions = stream.far_positions,
+            .walk_threads = self.walkThreads(),
+            .dither = s.dither,
+            .frame = s.salt,
+            .handover = self.far.handover,
+            .handover_band = self.far.handover_band,
+            .wind = s.wind,
+        }));
+    }
+
+    pub fn find(self: *Solids, s: *const Stage) !Seen {
+        const t = self.targets.?;
+        if (self.bender) |*b| b.draw(s.device, s.frame);
+        self.choose(s);
+        var pass = s.frame.beginRenderPass(.{
+            .color = .{ .texture = t.ids, .clear = @splat(shared.no_id) },
+            .depth = .{ .texture = t.depth },
+        });
+        s.passes.label("visibility 1");
+        try s.ask(.depth, .{&pass});
+        self.drawFound(s, &pass);
+        pass.end();
+        self.drawHidden(s);
+        return .{ .depth = t.depth, .ids = t.ids };
+    }
+
+    pub fn colour(self: *const Solids, s: *const Stage, seen: Seen) !Scene {
+        const scene: Scene = .{ .colour = self.targets.?.scene, .depth = seen.depth };
+        var pass = s.frame.beginRenderPass(.{ .color = .{ .texture = scene.colour }, .depth = .{ .texture = scene.depth, .load = .load } });
+        s.passes.label("resolve and forward");
+        self.drawColour(s, &pass);
+        try s.ask(.surface, .{ &pass, s.variant() });
+        pass.end();
+        return scene;
+    }
+
     pub fn prepare(self: *Solids, s: *const Stage) void {
         const d = self.device;
         const view = s.view;
@@ -776,7 +869,7 @@ pub const Solids = struct {
         pass.end();
     }
 
-    pub fn colour(self: *const Solids, s: *const Stage, pass: *gpu.RenderPass) void {
+    pub fn drawColour(self: *const Solids, s: *const Stage, pass: *gpu.RenderPass) void {
         const stream = self.stream.?;
         pass.setPipeline((if (self.blows(s.wind)) self.wind_pipelines.?.resolve[@intFromBool(s.weather)] else if (s.weather) self.weather_pipelines.resolve else self.resolve_pipeline).of(s.guides));
         pass.setBindGroup(self.targets.?.resolve_group);
@@ -876,6 +969,7 @@ pub const Solids = struct {
         const d = self.device;
         if (self.targets) |t| for ([_]gpu.Texture{ t.depth, t.ids, t.scene }) |texture| d.destroyTexture(texture);
         self.targets = null;
+        self.renewed += 1;
         self.history = null;
         var levels: [max_levels]shared.PyramidLevel = undefined;
         var count: usize = 0;

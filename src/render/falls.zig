@@ -95,7 +95,7 @@ pub const Falls = struct {
             d.writeBuffer(self.data, paths_at * 16 + i * @sizeOf(waterfall_paths.Paths), std.mem.asBytes(s.paths));
             box.* = boundsOf(s);
         }
-        self.deinit(allocator);
+        self.deinit(d, allocator);
         self.strands = streams;
         self.sheets = veils;
         self.bounds = bounds;
@@ -116,7 +116,7 @@ pub const Falls = struct {
         self.data = try d.createBuffer(.{ .size = paths_at * 16 + max_strands * @sizeOf(waterfall_paths.Paths), .usage = .{ .storage = true, .copy_dst = true } });
         errdefer d.destroyBuffer(self.data);
         try self.set(d, allocator, strands, sheets);
-        errdefer self.deinit(allocator);
+        errdefer self.deinit(d, allocator);
         for (&self.pipelines, [_][]const u8{ @embedFile("shaders/falls"), @embedFile("shaders/falls_weather") }) |*p, code| {
             var desc: gpu.RenderPipelineDesc = .{
                 .module = try d.createShaderModule(code),
@@ -145,7 +145,7 @@ pub const Falls = struct {
         return self;
     }
 
-    pub fn deinit(self: *Falls, allocator: std.mem.Allocator) void {
+    pub fn deinit(self: *Falls, _: *gpu.Device, allocator: std.mem.Allocator) void {
         allocator.free(self.strands);
         allocator.free(self.bounds);
         allocator.free(self.sheets);

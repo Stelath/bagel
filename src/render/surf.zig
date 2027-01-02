@@ -96,7 +96,7 @@ pub const Surf = struct {
         return self;
     }
 
-    pub fn deinit(self: *Surf, d: *gpu.Device) void {
+    pub fn deinit(self: *Surf, d: *gpu.Device, _: std.mem.Allocator) void {
         for (self.buffers) |b| d.destroyBuffer(b);
         d.destroyBuffer(self.uniform);
         d.destroyTexture(self.texture);

@@ -1,6 +1,6 @@
 const std = @import("std");
 const gpu = @import("../gpu.zig");
-const render = @import("renderer.zig");
+const render = @import("realistic.zig");
 const flow = @import("flow.zig");
 const volume = @import("volume.zig");
 

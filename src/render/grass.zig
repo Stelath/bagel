@@ -1,5 +1,6 @@
 const std = @import("std");
 const gpu = @import("../gpu.zig");
+const Quality = @import("stage.zig").Quality;
 const Shading = @import("shading.zig").Shading;
 const math = @import("math");
 const format = @import("world_format");
@@ -242,7 +243,16 @@ pub const Grass = struct {
         return .{ f[1] - f[0], f[2] - f[1], f[3] - f[2] };
     }
 
-    pub fn deinit(g: *Grass, allocator: std.mem.Allocator) void {
+    pub fn setQuality(g: *Grass, quality: Quality) void {
+        g.range_scale = switch (quality) {
+            .high => 1.15,
+            .fast => 0.75,
+            .balanced => 0.9,
+            else => 1,
+        };
+    }
+
+    pub fn deinit(g: *Grass, _: *gpu.Device, allocator: std.mem.Allocator) void {
         g.tiles.deinit(allocator);
         allocator.free(g.shelter);
         allocator.free(g.ramps);

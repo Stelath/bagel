@@ -46,7 +46,7 @@ pub const Layer = struct {
     pub fn layIn(self: *Layer, r: *bagel.Renderer, allocator: std.mem.Allocator, desc: ?Pack) !void {
         if (self.pack) |p| self.spare = p;
         self.pack = null;
-        r.bounce.lay(allocator, null);
+        if (r.step(bagel.steps.Bounce)) |c| c.lay(allocator, null);
         if (desc) |new| {
             if (self.spare != null and std.meta.eql(self.spare.?.desc.size, new.size)) {
                 try self.spare.?.again(r.device, allocator, new);
@@ -57,7 +57,7 @@ pub const Layer = struct {
             }
             self.spare = null;
             const laid = self.pack.?.desc;
-            r.bounce.lay(allocator, .{ .corner = laid.corner, .spacing = laid.spacing, .size = laid.size, .heights = laid.heights });
+            if (r.step(bagel.steps.Bounce)) |c| c.lay(allocator, .{ .corner = laid.corner, .spacing = laid.spacing, .size = laid.size, .heights = laid.heights });
         }
         self.sweep();
     }

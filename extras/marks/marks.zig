@@ -26,7 +26,7 @@ pub const Layer = struct {
     pub fn draw(self: *Layer, app: *bagel.App, marks: []const Mark, stamps: []const u8, side: u32, lighter: f32) !void {
         const d = app.renderer.device;
         const new: Marks = try .init(d, app.allocator, marks, stamps, side, lighter);
-        try app.renderer.setMarks(new.squares);
+        try app.renderer.steps.setMarks(new.squares);
         if (self.marks) |*m| m.deinit(d);
         self.marks = new;
     }

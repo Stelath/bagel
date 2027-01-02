@@ -413,7 +413,11 @@ pub const Cascade = struct {
         self.kept = null;
     }
 
-    pub fn deinit(self: *Cascade, d: *gpu.Device) void {
+    pub fn restart(self: *Cascade, _: *gpu.Device) void {
+        self.fresh = true;
+    }
+
+    pub fn deinit(self: *Cascade, d: *gpu.Device, _: std.mem.Allocator) void {
         self.forget(d);
         if (self.liquid) |*l| l.deinit(d);
         if (self.weave) |*w| w.deinit(d);

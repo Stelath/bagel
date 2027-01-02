@@ -225,7 +225,7 @@ pub fn bikeRidge(s: *Stage) !void {
     s.environment.grade.white = .{ 1.12, 1, 0.96 };
     s.environment.grade.saturation = 1.45;
     s.environment.grade.power = .{ 1.25, 1.12, 1.08 };
-    s.app.renderer.shadows.settings.reach.near = 5;
+    s.app.renderer.steps.shadows.settings.reach.near = 5;
     if (!try earth(s, .hump)) return;
     const W = struct {
         const lip = -11.0;
@@ -336,8 +336,8 @@ pub fn dryTrail(s: *Stage) !void {
 fn ramps(s: *Stage, right: f32, up: f32) !void {
     s.sun(right, up, .clear);
     s.environment.exposure -= 0.5;
-    s.app.renderer.bounce.settings.ray_detail = 0.0002;
-    s.app.renderer.shadows.settings.contact = true;
+    s.app.renderer.steps.bounce.settings.ray_detail = 0.0002;
+    s.app.renderer.steps.shadows.settings.contact = true;
     s.environment.lens.sharpen = 1;
     for ([_][]const u8{ "lot", "heap", "ramps", "crane", "horizon" }) |name| if (!try s.use(name, .ground, place.still)) return;
     for (0..150) |k| {
@@ -366,7 +366,7 @@ var lived: f32 = 0;
 
 pub fn rampRider(s: *Stage) !void {
     s.sun(8, 54, .clear);
-    s.app.renderer.shadows.settings.reach.near = 1.6;
+    s.app.renderer.steps.shadows.settings.reach.near = 1.6;
     s.environment.exposure -= 1.4;
     s.environment.grade.white = .{ 1.08, 1, 0.98 };
     s.environment.grade.saturation = 1.26;

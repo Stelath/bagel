@@ -3,6 +3,7 @@
 const std = @import("std");
 const baked = @import("baked");
 const gpu = @import("../gpu.zig");
+const Quality = @import("stage.zig").Quality;
 const Shading = @import("shading.zig").Shading;
 const math = @import("math");
 const format = @import("world_format");
@@ -380,7 +381,15 @@ pub const Terrain = struct {
         return t;
     }
 
-    pub fn deinit(t: *Terrain, allocator: std.mem.Allocator) void {
+    pub fn setQuality(t: *Terrain, quality: Quality) void {
+        t.selection.range_scale = switch (quality) {
+            .high, .balanced => 0.82,
+            .fast => 0.62,
+            else => 1,
+        };
+    }
+
+    pub fn deinit(t: *Terrain, _: *gpu.Device, allocator: std.mem.Allocator) void {
         t.selection.deinit(allocator);
     }
 

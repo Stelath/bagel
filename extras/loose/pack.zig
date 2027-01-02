@@ -144,7 +144,7 @@ pub const Pack = struct {
         if (bagel.in_browser) return error.PackOnTheWeb;
         const d = r.device;
         const sky_bindings = &bagel.light_bindings;
-        const sky = &r.lights().resources();
+        const sky = &r.steps.lights().resources();
         const laid: Laid = try .of(allocator, desc);
         errdefer allocator.free(laid.desc.heights);
         const n = desc.size;
@@ -202,7 +202,7 @@ pub const Pack = struct {
         const plain: Shading = try .with(d, shading, @embedFile("shaders/packdraw"), if (Shading.guides) @embedFile("shaders/packdraw_raw") else "");
         const stormy: Shading = try .with(d, shading, @embedFile("shaders/packdraw_weather"), if (Shading.guides) @embedFile("shaders/packdraw_weather_raw") else "");
         var resources: [32]gpu.Resource = undefined;
-        const own = [_]gpu.Resource{ .{ .buffer = r.view_buffer }, .{ .buffer = uniform }, .{ .texture = heights }, .{ .texture = shape }, .{ .texture = farther }, .{ .sampler = try d.createSampler(.{}) }, .{ .buffer = node_rows } };
+        const own = [_]gpu.Resource{ .{ .buffer = r.steps.solids.view_buffer }, .{ .buffer = uniform }, .{ .texture = heights }, .{ .texture = shape }, .{ .texture = farther }, .{ .sampler = try d.createSampler(.{}) }, .{ .buffer = node_rows } };
         @memcpy(resources[0..own.len], &own);
         @memcpy(resources[own.len..][0..sky.len], sky);
         return .{

@@ -5,7 +5,7 @@ const gpu = @import("../gpu.zig");
 const math = @import("math");
 const shared = @import("shared.zig");
 const environment = @import("environment.zig");
-const View = @import("view.zig").View;
+const Stage = @import("stage.zig").Stage;
 const clouds = @import("clouds.zig");
 const planets = @import("planet.zig");
 
@@ -114,7 +114,19 @@ pub const Sky = struct {
         return .{ .{ .buffer = self.uniform }, .{ .texture = self.atlas }, .{ .sampler = self.sampler } };
     }
 
-    pub fn update(self: *Sky, frame: *gpu.Frame, e: environment.Environment, view: View, salt: u32) void {
+    pub fn restart(self: *Sky, _: *gpu.Device) void {
+        self.clouds = .{ 0, 0 };
+        self.clouds_at = null;
+        self.built = null;
+    }
+
+    pub fn turned(self: *const Sky) [2][4]f32 {
+        return if (self.planet) |p| p.motion else @splat(@splat(0));
+    }
+
+    pub fn draw(self: *Sky, s: *Stage) void {
+        const e = s.environment.*;
+        const view = s.unjittered;
         const a = e.atmosphere;
         const sun = e.sunDirection();
         const height: f32 = if (e.planet) |p| @floatCast(@max(0, (p.altitude + view.lod.eye[1]) / 1000)) else std.math.clamp(view.lod.eye[1] / 1000, 0, (a.top_radius - a.ground_radius) / 1000 - 1);
@@ -132,6 +144,7 @@ pub const Sky = struct {
         var w = e.weather;
         w.cloud_cover, w.cloud_depth = self.clouds;
         self.weather = w.on();
+        s.weather = self.weather;
         const clouds_changed = sky_changed or !std.meta.eql(last.?.clouds, self.clouds);
         const haze_changed = clouds_changed or !std.meta.eql(last.?.view_proj, view.view_proj);
         const sky_radius = if (sky_changed) radius else last.?.camera_radius;
@@ -143,7 +156,7 @@ pub const Sky = struct {
         const unit = splat(1.0 / @as(f32, shared.light_unit));
         var values: shared.Sky = .{
             .view_proj = @bitCast(view.view_proj),
-            .eye = .{ view.lod.eye[0], view.lod.eye[1], view.lod.eye[2], @floatFromInt(salt & 15) },
+            .eye = .{ view.lod.eye[0], view.lod.eye[1], view.lod.eye[2], @floatFromInt(s.salt & 15) },
             .sun_direction = .{ sun[0], sun[1], sun[2], @max(0, e.tree_height) },
             .sun_illuminance = vec4(e.sunLight(height * 1000) * unit)[0..3].* ++ .{@max(0, e.sky_light)},
             .ground_albedo = .{ e.ground_albedo[0], e.ground_albedo[1], e.ground_albedo[2], std.math.clamp(e.foliage_variation, 0, 1) },
@@ -205,21 +218,22 @@ pub const Sky = struct {
             .cloud = .{ mean.depth, mean.share, 0, 0 },
             .eclipse = vec4(a.eclipse / km),
         };
-        if (round) self.planet.?.update(self.device, frame, e, air, view.lod.eye, 1 / view.lod.proj_px);
+        if (round) self.planet.?.update(self.device, s.passes, s.frame, e, air, view.lod.eye, 1 / view.lod.proj_px);
         if (!haze_changed) return;
         self.device.writeBuffer(self.air, 0, std.mem.asBytes(&air));
         if (air_changed) {
-            draw(frame, self.transmittance, self.pipelines[0], self.groups[0]);
-            draw(frame, self.multiscattering, self.pipelines[1], self.groups[1]);
-            if (self.dome) |x| draw(frame, x.texture, x.pipeline, x.group);
+            run(s, self.transmittance, self.pipelines[0], self.groups[0]);
+            run(s, self.multiscattering, self.pipelines[1], self.groups[1]);
+            if (self.dome) |x| run(s, x.texture, x.pipeline, x.group);
         }
-        if (sky_changed) draw(frame, self.sky_view, self.pipelines[2], self.groups[2]);
-        if (clouds_changed) draw(frame, self.atlas, if (self.weather) self.skylight_weather else self.pipelines[3], self.groups[3]);
-        draw(frame, self.atlas, self.haze_pipeline, self.groups[4]);
+        if (sky_changed) run(s, self.sky_view, self.pipelines[2], self.groups[2]);
+        if (clouds_changed) run(s, self.atlas, if (self.weather) self.skylight_weather else self.pipelines[3], self.groups[3]);
+        run(s, self.atlas, self.haze_pipeline, self.groups[4]);
     }
 
-    fn draw(frame: *gpu.Frame, texture: gpu.Texture, pipeline: gpu.RenderPipeline, group: gpu.BindGroup) void {
-        var pass = frame.beginRenderPass(.{ .color = .{ .texture = texture, .load = .load } });
+    fn run(s: *const Stage, texture: gpu.Texture, pipeline: gpu.RenderPipeline, group: gpu.BindGroup) void {
+        s.passes.label("sky");
+        var pass = s.frame.beginRenderPass(.{ .color = .{ .texture = texture, .load = .load } });
         pass.setPipeline(pipeline);
         pass.setBindGroup(group);
         pass.draw(3, 1);

@@ -9,8 +9,8 @@ A package takes over one part of the renderer. A game lists the ones it uses in 
 | `air` | What lies between a surface and the camera | `bagel.haze`: haze, the weather's fog and mist, shafts of sun | `bagel.dust`, to stand before the haze: dusty rooms, where the sun shows as a shaft with motes in it |
 | `textures` | Where a material's textures are read | `bagel.plain`: where the mesh says | `bagel.varied`, which hides that they repeat |
 | `sky` | What is seen where nothing stands in front | `bagel.dome`: the sky over flat land, with its weather | `bagel.planet`: a whole planet, from its ground to far out in space |
-
 | `rebuild` | How the picture drawn becomes a steady one of the window's size | temporal anti-aliasing | in [packages/](../packages), for vendors' libraries: `dlss`, `fsr`, `metalfx` |
+| `frame` | What is drawn in a picture, and in which order | `bagel.Realistic` | A cartoon with ink around its outlines, in [examples/toyworld](../examples/toyworld/inked.zig). [Write your own](#a-frame-of-your-own) |
 
 The parts do not know each other. A cel-shaded game keeps the engine's shadows, bounced light and fog until it replaces them:
 
@@ -85,6 +85,63 @@ What an extra has to tell others it returns, and the frame or a later extra take
 Its shaders lie beside its file and are listed in its package, `.shaders = &.{.{ .name = "forge" }}`; the extra reads one with `@embedFile("shaders/forge")`. They can import the engine's.
 
 The list of extras is fixed when the game is built. A frame calls them directly, in the order of `use`, and a game that lists none has no trace of them.
+
+## A frame of your own
+
+`bagel.Realistic`, in [src/render/realistic.zig](../src/render/realistic.zig), draws shadows, bounced light, water, the lens and the rest. A game that wants less, more or another order brings a frame of its own, made of the engine's steps and of new ones:
+
+```zig
+const inked: bagel.Package = .{ .part = .frame, .name = "Inked", .module = "inked", .file = b.path("inked.zig"), .shaders = &.{.{ .name = "outline" }} };
+bagel.addGame(b, .{ .name = "toyworld", .root = b.path("game.zig"), .use = &.{ bagel.cel, inked } });
+```
+
+A frame is a struct with its steps as fields and one function that runs them. Each step hands on what it made, so a step can't run before the one it needs:
+
+```zig
+pub fn draw(f: *Inked, s: *bagel.Stage) !void {
+    const light = f.lights();
+    try f.smoothing.shake(s);
+    f.sky.draw(s);
+    try f.solids.ready(s, light);
+    f.bright.prepare(s, 0);
+
+    const seen = try f.solids.find(s);
+    try f.shadows.draw(s, &f.solids, light, null, null, .{});
+    const scene = try f.solids.colour(s, seen);
+    try f.outline.draw(s, scene); // the game's own step
+
+    const steady = try f.smoothing.draw(s, &f.solids, scene, f.bright, null, f.sky.turned());
+    try f.screen.draw(s, steady, f.bright, null, null);
+}
+```
+
+It needs `solids: bagel.steps.Solids`, which holds the game's meshes; `init(device)`; `lights()`, what its materials are lit by; `draw(stage)`; and `places`, the [places](#extras-that-draw) where it asks the extras with `s.ask` or `s.gather`. An extra that draws at any other place doesn't build with it.
+
+| Step | What it does |
+| --- | --- |
+| `steps.Sky` | The sky, and the light and haze that come from it |
+| `steps.Solids` | `find` says what is seen in each pixel, `colour` lights it |
+| `steps.Shadows` | The sun's shadows |
+| `steps.Bounce` | Light from one surface to the next. `steps.Bounced` with `.none(device)` stands in for it, at no cost |
+| `steps.Meter` | How bright the picture is, as an eye gets used to it. `steps.Bright` stands in for it, with a fixed exposure |
+| `steps.Lens` | Depth of field, motion blur, glare |
+| `steps.Smoothing` | Anti-aliasing. `shake` comes first in a frame and needs `draw` later in it |
+| `steps.Screen` | The picture on the screen, with its tone curve |
+| `steps.Between` | Pictures between the drawn ones, for the vendors' packages |
+
+What a game sets for a step the frame leaves out does nothing, so `app.setEffects` and the command line work with every frame. A function that can't do without one, such as `app.addGlazing`, doesn't build.
+
+A step of your own may have any of these, and the engine calls them:
+
+| Function | When |
+| --- | --- |
+| `deinit(device, allocator)` | At the end |
+| `restart(device)` | The game starts over |
+| `setQuality(quality)` | The player picks another quality |
+| `moved(change)`, `stirred(change)` | A mesh was put elsewhere, or bent where it stands. `change` is a `bagel.steps.Solids.Moved` |
+| `invalidate()` | What stands in the world has changed: nothing kept from earlier frames holds |
+
+The frame is fixed when the game is built, and its steps are called directly: one that is left out costs nothing.
 
 ## Finishes
 

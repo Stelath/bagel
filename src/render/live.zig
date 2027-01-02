@@ -3,6 +3,7 @@ const gpu = @import("../gpu.zig");
 const math = @import("math");
 const format = @import("world_format");
 const Passes = @import("passes.zig").Passes;
+const Quality = @import("stage.zig").Quality;
 
 const wide = 64;
 pub const Detail = struct {
@@ -11,6 +12,13 @@ pub const Detail = struct {
     flecks: u32 = 1 << 18,
     clumps: u32 = 1 << 14,
     throws: bool = false,
+
+    pub fn setQuality(self: *Detail, quality: Quality) void {
+        self.* = switch (quality) {
+            .ultra => .{ .side = 768, .foam_side = 3072, .flecks = 9 << 16, .clumps = 1 << 15 },
+            else => .{},
+        };
+    }
 
     pub fn cell(self: Detail) f32 {
         return wide / @as(f32, @floatFromInt(self.side));

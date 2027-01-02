@@ -20,7 +20,7 @@ pub const Between = struct {
         return steps.between.len > 0 and self.packages.len > 0;
     }
 
-    pub fn deinit(self: *Between, d: *gpu.Device) void {
+    pub fn deinit(self: *Between, d: *gpu.Device, _: std.mem.Allocator) void {
         self.close(d);
     }
 

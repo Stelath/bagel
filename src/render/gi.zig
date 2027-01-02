@@ -4,6 +4,7 @@ const steps = @import("../steps.zig");
 const math = @import("math");
 const shared = @import("shared.zig");
 const Stage = @import("stage.zig").Stage;
+const Quality = @import("stage.zig").Quality;
 const Solids = @import("solids.zig").Solids;
 const lighting = @import("lighting.zig");
 const Lighting = lighting.Lighting;
@@ -221,14 +222,43 @@ pub const Clipmap = struct {
     const gather_own = 13;
     const gather_bindings = [_]gpu.Binding{ .texture, .uniform, .texture, .uniform, .texture, .texture, .storage, .storage, .storage, .storage, .texture, .texture, .storage } ++ sky.bindings;
 
+    pub fn restart(c: *Clipmap, _: *gpu.Device) void {
+        c.built = @splat(null);
+        c.stale = @splat(false);
+        c.lit = null;
+        c.resweep = true;
+        c.next = 0;
+        c.last = null;
+        c.frame = 0;
+        c.probes_valid = false;
+        if (c.rooms) |*rooms| rooms.near.reset();
+    }
+
+    pub fn setQuality(c: *Clipmap, quality: Quality) void {
+        c.settings.bounce_stride = switch (quality) {
+            .fast => 4,
+            .high, .balanced => 3,
+            else => 2,
+        };
+        c.settings.indoors = switch (quality) {
+            .ultra => .{ .stride = 2, .tile = 8, .turns = 1, .rays = 4, .lines = 4, .ray_stride = 1 },
+            .native, .fast => .{ .stride = 4, .tile = 24 },
+            else => .{},
+        };
+    }
+
+    pub fn deinit(c: *Clipmap, _: *gpu.Device, allocator: std.mem.Allocator) void {
+        if (c.rooms) |*x| if (x.rays) |*rays| rays.deinit(allocator);
+    }
+
     pub fn invalidate(c: *Clipmap) void {
         c.stale = @splat(true);
         if (c.rooms) |*r| r.near.reset();
     }
 
-    pub fn moved(c: *Clipmap, spheres: [2]math.Vec4, voxels: bool) void {
-        if (voxels) c.stale = @splat(true);
-        if (c.rooms) |*r| for (spheres) |s| r.near.touch(.{ s[0], s[1], s[2] }, s[3]);
+    pub fn moved(c: *Clipmap, m: Solids.Moved) void {
+        if (m.voxels) c.stale = @splat(true);
+        if (c.rooms) |*r| for (m.spheres) |s| r.near.touch(.{ s[0], s[1], s[2] }, s[3]);
     }
 
     pub fn lay(c: *Clipmap, allocator: std.mem.Allocator, land: ?Rays.Land) void {

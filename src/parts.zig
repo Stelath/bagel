@@ -9,12 +9,17 @@ pub const Part = enum {
     rebuild,
     between,
     extra,
+    frame,
 
     pub fn shades(part: Part) bool {
         return switch (part) {
             .surface, .air, .lights, .textures, .sky => true,
-            .rebuild, .between, .extra => false,
+            .rebuild, .between, .extra, .frame => false,
         };
+    }
+
+    pub fn draws(part: Part) bool {
+        return part == .extra or part == .frame;
     }
 };
 
@@ -45,6 +50,7 @@ pub const Clashes = struct {
     sky: enum { refuse, last } = .refuse,
     rebuild: enum { refuse, first } = .refuse,
     between: enum { refuse, first } = .refuse,
+    frame: enum { refuse, last } = .refuse,
 };
 
 pub const realistic: Package = .{ .part = .surface, .name = "Realistic", .module = "realistic" };
@@ -131,6 +137,7 @@ pub fn clash(use: []const Package, clashes: Clashes) ?[2]Package {
             .rebuild => clashes.rebuild == .refuse,
             .between => clashes.between == .refuse,
             .extra => false,
+            .frame => clashes.frame == .refuse,
         };
         if (refused) return .{ a, b };
     };
@@ -156,7 +163,7 @@ pub fn source(arena: std.mem.Allocator, use: []const Package, clashes: Clashes) 
             .lights => "LightsPart",
             .textures => "TexturesPart",
             .sky => "SkyPart",
-            .rebuild, .between, .extra => unreachable,
+            .rebuild, .between, .extra, .frame => unreachable,
         }, does orelse own.name });
     }
     return out.written();
@@ -165,7 +172,12 @@ pub fn source(arena: std.mem.Allocator, use: []const Package, clashes: Clashes) 
 pub fn steps(arena: std.mem.Allocator, use: []const Package) ![]const u8 {
     var out: std.Io.Writer.Allocating = .init(arena);
     const w = &out.writer;
-    try w.writeAll("const bagel = @import(\"bagel\");\npub const Extras = struct {");
+    try w.writeAll("const bagel = @import(\"bagel\");\n");
+    var frame: []const u8 = "bagel.Realistic";
+    for (use) |p| if (p.part == .frame) {
+        frame = try std.fmt.allocPrint(arena, "@import(\"{s}\").{f}", .{ p.module, std.zig.fmtId(p.name) });
+    };
+    try w.print("pub const Frame = {s};\npub const Extras = struct {{", .{frame});
     for (use) |p| if (p.part == .extra) try w.print(" {f}: bagel.LayerOf(@import(\"{s}\")) = .{{}},", .{ std.zig.fmtId(p.module), p.module });
     try w.writeAll(" };\n");
     for ([_]Part{ .rebuild, .between }) |part| {
@@ -188,6 +200,17 @@ test "steps are listed for the engine" {
     try std.testing.expect(std.mem.endsWith(u8, try steps(arena.allocator(), &.{}), "pub const Extras = struct { };\npub const rebuild: []const bagel.Step = &.{ };\npub const between: []const bagel.Step = &.{ };\n"));
     try std.testing.expect(std.mem.endsWith(u8, try steps(arena.allocator(), &.{ one, cel, two, three }), "pub const rebuild: []const bagel.Step = &.{ @import(\"vendor\").sharp, @import(\"mine\").own, };\npub const between: []const bagel.Step = &.{ @import(\"vendor\").more, };\n"));
     try std.testing.expect(std.mem.indexOf(u8, try steps(arena.allocator(), &.{ nature, one, glass }), "pub const Extras = struct { nature: bagel.LayerOf(@import(\"nature\")) = .{}, glass: bagel.LayerOf(@import(\"glass\")) = .{}, };\n") != null);
+}
+
+test "a game's frame is the engine's until a package brings one" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const inked: Package = .{ .part = .frame, .name = "Inked", .module = "inked" };
+    const other: Package = .{ .part = .frame, .name = "Other", .module = "other" };
+    try std.testing.expect(std.mem.indexOf(u8, try steps(arena.allocator(), &.{cel}), "pub const Frame = bagel.Realistic;\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, try steps(arena.allocator(), &.{ cel, inked }), "pub const Frame = @import(\"inked\").Inked;\n") != null);
+    try std.testing.expect(clash(&.{ inked, other }, .{}) != null);
+    try std.testing.expect(std.mem.indexOf(u8, try steps(arena.allocator(), &.{ inked, other }), "pub const Frame = @import(\"other\").Other;\n") != null);
 }
 
 test "a game's parts are the engine's until a package does one" {

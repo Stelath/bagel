@@ -457,8 +457,8 @@ pub fn whaleBreach(s: *Stage) !void {
                     const centre = impact + V{ side * (4 + age * 5), 0.6 + 0.55 * h, age * 3 };
                     st.app.extras().loose.throw(.{ .kind = stage.firstOf(&spray) + 2, .count = @intFromFloat(3400 * force * @min(st.app.frame_seconds, 0.05)), .at = centre, .along = .{ side * 0.7, h * 0.55, 0.7 }, .round = 1.2, .velocity = .{ side * 4, launch - 9.81 * age, 3 }, .scatter = 3, .size = .{ 0.00016, 0.00065 } });
                 }
-                st.app.renderer.water.?.live.setPours(&.{.{ .at = .{ impact[0], impact[2] }, .radius = 2.3, .weight = 0.65 * force }});
-            } else st.app.renderer.water.?.live.setPours(&.{});
+                st.app.renderer.steps.water.?.live.setPours(&.{.{ .at = .{ impact[0], impact[2] }, .radius = 2.3, .weight = 0.65 * force }});
+            } else st.app.renderer.steps.water.?.live.setPours(&.{});
         }
     }.move;
 }
@@ -481,7 +481,7 @@ pub fn dolphinPod(s: *Stage) !void {
             for (st.movers[0..4]) |part| try st.put(part, .{ .position = at, .scale = 1, .rotation = turned(160, 0, -6) });
             try st.put(st.movers[4], .{ .position = at - V{ 0, 0.02, 0 }, .scale = 1, .rotation = turned(20, 4, -6) });
             splash(st, .{ at[0], 0, at[2] + 0.75 }, .{ 0.22, 0, 0.18 }, 1.2, 3000);
-            st.app.renderer.water.?.live.setPours(&.{.{ .at = .{ at[0], at[2] + 0.75 }, .radius = 0.2, .weight = 0.08 }});
+            st.app.renderer.steps.water.?.live.setPours(&.{.{ .at = .{ at[0], at[2] + 0.75 }, .radius = 0.2, .weight = 0.08 }});
             for (st.movers[5..11], 0..) |part, i| {
                 const n: i32 = @intCast(i);
                 const u = @mod(t / 30 + 0.5 + 0.5 * stage.hash(n, 1), 1);
@@ -531,7 +531,7 @@ pub fn surfLaugh(s: *Stage) !void {
     s.move = struct {
         fn move(st: *Stage, _: f32) !void {
             splash(st, .{ -0.4, 0, -1.4 }, .{ 1.1, 0, 0.3 }, 2.8, 8500);
-            st.app.renderer.water.?.live.setPours(&.{.{ .at = .{ 0, -1.8 }, .radius = 0.65, .weight = 0.28 }});
+            st.app.renderer.steps.water.?.live.setPours(&.{.{ .at = .{ 0, -1.8 }, .radius = 0.65, .weight = 0.28 }});
         }
     }.move;
     s.keys = &.{ .{ .at = .{ 0, 0.75, 0 }, .roll = 14, .pitch = 2 }, .{ .frame = 24, .at = .{ 0, 0.7, 0.2 }, .roll = 10, .pitch = 2 } };

@@ -100,7 +100,7 @@ pub const Canopy = struct {
         return c;
     }
 
-    pub fn deinit(c: *Canopy, allocator: std.mem.Allocator) void {
+    pub fn deinit(c: *Canopy, _: *gpu.Device, allocator: std.mem.Allocator) void {
         c.patches.deinit(allocator);
         allocator.free(c.tops);
     }

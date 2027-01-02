@@ -84,7 +84,7 @@ pub fn option(name: []const u8, value: []const u8) !bool {
 pub fn init(app: *bagel.App) !void {
     _ = try app.openWorld(600);
     try app.drawWorld(.{ .kinds = &.{}, .ground = &.{.{ .set = "bed", .map = "bed" }} });
-    app.renderer.terrain.?.on = false;
+    app.renderer.steps.terrain.?.on = false;
     app.setQuality(.native);
     app.setEffects(.{ .shadows = true, .soft_shadows = true, .leaf_folds = true, .voxel_switch_px = 3 });
     app.camera.near = 0.03;
@@ -137,13 +137,13 @@ fn show(app: *bagel.App) !void {
         stage = s;
         try app.setSea(s.sea);
         if (s.sea != null) {
-            const live = &app.renderer.water.?.live;
+            const live = &app.renderer.steps.water.?.live;
             live.setPours(&.{});
             live.restart();
         }
         if (s.strands.len + s.sheets.len > 0) try app.drawFalls(s.strands, s.sheets);
         app.error_px = 1 - 0.7 * s.shot.bend;
-        app.renderer.bounce.settings.enabled = s.bounce;
+        app.renderer.steps.bounce.settings.enabled = s.bounce;
         if (snowed and !s.snows) {
             app.extras().loose.setSolids(&.{});
             try app.extras().loose.lay(app, null);
@@ -172,11 +172,11 @@ fn build(app: *bagel.App, i: usize) !*Stage {
     s.environment.lens = .{ .distortion = shot.bend, .wide = shot.wide, .glare = 0.02, .corner_softness = 0.6 };
     s.environment.tone_curve = .agx_contrast;
     s.environment.grade.saturation = 1.1;
-    app.renderer.shadows.settings.reach = .{};
-    app.renderer.shadows.settings.reach.near = 12;
-    app.renderer.shadows.settings.wide = 1;
-    app.renderer.bounce.settings.ray_detail = null;
-    app.renderer.shadows.settings.contact = false;
+    app.renderer.steps.shadows.settings.reach = .{};
+    app.renderer.steps.shadows.settings.reach.near = 12;
+    app.renderer.steps.shadows.settings.wide = 1;
+    app.renderer.steps.bounce.settings.ray_detail = null;
+    app.renderer.steps.shadows.settings.contact = false;
     try shot.build(s);
     var all = std.mem.tokenizeScalar(u8, sets, ',');
     while (all.next()) |one| {

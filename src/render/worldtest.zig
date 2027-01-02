@@ -4,7 +4,7 @@ const gpu = @import("../gpu.zig");
 const math = @import("math");
 const lod = @import("lod.zig");
 const shared = @import("shared.zig");
-const render = @import("renderer.zig");
+const render = @import("realistic.zig");
 const lighting = @import("lighting.zig");
 const shadowmaps = @import("shadowmaps.zig");
 const View = @import("view.zig").View;
@@ -84,22 +84,22 @@ pub const WorldTest = struct {
         errdefer w.deinit();
         var r = try render.Renderer.init(device);
         errdefer r.deinit(allocator);
-        r.smoothing.on = false;
-        r.bounce.settings.enabled = false;
-        r.solids.texture_size = 16;
-        r.solids.culling = .{ .instances = false, .clusters = false };
-        r.shadows.settings.cache = false;
-        const id = try r.solids.addBakedMesh(allocator, mesh);
+        r.steps.smoothing.on = false;
+        r.steps.bounce.settings.enabled = false;
+        r.steps.solids.texture_size = 16;
+        r.steps.solids.culling = .{ .instances = false, .clusters = false };
+        r.steps.shadows.settings.cache = false;
+        const id = try r.steps.solids.addBakedMesh(allocator, mesh);
         const kinds = try allocator.alloc(@import("streamed.zig").Kind, w.index.kinds.count);
         defer allocator.free(kinds);
-        for (kinds, 0..) |*k, i| k.* = .{ .mesh = if (i + 1 < kinds.len) r.solids.meshes.items[id].baked else null, .scale = if (i == 0) 0.5 else 1 };
+        for (kinds, 0..) |*k, i| k.* = .{ .mesh = if (i + 1 < kinds.len) r.steps.solids.meshes.items[id].baked else null, .scale = if (i == 0) 0.5 else 1 };
         const set = try ground_test.Set.init(allocator, .{ .colour = .{ 0.1, 0.1, 0.1 }, .pattern = 0 });
         defer set.deinit(allocator);
         const weights = try allocator.alloc(u8, @as(usize, w.index.texels) * w.index.texels);
         defer allocator.free(weights);
         @memset(weights, 255);
-        try r.drawWorld(allocator, w, kinds, &.{.{ .set = set.mesh(), .weights = weights }});
-        const t = &r.terrain.?;
+        try r.steps.drawWorld(allocator, w, kinds, &.{.{ .set = set.mesh(), .weights = weights }});
+        const t = &r.steps.terrain.?;
 
         const g = w.ground;
         const half = w.index.size / 2;
@@ -199,7 +199,7 @@ pub const WorldTest = struct {
             .probe => {
                 try self.placeProbes();
                 d.writeBuffer(self.probe.points, 0, std.mem.sliceAsBytes(&self.points));
-                const t = &self.renderer.terrain.?;
+                const t = &self.renderer.steps.terrain.?;
                 t.selection.setRanges(self.view().lod.proj_px);
                 d.writeBuffer(t.uniform_buffer, 0, std.mem.asBytes(&t.selection.uniform));
                 var pass = f.beginComputePass();
@@ -219,7 +219,7 @@ pub const WorldTest = struct {
                     self.depth.size = size;
                 }
                 const v = self.view();
-                const t = &self.renderer.terrain.?;
+                const t = &self.renderer.steps.terrain.?;
                 t.prepare(d, v.view_proj, v.lod, v.ray, size, .{});
                 var pass = f.beginRenderPass(.{ .color = .{ .texture = self.depth.ids, .clear = @splat(shared.no_id) }, .depth = .{ .texture = self.depth.target.? } });
                 t.draw(&pass, self.depth.pipeline, self.depth.group);
@@ -229,7 +229,7 @@ pub const WorldTest = struct {
             .shadows => {
                 const r = &self.renderer;
                 try r.render(self.allocator, &f, self.view(), .{ .time_of_day = shadow_suns[self.index / shadowmaps.cascade_count] });
-                f.readBuffer(r.shadows.counts[self.index % shadowmaps.cascade_count], 0, @sizeOf(shared.Counts));
+                f.readBuffer(r.steps.shadows.counts[self.index % shadowmaps.cascade_count], 0, @sizeOf(shared.Counts));
             },
             .flight, .flight_pairs, .flight_far => {
                 const r = &self.renderer;
@@ -245,22 +245,22 @@ pub const WorldTest = struct {
                 try r.render(self.allocator, &f, self.view(), environment);
                 switch (self.step) {
                     .flight => {
-                        f.readBuffer(r.solids.stream.?.args, 0, @sizeOf(shared.Counts));
-                        r.solids.freeze = true;
+                        f.readBuffer(r.steps.solids.stream.?.args, 0, @sizeOf(shared.Counts));
+                        r.steps.solids.freeze = true;
                     },
-                    .flight_pairs => f.readBuffer(r.solids.stream.?.draws, 0, shared.list_count * shared.pair_capacity * @sizeOf(shared.Pair)),
-                    else => f.readBuffer(r.solids.stream.?.far_list, 0, (shared.far_header + @as(u64, r.solids.stream.?.instance_count)) * 4),
+                    .flight_pairs => f.readBuffer(r.steps.solids.stream.?.draws, 0, shared.list_count * shared.pair_capacity * @sizeOf(shared.Pair)),
+                    else => f.readBuffer(r.steps.solids.stream.?.far_list, 0, (shared.far_header + @as(u64, r.steps.solids.stream.?.instance_count)) * 4),
                 }
             },
             .canopy_ids, .canopy_args, .canopy_far => {
                 const r = &self.renderer;
                 try r.render(self.allocator, &f, self.view(), environment);
-                const st = r.solids.stream.?;
+                const st = r.steps.solids.stream.?;
                 switch (self.step) {
-                    .canopy_ids => f.readTexture(r.solids.targets.?.ids),
+                    .canopy_ids => f.readTexture(r.steps.solids.targets.?.ids),
                     .canopy_args => {
                         f.readBuffer(st.args, 0, @sizeOf(shared.Counts));
-                        r.solids.freeze = true;
+                        r.steps.solids.freeze = true;
                     },
                     else => f.readBuffer(st.far_list, 0, (shared.far_header + @as(u64, st.instance_count)) * 4),
                 }
@@ -313,7 +313,7 @@ pub const WorldTest = struct {
             r.applyWorld(changes);
             quiet = if (changes.len == 0) quiet + 1 else 0;
         }
-        const s = &r.solids.streamed.?;
+        const s = &r.steps.solids.streamed.?;
         var loaded: usize = 0;
         var exact: usize = 0;
         var first_wrong: ?shared.Instance = null;
@@ -394,16 +394,16 @@ pub const WorldTest = struct {
                 }
                 const v = self.view();
                 const r = &self.renderer;
-                const s = &r.solids.streamed.?;
+                const s = &r.steps.solids.streamed.?;
                 var want: u32 = 0;
                 var drawn: usize = 0;
                 var scratch: [1]shared.Instance = undefined;
                 self.flight_far = @splat(0);
                 for (0..s.instances.len) |i| if (s.drawn(i)) |e| {
                     scratch[0] = e[0];
-                    const far = r.solids.farOf(e[1]);
-                    want += lod.countPairs(v.lod, r.solids.baked.items[e[1]], far, r.solids.bounds.items[e[1]], &scratch);
-                    lod.countFar(v.lod, r.solids.baked.items[e[1]], far, &scratch, &self.flight_far);
+                    const far = r.steps.solids.farOf(e[1]);
+                    want += lod.countPairs(v.lod, r.steps.solids.baked.items[e[1]], far, r.steps.solids.bounds.items[e[1]], &scratch);
+                    lod.countFar(v.lod, r.steps.solids.baked.items[e[1]], far, &scratch, &self.flight_far);
                     drawn += 1;
                 };
                 const apart = @as(f32, @floatFromInt(@max(pairs, want) - @min(pairs, want)));
@@ -412,11 +412,11 @@ pub const WorldTest = struct {
             },
             .flight_pairs => {
                 const pairs = std.mem.bytesAsSlice(shared.Pair, bytes);
-                const s = &self.renderer.solids.streamed.?;
-                const base = self.renderer.solids.baked_instances.items.len;
+                const s = &self.renderer.steps.solids.streamed.?;
+                const base = self.renderer.steps.solids.baked_instances.items.len;
                 var outside: usize = 0;
                 var checked: usize = 0;
-                try self.with_pairs.resize(self.allocator, self.renderer.solids.stream.?.instance_count, false);
+                try self.with_pairs.resize(self.allocator, self.renderer.steps.solids.stream.?.instance_count, false);
                 self.with_pairs.unsetAll();
                 for (self.flight_counts.lists[0..shared.list_count], 0..) |a, l| for (pairs[l * shared.pair_capacity ..][0..a.draw.instance_count]) |p| {
                     checked += 1;
@@ -444,7 +444,7 @@ pub const WorldTest = struct {
                     past += @intFromBool(self.pastBand(i));
                 };
                 self.report(drawn > 0 and past == 0, "canopy (w9): {d} of {d} instances drawn as voxels are past the hand-over's band", .{ past, drawn });
-                self.renderer.solids.freeze = false;
+                self.renderer.steps.solids.freeze = false;
                 self.step = .done;
             },
             .occlusion, .done => unreachable,
@@ -453,8 +453,8 @@ pub const WorldTest = struct {
 
     fn checkFlightFar(self: *WorldTest, far_list: []align(1) const u32) !void {
         const r = &self.renderer;
-        const s = &r.solids.streamed.?;
-        const base = r.solids.baked_instances.items.len;
+        const s = &r.steps.solids.streamed.?;
+        const base = r.steps.solids.baked_instances.items.len;
         var got: [shared.far_slots / 2]u32 = @splat(0);
         var far: std.DynamicBitSetUnmanaged = try .initEmpty(self.allocator, self.with_pairs.bit_length);
         defer far.deinit(self.allocator);
@@ -473,7 +473,7 @@ pub const WorldTest = struct {
             neither += @intFromBool(!far.isSet(k) and !band.isSet(k) and !self.with_pairs.isSet(k));
             in_band += @intFromBool(band.isSet(k));
         };
-        const levels = r.solids.baked.items[0].voxel_levels.len;
+        const levels = r.steps.solids.baked.items[0].voxel_levels.len;
         var apart: u32 = 0;
         var total: u32 = 0;
         for (got[0..levels], self.flight_far[0..levels]) |g, w| {
@@ -485,7 +485,7 @@ pub const WorldTest = struct {
     }
 
     fn nextFlightStep(self: *WorldTest) !void {
-        self.renderer.solids.freeze = false;
+        self.renderer.steps.solids.freeze = false;
         self.index += 1;
         self.step = .flight;
         if (self.index < flight_steps) return;
@@ -509,7 +509,7 @@ pub const WorldTest = struct {
         for (self.cameras, [_][]const u8{ "cut to the ground", "cut to a hilltop", "cut to the air" }) |c, name|
             try shots.append(a, .{ .eye = c.eye, .target = c.target, .name = name, .again = true, .reference = true });
         try selftest.turnShots(a, shots, centre);
-        const s = &r.solids.streamed.?;
+        const s = &r.steps.solids.streamed.?;
         var nearest: ?shared.Instance = null;
         for (0..s.instances.len) |i| if (s.drawn(i)) |e| {
             if (nearest == null or math.length(e[0].position - centre) < math.length(nearest.?.position - centre)) nearest = e[0];
@@ -525,7 +525,7 @@ pub const WorldTest = struct {
             try shots.append(a, .{ .eye = eye, .target = eye + math.Vec3{ 1, -0.3, -0.7 }, .name = std.fmt.comptimePrint("flight step {d}", .{k}), .reference = k % 3 == 2 });
         }
         self.occlusion = try .init(a, self.device, r, "world", shots.items);
-        r.solids.culling = .{};
+        r.steps.solids.culling = .{};
     }
 
     fn startCanopy(self: *WorldTest) !void {
@@ -545,9 +545,9 @@ pub const WorldTest = struct {
         const limit = [4]u32{ core_limits.uniforms, core_limits.storage, core_limits.textures, core_limits.samplers };
         self.report(n[0] <= limit[0] and n[1] <= limit[1] and n[2] <= limit[2] and n[3] <= limit[3], "canopy (w9): its forward pipeline binds {d} uniform buffers, {d} storage buffers, {d} textures and {d} samplers (core WebGPU allows {d}, {d}, {d} and {d} a stage)", .{ n[0], n[1], n[2], n[3], limit[0], limit[1], limit[2], limit[3] });
 
-        const texels = r.terrain.?.selection.uniform.map_texels;
-        const spacing = r.terrain.?.selection.uniform.map_spacing;
-        const origin = r.terrain.?.selection.uniform.origin;
+        const texels = r.steps.terrain.?.selection.uniform.map_texels;
+        const spacing = r.steps.terrain.?.selection.uniform.map_spacing;
+        const origin = r.steps.terrain.?.selection.uniform.origin;
         const a = self.allocator;
         const side = 2 * texels;
         const shape = try a.alloc([4]u8, side * side);
@@ -562,8 +562,8 @@ pub const WorldTest = struct {
             const top: f32, const cover: u8 = if (@abs(x) < half and @abs(z) < half) .{ tree_top, tree_cover } else if (x * x + z * z < meadow_radius * meadow_radius) .{ 0, 0 } else .{ canopy_top, 255 };
             shape[k * side + i] = .{ @intFromFloat(top / format.canopy_height_unit), cover, 128, 128 };
         };
-        try r.drawCanopy(a, std.mem.sliceAsBytes(shape), std.mem.sliceAsBytes(look), w.radius - r.solids.far.handover_band);
-        const s = &r.solids.streamed.?;
+        try r.steps.drawCanopy(a, std.mem.sliceAsBytes(shape), std.mem.sliceAsBytes(look), w.radius - r.steps.solids.far.handover_band);
+        const s = &r.steps.solids.streamed.?;
         var loaded: usize = 0;
         var farthest: f32 = 0;
         const rs = w.index.region_size;
@@ -579,7 +579,7 @@ pub const WorldTest = struct {
         const reach = self.bandEnd() + @import("../world/world.zig").hysteresis;
         self.report(loaded > 0 and farthest < reach, "canopy (w9): {d} instances loaded, in regions at most {d:.0} m from the camera on the ground (under {d:.0} m, the hand-over, its band and the release margin, asked)", .{ loaded, farthest, reach });
 
-        r.solids.culling = .{ .instances = false, .clusters = false };
+        r.steps.solids.culling = .{ .instances = false, .clusters = false };
     }
 
     fn canopyCamera(self: *const WorldTest) Camera {
@@ -589,22 +589,22 @@ pub const WorldTest = struct {
     }
 
     fn bandEnd(self: *const WorldTest) f32 {
-        return self.renderer.solids.far.handover + self.renderer.solids.far.handover_band;
+        return self.renderer.steps.solids.far.handover + self.renderer.steps.solids.far.handover_band;
     }
 
     fn pastBand(self: *const WorldTest, index: u32) bool {
         const r = &self.renderer;
-        const base = r.solids.baked_instances.items.len;
+        const base = r.steps.solids.baked_instances.items.len;
         if (index < base) return false;
-        const e = r.solids.streamed.?.drawn(index - base) orelse return false;
-        const mesh = r.solids.baked.items[e[1]];
+        const e = r.steps.solids.streamed.?.drawn(index - base) orelse return false;
+        const mesh = r.steps.solids.baked.items[e[1]];
         const centre = @as(math.Vec3, e[0].position) + math.rotate(e[0].rotation, mesh.bounds[0..3].*) * @as(math.Vec3, @splat(e[0].scale));
         return math.length(centre - self.canopyCamera().eye) > self.bandEnd() + 0.5;
     }
 
     fn checkCanopyPixels(self: *WorldTest, ids: []align(1) const u32) void {
         const r = &self.renderer;
-        const size = r.solids.targets.?.size;
+        const size = r.steps.solids.targets.?.size;
         const v = self.view();
         const g = self.world.ground;
         const eye = v.lod.eye;
@@ -646,7 +646,7 @@ pub const WorldTest = struct {
     fn checkHoles(self: *WorldTest, depth: []align(1) const u32) void {
         const v = self.view();
         const size = self.device.size();
-        const t = &self.renderer.terrain.?.selection;
+        const t = &self.renderer.steps.terrain.?.selection;
         const g = self.world.ground;
         const eye = v.lod.eye;
         var required: usize = 0;
@@ -696,7 +696,7 @@ pub const WorldTest = struct {
 
     fn checkPops(self: *WorldTest) void {
         const g = self.world.ground;
-        const t = &self.renderer.terrain.?.selection;
+        const t = &self.renderer.steps.terrain.?.selection;
         const size = self.device.size();
         const proj_px = @as(f32, @floatFromInt(size[1])) / (2 * @tan(std.math.pi / 6.0));
         const everything: [6]math.Vec4 = @splat(.{ 0, 0, 0, 1 });

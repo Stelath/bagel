@@ -27,9 +27,17 @@ pub const Bounced = struct {
     pub const bindings = [_]gpu.Binding{ .uniform, .texture };
 
     pub fn init(d: *gpu.Device) !Bounced {
+        return sized(d, size[0], 2 * size[1]);
+    }
+
+    pub fn none(d: *gpu.Device) !Bounced {
+        return sized(d, 1, 1);
+    }
+
+    fn sized(d: *gpu.Device, width: u32, height: u32) !Bounced {
         const b: Bounced = .{
             .uniform = try d.createBuffer(.{ .size = @sizeOf(shared.Gi), .usage = .{ .uniform = true, .copy_dst = true } }),
-            .texture = try d.createTexture(.{ .width = size[0], .height = 2 * size[1], .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true, .copy_src = true } }),
+            .texture = try d.createTexture(.{ .width = width, .height = height, .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true, .copy_src = true } }),
         };
         d.writeBuffer(b.uniform, 0, std.mem.asBytes(&std.mem.zeroes(shared.Gi)));
         return b;
@@ -40,4 +48,4 @@ pub const Bounced = struct {
     }
 };
 
-pub const Weighed = struct { share: f32, rooms: bool, rays: bool };
+pub const Weighed = struct { share: f32 = 0, rooms: bool = false, rays: bool = false };

@@ -166,7 +166,7 @@ fn onIce(along: f32, right: f32, up: f32) V {
 
 pub fn nightRun(s: *Stage) !void {
     night(s, 6.4);
-    s.app.renderer.shadows.settings.wide = 30;
+    s.app.renderer.steps.shadows.settings.wide = 30;
     s.turns = &.{};
     const rides = [_][6]f32{ .{ 0, -0.70, 0.44, -10.3, 23.2, 17 }, .{ 7, -0.10, 0.42, -21.9, 16.0, -4 }, .{ 15, 0.85, 0.70, -31.3, 10.2, -36 }, .{ 23, 1.05, 0.84, -38.8, 9.5, -46 }, .{ 30, 1.12, 0.88, -42.1, 4.8, -51 }, .{ 37, 1.12, 0.88, -46.0, 3.1, -50 }, .{ 42, 1.08, 0.86, -51.4, 2.8, -48 } };
     const keys = try s.a.alloc(stage.Key, rides.len);

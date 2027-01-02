@@ -194,7 +194,7 @@ pub fn build(b: *std.Build) void {
     const whole = b.createModule(.{ .root_source_file = b.path("src/bagel.zig"), .target = b.graph.host, .imports = &.{ .{ .name = "baked", .module = baked }, .{ .name = "light", .module = lightModule(b, b) } } });
     core.into(whole);
     for (parts.extras) |p| {
-        const module = extraModule(b, b, core, whole, p);
+        const module = drawingModule(b, b, core, whole, p);
         for (std.enums.values(Gpu)) |gpu| for (p.shaders) |shader| {
             const slangc, _ = slangCompileFile(b, b, shaderOf(b, p, shader), gpu, shader, engine_parts) orelse return;
             slangc.addArg("-reflection-json");
@@ -441,18 +441,18 @@ const Core = struct {
     }
 };
 
-fn extraModule(b: *std.Build, engine: *std.Build, core: Core, bagel: *std.Build.Module, p: Package) *std.Build.Module {
-    const module = b.createModule(.{ .root_source_file = extraFile(engine, p), .target = core.math.resolved_target, .imports = &.{.{ .name = "bagel", .module = bagel }} });
+fn drawingModule(b: *std.Build, engine: *std.Build, core: Core, bagel: *std.Build.Module, p: Package) *std.Build.Module {
+    const module = b.createModule(.{ .root_source_file = drawingFile(engine, p), .target = core.math.resolved_target, .imports = &.{.{ .name = "bagel", .module = bagel }} });
     core.into(module);
     return module;
 }
 
-fn extraFile(engine: *std.Build, p: Package) std.Build.LazyPath {
+fn drawingFile(engine: *std.Build, p: Package) std.Build.LazyPath {
     return p.file orelse engine.path(engine.fmt("extras/{s}/{s}.zig", .{ p.module, p.module }));
 }
 
 fn shaderOf(engine: *std.Build, p: Package, shader: parts.Shader) std.Build.LazyPath {
-    return extraFile(engine, p).dirname().path(engine, engine.fmt("{s}.slang", .{shader.name}));
+    return drawingFile(engine, p).dirname().path(engine, engine.fmt("{s}.slang", .{shader.name}));
 }
 
 fn lightModule(b: *std.Build, engine: *std.Build) *std.Build.Module {
@@ -734,8 +734,8 @@ fn stepsModule(b: *std.Build, engine: *std.Build, core: Core, bagel: *std.Build.
     for (game.use) |p| {
         if (p.part.shades() or left_out.contains(p.module)) continue;
         if (list.import_table.get(p.module) == null) {
-            const made = if (p.part == .extra)
-                extraModule(b, engine, core, bagel, p)
+            const made = if (p.part.draws())
+                drawingModule(b, engine, core, bagel, p)
             else if (p.make) |make|
                 (if (kit.gpu == .webgpu) null else make(b, kit)) orelse {
                     left_out.put(b.allocator, p.module, {}) catch @panic("OOM");
@@ -765,7 +765,7 @@ fn addShaders(b: *std.Build, engine: *std.Build.Dependency, bagel: *std.Build.Mo
         _, const out = slangCompile(b, engine.builder, v.name, gpu, v, chosen) orelse return;
         addShader(b, bagel, loose_files, b.fmt("{s}{s}", .{ v.name, v.suffix }), out);
     }
-    for (use) |p| if (p.part == .extra) for (p.shaders) |shader| {
+    for (use) |p| if (p.part.draws()) for (p.shaders) |shader| {
         if (shader.only) |only| if (only != gpu) continue;
         const both = [_]parts.Shader{ shader, guided(b, shader) };
         for (both[0..if (raw and gpu == .vulkan and shader.raw) 2 else 1]) |v| {
@@ -850,7 +850,7 @@ fn addImports(engine: *std.Build, slangc: *std.Build.Step.Run, file: std.Build.L
 
 fn follow(engine: *std.Build, slangc: *std.Build.Step.Run, from: std.Build.LazyPath, name: []const u8) void {
     const owner = from.src_path.owner;
-    const beside = owner.pathJoin(&.{ std.fs.path.dirname(from.src_path.sub_path).?, name });
+    const beside = owner.pathJoin(&.{ std.fs.path.dirname(from.src_path.sub_path) orelse "", name });
     const found = if (owner.root.root_dir.handle.access(owner.graph.io, owner.pathJoin(&.{ owner.root.sub_path, beside }), .{})) owner.path(beside) else |_| engine.path(engine.fmt("shaders/{s}", .{name}));
     slangc.addFileInput(found);
     addImports(engine, slangc, found);
@@ -929,7 +929,7 @@ fn entryModule(
         .imports = &.{.{ .name = "bagel", .module = bagel }},
     });
     for (game.data) |d| game_module.addImport(d.name, b.createModule(.{ .root_source_file = d.file }));
-    for (game.use) |p| if (p.part == .extra) game_module.addImport(p.module, packages.import_table.get(p.module).?);
+    for (game.use) |p| if (p.part.draws()) game_module.addImport(p.module, packages.import_table.get(p.module).?);
 
     return b.createModule(.{
         .root_source_file = engine.path(entry),
