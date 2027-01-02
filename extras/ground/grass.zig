@@ -90,7 +90,7 @@ pub const Grass = struct {
     id_group: gpu.BindGroup,
     bound: ?struct { draw: gpu.BindGroup, light: gpu.BindGroup } = null,
     view_buffer: gpu.Buffer,
-    contact: ?struct { texture: gpu.Texture, size: [2]u32, group: gpu.BindGroup } = null,
+    contact: ?struct { texture: gpu.Texture, renewed: u32, group: gpu.BindGroup } = null,
     tiles: std.ArrayList(Tile),
     picked: u32 = 0,
     read: bool = false,
@@ -410,10 +410,10 @@ pub const Grass = struct {
     pub fn drawContact(g: *Grass, s: *const bagel.Stage, t: *terrain.Terrain, seen: bagel.Seen) !void {
         const d = s.device;
         const size = s.size;
-        if (g.contact == null or !std.meta.eql(g.contact.?.size, size)) {
+        if (g.contact == null or g.contact.?.renewed != s.renewed) {
             if (g.contact) |c| d.destroyTexture(c.texture);
             const texture = try d.createTexture(.{ .width = (size[0] + 1) / 2, .height = (size[1] + 1) / 2, .format = .rgba8_unorm, .usage = .{ .render_target = true, .sampled = true } });
-            g.contact = .{ .texture = texture, .size = size, .group = try d.createBindGroup(g.contact_pipeline, &.{ .{ .buffer = g.view_buffer }, .{ .buffer = g.params_buffer }, .{ .texture = seen.depth }, .{ .texture = seen.ids } }) };
+            g.contact = .{ .texture = texture, .renewed = s.renewed, .group = try d.createBindGroup(g.contact_pipeline, &.{ .{ .buffer = g.view_buffer }, .{ .buffer = g.params_buffer }, .{ .texture = seen.depth }, .{ .texture = seen.ids } }) };
             g.bound = null;
         }
         t.setContact(d, g.contact.?.texture);
