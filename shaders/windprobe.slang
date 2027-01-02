@@ -25,13 +25,14 @@ float apart(Wind w, float4 r, float3 m, Feet feet) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void cs_main(uint3 id : SV_DispatchThreadID) {
-    float4 r = 0;
-    r[id.x % 3] = 1;
+    bool low = id.x % 4 == 3;
+    float4 r = low ? float4(125, 1, 0, 0) : 0;
+    if (!low) r[id.x % 4] = 1;
     float3 most = 0;
     for (uint n = 0; n < 512; n++) {
         float x[11];
         for (uint k = 0; k < 11; k++) x[k] = hash01(uint2(id.x, n), k);
-        float3 m = float3(16 * x[0] - 8, 0.5 + 14.5 * x[1], 16 * x[2] - 8);
+        float3 m = float3(16 * x[0] - 8, 0.5 + 14.5 * x[1], 16 * x[2] - 8) * (low ? 0.1 : 1);
         uint2 kind = uint2(id.x + n, n / 4) & 3;
         Feet feet = { m + 0.1 * (float3(x[4], x[5], x[3]) - 0.5), float4(m + float3(x[3], x[4], x[5]) - 0.5, LIMB_LONG[kind.x]),
             (n & 1) != 0 ? 0 : float4(m + 4 * (float3(x[5], x[3], x[4]) - 0.5), LIMB_LONG[kind.y]), uint3(n + 1, 3 * n, 7 * n), kind, (n & 1) != 0 };

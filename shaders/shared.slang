@@ -532,14 +532,19 @@ static const float LIMB_STREAM = 0.6;
 static const float LULL = 0.15;
 static const float PUFFS = 1.7;
 static const float LIMP = 30;
+static const float FRONDS = 1.7;
+static const float FROND_WAVES = 6;
 /// 2.55 L^-0.59 a second for a limb of L metres (Habel et al. 2009).
 static const float4 LIMB_LONG = float4(0.6, 1.5, 3, 6);
+static const float FROND_OFTEN = 3.3;
 static const float LIMB_USUAL = 0.667;
 static const float4 LIMB_GIVES = float4(0.09, 0.35, 0.92, 1.15);
 static const float4 LIMB_BEAT = float4(2, 1.7, 1.15, 0.75);
 static const float LEAN_MOST = 2.08;
 static const float BOB_MOST = 1.5;
 static const float BRANCH_MOST = (1.6 * LIMB_GIVES.w + 1.66 * LIMB_SWAY + WANDERS * TWIG) * BRANCH;
+static const float LIMP_MOST = 3.3;
+static const float FRONDS_MOST = FRONDS * BRANCH * LIMB_SWAY * 1.4 * 1.733;
 static const float TILT_BEND = 4 * BEND / GUST_HEIGHT * LEAN_MOST;
 static const float TILT_BRANCH = WANDERS * BRANCH * (2 * LIMB_SWAY / BRANCH_REACH + 2);
 
@@ -605,15 +610,17 @@ float cyclesOf(float often, uint seed) {
 }
 
 static const uint BEATS = 512;
-static const uint BEAT_KINDS = 8;
+static const uint BEAT_KINDS = 10;
+static const uint FROND_BEATS = 8;
 
 float4 beatOf(Wind w, uint kind, uint i) {
-    uint seed = windHash((kind < 4 ? kind : kind & 6) * BEATS + i + 1);
+    uint seed = windHash((kind < 4 ? kind : kind & 14) * BEATS + i + 1);
     if (kind < 4) {
         float cycles = cyclesOf(LIMB_BEAT[kind], seed);
         return float4(wander(w, cycles, seed, BOUGH_UNREST), wander(w, cycles, windHash(seed)).x);
     }
     bool guessed = kind >= 6, turned = (kind & 1) != 0;
+    if (kind >= FROND_BEATS) return float4(wander(w, cyclesOf(FROND_OFTEN, seed), turned ? windHash(seed) : seed, BOUGH_UNREST), 0);
     float often = (guessed ? 0.8 : 0.55) * (turned ? 1.1 : 1);
     return float4(roughly(w, cyclesOf(often, seed), turned ? windHash(seed) : seed, guessed ? UNREST : 0), 0);
 }
@@ -630,6 +637,10 @@ float grassPress(Wind w, float2 at, float own, float wide = 0) {
     float2 spot = 2 * float2(valueNoise(at / 5, 512), valueNoise(at / 5 + 77, 512)) - 1;
     float swell = saturate(0.5 + 0.7 * dot(spot, wander(w, 27, 1).xy) * (1 - smoothstep(1.5, 5, wide)));
     return (0.12 + 0.88 * gust) * (0.15 + 0.65 * swell + 0.15 * own);
+}
+
+float grassWave(Wind w, float2 at) {
+    return 3.2 * valueNoise((at - w.drift.xy * 0.5) / 2.5, 512) - 1.6;
 }
 
 static const float GRASS_PRESS = 0.27;
@@ -673,9 +684,9 @@ WindAt windAt(Wind w, float3 base, float bends) {
     a.lean = w.field.xz * push + float2(cos(turn) * sway.x - sin(turn) * sway.y, sin(turn) * sway.x + cos(turn) * sway.y);
     a.bob = min(0.15 + 1.1 * blow * blow, BOB_MOST);
     if (bends > LIMP) {
-        float2 own = wander(w, cyclesOf(1.4, a.seed), a.seed).xy;
-        float press = grassPress(w, base.xz, own.x);
-        a.lean = 1.5 * press * (w.field.xz + 0.25 * own.y * float2(w.field.z, -w.field.x));
+        float2 own = 0.45 * wander(w, cyclesOf(1.4, a.seed), a.seed).xy;
+        float press = grassPress(w, base.xz, grassWave(w, base.xz));
+        a.lean = 1.8 * press * ((1 + own.x) * w.field.xz + own.y * float2(w.field.z, -w.field.x));
     }
     return a;
 }
@@ -755,7 +766,7 @@ WindJoint windJoint(Wind w, StructuredBuffer<Instance> instances, WindAt a, floa
     j.limb *= shown(a, j.limb);
     if (r.y > 0) {
         uint seed = windHash(a.seed + 1);
-        uint kind = f.guessed ? 6 : 4;
+        uint kind = r.x > LIMP ? FROND_BEATS : (f.guessed ? 6 : 4);
         j.sway = beatIn(w, instances, kind, seed).xyz;
         j.turned = beatIn(w, instances, kind + 1, seed).xyz;
     }
@@ -814,6 +825,7 @@ float puffAt(float3 foot, float3 sway, float3 turned) {
 float3 windOffsetAt(Wind w, WindAt a, float4 r, WindJoint j, float3 m) {
     float h = max(m.y, 0.0);
     float3 o = windBend(a, r.x, h);
+    if (r.x > LIMP && j.limb > 0) o += (FRONDS * j.limb * length(a.lean) * given(r.x * a.s * bendAt(h), h)) * standingWave(FROND_WAVES * m, j.sway, j.turned);
     float strength = a.s * a.bob * smoothstep(0.0, 0.65, h);
     float3 across = float3(w.field.z, 0, -w.field.x);
     float3 along = float3(w.field.x, 0, w.field.z);
@@ -877,16 +889,18 @@ float3 voxelIn(Wind w, StructuredBuffer<Instance> instances, uint i, FarLevel l,
 }
 
 float windReach(float s, float4 mw, float top) {
-    float most = s * (mw.x + mw.y) * LEAN_MOST;
+    float lean = mw.x + mw.y > LIMP ? LIMP_MOST * (1 + FRONDS_MOST * mw.z) : LEAN_MOST;
+    float most = s * (mw.x + mw.y) * lean;
     float peak = clamp(top, 0, 2 * GUST_HEIGHT);
-    float ends = LEAN_MOST * given(s * (mw.x + mw.y) * bendAt(max(top, 0)), max(top, 0));
+    float ends = lean * given(s * (mw.x + mw.y) * bendAt(max(top, 0)), max(top, 0));
     return min(most * bendAt(max(top, 0)), ends) + min(dropAt(most * bendAt(peak), peak), 0.5 * ends * ends) + s * BOB_MOST * (mw.z * BRANCH_MOST + mw.w * FLUTTER);
 }
 
 static const float3 FASTEST = float3(2.8, 15, 2.2);
+static const float FASTEST_LIMP = 40;
 
 float windSpeed(float s, float4 r, float h) {
-    return s * (FASTEST.x * r.x * bendAt(h) + (FASTEST.y * r.y + FASTEST.z * r.z) * BRANCH);
+    return s * ((r.x > LIMP ? FASTEST_LIMP : FASTEST.x) * r.x * bendAt(h) + (FASTEST.y * r.y + FASTEST.z * r.z) * BRANCH);
 }
 
 float4 windSphere(WindAt a, float4 mw, float3 c, float r, float3 world) {
@@ -899,7 +913,8 @@ float4 windSphere(WindAt a, float4 mw, float3 c, float r, float3 world) {
     float most = mw.x + mw.y;
     float ends = l * given(most * a.s * bendAt(max(c.y + r, 0)), max(c.y + r, 0));
     float spread = min(most * (b_hi - b_lo) + mw.y * b_hi, ends) + min(most * most * dropAt(a.s * bendAt(peak) * l, peak), 0.5 * ends * ends);
-    if (mw.x - mw.y <= LIMP && most > LIMP) spread += 2 * LEAN_MOST * given(most * a.s * bendAt(max(c.y + r, 0)), max(c.y + r, 0));
+    if (mw.x - mw.y <= LIMP && most > LIMP) spread += 2 * LIMP_MOST * given(most * a.s * bendAt(max(c.y + r, 0)), max(c.y + r, 0));
+    if (most > LIMP) spread += FRONDS_MOST * mw.z * ends;
     return float4(world + moved, r + spread + a.s * a.bob * (mw.z * BRANCH_MOST + mw.w * FLUTTER));
 }
 
@@ -1030,8 +1045,7 @@ uint grassSway(Wind w, uint4 b) {
     float3 root = asfloat(b.xyz);
     float strength = w.field.y;
     if (strength <= 0) return 0;
-    float wave = 3.2 * valueNoise((root.xz - w.drift.xy * 0.5) / 2.5, 512) - 1.6;
-    return uint(saturate(strength * grassFlex(b) * grassPress(w, root.xz, wave) / GRASS_SWAY) * 255 + 0.5);
+    return uint(saturate(strength * grassFlex(b) * grassPress(w, root.xz, grassWave(w, root.xz)) / GRASS_SWAY) * 255 + 0.5);
 }
 
 // A stem gives way along the wind with each gust and swings across it at a rate of its own, whatever the wind's speed
@@ -1041,7 +1055,7 @@ float2 grassPush(Wind w, uint4 b, float sway) {
     float2 ragged = 0.3 * float2(share(blade, 0), share(blade, 10));
     float late = 0.1 * share(blade, 20);
     uint kind = bladeVariant(b.w);
-    float often = kind == BLADE_FLOWER || kind == BLADE_STALK ? 1.4 : 2.2;
+    float often = kind == BLADE_FLOWER || kind == BLADE_STALK ? 1.3 : 2.0;
     float2 swing = 0;
     for (uint i = 0; i < 2; i++) {
         int2 tuft = int2(floor(asfloat(b.xz) / TUFTS[i] + ragged));
@@ -1049,7 +1063,7 @@ float2 grassPush(Wind w, uint4 b, float sway) {
         float cycles = floor(64 * often * (0.65 + 0.6 * share(seed, 0)));
         swing += sin(2 * PI * frac(cycles * w.drift.z + float2(share(seed, 4), share(seed, 8)) + late));
     }
-    return sway * ((1 + 0.28 * swing.x) * w.field.xz + 0.32 * swing.y * float2(w.field.z, -w.field.x));
+    return sway * ((1 + 0.23 * swing.x) * w.field.xz + 0.27 * swing.y * float2(w.field.z, -w.field.x));
 }
 
 static const float GRASS_SHRINK = 0.25;

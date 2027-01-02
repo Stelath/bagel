@@ -362,16 +362,16 @@ pub const WindTest = struct {
             },
             .again_depths => self.backStill(apartOrTied(bytes, self.first, self.unculled_frame)),
             .speed => {
-                var most: [3]f32 = @splat(0);
-                var reach: [3]f32 = @splat(0);
+                var most: [4]f32 = @splat(0);
+                var reach: [4]f32 = @splat(0);
                 var apart: f32 = 0;
                 for (std.mem.bytesAsSlice([3]f32, bytes), 0..) |x, i| {
                     apart = @max(apart, x[2]);
-                    most[i % 3] = @max(most[i % 3], x[0]);
-                    reach[i % 3] = @max(reach[i % 3], x[1]);
+                    most[i % 4] = @max(most[i % 4], x[0]);
+                    reach[i % 4] = @max(reach[i % 4], x[1]);
                 }
-                self.report(std.mem.max(f32, &most) <= 1 and std.mem.min(f32, &most) >= 0.5, "wind (n7): the fastest of {d} points at {d} m/s, as shares of the bound the anti-aliasing takes: {d:.2} by the bend, {d:.2} by the boughs, {d:.2} by the leaves (0.5 to 1 allowed)", .{ probes * 512, strong, most[0], most[1], most[2] });
-                self.report(std.mem.max(f32, &reach) <= 1 and std.mem.min(f32, &reach) > 0, "wind (n8): the farthest any of them is moved, as shares of the bound culling takes: {d:.2} by the bend, {d:.2} by the boughs, {d:.2} by the leaves (at most 1 allowed)", .{ reach[0], reach[1], reach[2] });
+                self.report(std.mem.max(f32, &most) <= 1 and std.mem.min(f32, &most) >= 0.5, "wind (n7): the fastest of {d} points at {d} m/s, as shares of the bound the anti-aliasing takes: {d:.2} by the bend, {d:.2} by the boughs, {d:.2} by the leaves, {d:.2} of a low plant (0.5 to 1 allowed)", .{ probes * 512, strong, most[0], most[1], most[2], most[3] });
+                self.report(std.mem.max(f32, &reach) <= 1 and std.mem.min(f32, &reach) > 0, "wind (n8): the farthest any of them is moved, as shares of the bound culling takes: {d:.2} by the bend, {d:.2} by the boughs, {d:.2} by the leaves, {d:.2} of a low plant (at most 1 allowed)", .{ reach[0], reach[1], reach[2], reach[3] });
                 self.report(apart <= max_apart, "wind (n9): the farthest any of them stands from there by the winds that were worked out once a frame: {d:.6} m (at most {d} allowed)", .{ apart, max_apart });
                 self.step = .done;
             },

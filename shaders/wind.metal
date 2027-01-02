@@ -24,6 +24,10 @@ constant float LULL = 0.15f;
 constant float PUFFS = 1.7f;
 constant float BOB_MOST = 1.5f;
 constant float LIMP = 30.0f;
+constant float FRONDS = 1.7f;
+constant float FROND_WAVES = 6.0f;
+constant float FROND_OFTEN = 3.3f;
+constant uint FROND_BEATS = 8;
 constant float4 LIMB_LONG = float4(0.6, 1.5, 3, 6);
 constant float LIMB_USUAL = 0.667f;
 constant float4 LIMB_GIVES = float4(0.09, 0.35, 0.92, 1.15);
@@ -111,12 +115,13 @@ static inline float cyclesOf(float often, uint seed) {
 constant uint BEATS = 512;
 
 static inline float4 beatOf(Wind w, uint kind, uint i) {
-    uint seed = windHash((kind < 4 ? kind : kind & 6) * BEATS + i + 1);
+    uint seed = windHash((kind < 4 ? kind : kind & 14) * BEATS + i + 1);
     if (kind < 4) {
         float cycles = cyclesOf(LIMB_BEAT[kind], seed);
         return float4(wander(w, cycles, seed, BOUGH_UNREST), wander(w, cycles, windHash(seed)).x);
     }
     bool guessed = kind >= 6, turned = (kind & 1) != 0;
+    if (kind >= FROND_BEATS) return float4(wander(w, cyclesOf(FROND_OFTEN, seed), turned ? windHash(seed) : seed, BOUGH_UNREST), 0);
     float often = (guessed ? 0.8f : 0.55f) * (turned ? 1.1f : 1);
     return float4(roughly(w, cyclesOf(often, seed), turned ? windHash(seed) : seed, guessed ? UNREST : 0), 0);
 }
@@ -146,9 +151,10 @@ static inline WindAt windAt(Wind w, float3 base, float bends) {
     if (bends > LIMP) {
         float2 spot = 2 * float2(valueNoise(base.xz / 5, 512), valueNoise(base.xz / 5 + 77, 512)) - 1;
         float swell = saturate(0.5 + 0.7 * dot(spot, wander(w, 27, 1).xy));
-        float2 own = wander(w, cyclesOf(1.4, a.seed), a.seed).xy;
-        float press = (0.12 + 0.88 * gust) * (0.15 + 0.65 * swell + 0.15 * own.x);
-        a.lean = 1.5 * press * (w.field.xz + 0.25 * own.y * float2(w.field.z, -w.field.x));
+        float2 own = 0.45 * wander(w, cyclesOf(1.4, a.seed), a.seed).xy;
+        float wave = 3.2 * valueNoise((base.xz - w.drift.xy * 0.5) / 2.5, 512) - 1.6;
+        float press = (0.12 + 0.88 * gust) * (0.15 + 0.65 * swell + 0.15 * wave);
+        a.lean = 1.8 * press * ((1 + own.x) * w.field.xz + own.y * float2(w.field.z, -w.field.x));
     }
     return a;
 }
@@ -224,7 +230,7 @@ static inline WindJoint windJoint(Wind w, WindAt a, float4 r, float4 rotation, f
     j.limb *= shown(a, j.limb);
     if (r.y > 0) {
         uint seed = windHash(a.seed + 1);
-        uint kind = f.guessed ? 6 : 4;
+        uint kind = r.x > LIMP ? FROND_BEATS : (f.guessed ? 6 : 4);
         j.sway = beatOf(w, kind, seed % BEATS).xyz;
         j.turned = beatOf(w, kind + 1, seed % BEATS).xyz;
     }
@@ -269,6 +275,7 @@ static inline float3 windBend(WindAt a, float bends, float h) {
 static inline float3 windOffsetAt(Wind w, WindAt a, float4 r, WindJoint j, float3 m) {
     float h = max(m.y, 0.0);
     float3 o = windBend(a, r.x, h);
+    if (r.x > LIMP && j.limb > 0) o += (FRONDS * j.limb * length(a.lean) * given(r.x * a.s * bendAt(h), h)) * standingWave(FROND_WAVES * m, j.sway, j.turned);
     float strength = a.s * a.bob * smoothstep(0.0, 0.65, h);
     float3 across = float3(w.field.z, 0, -w.field.x);
     float3 along = float3(w.field.x, 0, w.field.z);
