@@ -24,8 +24,8 @@ pub const Wear = struct {
     /// The share of the scratches that run along `way`, which is in the mesh's own space.
     wiped: f32 = 0,
     way: [3]f32 = .{ 1, 0, 0 },
-    /// The share of the sun that an `Atmosphere.eclipse` leaves for the wear to catch.
-    uncovered: f32 = 0,
+    /// The share of the sun, by colour, that an `Atmosphere.eclipse` leaves for the wear to catch.
+    uncovered: [3]f32 = @splat(0),
 };
 
 /// A square sRGB picture on the pane: the colour is light it gives off, such as the mirror image of what the picture doesn't show, and alpha is dirt. `map` is where in it each vertex of the mesh lies.
@@ -195,7 +195,7 @@ pub const Layer = struct {
             .body = .{ glass.thickness * to.scale, glass.refraction, @floatFromInt(@intFromBool(glass.round)), 0 },
             .wear = .{ glass.wear.scratches, glass.wear.wiped, glass.wear.veil, if (glass.film) |f| f.light / bagel.light_unit else 0 },
             .wipe = @as([3]f32, math.normalize(glass.wear.way)) ++ .{0},
-            .open = .{ glass.open, glass.wear.uncovered, 0, 0 },
+            .open = .{glass.open} ++ glass.wear.uncovered,
         }));
         p.placed = p.box.at(to);
     }

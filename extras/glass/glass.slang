@@ -62,8 +62,8 @@ float3 behind(float2 at, float radius, float surface, float angle) {
     return count > 0 ? sum / count : scene.SampleLevel(sky_sampler, at / view.size, 0).rgb;
 }
 
-static const float SCRATCH_CELL = 0.012;
-static const uint SCRATCHES = 4;
+static const float SCRATCH_CELL = 0.02;
+static const uint SCRATCHES = 8;
 
 /// How much of a pixel scratches cover, and how much they throw towards the eye of a light straight behind them.
 /// A scratch keeps the share of a ray's way that runs along itself (Marschner et al., "Light Scattering from Human Hair Fibers", 2003).
@@ -82,13 +82,13 @@ float2 scratched(float3 p, float3 n, float3 past, float pixel) {
         if (hash01(key, own + 7) < piece.wear.y) way = piece.wipe.xyz + 0.12 * way;
         way = normalize(way - n * dot(way, n));
         off -= n * dot(off, n);
-        float long = dot(off, way), half = SCRATCH_CELL * (0.08 + 0.34 * hash01(key, own + 8));
+        float long = dot(off, way), half = SCRATCH_CELL * (0.15 + 0.27 * hash01(key, own + 8));
         if (abs(long) > half) continue;
         float3 side = cross(n, way);
         float bow = 20 * (hash01(key, own + 9) * 2 - 1);
         float across = (dot(off, side) - bow * long * long) / pixel;
         float deep = hash01(key, own + 10);
-        float cover = lerp(1.5e-5, 2e-4, deep * deep * deep * deep) / pixel * exp(-across * across) * (1 - long * long / (half * half));
+        float cover = lerp(5e-6, 6e-5, deep * deep * deep) / pixel * exp(-across * across) * (1 - long * long / (half * half));
         float along = dot(past, normalize(way + 2 * bow * long * side)) / 0.014;
         sum += cover * float2(1, exp(-along * along));
     }
@@ -102,13 +102,13 @@ float3 worn(float3 light, VsOut input, float3 n, float3 v, float nv) {
     float4 print = film.Sample(sky_sampler, input.map);
     float2 cut = piece.wear.x > 0 ? scratched(input.own, rotate(back, n), rotate(back, past), pixel) / max(nv, 0.3) : 0;
     uint cascade;
-    float3 sun = sky.sun_illuminance.rgb * sunVisibility(p, n, cascade) + sky.top_illuminance * piece.open.y;
+    float3 sun = sky.sun_illuminance.rgb * sunVisibility(p, n, cascade) + sky.top_illuminance * piece.open.yzw;
     float3 about = (skyIrradiance(n) + skyIrradiance(-n)) * (0.5 / PI);
     float from = dot(past, past);
     float lobe = 1 / (from + 0.01);
     float wiped = dot(past, rotate(piece.rotation, piece.wipe.xyz)) / 0.045;
     float veil = piece.wear.z * (1 + 6 * print.a);
-    float cover = saturate(cut.x + veil);
+    float cover = saturate(cut.x + piece.wear.z + print.a);
     float sent = 0.6 * cut.y * lobe + veil * (0.02 / (from + 0.0008) + piece.wear.y * 0.1 * exp(-wiped * wiped) / (from + 0.03));
     return light * (1 - cover) + cover * about + sent * sun + piece.wear.w * print.rgb;
 }

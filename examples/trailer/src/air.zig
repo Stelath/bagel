@@ -458,7 +458,7 @@ const Canopy = struct {
             .colour = splat(0.97),
             .thickness = 1e-5,
             .open = 0.05,
-            .wear = .{ .scratches = 0.9, .wiped = 0.45, .way = wiped, .veil = 0.03, .uncovered = 0.0016 },
+            .wear = .{ .scratches = 0.9, .wiped = 0.45, .way = wiped, .veil = 0.0045, .uncovered = .{ 0.0016, 0.0017, 0.0026 } },
             .film = .{ .texels = texels, .map = map, .light = 40 },
         }, &.{cabin});
     }
@@ -488,7 +488,7 @@ const Canopy = struct {
             const smear = 0.5 + 0.5 * stage.noise(along / 150, across / 11) * stage.noise(along / 330 + 9, across / 60) + 0.35 * stage.noise(along / 60, across / 4);
             const clouded = smooth(-0.3, 0.9, stage.noise(x / 260, y / 190) + 0.5 * stage.noise(x / 90 + 3, y / 70));
             const left = smooth(900, 200, x);
-            const dirt = std.math.clamp((0.10 + 0.5 * clouded) * smear * (0.35 + 0.9 * left + 0.8 * smooth(1500, 1800, x)), 0, 1);
+            const dirt = std.math.clamp(0.15 * (0.10 + 0.5 * clouded) * smear * (0.35 + 0.9 * left + 0.8 * smooth(1500, 1800, x)), 0, 1);
             inline for (0..3) |k| texels[4 * n + k] = @intFromFloat(255 * std.math.pow(f32, std.math.clamp(c[k], 0, 1), 1.0 / 2.2) + 0.5);
             texels[4 * n + 3] = @intFromFloat(255 * dirt);
         }
