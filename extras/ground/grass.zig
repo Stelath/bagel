@@ -26,7 +26,6 @@ pub const Params = extern struct {
     radius: f32,
     lod1: f32,
     lod2: f32,
-    wind: [4]f32 = @splat(0),
 };
 
 pub const Tile = extern struct { origin: [2]f32, first: u32, end: u32, bank: [4]f32 };
@@ -277,10 +276,9 @@ pub const Grass = struct {
         g.params.sun = .{ sun[0], sun[1], sun[2], for (g.params.layers) |l| {
             if (l.flowers[3] > 0) break 1;
         } else 0 };
-        g.params.wind = w.field;
         g.wind = w.field[1] > 0;
         if (g.wind and g.windy == null) g.windy = try makePipelines(d, "_wind");
-        if (g.on) g.pick(t, v, levels);
+        if (g.on) g.pick(t, v, w.field, levels);
         d.writeBuffer(g.params_buffer, 0, std.mem.asBytes(&g.params));
         if (g.tiles.items.len == 0) return;
         d.writeBuffer(g.tile_buffer, 0, std.mem.sliceAsBytes(g.tiles.items));
@@ -295,7 +293,7 @@ pub const Grass = struct {
         return first;
     }
 
-    fn pick(g: *Grass, t: *const terrain.Terrain, v: bagel.LodView, levels: *const format.StreamLevels) void {
+    fn pick(g: *Grass, t: *const terrain.Terrain, v: bagel.LodView, wind: [4]f32, levels: *const format.StreamLevels) void {
         const ground = t.selection.ground;
         const u = t.selection.uniform;
         const e = v.eye;
@@ -349,8 +347,8 @@ pub const Grass = struct {
                         const x = ox + 0.5 * tile_side;
                         const z = oz + 0.5 * tile_side;
                         for ([_]f32{ 2, 6, 10 }) |distance| {
-                            const wind_x = x - distance * g.params.wind[0];
-                            const wind_z = z - distance * g.params.wind[2];
+                            const wind_x = x - distance * wind[0];
+                            const wind_z = z - distance * wind[2];
                             const rise = ground.height(wind_x, wind_z) - ground.height(x, z);
                             const ridge = std.math.clamp(rise / distance, 0, 1);
                             const i: usize = @intFromFloat(std.math.clamp(@round((wind_x - u.origin) / u.map_spacing), 0, last));

@@ -34,7 +34,7 @@ VsOut vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     uint v = vid & 0xffff;
     uint index = grass.first[level] + iid * grass.batch + v / per;
     v %= per;
-    GrassBlade k = grassBlade(grass, blades[index], view.eye.xyz);
+    GrassBlade k = grassBlade(grass, view.wind, blades[index], view.eye.xyz);
     bool tip = v == 2 * s;
     float t = tip ? 1.0 : float(v / 2) / float(s);
     float side = tip ? 0.0 : ((v & 1) != 0 ? 1.0 : -1.0);
@@ -96,7 +96,7 @@ Shaded fs_main(VsOut input) : SV_Target {
 #ifndef RAW
     if (input.blade >= grass.first[1]) return shaded(input.lit);
 #endif
-    GrassBlade k = grassBlade(grass, blades[input.blade], view.eye.xyz);
+    GrassBlade k = grassBlade(grass, view.wind, blades[input.blade], view.eye.xyz);
     float3 face;
     grassAlong(k, input.t, face);
 #ifdef RAW

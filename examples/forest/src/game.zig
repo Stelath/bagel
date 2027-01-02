@@ -22,7 +22,7 @@ pub fn init(app: *bagel.App) !void {
         .{ .kind = "broadleaf", .mesh = "tree", .switch_px = fine, .wind = broad },
         .{ .kind = "conifer", .mesh = "conifer", .wind = .{ .wood = .{ .bend = 0.8, .branch = 0.7 }, .foliage = .{ .bend = 0.8, .branch = 0.7, .flutter = 0.5 } } },
         .{ .kind = "shrub", .mesh = "shrub", .wind = .{ .wood = .{ .bend = 6, .branch = 3 }, .foliage = .{ .bend = 6, .branch = 3, .flutter = 1.5 } } },
-        .{ .kind = "fern", .mesh = "fern", .minimum_px = 4, .wind = .{ .wood = .{ .bend = 6, .branch = 3 }, .foliage = .{ .bend = 6, .branch = 3, .flutter = 1.5 } } },
+        .{ .kind = "fern", .mesh = "fern", .minimum_px = 4, .wind = .{ .wood = .{ .limp = 0.35, .branch = 3 }, .foliage = .{ .limp = 0.35, .branch = 3, .flutter = 1.5 } } },
         .{ .kind = "stump", .mesh = "stump", .minimum_px = 4 },
         .{ .kind = "rock", .mesh = "rock", .switch_px = 1e-6, .minimum_px = 3.5 },
         .{ .kind = "beech", .mesh = "beech", .wind = broad },

@@ -15,7 +15,7 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     // Not `level`: SPIRV-Cross keeps the name, and in Metal it hides the sampling's `level()`.
     uint l = index < grass.first[2] ? 1 : 2;
     if (index >= grass.first[3] || index >= grass.first[l] + args[5 * l + 1] * grass.batch) return;
-    GrassBlade k = grassBlade(grass, blades[index], view.eye.xyz);
+    GrassBlade k = grassBlade(grass, view.wind, blades[index], view.eye.xyz);
     uint4 o = 0;
     if (k.height > 0) {
         float3 face;

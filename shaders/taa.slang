@@ -154,8 +154,8 @@ float4 windMotion(int2 p, float2 ndc, float d, out bool is_grass) {
         uint4 blade = blades[id & 0xfffff];
         float angle = bladeAngle(blade.w);
         float2 rest = float2(cos(angle), sin(angle)) * bladeBend(blade);
-        float2 now = taa.wind.field.xz * (float(blade.w >> 24) / 255 * GRASS_SWAY);
-        float2 old = taa.last_wind.field.xz * (float(grassSway(taa.last_wind, blade)) / 255 * GRASS_SWAY);
+        float2 now = grassPush(taa.wind, blade, float(blade.w >> 24) / 255 * GRASS_SWAY);
+        float2 old = grassPush(taa.last_wind, blade, float(grassSway(taa.last_wind, blade)) / 255 * GRASS_SWAY);
         float weight = float((id >> 20) & 63) / 63 * bladeHeight(blade.w);
         float3 offset = (bladeTip(rest, old) - bladeTip(rest, now)) * weight;
         return besides(offset * d);

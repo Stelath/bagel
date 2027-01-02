@@ -25,7 +25,7 @@ struct GrassBlade {
 #endif
 };
 
-GrassBlade grassBlade(Grass g, uint4 b, float3 eye) {
+GrassBlade grassBlade(Grass g, Wind w, uint4 b, float3 eye) {
     GrassBlade k;
     k.root = asfloat(b.xyz);
     k.height = bladeHeight(b.w);
@@ -52,8 +52,8 @@ GrassBlade grassBlade(Grass g, uint4 b, float3 eye) {
     }
 #ifdef WIND
     float sway = float(b.w >> 24) / 255.0 * GRASS_SWAY;
-    k.wind = g.wind.xz * sway;
-    k.sheen = grassSheen(sway / max(g.wind.y, 0.01) + GRASS_PRESS * (1 - grassFlex(b)), g.wind.y);
+    k.wind = grassPush(w, b, sway);
+    k.sheen = grassSheen(sway / max(w.field.y, 0.01) + GRASS_PRESS * (1 - grassFlex(b)), w.field.y);
 #endif
     return k;
 }
