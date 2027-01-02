@@ -492,8 +492,7 @@ const Reader = struct {
                 try r.note("ignored: {s} (vertex colours are not drawn)", .{name});
             } else if (std.mem.startsWith(u8, name, "TEXCOORD_")) {
                 try r.note("ignored: {s} (no texture reads it)", .{name});
-            } else if (std.mem.eql(u8, name, "_LEAF") or std.mem.eql(u8, name, "_TWIG") or std.mem.eql(u8, name, "_BOUGH")) {
-            } else if (std.mem.eql(u8, name, "TANGENT")) {
+            } else if (std.mem.eql(u8, name, "_LEAF") or std.mem.eql(u8, name, "_TWIG") or std.mem.eql(u8, name, "_BOUGH")) {} else if (std.mem.eql(u8, name, "TANGENT")) {
                 try r.note("ignored: TANGENT (normal maps take their frame from screen-space derivatives)", .{});
             } else if (name[0] == '_') {
                 try r.note("ignored: {s} (an application's own attribute)", .{name});
