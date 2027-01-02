@@ -621,11 +621,12 @@ void cs_rays(uint3 group : SV_GroupID, uint of : SV_GroupIndex) {
         h.light = packLight(light);
         brings = luminance(light) * takesIt;
     }
+    h.seen = f32tof16(dist);
     float total = 1;
     if (heldCount(o) != 0) {
         uint count = min(heldCount(o), HELD_MOST);
         float now = luminance(unpackLight(o.light)) * takes(n, leaf, normalize(o.at - p));
-        float change = handed(o, p, q);
+        float change = handed(o, heldFrom(h, gp), q);
         float w = now * o.weight * change * float(count);
         sum += w;
         if (change > 0 || o.weight <= 0) total += float(count);
@@ -637,7 +638,7 @@ void cs_rays(uint3 group : SV_GroupID, uint of : SV_GroupIndex) {
         }
     }
     h.weight = brings > 0 ? sum / (total * brings) : 0;
-    h.seen = f32tof16(dist) | uint(total) * worth << 16 | (leaf ? 1u << 24 : 0) | min(uint(age + 0.5) + worth, LIGHT_FRAMES) << 25;
+    h.seen |= uint(total) * worth << 16 | (leaf ? 1u << 24 : 0) | min(uint(age + 0.5) + worth, LIGHT_FRAMES) << 25;
     h.from = packWay(n);
     holding[heldAt(slot, gp)] = h;
 }
