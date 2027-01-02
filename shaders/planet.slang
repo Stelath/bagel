@@ -25,7 +25,7 @@ SamplerState volume_sampler;
 Texture3D<float4> maps;
 
 static const float MAP_SIDE = 1024;
-static const uint MAP_LEVELS = 5;
+static const uint MAP_LEVELS = 6;
 
 float4 billowed(float3 p, float size) {
     float3 q = float3(dot(p, float3(0.36, 0.48, -0.8)), dot(p, float3(-0.8, 0.6, 0)), dot(p, float3(0.48, 0.64, 0.6)));

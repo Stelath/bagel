@@ -138,13 +138,13 @@ fn laid(s: *const Stage, t: f32, turn: math.Quat, strokes: []const Stroke) ![]co
 }
 
 const overcast = clouds: {
-    const sheet = [4]f32{ 8, 16, 0, 0 };
-    const rolls = [4]f32{ 2, 12, 6, 0 };
-    const grains = [4]f32{ 2.2, 0, 0, 0 };
-    const heaps = [4]f32{ 1.5, 0, 0, 0 };
-    const few = [4]f32{ 0.6, 0, 0, 0 };
-    const clear = [4]f32{ -12, 0, 0, 0 };
-    const ice = [4]f32{ 0, 0, 0, 1.6 };
+    const sheet = [4]f32{ 8, 80, 0, 0 };
+    const rolls = [4]f32{ 4, 80, 60, 0 };
+    const grains = [4]f32{ 4.2, 0, 0, 0 };
+    const heaps = [4]f32{ 3.7, 0, 0, 0 };
+    const few = [4]f32{ 2.9, 0, 0, 0 };
+    const clear = [4]f32{ -7, 0, 0, 0 };
+    const ice = [4]f32{ 0, 0, 0, 2.6 };
     break :clouds [_]Stroke{
         .{ sheet, 745, 130, 900, 110, 45 },
         .{ sheet, 735, 200, 890, 190, 50 },
@@ -152,7 +152,6 @@ const overcast = clouds: {
         .{ sheet, 890, 60, 925, 90, 28 },
         .{ sheet, 720, 330, 810, 360, 28 },
         .{ sheet, 850, 365, 915, 385, 12 },
-        .{ clear, 745, 112, 790, 128, 6 },
         .{ grains, 965, 90, 965, 230, 25 },
         .{ heaps, 900, 270, 1000, 250, 20 },
 
@@ -171,80 +170,63 @@ const overcast = clouds: {
         .{ grains, 670, 20, 750, 45, 22 },
 
         .{ rolls, 70, 20, 380, 320, 85 },
-        .{ rolls, 250, 110, 430, 250, 55 },
         .{ rolls, 400, 200, 640, 330, 55 },
-        .{ sheet, 90, 40, 330, 260, 24 },
         .{ sheet, 110, 140, 260, 245, 14 },
         .{ sheet, 260, 245, 420, 370, 14 },
         .{ sheet, 190, 250, 330, 340, 30 },
         .{ clear, 240, 60, 290, 90, 11 },
-        .{ clear, 335, 155, 395, 205, 6 },
-        .{ clear, 105, 155, 200, 205, 5 },
-        .{ clear, 350, 300, 430, 375, 6 },
-        .{ clear, 430, 375, 560, 455, 11 },
+        .{ clear, 420, 370, 560, 455, 8 },
 
         .{ rolls, 420, 310, 560, 395, 24 },
         .{ rolls, 560, 395, 760, 450, 28 },
-        .{ rolls, 560, 340, 700, 390, 25 },
         .{ rolls, 600, 260, 700, 310, 40 },
         .{ sheet, 430, 300, 480, 350, 10 },
         .{ sheet, 560, 395, 740, 440, 9 },
         .{ sheet, 805, 468, 860, 492, 11 },
         .{ sheet, 880, 440, 905, 500, 7 },
 
-        .{ sheet, 210, 390, 480, 490, 60 },
-        .{ sheet, 480, 490, 780, 585, 42 },
-        .{ sheet, 690, 510, 860, 590, 25 },
-        .{ sheet, 870, 590, 1030, 640, 16 },
-        .{ grains, 680, 610, 1000, 730, 50 },
-        .{ grains, 1000, 680, 1300, 780, 40 },
-        .{ rolls, 900, 690, 1250, 800, 22 },
+        .{ sheet, 210, 390, 480, 490, 50 },
+        .{ sheet, 480, 490, 780, 585, 36 },
+        .{ sheet, 690, 510, 860, 590, 22 },
+        .{ sheet, 870, 590, 1030, 640, 14 },
+        .{ grains, 640, 600, 1000, 730, 70 },
+        .{ grains, 1000, 700, 1350, 800, 55 },
+        .{ grains, 820, 440, 900, 520, 30 },
 
-        .{ heaps, 930, 500, 1020, 545, 30 },
-        .{ sheet, 975, 405, 985, 435, 5 },
-        .{ sheet, 985, 435, 1040, 452, 5 },
-        .{ heaps, 1060, 405, 1160, 440, 22 },
-        .{ grains, 1160, 445, 1240, 485, 20 },
-        .{ heaps, 1230, 395, 1290, 365, 12 },
-        .{ heaps, 1065, 440, 1150, 560, 12 },
-        .{ heaps, 1190, 490, 1220, 570, 12 },
-        .{ heaps, 1300, 500, 1430, 585, 18 },
-        .{ heaps, 960, 560, 1040, 600, 18 },
-        .{ heaps, 1160, 620, 1300, 670, 25 },
+        .{ heaps, 950, 500, 1030, 550, 42 },
+        .{ rolls, 975, 405, 1040, 452, 9 },
+        .{ heaps, 1070, 410, 1280, 440, 45 },
+        .{ few, 1230, 395, 1290, 365, 22 },
+        .{ heaps, 1080, 470, 1220, 600, 32 },
+        .{ heaps, 1290, 490, 1450, 590, 30 },
+        .{ few, 1150, 610, 1350, 660, 45 },
+        .{ few, 1000, 300, 1030, 360, 14 },
 
-        .{ grains, 1075, 0, 1110, 30, 12 },
-        .{ heaps, 1120, 40, 1360, 45, 34 },
-        .{ heaps, 1240, 60, 1290, 120, 9 },
-        .{ heaps, 1045, 195, 1080, 165, 9 },
-        .{ heaps, 1580, 480, 1900, 480, 50 },
-        .{ heaps, 1550, 560, 1910, 620, 60 },
-        .{ grains, 1520, 690, 1575, 700, 12 },
-        .{ grains, 1710, 705, 1760, 700, 12 },
-        .{ heaps, 1780, 700, 1900, 790, 35 },
-        .{ few, 1480, 250, 1700, 260, 45 },
-        .{ few, 1650, 90, 1760, 190, 50 },
-        .{ heaps, 1795, 300, 1860, 305, 14 },
+        .{ heaps, 1080, 5, 1370, 45, 42 },
+        .{ heaps, 1240, 70, 1295, 120, 18 },
+        .{ heaps, 1045, 195, 1080, 165, 14 },
+        .{ heaps, 1570, 460, 1900, 480, 55 },
+        .{ heaps, 1540, 570, 1900, 600, 65 },
+        .{ heaps, 1530, 690, 1900, 740, 55 },
+        .{ few, 1480, 240, 1700, 220, 75 },
+        .{ few, 1640, 70, 1800, 180, 80 },
+        .{ heaps, 1790, 295, 1870, 305, 25 },
 
-        .{ sheet, 1305, 722, 1400, 775, 4 },
-        .{ sheet, 1400, 775, 1490, 795, 3 },
-        .{ heaps, 1430, 750, 1660, 810, 25 },
-        .{ grains, 1560, 860, 1720, 865, 14 },
-        .{ grains, 1690, 825, 1800, 852, 8 },
-        .{ few, 1750, 890, 1900, 930, 20 },
+        .{ heaps, 1310, 725, 1660, 810, 24 },
+        .{ heaps, 1560, 850, 1900, 930, 32 },
+        .{ rolls, 1700, 825, 1900, 870, 8 },
 
         .{ clear, 1180, 290, 1380, 290, 45 },
         .{ clear, 1440, 120, 1500, 380, 35 },
         .{ clear, 570, 55, 600, 90, 20 },
         .{ clear, 600, 210, 640, 235, 12 },
-        .{ clear, 640, 690, 1000, 805, 9 },
-        .{ clear, 1000, 805, 1400, 880, 13 },
 
-        .{ sheet, 1450, 930, 1900, 1010, 50 },
-        .{ sheet, 1100, 930, 1500, 1060, 40 },
-        .{ sheet, 210, 540, 700, 770, 45 },
-        .{ sheet, 700, 770, 1100, 920, 30 },
-        .{ ice, 300, 600, 750, 780, 60 },
-        .{ ice, 750, 780, 1250, 970, 60 },
+        .{ sheet, 1450, 950, 1900, 1020, 40 },
+        .{ sheet, 1150, 960, 1500, 1070, 35 },
+        .{ sheet, 210, 500, 650, 660, 30 },
+        .{ ice, 300, 590, 750, 770, 70 },
+        .{ ice, 750, 770, 1250, 950, 60 },
+        .{ ice, 1250, 950, 1700, 1070, 50 },
     };
 };
 
@@ -258,7 +240,7 @@ pub fn orbit(s: *Stage) !void {
     s.turns = &.{};
     s.keys = &.{.{ .pitch = -24.33, .roll = 156.5 }};
     s.sun(19.2, 0.3, .clear);
-    s.environment.exposure = 13.61;
+    s.environment.exposure = 12.89;
     const air = &s.environment.atmosphere;
     air.* = .measured;
     air.mie_scattering = 7e-5;
@@ -267,18 +249,19 @@ pub fn orbit(s: *Stage) !void {
     air.mie_anisotropy = 0.75;
     air.high_haze = 6e-7;
     s.environment.tone_curve = .aces;
-    s.environment.grade = .{ .white = .{ 0.959, 1, 1.166 }, .mix = .{ .{ 1.3, -0.2, -0.1 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } }, .slope = splat(1.084), .offset = .{ 0.002, 0.010, -0.012 }, .power = splat(0.666), .saturation = 0.8 };
+    s.environment.grade = .{ .white = .{ 1.016, 1, 0.9919 }, .mix = .{ .{ 1.263, -0.2175, -0.08889 }, .{ 0.007496, 0.9986, -0.01313 }, .{ 0.07758, 0.02919, 0.9765 } }, .slope = .{ 0.9996, 1.006, 1.004 }, .offset = .{ 0.0004001, 0.01052, -0.01363 }, .power = .{ 0.9413, 0.9489, 0.963 }, .saturation = 0.7392 };
     s.environment.lens.glare = 0;
-    s.environment.lens.vignette = 0.55;
+    s.environment.lens.vignette = 0.1457;
     s.environment.lens.softness = 3;
     s.environment.lens.corner_softness = 3;
     s.environment.ground_albedo = .{ 0.2, 0.24, 0.3 };
     s.environment.planet = .{
         .altitude = 165_000,
         .turn = .{ 0.51307, -0.03559, -0.37396, -0.77178 },
-        .weather = .{ .cloud_cover = 0.25, .cloud_height = 2000, .cloud_thickness = 4000, .cloud_depth = 92, .cirrus = 0.004, .cirrus_cover = 0.3, .wind_speed = 7.5 },
+        .weather = .{ .cloud_cover = -0.8, .cloud_height = 2000, .cloud_thickness = 4000, .cloud_depth = 92, .cirrus = 0.004, .cirrus_cover = 0.3, .wind_speed = 7.5 },
         .stillness = 0.5,
         .wander = 0.2,
+        .whirl = .{ -0.617, 0.185, -0.765 },
     };
     const planet = &s.environment.planet.?;
     const held = heldBefore(s);
@@ -286,7 +269,6 @@ pub fn orbit(s: *Stage) !void {
     for (seen, 0..) |*turn, i| turn.* = about(.{ 0.000492, 0.002729, 0.000969 }, held + @as(f32, @floatFromInt(i)));
     s.turns = seen;
     planet.turn = math.product(planet.turn, about(orbiting, held));
-    planet.blows = math.rotate(planet.turn, math.rotate(turned(-70, 0, 0), .{ 0, 0, -1 }));
     planet.fronts = try laid(s, 150 - held, math.product(planet.turn, about(orbiting, 150 - held)), &overcast);
     s.move = struct {
         fn move(st: *Stage, t: f32) !void {

@@ -286,7 +286,7 @@ pub const Planet = struct {
     cirrus_height: f32 = 10_000,
     stillness: f32 = 0.5,
     wander: f32 = 1,
-    blows: [3]f32 = @splat(0),
+    whirl: [3]f32 = @splat(0),
     sea: Vec3 = .{ 0.003, 0.018, 0.05 },
     fronts: []const Front = &.{},
     pane: struct { towards: Vec3 = .{ 0, 0, -1 }, wide: f32 = 0.06, light: Vec3 = @splat(0) } = .{},

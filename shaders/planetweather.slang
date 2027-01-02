@@ -1,7 +1,7 @@
 import shared;
 
 static const uint SIDE = 1024;
-static const uint LEVELS = 5;
+static const uint LEVELS = 6;
 static const uint FRONTS = 96;
 
 struct Stretch {
@@ -9,7 +9,7 @@ struct Stretch {
     float4 up;
     float4 ahead;
     float4 weather;
-    float4 blows;
+    float4 whirl;
     float4 places[FRONTS];
     float4 ends[FRONTS];
     float4 brings[FRONTS];
@@ -77,15 +77,15 @@ float3 stirs(float3 p, float longest, float cell, uint salt) {
 }
 
 float3 windAt(float3 n, uint salt) {
-    float3 blows = stretch.blows.xyz - n * dot(n, stretch.blows.xyz);
-    if (dot(blows, blows) > 1e-6) return normalize(blows);
+    float3 round = cross(stretch.whirl.xyz, n);
+    if (any(round != 0)) return normalize(round);
     float3 east = normalize(cross(float3(0, 1, 0.2), n) + 1e-4), north = cross(n, east);
     float turn = 1.1 * bumps(n * 5, salt) + (abs(n.y) < 0.45 ? PI + 0.5 * sign(n.y) : 0.3 * sign(n.y));
     return east * cos(turn) + north * sin(turn);
 }
 
 float drawn(float3 p, float longest, float ratio, bool crests, float cell, uint salt) {
-    const float size = 700;
+    const float size = 300;
     float3 u = p / size;
     int3 low = int3(floor(u));
     float3 share = smoothstep(0, 1, u - low);
@@ -156,7 +156,7 @@ void make(uint3 at) {
         float3 from = stretch.places[i].xyz * ground, way = stretch.ends[i].xyz * ground - from;
         float3 near = from + way * saturate(dot(p - from, way) / max(dot(way, way), 1e-6));
         float away = distance(p, normalize(near) * ground) / stretch.places[i].w;
-        brought += stretch.brings[i] * exp(-away * away * away * away);
+        brought += stretch.brings[i] * exp(-1.5 * away * away);
     }
     float wander = stretch.weather.w;
     p = carried(p, 0.55 * wander, 1200, 4, cell, 710);
@@ -180,10 +180,10 @@ void make(uint3 at) {
     float e = seams(p + 4 * stirs(p, 32, cell, 420), 32, 0, 500);
     float rings = seams(p + 5 * stirs(p, 45, cell, 440), 45, 18, 520);
     float lanes = drawn(p, 9, 6, false, cell, 840);
-    float x_closed = 1.3 + 1.1 * waves(p, 140, max(cell, 10), 460) + 0.2 * waves(p, 30, max(cell, 3), 400) + 0.1 * lanes + 0.8 * min(damp, 1.5);
+    float x_closed = 1.3 + 0.5 * (waves(p, 140, max(cell, 10), 460) + torn + lanes) * lerp(1, 0.4, saturate(damp / 2.5)) + 0.8 * min(damp, 2.5);
     float x_open = lerp(1.1, -0.5, within(0.03, 0.3, e + 0.08 * torn)) * exp(0.5 * middling) + 0.5 * damp + 2 * min(damp + 0.3, 0);
     float x_gravel = 1.6 * (1 - within(0, 0.4, rings + 0.05 * torn)) + 0.55 * torn - 2.3 + damp + 1.7 * gathered;
-    float x_streets = 0.55 * waves(p, 120, cell, 470) + 0.6 * drawn(p, 22, 6, false, cell, 800) + 0.6 * lanes + 0.5 + 0.8 * min(damp, 1.5);
+    float x_streets = 0.35 * waves(p, 120, cell, 470) + 0.6 * drawn(p, 22, 6, false, cell, 800) + 0.6 * lanes + 0.5 + 0.8 * min(damp, 1.2);
     float x_sugar = 0.45 * drawn(p, 50, 3, false, cell, 480) - 1.6 + damp + 1.7 * gathered;
     float big = waves(p, 110, cell, 540) + damp;
     float x_flowers = max(1.3 * within(0.6, 1.5, big + 0.15 * torn) * exp(0.5 * middling), x_sugar - 0.4);
@@ -191,14 +191,14 @@ void make(uint3 at) {
 
     float x = closed * x_closed + streets * x_streets + open * x_open + gravel * x_gravel + sugar * x_sugar + flowers * x_flowers;
     float heap = gravel + sugar;
-    float rough = closed * 0.03 + (open + streets) * 0.3 + heap * 0.65 + flowers * 0.2;
-    float full = (closed * 0.15 + streets * 0.2) * exp(0.15 * waves(p, 120, max(cell, 10), 580)) + (open * 0.2 + flowers * 0.25) * exp(0.45 * waves(p, 120, cell, 580)) + heap * 0.61;
-    float grows = closed * 0.1 + streets * 0.3 + (open + flowers) * 1.6 + heap * 0.6;
-    float relief = (0.026 - 0.020 * closed - 0.016 * streets) * exp(0.6 * waves(p, 200, cell, 560));
+    float rough = (closed + streets) * lerp(0.7, 0.25, saturate(x / 1.5)) + open * 0.3 + heap * 0.65 + flowers * 0.2;
+    float full = (closed * 0.17 + streets * 0.12) * exp(0.15 * waves(p, 120, max(cell, 10), 580)) + (open * 0.2 + flowers * 0.25) * exp(0.45 * waves(p, 120, cell, 580)) + heap * 0.3;
+    float grows = (closed + streets) * 2.2 + (open + flowers) * 1.6 + heap * 0.6;
+    float relief = (0.026 - 0.022 * closed - 0.016 * streets) * exp(0.6 * waves(p, 200, cell, 560));
 
-    float ripples = (closed + 0.5 * streets) * (0.012 * lanes + 0.006 * within(-0.5, 1, waves(p, 90, cell, 570)) * drawn(p, 4.5, 5, true, cell, 900));
+    float ripples = (closed + streets) * (0.03 * lanes + 0.005 * within(-0.5, 1, waves(p, 90, cell, 570)) * drawn(p, 4.5, 5, true, cell, 900));
 
-    float ice = 0.8 * drawn(here + 60 * stirs(here, 900, cell, 600), 22, 14, false, cell, 1000) + 0.35 * wander * waves(here, 900, cell, 660) + 0.6 * wet - 0.3 + brought.z;
+    float ice = 0.8 * drawn(here + 60 * stirs(here, 900, cell, 600), 40, 10, false, cell, 1000) + 0.35 * wander * waves(here, 900, cell, 660) + 0.6 * wet - 0.3 + brought.z;
 
     maps.Store(at, float4(x, rough, grows, full));
     maps.Store(at + uint3(0, 0, LEVELS), float4(ripples, heap, ice, relief));
