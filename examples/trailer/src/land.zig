@@ -469,7 +469,7 @@ pub fn gardenTrain(s: *Stage) !void {
         .{ .frame = 43, .at = .{ 0.032, 0.116, 0.178 }, .yaw = -8.16, .pitch = -2.48, .roll = -4.07 },
     };
     inline for (.{ "train_ground", "train_garden" }) |name| _ = try s.use(name, .ground, place.still);
-    try s.plant(&.{ .{ "garden_cover", "garden_cover_other" }, .{ "garden_fern", "garden_fern_other" }, .{ "meadow", "meadow_other" }, .{ "box_tree", "box_tree_other" }, .{ "oak_live", "oak_live_other" }, .{ "garden_cypress", "garden_cypress_other" }, .{ "garden_snag", "garden_snag_other" } }, &beds);
+    try s.plant(&.{ .{ "garden_cover", "garden_cover_other" }, .{ "garden_fern", "garden_fern_other" }, .{ "meadow", "meadow_other" }, .{ "garden_box", "garden_box_other" }, .{ "garden_oak", "garden_oak_other" }, .{ "garden_cypress", "garden_cypress_other" }, .{ "garden_snag", "garden_snag_other" } }, &beds);
     const engine = try s.model("train_engine") orelse return;
     try s.app.setFinish(engine, 4, .{ .glow = .{ 900, 560, 60 } });
     try s.app.setFinish(engine, 5, .{ .glow = .{ 24000, 15000, 4200 } });
@@ -478,8 +478,10 @@ pub fn gardenTrain(s: *Stage) !void {
     s.move = struct {
         fn move(st: *Stage, t: f32) !void {
             const nose = -0.262 + line.speed * t;
-            try st.put(st.movers[0], line.on(nose, 0.138, 0.434));
-            for (st.movers[1..5], 0..) |part, k| try st.put(part, line.on(nose - 0.549 - 0.859 * @as(f32, @floatFromInt(k)), 0.110, 0.724));
+            const early = @max(16 - t, 0);
+            const aside = V{ -0.00194, 0, 0.00079 } * splat(early * early / (early + 6));
+            try st.put(st.movers[0], line.on(nose, 0.138, 0.434, aside));
+            for (st.movers[1..5], 0..) |part, k| try st.put(part, line.on(nose - 0.549 - 0.859 * @as(f32, @floatFromInt(k)), 0.110, 0.724, aside));
         }
     }.move;
 }
@@ -495,10 +497,10 @@ const line = struct {
         return V{ -0.002 - bend + bend * @cos(a) + on_ * @sin(a), 0, -0.393 - bend * @sin(a) + on_ * @cos(a) };
     }
 
-    fn on(m: f32, front: f32, back: f32) bagel.Instance {
+    fn on(m: f32, front: f32, back: f32, aside: V) bagel.Instance {
         const a = at(m - front);
         const way = math.normalize(a - at(m - back));
-        return .{ .position = a + way * splat(front), .scale = 1, .rotation = turned(std.math.atan2(way[0], -way[2]) / std.math.rad_per_deg, 0, 0) };
+        return .{ .position = a + way * splat(front) + aside, .scale = 1, .rotation = turned(std.math.atan2(way[0], -way[2]) / std.math.rad_per_deg, 0, 0) };
     }
 };
 
