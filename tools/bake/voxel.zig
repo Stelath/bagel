@@ -216,7 +216,7 @@ const Sampler = struct {
         const z = normal[2];
         const values = [14]f32{ 1, albedo[0], albedo[1], albedo[2], w * x * x, w * y * y, w * z * z, w * x * y, w * x * z, w * y * z, o * x, o * y, o * z, roughness };
         const sum = &s.sums[((q[2] / mask_side) * s.side + q[1] / mask_side) * s.side + q[0] / mask_side];
-        for (sum, values) |*total, value| total.* += @intFromFloat(@round(weight * value));
+        for (sum, values) |*total, value| total.* += @intFromFloat(@round(w * weight * value));
     }
 
     fn cover(s: *Sampler, t: usize) void {
@@ -583,6 +583,29 @@ test "thin surfaces: an open two-sided leaf, not a closed box, even two-sided an
     for (two_sided) |*m| m.two_sided = 1;
     b.materials = two_sided;
     try testing.expectEqualSlices(bool, &.{ false, false }, try thinMaterials(gpa, b));
+}
+
+test "wood around a leaf: each counts for the area it shows, seen from all sides" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const wood = try box(gpa);
+    const green = try leaf(gpa);
+    var indices: [6]u32 = undefined;
+    for (&indices, green.indices) |*to, i| to.* = i + @as(u32, @intCast(wood.vertices.len));
+    const c: [4]f32 = .{ 0.2, 0.7, 0.1, 1 };
+    const mesh = try baked.readDetailed((try bake.bake(gpa, .{
+        .vertices = try std.mem.concat(gpa, baked.Vertex, &.{ wood.vertices, green.vertices }),
+        .indices = try std.mem.concat(gpa, u32, &.{ wood.indices, &indices }),
+        .triangle_materials = try std.mem.concat(gpa, u32, &.{ wood.triangle_materials, &.{ 2, 2 } }),
+        .materials = try std.mem.concat(gpa, baked.Material, &.{ wood.materials, &.{.{ .base_color_factor = c, .two_sided = 1 }} }),
+    })).blob);
+    const a = wood.materials[0].base_color_factor;
+    const b = wood.materials[1].base_color_factor;
+    const all = lookup(mesh, 4, .{ 0, 0, 0 }).?;
+    var albedo: [3]u8 = undefined;
+    for (&albedo, 0..) |*to, i| to.* = srgb8((0.5 * (1.62 * a[i] + 7.2 * b[i]) + 4 * c[i]) / 8.41);
+    try expectNear(albedo, all.albedo, 1);
 }
 
 test "the same bytes every time, on every machine" {
