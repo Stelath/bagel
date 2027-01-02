@@ -117,7 +117,7 @@ pub fn build(b: *std.Build) void {
     bagel.addGame(b, .{
         .name = "trailer",
         .root = b.path("src/game.zig"),
-        .use = if (model != null) &.{ snow, crew, bagel.varied, bagel.lamps, bagel.dust, bagel.haze, bagel.planet, bagel.plume, bagel.loose } else &.{ snow, bagel.varied, bagel.lamps, bagel.dust, bagel.haze, bagel.planet, bagel.plume, bagel.loose },
+        .use = if (model != null) &.{ snow, crew, bagel.varied, bagel.lamps, bagel.dust, bagel.haze, bagel.planet, bagel.plume, bagel.loose, bagel.water } else &.{ snow, bagel.varied, bagel.lamps, bagel.dust, bagel.haze, bagel.planet, bagel.plume, bagel.loose, bagel.water },
         .clashes = .{ .air = .stack, .surface = .last },
         .extras = .{ .wide_lens = true },
         .meshes = meshes.items,

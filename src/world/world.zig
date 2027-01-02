@@ -33,6 +33,7 @@ pub const World = struct {
     index: format.Index,
     ground: format.Ground,
     stream: []const format.StreamLine,
+    levels: format.StreamLevels,
     radius: f32,
     offsets: []const u32,
     dedicated: []const u32,
@@ -65,6 +66,7 @@ pub const World = struct {
         const a = w.arena.allocator();
         w.io = io;
         w.radius = radius;
+        w.levels = .empty;
         w.memory = null;
         w.worker = null;
         switch (source) {
@@ -147,6 +149,7 @@ pub const World = struct {
         };
         const gpa = w.arena.child_allocator;
         gpa.free(w.instances);
+        w.levels.deinit(gpa);
         w.ground.deinit(gpa);
         w.arena.deinit();
     }

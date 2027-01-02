@@ -50,7 +50,7 @@ pub const Between = struct {
                 return null;
             };
             if (self.copy == null) self.copy = try d.createRenderPipeline(.{
-                .module = try d.createShaderModule(@embedFile("shaders/watercopy")),
+                .module = try d.createShaderModule(@embedFile("shaders/copy")),
                 .vertex_entry = "vs_main",
                 .fragment_entry = "fs_main",
                 .color_format = format,

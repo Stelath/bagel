@@ -104,7 +104,7 @@ pub fn build(b: *std.Build) void {
     const tool = b.addExecutable(.{ .name = "world", .root_module = b.createModule(.{ .root_source_file = b.path("tools/world.zig"), .target = b.graph.host, .optimize = .ReleaseFast, .imports = imports }) });
     const run = b.addRunArtifact(tool);
     const world = run.addOutputDirectoryArg("world");
-    const water = run.addOutputFileArg("water");
+    const falls = run.addOutputFileArg("falls");
     var found: std.ArrayList(bagel.MeshSource) = .empty;
     if (assets) |root| for (meshes) |m| {
         const file = b.pathJoin(&.{ root, m.file });
@@ -178,5 +178,5 @@ pub fn build(b: *std.Build) void {
         set.height = .{ .cwd_relative = b.fmt("{s}Displacement.jpg", .{stem}) };
         set.max_texture_size = 2048;
     }
-    bagel.addGame(b, .{ .name = "places", .root = b.path("src/game.zig"), .use = &.{ bagel.nature, bagel.footsteps, bagel.marks }, .meshes = found.items, .baked = blobs, .ground = sets, .world = world, .data = &.{.{ .name = "water", .file = water }} });
+    bagel.addGame(b, .{ .name = "places", .root = b.path("src/game.zig"), .use = &.{ bagel.nature, bagel.footsteps, bagel.marks, bagel.water }, .meshes = found.items, .baked = blobs, .ground = sets, .world = world, .data = &.{.{ .name = "falls", .file = falls }} });
 }

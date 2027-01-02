@@ -25,7 +25,6 @@ const extra_tests = @import("extras.zig").tests;
 const TaaTest = @import("taatest.zig").TaaTest;
 const GiTest = @import("gitest.zig").GiTest;
 const RoomTest = @import("roomtest.zig").RoomTest;
-const WaterTest = @import("watertest.zig").WaterTest;
 const WeatherTest = @import("weathertest.zig").WeatherTest;
 const WindTest = @import("windtest.zig").WindTest;
 
@@ -236,7 +235,7 @@ const no_occlusion: shared.Culling = .{ .instances = false, .clusters = false };
 
 const Read = enum { none, buffer, pixels, ids, scene, probes };
 
-const turns = [_]type{ FarTest, GroundTest, ShadowTest, TaaTest, GrassTest, GiTest, RoomTest, WaterTest, WeatherTest, WindTest } ++ extra_tests ++ [_]type{WorldTest};
+const turns = [_]type{ FarTest, GroundTest, ShadowTest, TaaTest, GrassTest, GiTest, RoomTest, WeatherTest, WindTest } ++ extra_tests ++ [_]type{WorldTest};
 
 pub const SelfTest = struct {
     pub const frame_limit = 4000 + FarTest.frame_allowance + RoomTest.frame_allowance;

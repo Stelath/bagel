@@ -12,6 +12,8 @@ const baked = @import("baked");
 const grid = terrain.grid;
 const skyline_from = 2 * terrain.first_range;
 
+pub const Crowns = struct { horizons: gpu.Texture, look: gpu.Texture };
+
 pub const Canopy = struct {
     shape: gpu.Texture,
     look: gpu.Texture,

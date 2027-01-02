@@ -56,8 +56,8 @@ pub fn init(app: *bagel.App) !void {
             .{ .set = "pebbles", .map = "ground_pebbles", .excludes_grass = true, .relief = 0.054 },
         },
         .canopy = if (app.canopy) .{ .shape = "canopy_shape", .look = "canopy_look", .handover = handover } else null,
-        .water = .{ .absorption = .{ 0.9, 0.35, 0.25 }, .scattering = .{ 0.04, 0.05, 0.05 } },
     });
+    try app.extras().water.drawStreams(app, .{ .absorption = .{ 0.9, 0.35, 0.25 }, .scattering = .{ 0.04, 0.05, 0.05 } });
     app.environment.exposure_compensation = 0.72;
     app.environment.tone_curve = .agx_contrast;
     app.environment.weather.fog_base += world.index.low;

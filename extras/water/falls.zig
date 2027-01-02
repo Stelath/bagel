@@ -1,7 +1,7 @@
 const std = @import("std");
-const gpu = @import("../gpu.zig");
+const bagel = @import("bagel");
+const gpu = bagel.gpu;
 const math = @import("math");
-const lod = @import("lod.zig");
 const waterfall_paths = @import("world_format").waterfall_paths;
 const Pour = @import("live.zig").Pour;
 
@@ -95,13 +95,13 @@ pub const Falls = struct {
             d.writeBuffer(self.data, paths_at * 16 + i * @sizeOf(waterfall_paths.Paths), std.mem.asBytes(s.paths));
             box.* = boundsOf(s);
         }
-        self.deinit(d, allocator);
+        self.deinit(allocator);
         self.strands = streams;
         self.sheets = veils;
         self.bounds = bounds;
     }
 
-    pub fn init(d: *gpu.Device, allocator: std.mem.Allocator, strands: []const Strand, sheets: []const Sheet, comptime sky: anytype) !Falls {
+    pub fn init(d: *gpu.Device, allocator: std.mem.Allocator, strands: []const Strand, sheets: []const Sheet) !Falls {
         var self: Falls = .{
             .strands = &.{},
             .bounds = &.{},
@@ -116,7 +116,7 @@ pub const Falls = struct {
         self.data = try d.createBuffer(.{ .size = paths_at * 16 + max_strands * @sizeOf(waterfall_paths.Paths), .usage = .{ .storage = true, .copy_dst = true } });
         errdefer d.destroyBuffer(self.data);
         try self.set(d, allocator, strands, sheets);
-        errdefer self.deinit(d, allocator);
+        errdefer self.deinit(allocator);
         for (&self.pipelines, [_][]const u8{ @embedFile("shaders/falls"), @embedFile("shaders/falls_weather") }) |*p, code| {
             var desc: gpu.RenderPipelineDesc = .{
                 .module = try d.createShaderModule(code),
@@ -125,7 +125,7 @@ pub const Falls = struct {
                 .color_format = .rgba16_float,
                 .cull_mode = .back,
                 .blend = .over,
-                .bindings = &(own_bindings ++ sky),
+                .bindings = &(own_bindings ++ bagel.light_bindings),
             };
             p.sheet = try d.createRenderPipeline(desc);
             desc.cull_mode = .none;
@@ -145,24 +145,24 @@ pub const Falls = struct {
         return self;
     }
 
-    pub fn deinit(self: *Falls, _: *gpu.Device, allocator: std.mem.Allocator) void {
+    pub fn deinit(self: *Falls, allocator: std.mem.Allocator) void {
         allocator.free(self.strands);
         allocator.free(self.bounds);
         allocator.free(self.sheets);
     }
 
-    pub fn groups(self: *const Falls, d: *gpu.Device, view: gpu.Buffer, depth: gpu.Texture, sky: anytype) !Groups {
+    pub fn groups(self: *const Falls, d: *gpu.Device, view: gpu.Buffer, depth: gpu.Texture, light: bagel.Lighting) !Groups {
         const own = [_]gpu.Resource{ .{ .buffer = view }, .{ .buffer = self.uniform }, .{ .buffer = self.data }, .{ .texture = depth } };
         const p = self.pipelines[0];
         return .{
-            .sheet = try d.createBindGroup(p.sheet, &(own ++ sky)),
-            .haze = try d.createBindGroup(p.haze, &(own ++ sky)),
-            .drop = try d.createBindGroup(p.drop, &(own ++ sky)),
+            .sheet = try d.createBindGroup(p.sheet, &(own ++ light.resources())),
+            .haze = try d.createBindGroup(p.haze, &(own ++ light.resources())),
+            .drop = try d.createBindGroup(p.drop, &(own ++ light.resources())),
             .mark = try d.createBindGroup(self.mark, &own),
         };
     }
 
-    pub fn prepare(self: *Falls, d: *gpu.Device, v: lod.View, seconds: f64) bool {
+    pub fn prepare(self: *Falls, d: *gpu.Device, v: bagel.LodView, seconds: f64) bool {
         var data: [blocks_at + max_blocks][4]f32 = undefined;
         self.drops = 0;
         self.strand_count = 0;
@@ -261,5 +261,9 @@ test "far strands keep their water in fewer drops, and the box holds the paths" 
 }
 
 test "layouts match slangc's reflection" {
-    try @import("shared.zig").expectLayouts("falls", .{.{ Uniform, "falls" }});
+    inline for (.{ "metal", "spirv", "wgsl" }) |kind| {
+        const reflection = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, @embedFile("reflection/falls/" ++ kind), .{});
+        defer reflection.deinit();
+        try bagel.expectLayout(Uniform, reflection.value, "falls");
+    }
 }

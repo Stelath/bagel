@@ -254,6 +254,8 @@ pub const Selection = struct {
 
 pub const Marks = struct { squares: [2][4]f32 };
 
+pub const Ground = struct { uniform: gpu.Buffer, heights: gpu.Texture };
+
 pub const Terrain = struct {
     on: bool = true,
     selection: Selection,

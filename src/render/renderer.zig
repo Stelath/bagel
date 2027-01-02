@@ -45,6 +45,7 @@ pub fn Renderer(comptime Frame: type) type {
         pub fn setQuality(self: *Self, quality: Quality) void {
             self.quality = quality;
             try each(&self.steps, "setQuality", .{quality});
+            try each(&self.extras, "setQuality", .{quality});
         }
 
         pub fn step(self: *Self, comptime T: type) Found(T) {

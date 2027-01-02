@@ -26,7 +26,15 @@ pub const cloud_step = 0.5;
 const height_step = 0.01;
 const height_share = 0.1;
 
-pub const Tables = struct { texture: gpu.Texture };
+pub const Tables = struct {
+    uniform: gpu.Buffer,
+    texture: gpu.Texture,
+    sampler: gpu.Sampler,
+
+    pub fn resources(self: Tables) [bindings.len]gpu.Resource {
+        return .{ .{ .buffer = self.uniform }, .{ .texture = self.texture }, .{ .sampler = self.sampler } };
+    }
+};
 
 pub const Sky = struct {
     device: *gpu.Device,
@@ -107,11 +115,11 @@ pub const Sky = struct {
     }
 
     pub fn tables(self: *const Sky) Tables {
-        return .{ .texture = self.atlas };
+        return .{ .uniform = self.uniform, .texture = self.atlas, .sampler = self.sampler };
     }
 
     pub fn resources(self: *const Sky) [bindings.len]gpu.Resource {
-        return .{ .{ .buffer = self.uniform }, .{ .texture = self.atlas }, .{ .sampler = self.sampler } };
+        return self.tables().resources();
     }
 
     pub fn restart(self: *Sky, _: *gpu.Device) void {

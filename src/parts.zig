@@ -29,6 +29,8 @@ pub const Kit = struct { target: std.Build.ResolvedTarget, optimize: std.builtin
 
 pub const Shader = struct { name: []const u8, suffix: []const u8 = "", defines: []const []const u8 = &.{}, only: ?Gpu = null, raw: bool = false };
 
+pub const Made = struct { name: []const u8, make: *const fn (*std.Build, *std.Build) std.Build.LazyPath };
+
 pub const Package = struct {
     part: Part,
     name: []const u8,
@@ -40,6 +42,7 @@ pub const Package = struct {
     veils: bool = false,
     raw: bool = false,
     shaders: []const Shader = &.{},
+    made: []const Made = &.{},
 };
 
 pub const Clashes = struct {
@@ -122,8 +125,92 @@ pub const plume: Package = .{ .part = .extra, .name = "Plume", .module = "plume"
     .{ .name = "plumeview" },
     .{ .name = "plumeview", .suffix = "_weather", .defines = &.{"WEATHER"} },
 } };
-pub const extras = [_]Package{ nature, footsteps, glass, windows, marks, loose, plume };
+pub const water: Package = .{ .part = .extra, .name = "Water", .module = "water", .made = &.{.{ .name = "wave", .make = breakingWave }}, .shaders = &.{
+    .{ .name = "water" },
+    .{ .name = "water", .suffix = "_weather", .defines = &.{"WEATHER"} },
+    .{ .name = "sea" },
+    .{ .name = "sea", .suffix = "_throws", .defines = &.{"THROWS"} },
+    .{ .name = "sea", .suffix = "_weather_throws", .defines = &.{ "WEATHER", "THROWS" } },
+    .{ .name = "sea", .suffix = "_weather", .defines = &.{"WEATHER"} },
+    .{ .name = "cascadeflow" },
+    .{ .name = "cascadeair" },
+    .{ .name = "cascadefft" },
+    .{ .name = "cascadefft", .suffix = "_column", .defines = &.{"COLUMN"} },
+    .{ .name = "cascadeflip" },
+    .{ .name = "cascademass" },
+    .{ .name = "cascademass", .suffix = "_clear", .defines = &.{"CLEAR"} },
+    .{ .name = "cascadeparcel" },
+    .{ .name = "cascadeparcel", .suffix = "_start", .defines = &.{"START"} },
+    .{ .name = "cascadeweave" },
+    .{ .name = "cascadeweave", .suffix = "_clear", .defines = &.{"CLEAR"} },
+    .{ .name = "cascadeweave", .suffix = "_veer", .defines = &.{"VEER"} },
+    .{ .name = "cascadeweave", .suffix = "_veil", .defines = &.{"VEIL"} },
+    .{ .name = "cascadepressure" },
+    .{ .name = "cascadepressure", .suffix = "_divergence", .defines = &.{"DIVERGENCE"} },
+    .{ .name = "cascadepressure", .suffix = "_black", .defines = &.{"BLACK"} },
+    .{ .name = "cascadepressure", .suffix = "_apply", .defines = &.{"APPLY"} },
+    .{ .name = "cascadepress" },
+    .{ .name = "cascadepress", .suffix = "_first", .defines = &.{"FIRST"} },
+    .{ .name = "cascadepress", .suffix = "_turn", .defines = &.{"TURN"} },
+    .{ .name = "cascadepress", .suffix = "_last", .defines = &.{"LAST"} },
+    .{ .name = "cascadevolume" },
+    .{ .name = "cascadevolume", .suffix = "_parcels", .defines = &.{"PARCELS"} },
+    .{ .name = "cascadevolume", .suffix = "_shine", .defines = &.{ "PARCELS", "SHINE" } },
+    .{ .name = "cascadebounce" },
+    .{ .name = "cascadesettle" },
+    .{ .name = "cascadesettle", .suffix = "_haze", .defines = &.{"HAZE"} },
+    .{ .name = "cascadedrops" },
+    .{ .name = "cascadegrid" },
+    .{ .name = "cascademist" },
+    .{ .name = "cascademist", .suffix = "_dims", .defines = &.{"DIMS"} },
+    .{ .name = "cascadeview" },
+    .{ .name = "cascadespray" },
+    .{ .name = "surfparcel" },
+    .{ .name = "surfparcel", .suffix = "_crests", .defines = &.{"LIST"} },
+    .{ .name = "surfparcel", .suffix = "_mark", .defines = &.{"MARK"} },
+    .{ .name = "surfparcel", .suffix = "_count", .defines = &.{"COUNT"} },
+    .{ .name = "surfbricks" },
+    .{ .name = "surfbricks", .suffix = "_reset", .defines = &.{"RESET"} },
+    .{ .name = "surfbricks", .suffix = "_number", .defines = &.{"NUMBER"} },
+    .{ .name = "surfbricks", .suffix = "_args", .defines = &.{"ARGS"} },
+    .{ .name = "surfbricks", .suffix = "_heaps", .defines = &.{"HEAPS"} },
+    .{ .name = "surfview" },
+    .{ .name = "surfview", .suffix = "_weather", .defines = &.{"WEATHER"} },
+    .{ .name = "plungefill" },
+    .{ .name = "plungeview" },
+    .{ .name = "plungeview", .suffix = "_weather", .defines = &.{"WEATHER"} },
+    .{ .name = "plungemoves" },
+    .{ .name = "seagrid" },
+    .{ .name = "seagrid", .suffix = "_throws", .defines = &.{"THROWS"} },
+    .{ .name = "seabands" },
+    .{ .name = "seabands", .suffix = "_fine", .defines = &.{"FINE"} },
+    .{ .name = "livebed" },
+    .{ .name = "livestep" },
+    .{ .name = "livesides" },
+    .{ .name = "livedeep" },
+    .{ .name = "livesmooth" },
+    .{ .name = "livefoam" },
+    .{ .name = "livefoam", .suffix = "_throws", .defines = &.{"THROWS"} },
+    .{ .name = "livespray" },
+    .{ .name = "livespray", .suffix = "_throws", .defines = &.{"THROWS"} },
+    .{ .name = "spray" },
+    .{ .name = "spray", .suffix = "_weather", .defines = &.{"WEATHER"} },
+    .{ .name = "livelay" },
+    .{ .name = "liveclear" },
+    .{ .name = "liveshape" },
+    .{ .name = "livestill" },
+    .{ .name = "waterprobe" },
+    .{ .name = "falls" },
+    .{ .name = "falls", .suffix = "_weather", .defines = &.{"WEATHER"} },
+} };
+pub const extras = [_]Package{ nature, footsteps, glass, windows, marks, loose, plume, water };
 pub const shading = [_]Package{ realistic, haze, dust, daylight, lamps, cel, layered, people, plain, varied, dome, planet };
+
+fn breakingWave(b: *std.Build, engine: *std.Build) std.Build.LazyPath {
+    const breaker = b.createModule(.{ .root_source_file = engine.path("extras/water/breaker.zig") });
+    const tool = b.addExecutable(.{ .name = "wave", .root_module = b.createModule(.{ .root_source_file = engine.path("extras/water/wave.zig"), .target = b.graph.host, .optimize = .ReleaseFast, .imports = &.{.{ .name = "breaker", .module = breaker }} }) });
+    return b.addRunArtifact(tool).addOutputFileArg("wave.bin");
+}
 
 pub fn clash(use: []const Package, clashes: Clashes) ?[2]Package {
     for (use, 0..) |a, i| for (use[i + 1 ..]) |b| {

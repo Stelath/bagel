@@ -47,6 +47,7 @@ bagel.addGame(b, .{ .name = "hike", .root = b.path("game.zig"), .use = &.{ bagel
 | `bagel.loose` | [Snow, sand and mud](loose-ground.md) that keep their tracks, and grains that fly |
 | `bagel.plume` | [Thick clouds](loose-ground.md#thick-clouds) of powder, dust or ash |
 | `bagel.marks` | [Footprints and tyre tracks](loose-ground.md#prints-without-the-rest) on a world's ground |
+| `bagel.water` | [The sea, streams and falls](water.md). List it before `bagel.windows` and `bagel.glass`, which are seen over it |
 
 An extra gets what a game gets, `bagel`, and the core modules `audio`, `math` and `world_format`. The engine's inner files and other extras are out of its reach: the game passes one what the other knows. For one of your own, `.{ .part = .extra, .name = "Forge", .module = "forge", .file = b.path("forge.zig") }`.
 
@@ -56,12 +57,12 @@ An extra that draws has a public `Layer`, a struct whose fields all have default
 
 | Place | When it is called | What the frame can hand it |
 | --- | --- | --- |
-| `simulate` | Before anything is drawn | `*const bagel.Stage`, `bagel.Last` (the last frame's picture and depth), `bagel.Tables` |
+| `simulate` | Before anything is drawn | `*const bagel.Stage`, `bagel.Last` (the last frame's picture and depth), `bagel.Tables`, the sky's light, `?bagel.Ground`, a world's heights |
 | `depth` | With what is solid, before the shadows | `*gpu.RenderPass`, to draw its own solids into |
 | `shadow` | After the shadows and the bounced light, before anything has its colour | `*const bagel.Stage`, `bagel.Lighting`, `?*const bagel.Rooms`, `*bagel.Mirrors`, which draws what flat glazing mirrors |
 | `surface` | With what is solid, when it gets its colour | `*gpu.RenderPass` and `bagel.Variant`, to draw the same solids again, lit |
-| `colour` | After all that is solid has its colour, before the water | `*const bagel.Stage`, `bagel.Seen`, `bagel.Lighting`, `*bagel.Scene`, the picture to draw on |
-| `seeThrough` | After the water, before the lens | The same. An extra that draws a new picture puts it into the `Scene` |
+| `colour` | After all that is solid has its colour | `*const bagel.Stage`, `bagel.Seen`, `bagel.Lighting`, `*bagel.Scene`, the picture to draw on |
+| `seeThrough` | After that, before the lens | The same, and `?bagel.Crowns`, what a world's far trees look like from above. An extra that draws a new picture puts it into the `Scene` |
 | `afterSmoothing` | After the anti-aliasing and the motion blur | `*const bagel.Stage`, `bagel.Seen`, `bagel.Lighting`, `*bagel.Steady`, for what smoothing would wipe out |
 
 A function takes only what it needs, in any order. The build looks each parameter up by its type:
@@ -76,6 +77,7 @@ What an extra has to tell others it returns, and the frame or a later extra take
 | --- | --- | --- |
 | `bagel.Veil` | `simulate` | What a cloud lets through of the sun. Its package sets `.veils = true`; the shaders of games without one never ask |
 | `bagel.Marks` | `simulate` | Where the pictures of prints lie on the ground now |
+| `bagel.Hidden` | `simulate` | Below this height nothing is seen, so no bounced light is gathered there |
 | `bagel.Cover` | `afterSmoothing` | It hides what lies behind, as far as this depth |
 
 `!?bagel.Veil` is for what isn't there in every frame; who takes it takes a `?bagel.Veil`. Two extras that make the same thing, one that takes what nobody makes, and one listed in `use` before the one it needs don't build, and the message says what to change.
@@ -88,7 +90,7 @@ The list of extras is fixed when the game is built. A frame calls them directly,
 
 ## A frame of your own
 
-`bagel.Realistic`, in [src/render/realistic.zig](../src/render/realistic.zig), draws shadows, bounced light, water, the lens and the rest. A game that wants less, more or another order brings a frame of its own, made of the engine's steps and of new ones:
+`bagel.Realistic`, in [src/render/realistic.zig](../src/render/realistic.zig), draws shadows, bounced light, the lens and the rest. A game that wants less, more or another order brings a frame of its own, made of the engine's steps and of new ones:
 
 ```zig
 const inked: bagel.Package = .{ .part = .frame, .name = "Inked", .module = "inked", .file = b.path("inked.zig"), .shaders = &.{.{ .name = "outline" }} };

@@ -126,7 +126,7 @@ fn show(app: *bagel.App) !void {
     const cut = showing != i;
     if (cut) {
         if (showing != null) {
-            if (stage.strands.len + stage.sheets.len > 0) try app.drawFalls(&.{}, &.{});
+            if (stage.strands.len + stage.sheets.len > 0) try app.extras().water.drawFalls(app, &.{}, &.{});
             app.extras().loose.sweep();
             try stage.strike();
         }
@@ -135,13 +135,12 @@ fn show(app: *bagel.App) !void {
         next = 1 - next;
         _ = kept[next].reset(.free_all);
         stage = s;
-        try app.setSea(s.sea);
+        try app.extras().water.setSea(app, s.sea);
         if (s.sea != null) {
-            const live = &app.renderer.steps.water.?.live;
-            live.setPours(&.{});
-            live.restart();
+            try app.extras().water.setPours(&.{});
+            app.extras().water.surface.?.live.restart();
         }
-        if (s.strands.len + s.sheets.len > 0) try app.drawFalls(s.strands, s.sheets);
+        if (s.strands.len + s.sheets.len > 0) try app.extras().water.drawFalls(app, s.strands, s.sheets);
         app.error_px = 1 - 0.7 * s.shot.bend;
         app.renderer.steps.bounce.settings.enabled = s.bounce;
         if (snowed and !s.snows) {

@@ -1,6 +1,10 @@
 const std = @import("std");
 const bagel = @import("bagel");
 const GrainKind = @import("loose").GrainKind;
+const Sea = @import("water").Sea;
+const Strand = @import("water").Strand;
+const Sheet = @import("water").Sheet;
+const waterfall_paths = bagel.world_format.waterfall_paths;
 const math = bagel.math;
 const kit = @import("kit.zig");
 const camera = @import("camera.zig");
@@ -25,22 +29,22 @@ fn splash(s: *Stage, at: V, along: V, speed: f32, rate: f32) void {
     s.app.extras().loose.throw(.{ .kind = first + 1, .count = count / 4, .at = at, .along = along, .round = 0.1, .velocity = .{ 0, speed * 0.9, 0 }, .scatter = speed * 0.6, .size = .{ 0.00008, 0.0004 } });
 }
 
-fn pour(s: *Stage, lip: bagel.waterfall_paths.Lip, level: f32, drops: u32, mist: f32, seed: u64) !bagel.Strand {
+fn pour(s: *Stage, lip: waterfall_paths.Lip, level: f32, drops: u32, mist: f32, seed: u64) !Strand {
     const Pool = struct {
         y: f32,
-        pub fn hit(pool: @This(), a: V, b: V) ?bagel.waterfall_paths.Hit {
+        pub fn hit(pool: @This(), a: V, b: V) ?waterfall_paths.Hit {
             if (a[1] <= pool.y or b[1] > pool.y) return null;
             return .{ .share = (a[1] - pool.y) / (a[1] - b[1]), .normal = .{ 0, 1, 0 } };
         }
     };
     var random = std.Random.DefaultPrng.init(seed);
-    const paths = try s.a.create(bagel.waterfall_paths.Paths);
-    paths.* = bagel.waterfall_paths.trace(lip, random.random(), Pool{ .y = level });
+    const paths = try s.a.create(waterfall_paths.Paths);
+    paths.* = waterfall_paths.trace(lip, random.random(), Pool{ .y = level });
     return .{ .paths = paths, .velocity = .{ lip.velocity[0], lip.velocity[2] }, .width = lip.width, .spread = lip.spread, .threads = lip.threads, .drops = drops, .mist = mist };
 }
 
 const Ride = stage.Key;
-fn ride(s: *Stage, wave: bagel.WorldSea.Plunge, level: f32, path: []const Ride) !void {
+fn ride(s: *Stage, wave: Sea.Plunge, level: f32, path: []const Ride) !void {
     const go = wave.velocity();
     const keys = try s.a.alloc(@typeInfo(@TypeOf(s.keys)).pointer.child, path.len + 4);
     const runs = try s.a.alloc(stage.Key, path.len + 4);
@@ -56,7 +60,7 @@ fn ride(s: *Stage, wave: bagel.WorldSea.Plunge, level: f32, path: []const Ride) 
 }
 var breaks: []const stage.Key = &.{};
 const film = @import("shots.zig");
-fn barrel(s: *Stage, bright: bool, wave: bagel.WorldSea.Plunge) void {
+fn barrel(s: *Stage, bright: bool, wave: Sea.Plunge) void {
     s.environment.lens.droplets = 0.38;
     if (bright) {
         s.environment.exposure_compensation = 0.8;
@@ -78,7 +82,7 @@ fn barrel(s: *Stage, bright: bool, wave: bagel.WorldSea.Plunge) void {
             st.app.environment.seconds = t / film.rate;
             if (st.app.bench_view != null) st.app.frame_seconds = 0;
             const breaking = camera.eye(breaks, &.{}, t).at;
-            st.app.setBreak(.{ breaking[0], breaking[2] });
+            st.app.extras().water.setBreak(.{ breaking[0], breaking[2] });
             const e = st.eye(t);
             if (walled) |first| for (0..WALL.many) |i| {
                 const goes = st.sea.?.plunge.?.velocity()[0] * t / film.rate;
@@ -217,7 +221,7 @@ pub fn duskBarrel(s: *Stage) !void {
     s.sun(4, 9, .{ .cirrus = 0.6 });
     s.environment.exposure_compensation = -1.2;
     s.environment.grade.white = .{ 0.55, 0.85, 1.5 };
-    const wave: bagel.WorldSea.Plunge = .{ .height = 2.6, .peel = 6.5 };
+    const wave: Sea.Plunge = .{ .height = 2.6, .peel = 6.5 };
     try ride(s, wave, -1.2, &.{ .{ .frame = 0, .at = .{ -1.2, 1.1, 1.5 }, .yaw = -2, .pitch = -2, .roll = 0 }, .{ .frame = 55, .at = .{ -1.2, 1.1, 1 }, .yaw = -2, .pitch = -2, .roll = 0 } });
     barrel(s, false, wave);
     const surfer = try kit.person(s, .{ .top = kit.black, .legs = kit.black, .bare = true }, .crouched);
@@ -230,7 +234,7 @@ pub fn duskBarrel(s: *Stage) !void {
 
 pub fn brightBarrel(s: *Stage) !void {
     s.sun(-80, 24, .{ .cloud_cover = 0.5, .cloud_depth = 2.5, .cloud_height = 1800, .cloud_size = 0.22, .cirrus = 0.55 });
-    const wave: bagel.WorldSea.Plunge = .{ .height = 3.4, .peel = 9.2, .roll = 3.5, .at = .{ 0, -26.9 }, .foam = -0.7 };
+    const wave: Sea.Plunge = .{ .height = 3.4, .peel = 9.2, .roll = 3.5, .at = .{ 0, -26.9 }, .foam = -0.7 };
     try ride(s, wave, -1.2, &.{
         .{ .frame = 0, .at = .{ -1.49, 1.23, -1.5 }, .yaw = 19.8, .pitch = -24.4, .roll = -5.3 },
         .{ .frame = 5, .at = .{ -1.48, 1.24, -1.13 }, .yaw = 17.7, .pitch = -23.6, .roll = -5.5 },
@@ -457,8 +461,8 @@ pub fn whaleBreach(s: *Stage) !void {
                     const centre = impact + V{ side * (4 + age * 5), 0.6 + 0.55 * h, age * 3 };
                     st.app.extras().loose.throw(.{ .kind = stage.firstOf(&spray) + 2, .count = @intFromFloat(3400 * force * @min(st.app.frame_seconds, 0.05)), .at = centre, .along = .{ side * 0.7, h * 0.55, 0.7 }, .round = 1.2, .velocity = .{ side * 4, launch - 9.81 * age, 3 }, .scatter = 3, .size = .{ 0.00016, 0.00065 } });
                 }
-                st.app.renderer.steps.water.?.live.setPours(&.{.{ .at = .{ impact[0], impact[2] }, .radius = 2.3, .weight = 0.65 * force }});
-            } else st.app.renderer.steps.water.?.live.setPours(&.{});
+                try st.app.extras().water.setPours(&.{.{ .at = .{ impact[0], impact[2] }, .radius = 2.3, .weight = 0.65 * force }});
+            } else try st.app.extras().water.setPours(&.{});
         }
     }.move;
 }
@@ -481,7 +485,7 @@ pub fn dolphinPod(s: *Stage) !void {
             for (st.movers[0..4]) |part| try st.put(part, .{ .position = at, .scale = 1, .rotation = turned(160, 0, -6) });
             try st.put(st.movers[4], .{ .position = at - V{ 0, 0.02, 0 }, .scale = 1, .rotation = turned(20, 4, -6) });
             splash(st, .{ at[0], 0, at[2] + 0.75 }, .{ 0.22, 0, 0.18 }, 1.2, 3000);
-            st.app.renderer.steps.water.?.live.setPours(&.{.{ .at = .{ at[0], at[2] + 0.75 }, .radius = 0.2, .weight = 0.08 }});
+            try st.app.extras().water.setPours(&.{.{ .at = .{ at[0], at[2] + 0.75 }, .radius = 0.2, .weight = 0.08 }});
             for (st.movers[5..11], 0..) |part, i| {
                 const n: i32 = @intCast(i);
                 const u = @mod(t / 30 + 0.5 + 0.5 * stage.hash(n, 1), 1);
@@ -531,7 +535,7 @@ pub fn surfLaugh(s: *Stage) !void {
     s.move = struct {
         fn move(st: *Stage, _: f32) !void {
             splash(st, .{ -0.4, 0, -1.4 }, .{ 1.1, 0, 0.3 }, 2.8, 8500);
-            st.app.renderer.steps.water.?.live.setPours(&.{.{ .at = .{ 0, -1.8 }, .radius = 0.65, .weight = 0.28 }});
+            try st.app.extras().water.setPours(&.{.{ .at = .{ 0, -1.8 }, .radius = 0.65, .weight = 0.28 }});
         }
     }.move;
     s.keys = &.{ .{ .at = .{ 0, 0.75, 0 }, .roll = 14, .pitch = 2 }, .{ .frame = 24, .at = .{ 0, 0.7, 0.2 }, .roll = 10, .pitch = 2 } };
@@ -559,7 +563,7 @@ pub fn kayak(s: *Stage) !void {
     var foam = s.shape();
     try foam.ground(0, -11, 32, 320, H.water);
     _ = try s.add(.{ 0.44, 0.53, 0.55 }, foam);
-    const rapids = try s.a.alloc(bagel.Sheet, 28);
+    const rapids = try s.a.alloc(Sheet, 28);
     for (rapids, 0..) |*strip, i| {
         const x = -2.0 + @as(f32, @floatFromInt(i % 4)) * 1.9;
         const z = 2 - @as(f32, @floatFromInt(i / 4)) * 3.3;
@@ -608,7 +612,7 @@ pub fn greatFalls(s: *Stage) !void {
         .{ .frame = 63, .at = .{ 5.58, 11.26, -31.57 }, .yaw = 13.38, .pitch = -2.03, .roll = -4.74 },
     };
     const Rim = struct {
-        const falls: std.meta.Child(@FieldType(bagel.WorldSea, "cascade")) = .{
+        const falls: std.meta.Child(@FieldType(Sea, "cascade")) = .{
             .centre = .{ -95, -60 },
             .radius = 130,
             .crest = 16,
@@ -671,7 +675,7 @@ pub fn forestPool(s: *Stage) !void {
     try bank.ground(0, -6, 80, 240, H.at);
     _ = try s.add(.{ 0.13, 0.1, 0.07 }, bank);
     s.sea = .{ .level = -8.3, .wind_speed = 1.8, .fetch = 25, .swell = 0, .medium = .{ .absorption = .{ 0.81, 0.45, 0.35 }, .scattering = .{ 0.045, 0.09, 0.08 } } };
-    s.strands = try s.a.dupe(bagel.Strand, &.{try pour(s, .{ .from = .{ 2.8, -2.2, -2.4 }, .velocity = .{ -1.6, 0, -3.8 }, .width = 0.9, .spread = 1.15, .threads = 6 }, -8.3, 85000, 0.45, 53)});
+    s.strands = try s.a.dupe(Strand, &.{try pour(s, .{ .from = .{ 2.8, -2.2, -2.4 }, .velocity = .{ -1.6, 0, -3.8 }, .width = 0.9, .spread = 1.15, .threads = 6 }, -8.3, 85000, 0.45, 53)});
     var ledge = s.shape();
     try ledge.ball(.{ -0.3, -2.4, 0.1 }, .{ 1.5, 0.75, 1.1 });
     _ = try s.add(.{ 0.2, 0.17, 0.12 }, ledge);

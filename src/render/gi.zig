@@ -107,6 +107,8 @@ pub const Mirrors = struct {
     }
 };
 
+pub const Hidden = struct { below: f32 };
+
 pub const Clipmap = struct {
     pub const Counts = [level_count]u32;
     pub const max_contributors = list_capacity;

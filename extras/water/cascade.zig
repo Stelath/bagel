@@ -1,13 +1,13 @@
 const std = @import("std");
-const gpu = @import("../gpu.zig");
-const Stage = @import("stage.zig").Stage;
-const Sky = @import("sky.zig").Sky;
-const View = @import("view.zig").View;
+const bagel = @import("bagel");
+const gpu = bagel.gpu;
+const Stage = bagel.Stage;
+const View = bagel.View;
 const math = @import("math");
 const Sea = @import("sea.zig").Sea;
 const Liquid = @import("liquid.zig").Liquid;
-const flow = @import("flow.zig");
-const clouds = @import("clouds.zig");
+const flow = bagel.flow;
+const clouds = bagel.clouds;
 const weave = @import("weave.zig");
 const compute = flow.compute;
 
@@ -199,7 +199,7 @@ pub const Shot = extern struct {
 const chance = math.hash;
 
 test "what a fall shoots up begins at its foot, rises without a jump, stays below its lip and keeps no beat" {
-    try @import("shared.zig").expectMirrored("cascade.slang", .{.{ "STRETCH_SHOTS", stretch_shots }});
+    try bagel.expectConstants("cascade.slang", @embedFile("cascade.slang"), .{.{ "STRETCH_SHOTS", stretch_shots }});
     var c: Settings = .{ .centre = .{ 0, 0 }, .crest = 54, .radius = 130, .speed = 2, .flow = 2.6 };
     var last = c.shots(0, 100)[0];
     var births: [8]u32 = @splat(0);
@@ -389,7 +389,7 @@ pub const Cascade = struct {
             .fft_groups = .{ try d.createBindGroup(rows, &.{ .{ .buffer = uniform }, .{ .texture = spectrum[0] } }), try d.createBindGroup(columns, &.{ .{ .buffer = uniform }, .{ .texture = spectrum[0] }, .{ .texture = spectrum[1] } }) },
             .uniform = uniform,
             .shots = try d.createBuffer(.{ .size = max_stretches * stretch_shots * @sizeOf(Shot), .usage = .{ .storage = true, .copy_dst = true } }),
-            .projection = try .init(d, uniform, air[1], air[0], cells, .{ @embedFile("shaders/flowpress_basin_first"), @embedFile("shaders/flowpress_basin"), @embedFile("shaders/flowpress_basin_turn"), @embedFile("shaders/flowpress_basin_last") }),
+            .projection = try .init(d, uniform, air[1], air[0], cells, .{ @embedFile("shaders/cascadepress_first"), @embedFile("shaders/cascadepress"), @embedFile("shaders/cascadepress_turn"), @embedFile("shaders/cascadepress_last") }),
             .drops = try d.createBuffer(.{ .size = particles * 32, .usage = .{ .storage = true } }),
             .deposits = try d.createBuffer(.{ .size = (cells * 5 + 128 * 64) * 4, .usage = .{ .storage = true } }),
             .air = air,
@@ -413,11 +413,7 @@ pub const Cascade = struct {
         self.kept = null;
     }
 
-    pub fn restart(self: *Cascade, _: *gpu.Device) void {
-        self.fresh = true;
-    }
-
-    pub fn deinit(self: *Cascade, d: *gpu.Device, _: std.mem.Allocator) void {
+    pub fn deinit(self: *Cascade, d: *gpu.Device) void {
         self.forget(d);
         if (self.liquid) |*l| l.deinit(d);
         if (self.weave) |*w| w.deinit(d);
@@ -425,7 +421,7 @@ pub const Cascade = struct {
         for ([_]gpu.Buffer{ self.uniform, self.shots, self.drops, self.deposits, self.projection.buffer }) |b| d.destroyBuffer(b);
     }
 
-    pub fn advance(self: *Cascade, s: *const Stage, c: Settings, sea: *const Sea, sky: *const Sky, scene: gpu.Texture, depth: gpu.Texture, t: Sea.Target) !void {
+    pub fn advance(self: *Cascade, s: *const Stage, c: Settings, sea: *const Sea, sky: bagel.Tables, scene: gpu.Texture, depth: gpu.Texture, t: Sea.Target) !void {
         const d = s.device;
         const frame = s.frame;
         const eye = s.view.lod.eye;
@@ -633,5 +629,9 @@ pub const Cascade = struct {
 };
 
 test "layouts match slangc's reflection" {
-    try @import("shared.zig").expectLayouts("cascadeflow", .{.{ Uniform, "b" }});
+    inline for (.{ "metal", "spirv", "wgsl" }) |kind| {
+        const reflection = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, @embedFile("reflection/cascadeflow/" ++ kind), .{});
+        defer reflection.deinit();
+        try bagel.expectLayout(Uniform, reflection.value, "b");
+    }
 }

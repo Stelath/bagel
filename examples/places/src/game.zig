@@ -1,5 +1,6 @@
 const std = @import("std");
 const bagel = @import("bagel");
+const Sea = @import("water").Sea;
 const math = bagel.math;
 const falls = @import("falls.zig");
 const plants = @import("plants.zig");
@@ -20,7 +21,7 @@ const Stop = struct {
     air: bagel.Atmosphere,
     albedo: math.Vec3,
     seconds: f64,
-    sea: ?bagel.WorldSea = null,
+    sea: ?Sea = null,
 };
 
 const Look = struct {
@@ -92,7 +93,7 @@ pub fn init(app: *bagel.App) !void {
         .{ .set = "moss", .map = "ground_moss" },
         .{ .set = "rock", .map = "ground_rock", .excludes_grass = true, .relief = 0.036 },
     } });
-    try app.setSea(stops[0].sea);
+    try app.extras().water.setSea(app, stops[0].sea);
     try @import("prints.zig").press(app, world, photo(0));
     try falls.pour(app, stops[2].yaw);
     try @import("built.zig").build(app, photo(0), photo(1));
@@ -137,7 +138,7 @@ fn go(app: *bagel.App, index: usize) !void {
     e.seconds = s.seconds;
     show(app, looks[index]);
     e.follow_scene = 0.7;
-    try app.setSea(s.sea);
+    try app.extras().water.setSea(app, s.sea);
     app.cameraCut();
 }
 

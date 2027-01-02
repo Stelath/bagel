@@ -1,6 +1,7 @@
 const std = @import("std");
 const baked = @import("baked");
-pub const Renderer = @import("render/renderer.zig").Renderer(@import("packages").Frame);
+pub const RendererOf = @import("render/renderer.zig").Renderer;
+pub const Renderer = RendererOf(@import("packages").Frame);
 pub const Realistic = @import("render/realistic.zig").Realistic;
 pub const View = @import("render/view.zig").View;
 const mesh = @import("render/mesh.zig");
@@ -20,6 +21,7 @@ const environment = @import("render/environment.zig");
 
 pub const gpu = @import("gpu.zig");
 pub const SelfTest = @import("render/selftest.zig").SelfTest;
+pub const TestGround = @import("render/groundtest.zig").Set;
 pub const split = @import("render/split.zig");
 pub const platform = @import("platform/window.zig");
 pub const Speaker = @import("platform/speaker.zig").Speaker;
@@ -37,6 +39,7 @@ pub const mesh_names = files.names;
 pub const math = @import("math");
 pub const Vertex = mesh.Vertex;
 pub const Mesh = mesh.Mesh;
+pub const boundingSphere = mesh.boundingSphere;
 pub const Instance = shared.Instance;
 pub const DrawArgs = shared.DrawArgs;
 pub const LodView = @import("render/lod.zig").View;
@@ -51,6 +54,7 @@ pub const LayerOf = @import("render/extras.zig").LayerOf;
 pub const Quality = @import("render/stage.zig").Quality;
 pub const Stage = @import("render/stage.zig").Stage;
 pub const Variant = @import("render/stage.zig").Variant;
+pub const Passes = @import("render/passes.zig").Passes;
 pub const Lighting = @import("render/lighting.zig").Lighting;
 pub const light_bindings = @import("render/lighting.zig").bindings;
 pub const Rooms = @import("render/rooms.zig").Rooms;
@@ -58,12 +62,16 @@ pub const Mirrors = @import("render/gi.zig").Mirrors;
 pub const Tables = @import("render/sky.zig").Tables;
 pub const Veil = shadow.Veil;
 pub const Marks = @import("render/terrain.zig").Marks;
+pub const Ground = @import("render/terrain.zig").Ground;
+pub const Crowns = @import("render/canopy.zig").Crowns;
+pub const Hidden = @import("render/gi.zig").Hidden;
 pub const Last = @import("render/pictures.zig").Last;
 pub const Seen = @import("render/pictures.zig").Seen;
 pub const Scene = @import("render/pictures.zig").Scene;
+pub const Flow = @import("render/pictures.zig").Flow;
 pub const Steady = @import("render/pictures.zig").Steady;
 pub const Cover = @import("render/pictures.zig").Cover;
-pub const copy_shader = @embedFile("shaders/watercopy");
+pub const copy_shader = @embedFile("shaders/copy");
 pub const expectLayout = shared.expectLayout;
 pub const expectConstants = shared.expectConstants;
 pub const mipTexture = @import("render/mips.zig").mipTexture;
@@ -71,6 +79,7 @@ pub const Shading = @import("render/shading.zig").Shading;
 pub const PictureGroups = @import("render/pictures.zig").PictureGroups;
 pub const flow = @import("render/flow.zig");
 pub const Volume = @import("render/volume.zig").Grid;
+pub const clouds = @import("render/clouds.zig");
 pub const light_unit = shared.light_unit;
 pub const Person = struct { mesh: MeshId, rig: baked.rigged.Header, bend: usize };
 pub const Life = @import("world/life.zig").Life;
@@ -152,28 +161,13 @@ pub const WorldCanopy = struct {
     handover: f32,
 };
 
-pub const WorldWater = struct {
-    absorption: [3]f32,
-    scattering: [3]f32,
-};
-
-pub const Strand = @import("render/falls.zig").Strand;
-pub const Sheet = @import("render/falls.zig").Sheet;
-pub const waterfall_paths = @import("world_format").waterfall_paths;
-
 pub const Glazing = @import("render/glazing.zig").Glazing;
 pub const GlazingId = @import("render/glazing.zig").GlazingId;
-
-pub const Post = @import("render/live.zig").Post;
-
-pub const WorldSea = @import("render/sea.zig").Settings;
 
 pub const WorldDrawing = struct {
     kinds: []const WorldKind,
     ground: []const GroundLayer,
     canopy: ?WorldCanopy = null,
-    water: ?WorldWater = null,
-    sea: ?WorldSea = null,
 };
 
 pub const Effects = struct {
@@ -191,9 +185,6 @@ pub const Effects = struct {
     temporal_aa: ?bool = null,
     metering: ?bool = null,
     grass: ?bool = null,
-    water: ?bool = null,
-    ripples: ?bool = null,
-    live_water: ?bool = null,
     grass_range: ?f32 = null,
     voxel_switch_px: ?f32 = null,
     ray_detail: ?f32 = null,
@@ -224,7 +215,6 @@ pub const steps = struct {
 };
 const Terrain = @import("render/terrain.zig").Terrain;
 const Grass = @import("render/grass.zig").Grass;
-const Water = @import("render/water.zig").Water;
 
 pub fn findMeshes(elsewhere: []const [:0]const u8) void {
     files.elsewhere = elsewhere;
@@ -284,28 +274,7 @@ pub const App = struct {
             if (options.grass) |v| g.on = v;
             if (options.grass_range) |v| g.range_scale = v;
         }
-        if (r.step(Water)) |w| {
-            if (options.water) |v| w.on = v;
-            if (options.ripples) |v| w.ripples = v;
-            if (options.live_water) |v| w.live.on = v;
-        }
         self.cameraCut();
-    }
-
-    pub fn setSea(self: *App, sea: ?WorldSea) !void {
-        if (self.renderer.steps.terrain == null) return error.NoWorldDrawn;
-        try self.renderer.steps.setSea(self.allocator, self.world.?.ground, sea);
-    }
-
-    pub fn setBreak(self: *App, at: [2]f32) void {
-        if (self.renderer.steps.water) |*w| if (w.sea) |*s| if (s.settings.plunge) |*wave| {
-            wave.at = at;
-        };
-    }
-
-    pub fn setPosts(self: *App, posts: []const Post) !void {
-        const w = if (self.renderer.steps.water) |*w| w else return error.NoWater;
-        w.live.setPosts(posts);
     }
 
     pub fn setWind(self: *App, id: MeshId, wood: WindResponse, foliage: WindResponse) void {
@@ -566,10 +535,6 @@ pub const App = struct {
             if (g.flowers) |map_name| l.flowers = try w.readMap(self.allocator, map_name);
         }
         try self.renderer.steps.drawWorld(self.allocator, w, kinds, layers);
-        if (d.water != null or d.sea != null) {
-            const medium: WorldWater = d.water orelse .{ .absorption = @splat(0), .scattering = @splat(0) };
-            try self.renderer.steps.drawWater(self.allocator, if (d.water != null) w.stream else &.{}, w.ground, .{ .absorption = medium.absorption, .scattering = medium.scattering }, d.sea);
-        }
         const c = d.canopy orelse return;
         if (w.radius < c.handover + self.renderer.steps.solids.far.handover_band) {
             std.log.err("drawWorld: the world's radius, {d} m, ends before the canopy's hand-over and its band, {d} m", .{ w.radius, c.handover + self.renderer.steps.solids.far.handover_band });
@@ -583,10 +548,6 @@ pub const App = struct {
             std.log.err("drawWorld: canopy maps '{s}' and '{s}': {t}", .{ c.shape, c.look, err });
             return err;
         };
-    }
-
-    pub fn drawFalls(self: *App, strands: []const Strand, sheets: []const Sheet) !void {
-        try self.renderer.steps.drawFalls(self.allocator, strands, sheets);
     }
 
     pub fn addGlazing(self: *App, glazing: Glazing) error{TooMuchGlazing}!GlazingId {
@@ -728,7 +689,7 @@ pub const App = struct {
         const device = r.device;
         if (r.steps.solids.stale) self.trim();
         if (r.steps.solids.streamed != null) r.applyWorld(try self.world.?.update(self.camera.position));
-        const levels = if (r.step(Water)) |w| &w.levels else null;
+        const levels = if (self.world) |*w| &w.levels else null;
         for (self.cover.items) |*layer| {
             if (layer.update(self.world.?.ground, self.world.?.index.texels, self.camera.position, levels, &r.steps.solids)) r.invalidate();
         }

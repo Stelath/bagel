@@ -22,6 +22,7 @@ pub const windows = parts.windows;
 pub const marks = parts.marks;
 pub const loose = parts.loose;
 pub const plume = parts.plume;
+pub const water = parts.water;
 
 pub const Gpu = parts.Gpu;
 pub const Kit = parts.Kit;
@@ -109,16 +110,15 @@ pub fn build(b: *std.Build) void {
     tests.addImport("light", lightModule(b, b));
     const core: Core = .of(b, b, b.graph.host);
     core.into(tests);
-    tests.addAnonymousImport("wave", .{ .root_source_file = breakingWave(b, b) });
     const meshoptimizer_lib = meshoptimizer(b, b);
     const engine_parts = partsModule(b, &.{plume}, .{}, .{ .wide_lens = true });
-    for ([_][]const u8{ "cull", "select", "visibility", "resolve", "tone", "blur", "atmosphere", "skyprobe", "terrain", "bend", "rig", "pyramid", "voxel", "terrainshadow", "taa", "canopy", "gi", "bakedlight", "roomlight", "water", "sea", "livesides", "falls", "cascadeflow", "grassgen" }) |name| for ([_]Gpu{ .metal, .vulkan, .webgpu }) |gpu| {
+    for ([_][]const u8{ "cull", "select", "visibility", "resolve", "tone", "blur", "atmosphere", "skyprobe", "terrain", "bend", "rig", "pyramid", "voxel", "terrainshadow", "taa", "canopy", "gi", "bakedlight", "roomlight", "grassgen" }) |name| for ([_]Gpu{ .metal, .vulkan, .webgpu }) |gpu| {
         const slangc, _ = slangCompile(b, b, name, gpu, null, engine_parts) orelse return;
         slangc.addArg("-reflection-json");
         const json = slangc.addOutputFileArg(b.fmt("{s}.json", .{name}));
         tests.addAnonymousImport(b.fmt("reflection/{s}/{s}", .{ name, shader_formats.get(gpu)[0] }), .{ .root_source_file = json });
     };
-    for ([_][]const u8{ "shared.slang", "gibuild.slang", "cones.slang", "rooms.slang", "lookouts.slang", "shadow.slang", "regions.slang", "air.slang", "sky.slang", "terrain.slang", "grassgen.slang", "surf.slang", "plunge.slang", "bakedlight.slang", "cascade.slang", "voxel_mesh.metal", "visibility_mesh.metal", "wind.metal" }) |name|
+    for ([_][]const u8{ "shared.slang", "gibuild.slang", "cones.slang", "rooms.slang", "lookouts.slang", "shadow.slang", "regions.slang", "air.slang", "sky.slang", "terrain.slang", "grassgen.slang", "bakedlight.slang", "voxel_mesh.metal", "visibility_mesh.metal", "wind.metal" }) |name|
         tests.addAnonymousImport(name, .{ .root_source_file = b.path(b.fmt("shaders/{s}", .{name})) });
     const bake = b.createModule(.{ .root_source_file = b.path("tools/bake/bake.zig"), .target = b.graph.host, .imports = &.{.{ .name = "baked", .module = baked }} });
     const tool = b.createModule(.{ .root_source_file = b.path("tools/bake/main.zig"), .target = b.graph.host, .imports = &.{.{ .name = "baked", .module = baked }} });
@@ -152,7 +152,7 @@ pub fn build(b: *std.Build) void {
     const person = b.createModule(.{ .root_source_file = b.path("tools/person/person.zig"), .target = b.graph.host, .imports = &.{.{ .name = "material", .module = material }} });
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "person-test", .root_module = person })).step);
     const packaged = partsModule(b, &.{ cel, lamps, haze, dust }, .{ .air = .stack }, .{});
-    for (std.enums.values(Gpu)) |gpu| for ([_][]const u8{ "shaders/resolve.slang", "shaders/canopy.slang", "shaders/water.slang", "shaders/falls.slang", "extras/glass/glass.slang" }) |path| {
+    for (std.enums.values(Gpu)) |gpu| for ([_][]const u8{ "shaders/resolve.slang", "shaders/canopy.slang", "extras/water/water.slang", "extras/water/falls.slang", "extras/glass/glass.slang" }) |path| {
         const slangc, _ = slangCompileFile(b, b, b.path(path), gpu, null, packaged) orelse return;
         step.dependOn(&slangc.step);
     };
@@ -444,6 +444,7 @@ const Core = struct {
 fn drawingModule(b: *std.Build, engine: *std.Build, core: Core, bagel: *std.Build.Module, p: Package) *std.Build.Module {
     const module = b.createModule(.{ .root_source_file = drawingFile(engine, p), .target = core.math.resolved_target, .imports = &.{.{ .name = "bagel", .module = bagel }} });
     core.into(module);
+    for (p.made) |made| module.addAnonymousImport(made.name, .{ .root_source_file = made.make(b, engine) });
     return module;
 }
 
@@ -585,7 +586,7 @@ fn addWeb(
     web.dependOn(&b.addInstallDirectory(.{ .source_dir = engine.path("web"), .install_dir = .{ .custom = "web" }, .install_subdir = "" }).step);
 }
 
-const shaders = [_][]const u8{ "cull", "mesh", "select", "visibility", "resolve", "tone", "eyes", "eyeregions", "reference", "furnace", "sampling", "atmosphere", "skylight", "skyprobe", "terrain", "heightprobe", "pyramid", "far", "voxel", "depthprobe", "volumeprobe", "terrainshadow", "shadowlayer", "shadowstill", "nearshadow", "taa", "canopy", "gibuild", "giinject", "gi", "bakedlight", "folds", "giprobe", "irradiance", "roombuild", "roomlight", "roomsmooth", "lookouts", "meter", "water", "sea", "cascadeflow", "cascadeair", "cascadefft", "cascadeflip", "cascademass", "cascadeparcel", "cascadeweave", "cascadepressure", "cascadevolume", "cascadebounce", "cascadesettle", "cascadedrops", "cascadegrid", "cascademist", "cascadeview", "cascadespray", "surfparcel", "surfbricks", "surfview", "plungefill", "plungeview", "plungemoves", "seagrid", "seabands", "livebed", "livestep", "livesides", "livedeep", "livesmooth", "livefoam", "livespray", "spray", "volumeround", "volumelayer", "livelay", "liveclear", "liveshape", "livestill", "watercopy", "waterprobe", "falls", "glazingmirror", "grassgen", "grass", "contact", "grasslight", "weatherprobe", "windprobe", "windstand", "glare", "glaresun", "blur", "blurtiles", "blurgather", "smear", "skin", "bend", "rig", "planetnoise", "planetweather", "exposure", "bent" };
+const shaders = [_][]const u8{ "cull", "mesh", "select", "visibility", "resolve", "tone", "eyes", "eyeregions", "reference", "furnace", "sampling", "atmosphere", "skylight", "skyprobe", "terrain", "heightprobe", "pyramid", "far", "voxel", "depthprobe", "volumeprobe", "terrainshadow", "shadowlayer", "shadowstill", "nearshadow", "taa", "canopy", "gibuild", "giinject", "gi", "bakedlight", "folds", "giprobe", "irradiance", "roombuild", "roomlight", "roomsmooth", "lookouts", "meter", "volumeround", "volumelayer", "copy", "glazingmirror", "grassgen", "grass", "contact", "grasslight", "weatherprobe", "windprobe", "windstand", "glare", "glaresun", "blur", "blurtiles", "blurgather", "smear", "skin", "bend", "rig", "planetnoise", "planetweather", "exposure", "bent" };
 
 const shader_formats = std.EnumArray(Gpu, [2][]const u8).init(.{
     .metal = .{ "metal", "metal" },
@@ -594,46 +595,11 @@ const shader_formats = std.EnumArray(Gpu, [2][]const u8).init(.{
 });
 
 const variants = [_]parts.Shader{
-    .{ .name = "cascademass", .suffix = "_clear", .defines = &.{"CLEAR"} },
-    .{ .name = "cascadeparcel", .suffix = "_start", .defines = &.{"START"} },
-    .{ .name = "cascadeweave", .suffix = "_clear", .defines = &.{"CLEAR"} },
-    .{ .name = "cascadeweave", .suffix = "_veer", .defines = &.{"VEER"} },
-    .{ .name = "cascadeweave", .suffix = "_veil", .defines = &.{"VEIL"} },
-    .{ .name = "cascadevolume", .suffix = "_parcels", .defines = &.{"PARCELS"} },
-    .{ .name = "cascadevolume", .suffix = "_shine", .defines = &.{ "PARCELS", "SHINE" } },
-    .{ .name = "cascadesettle", .suffix = "_haze", .defines = &.{"HAZE"} },
-    .{ .name = "cascademist", .suffix = "_dims", .defines = &.{"DIMS"} },
-    .{ .name = "seagrid", .suffix = "_throws", .defines = &.{"THROWS"} },
-    .{ .name = "sea", .suffix = "_throws", .defines = &.{"THROWS"} },
-    .{ .name = "sea", .suffix = "_weather_throws", .defines = &.{ "WEATHER", "THROWS" } },
-    .{ .name = "livefoam", .suffix = "_throws", .defines = &.{"THROWS"} },
-    .{ .name = "livespray", .suffix = "_throws", .defines = &.{"THROWS"} },
-    .{ .name = "surfparcel", .suffix = "_crests", .defines = &.{"LIST"} },
-    .{ .name = "surfparcel", .suffix = "_mark", .defines = &.{"MARK"} },
-    .{ .name = "surfparcel", .suffix = "_count", .defines = &.{"COUNT"} },
-    .{ .name = "surfbricks", .suffix = "_reset", .defines = &.{"RESET"} },
-    .{ .name = "surfbricks", .suffix = "_number", .defines = &.{"NUMBER"} },
-    .{ .name = "surfbricks", .suffix = "_args", .defines = &.{"ARGS"} },
-    .{ .name = "surfbricks", .suffix = "_heaps", .defines = &.{"HEAPS"} },
-    .{ .name = "surfview", .suffix = "_weather", .defines = &.{"WEATHER"} },
-    .{ .name = "plungeview", .suffix = "_weather", .defines = &.{"WEATHER"} },
-    .{ .name = "cascadepressure", .suffix = "_divergence", .defines = &.{"DIVERGENCE"} },
-    .{ .name = "cascadepressure", .suffix = "_black", .defines = &.{"BLACK"} },
-    .{ .name = "cascadepressure", .suffix = "_apply", .defines = &.{"APPLY"} },
-    .{ .name = "cascadefft", .suffix = "_column", .defines = &.{"COLUMN"} },
     .{ .name = "mist", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "resolve", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "mesh", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "terrain", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "canopy", .suffix = "_weather", .defines = &.{"WEATHER"} },
-    .{ .name = "water", .suffix = "_weather", .defines = &.{"WEATHER"} },
-    .{ .name = "falls", .suffix = "_weather", .defines = &.{"WEATHER"} },
-    .{ .name = "sea", .suffix = "_weather", .defines = &.{"WEATHER"} },
-    .{ .name = "spray", .suffix = "_weather", .defines = &.{"WEATHER"} },
-    .{ .name = "flowpress", .suffix = "_basin", .defines = &.{"BASIN"} },
-    .{ .name = "flowpress", .suffix = "_basin_first", .defines = &.{ "BASIN", "FIRST" } },
-    .{ .name = "flowpress", .suffix = "_basin_turn", .defines = &.{ "BASIN", "TURN" } },
-    .{ .name = "flowpress", .suffix = "_basin_last", .defines = &.{ "BASIN", "LAST" } },
     .{ .name = "volumelayer", .suffix = "_read", .defines = &.{"READ"} },
     .{ .name = "gi", .suffix = "_weather", .defines = &.{"MEAN_CLOUDS"} },
     .{ .name = "gi", .suffix = "_rooms", .defines = &.{ "MEAN_CLOUDS", "ROOMS" } },
@@ -642,7 +608,6 @@ const variants = [_]parts.Shader{
     .{ .name = "roombuild", .suffix = "_clear", .defines = &.{"CLEAR"} },
     .{ .name = "roombuild", .suffix = "_find", .defines = &.{"FIND"} },
     .{ .name = "roombuild", .suffix = "_fill", .defines = &.{"FILL"} },
-    .{ .name = "seabands", .suffix = "_fine", .defines = &.{"FINE"} },
     .{ .name = "volumeprobe", .suffix = "_read", .defines = &.{"READ"} },
     .{ .name = "nearshadow", .suffix = "_folds", .defines = &.{"FOLDS"} },
     .{ .name = "lookouts", .suffix = "_place", .defines = &.{"PLACE"} },
@@ -671,12 +636,6 @@ const variants = [_]parts.Shader{
     .{ .name = "grasslight", .suffix = "_wind", .defines = &.{"WIND"} },
     .{ .name = "grasslight", .suffix = "_weather_wind", .defines = &.{ "WEATHER", "WIND" } },
 };
-
-fn breakingWave(b: *std.Build, engine: *std.Build) std.Build.LazyPath {
-    const breaker = b.createModule(.{ .root_source_file = engine.path("src/render/breaker.zig") });
-    const tool = b.addExecutable(.{ .name = "wave", .root_module = b.createModule(.{ .root_source_file = engine.path("tools/wave.zig"), .target = b.graph.host, .optimize = .ReleaseFast, .imports = &.{.{ .name = "breaker", .module = breaker }} }) });
-    return b.addRunArtifact(tool).addOutputFileArg("wave.bin");
-}
 
 const raws = [_][]const u8{ "resolve", "resolve_weather", "resolve_wind", "resolve_weather_wind", "mesh", "mesh_weather", "terrain", "terrain_weather", "canopy", "canopy_weather", "grass", "grass_weather", "grass_wind", "grass_weather_wind", "gi_rays", "gi_open" };
 
@@ -754,7 +713,6 @@ fn stepsModule(b: *std.Build, engine: *std.Build, core: Core, bagel: *std.Build.
 }
 
 fn addShaders(b: *std.Build, engine: *std.Build.Dependency, bagel: *std.Build.Module, packages: *std.Build.Module, use: []const Package, gpu: Gpu, loose_shaders: bool, raw: bool, chosen: std.Build.LazyPath) void {
-    bagel.addAnonymousImport("wave", .{ .root_source_file = breakingWave(b, engine.builder) });
     const loose_files: ?[]const u8 = if (loose_shaders) shader_formats.get(gpu)[1] else null;
     for (shaders) |name| {
         _, const out = slangCompile(b, engine.builder, name, gpu, null, chosen) orelse return;

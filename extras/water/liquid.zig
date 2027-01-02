@@ -1,7 +1,8 @@
 const std = @import("std");
-const gpu = @import("../gpu.zig");
-const Passes = @import("passes.zig").Passes;
-const flow = @import("flow.zig");
+const bagel = @import("bagel");
+const gpu = bagel.gpu;
+const Passes = bagel.Passes;
+const flow = bagel.flow;
 const R = gpu.Resource;
 
 pub const extent = [3]u32{ 384, 112, 56 };

@@ -1,10 +1,10 @@
 const std = @import("std");
-const gpu = @import("../gpu.zig");
-const Stage = @import("stage.zig").Stage;
+const bagel = @import("bagel");
+const gpu = bagel.gpu;
+const Stage = bagel.Stage;
 const Sea = @import("sea.zig").Sea;
 const breaker = @import("breaker.zig");
-const flow = @import("flow.zig");
-const lighting = @import("lighting.zig");
+const flow = bagel.flow;
 const R = gpu.Resource;
 
 pub const Settings = struct {
@@ -77,7 +77,7 @@ pub const Plunge = struct {
             .color_format = .rgba16_float,
             .depth = .{ .compare = .greater, .write = true },
             .cull_mode = .none,
-            .bindings = &([_]gpu.Binding{ .uniform, .uniform, .uniform, .texture, .texture, .sampler, .texture, .sampler, .texture } ++ lighting.bindings),
+            .bindings = &([_]gpu.Binding{ .uniform, .uniform, .uniform, .texture, .texture, .sampler, .texture, .sampler, .texture } ++ bagel.light_bindings),
         });
         return .{
             .landed = table.landed,
@@ -93,7 +93,7 @@ pub const Plunge = struct {
         };
     }
 
-    pub fn deinit(self: *Plunge, d: *gpu.Device, _: std.mem.Allocator) void {
+    pub fn deinit(self: *Plunge, d: *gpu.Device) void {
         d.destroyBuffer(self.rows);
         d.destroyTexture(self.gap);
         d.destroyTexture(self.label);
@@ -121,7 +121,7 @@ pub const Plunge = struct {
         };
     }
 
-    pub fn draw(self: *Plunge, s: *const Stage, sea: *const Sea, light: lighting.Lighting, colour: gpu.Texture, depth: gpu.Texture, scene_depth: gpu.Texture) !void {
+    pub fn draw(self: *Plunge, s: *const Stage, sea: *const Sea, light: bagel.Lighting, colour: gpu.Texture, depth: gpu.Texture, scene_depth: gpu.Texture) !void {
         if (!self.filled) flow.run(s.frame, s.passes, "wave", self.fill, self.fill_group, cells[0] * cells[1] * slices / 256);
         self.filled = true;
         if (self.view == null) self.view = try s.device.createBindGroup(self.views[0], &([_]R{ .{ .buffer = s.uniform }, .{ .buffer = sea.medium }, .{ .buffer = sea.uniform }, .{ .texture = self.gap }, .{ .texture = self.label }, .{ .sampler = self.clamp }, .{ .texture = sea.speckle }, .{ .sampler = sea.bands_sampler }, .{ .texture = scene_depth } } ++ light.resources()));
@@ -141,7 +141,7 @@ pub const Plunge = struct {
 };
 
 test "shaders repeat these constants" {
-    try @import("shared.zig").expectMirrored("plunge.slang", .{ .{ "CELLS", cells }, .{ "LOW", low }, .{ "TOP", top }, .{ "MARKERS", breaker.count }, .{ "FLIES", flies }, .{ "FINER", finer }, .{ "TOUCH", breaker.Table.touch }, .{ "THROWN_MARK", edge }, .{ "ROLLS", rolls } });
+    try bagel.expectConstants("plunge.slang", @embedFile("plunge.slang"), .{ .{ "CELLS", cells }, .{ "LOW", low }, .{ "TOP", top }, .{ "MARKERS", breaker.count }, .{ "FLIES", flies }, .{ "FINER", finer }, .{ "TOUCH", breaker.Table.touch }, .{ "THROWN_MARK", edge }, .{ "ROLLS", rolls } });
 }
 
 test "the wave is as high, and its lip of the water, that is said before it is made" {

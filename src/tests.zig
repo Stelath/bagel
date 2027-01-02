@@ -7,12 +7,10 @@ test {
     _ = @import("render/bend.zig");
     _ = @import("render/between.zig");
     _ = @import("render/canopy.zig");
-    _ = @import("render/cascade.zig");
     _ = @import("render/clouds.zig");
     _ = @import("render/cull.zig");
     _ = @import("render/environment.zig");
     _ = @import("render/eyes.zig");
-    _ = @import("render/falls.zig");
     _ = @import("render/flow.zig");
     _ = @import("render/gi.zig");
     _ = @import("render/grass.zig");
@@ -20,13 +18,7 @@ test {
     _ = @import("world/life.zig");
     _ = @import("world/limb.zig");
     _ = @import("render/lens.zig");
-    _ = @import("render/liquid.zig");
-    _ = @import("render/weave.zig");
-    _ = @import("render/surf.zig");
-    _ = @import("render/breaker.zig");
-    _ = @import("render/plunge.zig");
     _ = @import("render/lod.zig");
-    _ = @import("render/live.zig");
     _ = @import("render/lookouts.zig");
     _ = @import("render/planet.zig");
     _ = @import("render/steady.zig");
@@ -43,8 +35,6 @@ test {
     _ = @import("render/solids.zig");
     _ = @import("render/terrain.zig");
     _ = @import("render/view.zig");
-    _ = @import("render/water.zig");
-    _ = @import("render/sea.zig");
     _ = @import("render/wind.zig");
     _ = @import("world/world.zig");
     _ = @import("world/scatter.zig");

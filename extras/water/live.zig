@@ -1,9 +1,9 @@
 const std = @import("std");
-const gpu = @import("../gpu.zig");
+const bagel = @import("bagel");
+const gpu = bagel.gpu;
 const math = @import("math");
 const format = @import("world_format");
-const Passes = @import("passes.zig").Passes;
-const Quality = @import("stage.zig").Quality;
+const Passes = bagel.Passes;
 
 const wide = 64;
 pub const Detail = struct {
@@ -13,7 +13,7 @@ pub const Detail = struct {
     clumps: u32 = 1 << 14,
     throws: bool = false,
 
-    pub fn setQuality(self: *Detail, quality: Quality) void {
+    pub fn setQuality(self: *Detail, quality: bagel.Quality) void {
         self.* = switch (quality) {
             .ultra => .{ .side = 768, .foam_side = 3072, .flecks = 9 << 16, .clumps = 1 << 15 },
             else => .{},
@@ -136,7 +136,7 @@ pub const Live = struct {
     first_pipeline: gpu.RenderPipeline,
     smooth_pipeline: gpu.RenderPipeline,
     hold_pipeline: gpu.ComputePipeline,
-    bed_group: gpu.BindGroup,
+    bed_group: ?gpu.BindGroup = null,
     first_groups: [2]gpu.BindGroup,
     hold_groups: [2]gpu.BindGroup,
     smooth_groups: [levels_smoothed - 1]gpu.BindGroup,
@@ -148,7 +148,7 @@ pub const Live = struct {
 
     const look_bindings = [_]gpu.Binding{ .storage, .uniform, .storage, .texture };
 
-    pub fn init(d: *gpu.Device, ground: format.Ground, terrain: struct { uniform: gpu.Buffer, heights: gpu.Texture }, ribbon: gpu.Buffer, shore_map: ?gpu.Texture, detail: Detail) !Live {
+    pub fn init(d: *gpu.Device, ground: format.Ground, ribbon: gpu.Buffer, shore_map: ?gpu.Texture, detail: Detail) !Live {
         const side = detail.side;
         const cells = side * side;
         const foam_side = detail.foam_side;
@@ -227,7 +227,6 @@ pub const Live = struct {
             .sides_pipeline = sides_pipeline,
             .still_pipeline = still_pipeline,
             .look_pipelines = look_pipelines,
-            .bed_group = try d.createBindGroup(bed_pipeline, &.{ .{ .buffer = uniform }, .{ .buffer = terrain.uniform }, .{ .texture = terrain.heights }, .{ .texture = still }, .{ .buffer = bed } }),
             .still_group = try d.createBindGroup(still_pipeline, &.{ .{ .buffer = uniform }, .{ .buffer = ribbon } }),
             .move_groups = undefined,
             .step_groups = undefined,
@@ -255,6 +254,10 @@ pub const Live = struct {
     pub fn deinit(self: *Live, d: *gpu.Device) void {
         for ([_]gpu.Texture{ self.still, self.shape, self.flow, self.way, self.nets, self.foam, self.none } ++ self.smoothed) |t| d.destroyTexture(t);
         for ([_]gpu.Buffer{ self.uniform, self.bed, self.held, self.spray, self.flecks, self.laid } ++ self.states) |b| d.destroyBuffer(b);
+    }
+
+    pub fn liesOn(self: *Live, d: *gpu.Device, ground: bagel.Ground) !void {
+        self.bed_group = try d.createBindGroup(self.bed_pipeline, &.{ .{ .buffer = self.uniform }, .{ .buffer = ground.uniform }, .{ .texture = ground.heights }, .{ .texture = self.still }, .{ .buffer = self.bed } });
     }
 
     pub fn setPours(self: *Live, pours: []const Pour) void {
@@ -385,7 +388,7 @@ pub const Live = struct {
                 for (0..chunks) |c| pass.drawIndexedIndirect(args, @as(u64, c) * 20);
             }
             pass.end();
-            self.dispatch(passes, frame, self.bed_pipeline, self.bed_group, cells / 64);
+            self.dispatch(passes, frame, self.bed_pipeline, self.bed_group.?, cells / 64);
             self.dispatch(passes, frame, self.move_pipeline, self.move_groups[self.current], cells / 64);
             self.current = 1 - self.current;
             self.moved = false;
@@ -445,5 +448,10 @@ test "the window lies ahead of the eye, and stands under one that looks straight
 }
 
 test "layouts match slangc's reflection" {
-    try @import("shared.zig").expectLayouts("livesides", .{ .{ Uniform, "live" }, .{ Cell, "from" } });
+    inline for (.{ "metal", "spirv", "wgsl" }) |kind| {
+        const reflection = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, @embedFile("reflection/livesides/" ++ kind), .{});
+        defer reflection.deinit();
+        try bagel.expectLayout(Uniform, reflection.value, "live");
+        try bagel.expectLayout(Cell, reflection.value, "from");
+    }
 }

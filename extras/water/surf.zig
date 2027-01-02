@@ -1,10 +1,10 @@
 const std = @import("std");
-const gpu = @import("../gpu.zig");
-const Stage = @import("stage.zig").Stage;
-const lighting = @import("lighting.zig");
+const bagel = @import("bagel");
+const gpu = bagel.gpu;
+const Stage = bagel.Stage;
 const Sea = @import("sea.zig").Sea;
 const Live = @import("live.zig").Live;
-const flow = @import("flow.zig");
+const flow = bagel.flow;
 const R = gpu.Resource;
 
 const brick = 8;
@@ -91,12 +91,12 @@ pub const Surf = struct {
             .color_format = .rgba16_float,
             .cull_mode = .none,
             .blend = .over,
-            .bindings = &([_]gpu.Binding{ .uniform, .uniform, .uniform, .uniform, .storage, .texture, .sampler, .texture } ++ lighting.bindings),
+            .bindings = &([_]gpu.Binding{ .uniform, .uniform, .uniform, .uniform, .storage, .texture, .sampler, .texture } ++ bagel.light_bindings),
         });
         return self;
     }
 
-    pub fn deinit(self: *Surf, d: *gpu.Device, _: std.mem.Allocator) void {
+    pub fn deinit(self: *Surf, d: *gpu.Device) void {
         for (self.buffers) |b| d.destroyBuffer(b);
         d.destroyBuffer(self.uniform);
         d.destroyTexture(self.texture);
@@ -135,7 +135,7 @@ pub const Surf = struct {
         }
     }
 
-    pub fn draw(self: *Surf, s: *const Stage, sea: *const Sea, live: *const Live, light: lighting.Lighting, scene: gpu.Texture, depth: gpu.Texture) !void {
+    pub fn draw(self: *Surf, s: *const Stage, sea: *const Sea, live: *const Live, light: bagel.Lighting, scene: gpu.Texture, depth: gpu.Texture) !void {
         if (self.view == null) self.view = try s.device.createBindGroup(self.views[0], &([_]R{ .{ .buffer = s.uniform }, .{ .buffer = self.uniform }, .{ .buffer = live.uniform }, .{ .buffer = sea.medium }, .{ .buffer = self.buffers[1] }, .{ .texture = self.texture }, .{ .sampler = self.clamp }, .{ .texture = depth } } ++ light.resources()));
         s.passes.label("white water");
         var pass = s.frame.beginRenderPass(.{ .color = .{ .texture = scene, .load = .load } });
@@ -147,5 +147,5 @@ pub const Surf = struct {
 };
 
 test "shaders repeat these constants" {
-    try @import("shared.zig").expectMirrored("surf.slang", .{ .{ "BRICK", brick }, .{ "POOL", pool }, .{ "TALL", tall }, .{ "SLOTS", slots } });
+    try bagel.expectConstants("surf.slang", @embedFile("surf.slang"), .{ .{ "BRICK", brick }, .{ "POOL", pool }, .{ "TALL", tall }, .{ "SLOTS", slots } });
 }

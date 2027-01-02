@@ -530,7 +530,6 @@ test "layouts match slangc's reflection" {
     try expectLayouts("canopy", .{.{ View, "view" }});
     try expectLayouts("gi", .{.{ Gi, "params" }});
     try expectLayouts("roomlight", .{.{ Rooms, "params" }});
-    try expectLayouts("water", .{.{ View, "view" }});
 }
 
 pub fn expectLayouts(comptime shader: []const u8, comptime rows: anytype) !void {

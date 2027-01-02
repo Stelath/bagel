@@ -1,13 +1,14 @@
 const std = @import("std");
-const gpu = @import("../gpu.zig");
+const bagel = @import("bagel");
+const gpu = bagel.gpu;
 const math = @import("math");
 const format = @import("world_format");
 const shallow_waves = @import("world_format").shallow_waves;
-const water = @import("water.zig");
+const surface = @import("surface.zig");
 const live_water = @import("live.zig");
 const Live = live_water.Live;
 const plunge = @import("plunge.zig");
-const View = @import("view.zig").View;
+const View = bagel.View;
 
 pub const Settings = struct {
     pub const Plunge = plunge.Settings;
@@ -22,8 +23,8 @@ pub const Settings = struct {
     period: f32 = 5,
     parcels: u32 = 0,
     tide: f32 = 0.2,
-    medium: water.Medium = .{ .absorption = .{ 0.35, 0.07, 0.05 }, .scattering = .{ 0.02, 0.03, 0.035 } },
-    silt: water.Medium = .{ .absorption = .{ 0.1, 0.25, 0.65 }, .scattering = .{ 2.6, 2.1, 1.4 } },
+    medium: surface.Medium = .{ .absorption = .{ 0.35, 0.07, 0.05 }, .scattering = .{ 0.02, 0.03, 0.035 } },
+    silt: surface.Medium = .{ .absorption = .{ 0.1, 0.25, 0.65 }, .scattering = .{ 2.6, 2.1, 1.4 } },
 
     pub fn wind(s: Settings) [2]f32 {
         return .{ s.wind_speed * @cos(s.wind_direction), s.wind_speed * @sin(s.wind_direction) };
@@ -212,11 +213,11 @@ pub const Sea = struct {
         moved: gpu.Texture,
         depth: gpu.Texture,
         grid_group: gpu.BindGroup,
-        group: gpu.BindGroup,
-        spray_group: gpu.BindGroup,
+        group: ?gpu.BindGroup = null,
+        spray_group: ?gpu.BindGroup = null,
     };
 
-    pub fn init(d: *gpu.Device, allocator: std.mem.Allocator, ground: format.Ground, settings: Settings, comptime sky: anytype) !Sea {
+    pub fn init(d: *gpu.Device, allocator: std.mem.Allocator, ground: format.Ground, settings: Settings) !Sea {
         if (settings.cascade) |c| _ = try c.flight(settings.level);
         var index: [lot * lot][6]u32 = undefined;
         for (&index, 0..) |*cell, i| {
@@ -238,7 +239,7 @@ pub const Sea = struct {
                 .color_format = .rgba16_float,
                 .depth = .{ .compare = .always, .write = true },
                 .cull_mode = .none,
-                .bindings = &(own_bindings ++ sky),
+                .bindings = &(own_bindings ++ bagel.light_bindings),
             });
             spray_pipelines[i] = try d.createRenderPipeline(.{
                 .module = try d.createShaderModule(@embedFile("shaders/spray" ++ suffix)),
@@ -247,7 +248,7 @@ pub const Sea = struct {
                 .color_format = .rgba16_float,
                 .cull_mode = .none,
                 .blend = .over,
-                .bindings = &([_]gpu.Binding{ .uniform, .storage, .texture } ++ sky),
+                .bindings = &([_]gpu.Binding{ .uniform, .storage, .texture } ++ bagel.light_bindings),
             });
         }
         const all = waves(settings);
@@ -293,7 +294,7 @@ pub const Sea = struct {
             .variance = variance(all, settings.wind_speed),
             .ground = ground,
             .uniform = uniform,
-            .medium = try d.createBuffer(.{ .size = @sizeOf(water.Uniform), .usage = .{ .uniform = true, .copy_dst = true } }),
+            .medium = try d.createBuffer(.{ .size = @sizeOf(surface.Uniform), .usage = .{ .uniform = true, .copy_dst = true } }),
             .shore_map = shore_map,
             .speckle = speckle,
             .indices = indices,
@@ -317,24 +318,24 @@ pub const Sea = struct {
         self.variance = variance(self.waves, settings.wind_speed);
     }
 
-    pub fn target(self: *const Sea, d: *gpu.Device, size: [2]u32, view: gpu.Buffer, scene: gpu.Texture, depth: gpu.Texture, live: *const Live, sky: anytype) !Target {
+    pub fn target(self: *const Sea, d: *gpu.Device, size: [2]u32, view: gpu.Buffer, live: *const Live) !Target {
         const desc: gpu.TextureDesc = .{ .width = size[0], .height = size[1], .format = .depth32_float, .usage = .{ .render_target = true, .sampled = true } };
-        const grid = try d.createTexture(desc);
-        const moved = try d.createTexture(.{ .width = size[0], .height = size[1], .format = .rg16_float, .usage = .{ .render_target = true, .sampled = true } });
-        const with_sea = try d.createTexture(desc);
         return .{
-            .grid = grid,
-            .moved = moved,
-            .depth = with_sea,
-            .spray_group = try d.createBindGroup(self.spray_pipelines[0], &([_]gpu.Resource{ .{ .buffer = view }, .{ .buffer = live.spray }, .{ .texture = with_sea } } ++ sky)),
+            .grid = try d.createTexture(desc),
+            .moved = try d.createTexture(.{ .width = size[0], .height = size[1], .format = .rg16_float, .usage = .{ .render_target = true, .sampled = true } }),
+            .depth = try d.createTexture(desc),
             .grid_group = try d.createBindGroup(self.grid_pipelines[0], &.{ .{ .buffer = view }, .{ .buffer = self.uniform }, .{ .texture = self.shore_map }, .{ .sampler = self.grid_sampler }, .{ .buffer = live.uniform }, .{ .texture = live.shape }, .{ .texture = live.flow }, .{ .texture = live.way } }),
-            .group = try d.createBindGroup(self.pipelines[0], &([_]gpu.Resource{
-                .{ .buffer = view },         .{ .buffer = self.medium },     .{ .buffer = self.uniform }, .{ .texture = scene },           .{ .texture = depth },
-                .{ .texture = grid },        .{ .texture = self.shore_map }, .{ .texture = self.bands },  .{ .texture = self.fine_bands }, .{ .sampler = self.bands_sampler },
-                .{ .buffer = live.uniform }, .{ .texture = live.shape },     .{ .texture = live.flow },   .{ .texture = live.way },        .{ .texture = live.nets },
-                .{ .texture = live.foam },   .{ .texture = self.speckle },   .{ .texture = moved },
-            } ++ sky)),
         };
+    }
+
+    pub fn light(self: *const Sea, d: *gpu.Device, t: *Target, view: gpu.Buffer, under: bagel.Scene, live: *const Live, lights: bagel.Lighting) !void {
+        t.spray_group = try d.createBindGroup(self.spray_pipelines[0], &([_]gpu.Resource{ .{ .buffer = view }, .{ .buffer = live.spray }, .{ .texture = t.depth } } ++ lights.resources()));
+        t.group = try d.createBindGroup(self.pipelines[0], &([_]gpu.Resource{
+            .{ .buffer = view },         .{ .buffer = self.medium },     .{ .buffer = self.uniform }, .{ .texture = under.colour },    .{ .texture = under.depth },
+            .{ .texture = t.grid },      .{ .texture = self.shore_map }, .{ .texture = self.bands },  .{ .texture = self.fine_bands }, .{ .sampler = self.bands_sampler },
+            .{ .buffer = live.uniform }, .{ .texture = live.shape },     .{ .texture = live.flow },   .{ .texture = live.way },        .{ .texture = live.nets },
+            .{ .texture = live.foam },   .{ .texture = self.speckle },   .{ .texture = t.moved },
+        } ++ lights.resources()));
     }
 
     pub fn prepare(self: *Sea, d: *gpu.Device, view: View, time: f64, moving: bool) bool {
@@ -367,7 +368,7 @@ pub const Sea = struct {
             @floatCast(@mod(w.k[0] * eye[0] + w.k[1] * eye[2] - w.speed * time + w.phase, std.math.tau)),
         };
         d.writeBuffer(self.uniform, 0, std.mem.asBytes(&u));
-        d.writeBuffer(self.medium, 0, std.mem.asBytes(&water.Uniform.of(s.medium, @floatCast(time), moving)));
+        d.writeBuffer(self.medium, 0, std.mem.asBytes(&surface.Uniform.of(s.medium, @floatCast(time), moving)));
         return self.visible;
     }
 
@@ -418,14 +419,14 @@ pub const Sea = struct {
 
     pub fn draw(self: *const Sea, pass: *gpu.RenderPass, t: Target, weather: bool) void {
         pass.setPipeline(self.pipelines[@intFromBool(weather)]);
-        pass.setBindGroup(t.group);
+        pass.setBindGroup(t.group.?);
         pass.draw(3, 1);
     }
 
     pub fn drawSpray(self: *const Sea, frame: *gpu.Frame, scene: gpu.Texture, t: Target, weather: bool, clumps: u32) void {
         var pass = frame.beginRenderPass(.{ .color = .{ .texture = scene, .load = .load } });
         pass.setPipeline(self.spray_pipelines[@intFromBool(weather)]);
-        pass.setBindGroup(t.spray_group);
+        pass.setBindGroup(t.spray_group.?);
         pass.draw(3 * clumps, 1);
         pass.end();
     }
@@ -537,5 +538,9 @@ test "the grid follows the picture's pixels and the error allowed, and covers th
 }
 
 test "layouts match slangc's reflection" {
-    try @import("shared.zig").expectLayouts("sea", .{.{ Uniform, "sea" }});
+    inline for (.{ "metal", "spirv", "wgsl" }) |kind| {
+        const reflection = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, @embedFile("reflection/sea/" ++ kind), .{});
+        defer reflection.deinit();
+        try bagel.expectLayout(Uniform, reflection.value, "sea");
+    }
 }

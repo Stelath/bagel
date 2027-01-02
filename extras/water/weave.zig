@@ -1,7 +1,8 @@
 const std = @import("std");
-const gpu = @import("../gpu.zig");
-const Passes = @import("passes.zig").Passes;
-const flow = @import("flow.zig");
+const bagel = @import("bagel");
+const gpu = bagel.gpu;
+const Passes = bagel.Passes;
+const flow = bagel.flow;
 const R = gpu.Resource;
 
 pub const extent = [3]u32{ 3072, 360, 80 };
@@ -116,7 +117,7 @@ pub const Weave = struct {
 };
 
 test "shaders repeat these constants" {
-    try @import("shared.zig").expectMirrored("cascade.slang", .{ .{ "WEAVE", extent }, .{ "FINEST", finest }, .{ "WIDENS", widens }, .{ "STRETCH_PARCELS", stretch_parcels } });
+    try bagel.expectConstants("cascade.slang", @embedFile("cascade.slang"), .{ .{ "WEAVE", extent }, .{ "FINEST", finest }, .{ "WIDENS", widens }, .{ "STRETCH_PARCELS", stretch_parcels } });
 }
 
 test "the finest cells lie next to the eye, and most of the rest where it looks" {
