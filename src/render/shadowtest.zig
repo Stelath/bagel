@@ -70,7 +70,7 @@ pub const ShadowTest = struct {
     pub fn init(allocator: std.mem.Allocator, device: *gpu.Device) !ShadowTest {
         var r = try render.Renderer.init(device);
         errdefer r.deinit(allocator);
-        r.taa.on = false;
+        r.smoothing.on = false;
         r.bounce.settings.enabled = false;
         const words = try allocator.alloc(u16, samples * samples);
         defer allocator.free(words);

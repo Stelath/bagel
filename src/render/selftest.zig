@@ -319,7 +319,7 @@ pub const SelfTest = struct {
         self.renderer = try render.Renderer.init(device);
         const renderer = &self.renderer;
         errdefer renderer.deinit(allocator);
-        renderer.taa.on = false;
+        renderer.smoothing.on = false;
         renderer.bounce.settings.enabled = false;
         const box = try renderer.solids.addMesh(allocator, .{ .vertices = mesh.box.vertices, .indices = mesh.box.indices, .bounds = box_bounds });
         const instances = try allocator.alloc(render.Instance, instance_count);
@@ -342,7 +342,7 @@ pub const SelfTest = struct {
         self.material_renderer = try render.Renderer.init(device);
         const material_renderer = &self.material_renderer;
         errdefer material_renderer.deinit(allocator);
-        material_renderer.taa.on = false;
+        material_renderer.smoothing.on = false;
         material_renderer.bounce.settings.enabled = false;
         material_renderer.solids.texture_size = material_layer_size;
         material_renderer.solids.removeMesh(allocator, try material_renderer.solids.addBakedMesh(allocator, (MaterialMesh.init(false)).mesh()));
@@ -355,7 +355,7 @@ pub const SelfTest = struct {
         self.raster_renderer = try render.Renderer.init(device);
         const raster_renderer = &self.raster_renderer;
         errdefer raster_renderer.deinit(allocator);
-        raster_renderer.taa.on = false;
+        raster_renderer.smoothing.on = false;
         raster_renderer.bounce.settings.enabled = false;
         const grid: GridMesh(grid_side) = .init(2, white_material);
         _ = try raster_renderer.solids.addBakedMesh(allocator, grid.mesh());
@@ -364,7 +364,7 @@ pub const SelfTest = struct {
         self.probe_renderer = try render.Renderer.init(device);
         const probe_renderer = &self.probe_renderer;
         errdefer probe_renderer.deinit(allocator);
-        probe_renderer.taa.on = false;
+        probe_renderer.smoothing.on = false;
         probe_renderer.bounce.settings.enabled = false;
         const sun = environment.sunDirection();
         for ([_]baked.Material{ white_material, leaf_material, card_material }, 0..) |material, i| {
@@ -403,14 +403,14 @@ pub const SelfTest = struct {
         trees[trees.len - 1] = .{ .position = lone, .scale = 1, .rotation = .{ 0, 0, 0, 1 } };
         var lod_renderer = try render.Renderer.init(device);
         errdefer lod_renderer.deinit(allocator);
-        lod_renderer.taa.on = false;
+        lod_renderer.smoothing.on = false;
         lod_renderer.bounce.settings.enabled = false;
         _ = try lod_renderer.solids.addBakedMesh(allocator, self.lod_mesh);
         try lod_renderer.addInstances(allocator, 0, trees);
         lod_renderer.solids.far.switch_px = 0;
         var opaque_renderer = try render.Renderer.init(device);
         errdefer opaque_renderer.deinit(allocator);
-        opaque_renderer.taa.on = false;
+        opaque_renderer.smoothing.on = false;
         opaque_renderer.bounce.settings.enabled = false;
         const materials = try allocator.alloc(baked.Material, self.lod_mesh.materials.len);
         defer allocator.free(materials);

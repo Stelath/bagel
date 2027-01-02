@@ -3,9 +3,7 @@ const gpu = @import("../gpu.zig");
 const steps = @import("../steps.zig");
 const math = @import("math");
 const shared = @import("shared.zig");
-const stages = @import("stage.zig");
-const Stage = stages.Stage;
-const Moves = stages.Moves;
+const Stage = @import("stage.zig").Stage;
 const Solids = @import("solids.zig").Solids;
 const lighting = @import("lighting.zig");
 const Lighting = lighting.Lighting;
@@ -224,7 +222,7 @@ pub const Clipmap = struct {
         };
     }
 
-    pub fn draw(c: *Clipmap, s: *const Stage, solids: *const Solids, light: Lighting, ground: ?*const terrain.Terrain, skyline: ?gpu.Texture, hides: f32, moves: Moves) !void {
+    pub fn draw(c: *Clipmap, s: *const Stage, solids: *const Solids, light: Lighting, ground: ?*const terrain.Terrain, skyline: ?gpu.Texture, hides: f32) !void {
         const d = s.device;
         const frame = s.frame;
         const allocator = s.allocator;
@@ -274,7 +272,7 @@ pub const Clipmap = struct {
             y.passes = try .init(d, open, raw);
             c.groups = null;
         };
-        try c.bind(s, solids, light, ground, skyline, moves);
+        try c.bind(s, solids, light, ground, skyline);
         const groups = c.groups.?;
         const size = s.size;
         const factor = c.spacing(size);
@@ -380,7 +378,7 @@ pub const Clipmap = struct {
             g.last_view_proj = @bitCast(l.view_proj);
             g.last_view_proj[3] = .{ 0, 0, l.view_proj[3][2], 0 };
             g.last_eye = .{ l.eye[0], l.eye[1], l.eye[2], 0 };
-            g.moved = @intCast(moves.count);
+            g.moved = solids.motion_count;
             g.last_at = l.at;
         };
         const at = g.at;
@@ -547,12 +545,12 @@ pub const Clipmap = struct {
         return @max(std.math.divCeil(u32, size[0], most[0]) catch unreachable, std.math.divCeil(u32, size[1], most[1]) catch unreachable);
     }
 
-    fn bind(c: *Clipmap, s: *const Stage, solids: *const Solids, light: Lighting, ground: ?*const terrain.Terrain, skyline: ?gpu.Texture, moves: Moves) !void {
+    fn bind(c: *Clipmap, s: *const Stage, solids: *const Solids, light: Lighting, ground: ?*const terrain.Terrain, skyline: ?gpu.Texture) !void {
         const d = s.device;
         const st = solids.stream.?;
         const t = solids.targets.?;
         const floor = c.groundOf(ground);
-        const movers = moves.transforms orelse c.probes;
+        const movers = solids.motion orelse c.probes;
         if (c.groups) |g| if (std.meta.eql(g.instances, st.instances) and std.meta.eql(g.terrain, floor[0].buffer) and std.meta.eql(g.depth, t.depth) and std.meta.eql(g.movers, movers)) return;
         const air = light.sky.resources();
         var g: Groups = .{ .instances = st.instances, .terrain = floor[0].buffer, .depth = t.depth, .movers = movers, .list = undefined, .splat = undefined, .inject = undefined, .gather = undefined, .rooms = undefined, .rays = undefined, .sun = undefined, .share = undefined, .held = undefined, .clean = undefined, .gloss = undefined, .mirror = undefined, .stats = undefined, .filter = undefined, .probes = try d.createBindGroup(c.probe_pipeline, &([_]gpu.Resource{ .{ .buffer = c.light.uniform }, .{ .buffer = c.grid }, .{ .buffer = c.probes } } ++ air)), .mist = try d.createBindGroup(c.mist_pipeline, &([_]gpu.Resource{ .{ .buffer = s.uniform }, .{ .texture = t.depth }, .{ .buffer = c.light.uniform }, .{ .buffer = c.probes } } ++ air ++ light.shadows.resources())) };

@@ -84,7 +84,7 @@ pub const WorldTest = struct {
         errdefer w.deinit();
         var r = try render.Renderer.init(device);
         errdefer r.deinit(allocator);
-        r.taa.on = false;
+        r.smoothing.on = false;
         r.bounce.settings.enabled = false;
         r.solids.texture_size = 16;
         r.solids.culling = .{ .instances = false, .clusters = false };

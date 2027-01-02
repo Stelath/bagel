@@ -53,7 +53,7 @@ pub const expectLayout = shared.expectLayout;
 pub const expectConstants = shared.expectConstants;
 pub const mipTexture = @import("render/mips.zig").mipTexture;
 pub const Shading = @import("render/shading.zig").Shading;
-pub const PictureGroups = @import("render/picturegroups.zig").PictureGroups;
+pub const PictureGroups = @import("render/pictures.zig").PictureGroups;
 pub const flow = @import("render/flow.zig");
 pub const Volume = @import("render/volume.zig").Grid;
 pub const light_unit = shared.light_unit;
@@ -200,7 +200,7 @@ pub fn findMeshes(elsewhere: []const [:0]const u8) void {
 
 pub const App = struct {
     pub fn setUpscaler(self: *App, name_of: []const u8) error{NoSuchUpscaler}!void {
-        self.renderer.taa.packages = if (std.mem.eql(u8, name_of, "taa")) &.{} else named(steps.rebuild, name_of) orelse return error.NoSuchUpscaler;
+        self.renderer.smoothing.packages = if (std.mem.eql(u8, name_of, "taa")) &.{} else named(steps.rebuild, name_of) orelse return error.NoSuchUpscaler;
         self.cameraCut();
     }
 
@@ -227,7 +227,7 @@ pub const App = struct {
         if (options.irradiance_volume) |v| r.bounce.settings.irradiance_volume = v;
         if (options.baked_light) |v| r.bounce.settings.baked = v;
         if (options.rooms) |v| r.bounce.settings.rooms = v;
-        if (options.temporal_aa) |v| r.taa.on = v;
+        if (options.temporal_aa) |v| r.smoothing.on = v;
         if (options.metering) |v| r.meter.on = v;
         if (options.voxel_switch_px) |v| {
             self.voxel_switch = v;
@@ -275,7 +275,7 @@ pub const App = struct {
     }
 
     pub fn cameraCut(self: *App) void {
-        self.renderer.taa.cut();
+        self.renderer.smoothing.cut();
         self.renderer.solids.history = null;
     }
 
@@ -285,7 +285,7 @@ pub const App = struct {
         self.camera = was;
         const v = self.view();
         self.camera = now;
-        self.renderer.taa.came = .{ v.unjittered, v.lod.eye };
+        self.renderer.smoothing.came = .{ v.unjittered, v.lod.eye };
     }
 
     pub fn restart(self: *App) !void {
@@ -317,7 +317,7 @@ pub const App = struct {
         if (self.steady != null) {
             self.steady = .{};
             self.relax = 0;
-            r.taa.share = 1;
+            r.smoothing.share = 1;
         }
         for (self.cover.items) |*layer| layer.center = null;
         const camera = self.camera.position;
@@ -327,11 +327,11 @@ pub const App = struct {
     }
 
     pub fn setQuality(self: *App, quality: Quality) void {
-        const taa = &self.renderer.taa;
+        const smoothing = &self.renderer.smoothing;
         self.steady = if (quality == .auto) .{} else null;
         self.relax = 0;
-        taa.share = 1;
-        taa.scale = switch (quality) {
+        smoothing.share = 1;
+        smoothing.scale = switch (quality) {
             .auto => null,
             .ultra, .native => 1,
             .high => 2.0 / 3.0,
@@ -389,7 +389,7 @@ pub const App = struct {
             .balanced => 0.9,
             else => 1,
         };
-        taa.cut();
+        smoothing.cut();
     }
 
     slots: std.ArrayList(Slot) = .empty,
@@ -424,7 +424,7 @@ pub const App = struct {
 
     pub fn init(allocator: std.mem.Allocator, io: std.Io, device: *gpu.Device) !App {
         var self: App = .{ .allocator = allocator, .io = io, .renderer = try .init(device) };
-        self.renderer.taa.packages = steps.rebuild;
+        self.renderer.smoothing.packages = steps.rebuild;
         self.renderer.between.packages = steps.between;
         return self;
     }
@@ -767,7 +767,7 @@ pub const App = struct {
         for (self.cover.items) |*layer| layer.update(self.world.?.ground, self.world.?.index.texels, self.camera.position, r);
         self.motion.clearRetainingCapacity();
         for (self.slots.items) |slot| if (slot.active and slot.current.scale != 0 and self.isBent(slot)) r.stirInstance(slot.index.?);
-        if (r.taa.on and r.taa.last != null) for (self.slots.items) |slot| {
+        if (r.smoothing.on and r.smoothing.last != null) for (self.slots.items) |slot| {
             if (!slot.active or slot.current.scale == 0) continue;
             const bent = self.isBent(slot);
             if (std.meta.eql(slot.current, slot.previous) and !bent) continue;
@@ -775,7 +775,7 @@ pub const App = struct {
             try self.motion.append(self.allocator, .{ .key = if (slot.plain) key | 0x80000000 else key, .bent = @intFromBool(bent), .current = slot.current, .previous = slot.previous });
         };
         std.mem.sort(shared.Motion, self.motion.items, {}, shared.Motion.lessThan);
-        try r.taa.setMotion(device, self.motion.items);
+        try r.solids.setMotion(self.motion.items);
         var frame = try device.beginFrame() orelse return;
         const sets = r.solids.sets.items;
         if (self.stats_set) |*i| if (i.* <= sets.len + shadowmaps.cascade_count) {
@@ -867,7 +867,7 @@ pub const App = struct {
         const s = if (self.steady) |*s| s else return;
         s.frame(@floatCast(seconds), @floatCast(self.frame_seconds), 1 / self.frame_rate);
         self.relax = s.relax;
-        self.renderer.taa.share = s.scale();
+        self.renderer.smoothing.share = s.scale();
     }
 
     fn view(self: *const App) View {

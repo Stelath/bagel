@@ -230,12 +230,8 @@ pub const Water = struct {
         texture: gpu.Texture,
         copy_group: gpu.BindGroup,
         group: gpu.BindGroup,
-        tone_group: gpu.BindGroup,
-        meter_group: gpu.BindGroup,
         sea: ?Sea.Target,
     };
-
-    pub const Readers = struct { tone: gpu.RenderPipeline, meter: gpu.ComputePipeline, tone_uniform: gpu.Buffer, adapted: gpu.Buffer };
 
     pub fn init(d: *gpu.Device, allocator: std.mem.Allocator, lines: []const format.StreamLine, ground: format.Ground, terrain: *const Terrain, medium: Medium, sea: ?Sea, detail: Detail, comptime sky: anytype) !Water {
         const r = try ribbon(allocator, lines);
@@ -298,7 +294,7 @@ pub const Water = struct {
         allocator.free(self.visible);
     }
 
-    pub fn target(self: *const Water, d: *gpu.Device, size: [2]u32, scene: gpu.Texture, depth: gpu.Texture, view: gpu.Buffer, canopy: ?@import("canopy.zig").Canopy, sky: anytype, readers: Readers) !Target {
+    pub fn target(self: *const Water, d: *gpu.Device, size: [2]u32, scene: gpu.Texture, depth: gpu.Texture, view: gpu.Buffer, canopy: ?@import("canopy.zig").Canopy, sky: anytype) !Target {
         const texture = try d.createTexture(.{ .width = size[0], .height = size[1], .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true, .copy_src = true } });
         return .{
             .texture = texture,
@@ -310,8 +306,6 @@ pub const Water = struct {
                 .{ .sampler = self.ripple_sampler }, .{ .texture = if (canopy) |c| c.horizons else self.ripple_map }, .{ .texture = if (canopy) |c| c.look else self.ripple_map },
                 .{ .buffer = self.live.uniform },    .{ .texture = self.live.shape },                                 .{ .texture = self.live.flow },
             } ++ sky)),
-            .tone_group = try d.createBindGroup(readers.tone, &.{ .{ .buffer = readers.tone_uniform }, .{ .texture = texture }, .{ .buffer = readers.adapted } }),
-            .meter_group = try d.createBindGroup(readers.meter, &.{ .{ .buffer = readers.tone_uniform }, .{ .texture = texture }, .{ .buffer = readers.adapted } }),
         };
     }
 

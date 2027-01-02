@@ -2,7 +2,8 @@ const std = @import("std");
 const gpu = @import("../gpu.zig");
 const Stage = @import("stage.zig").Stage;
 const Bounced = @import("lighting.zig").Bounced;
-const PictureGroups = @import("picturegroups.zig").PictureGroups;
+const Bright = @import("meter.zig").Bright;
+const PictureGroups = @import("pictures.zig").PictureGroups;
 
 const regions = [3]u32{ 48, 27, 12 };
 const count = regions[0] * regions[1] * regions[2];
@@ -33,18 +34,18 @@ pub const Eyes = struct {
         };
     }
 
-    pub fn draw(self: *Eyes, s: *const Stage, lens: gpu.Buffer, tone: gpu.Buffer, adapted: gpu.Buffer, bounced: *const Bounced, scene: gpu.Texture) !usize {
+    pub fn draw(self: *Eyes, s: *const Stage, lens: gpu.Buffer, bright: Bright, bounced: *const Bounced, scene: gpu.Texture) !void {
         const d = s.device;
         if (self.blend_group == null) self.blend_group = try d.createBindGroup(self.blend, &.{ .{ .buffer = self.sums }, .{ .buffer = lens }, .{ .buffer = self.regions } });
-        const sum_group = try self.sum_groups.get(d, self.sum, scene, &.{ .{ .buffer = self.sums }, .{ .buffer = tone }, .{ .buffer = adapted }, .{ .texture = scene }, .{ .buffer = bounced.uniform }, .{ .texture = bounced.texture } });
-        dispatch(s.frame, self.clear, self.clear_group, 4 * count);
-        dispatch(s.frame, self.sum, sum_group, (s.size[0] + 1) / 4 * ((s.size[1] + 1) / 4));
-        dispatch(s.frame, self.blend, self.blend_group.?, count);
-        return 3;
+        const sum_group = try self.sum_groups.get(d, self.sum, scene, &.{ .{ .buffer = self.sums }, .{ .buffer = bright.uniform }, .{ .buffer = bright.adapted }, .{ .texture = scene }, .{ .buffer = bounced.uniform }, .{ .texture = bounced.texture } });
+        dispatch(s, self.clear, self.clear_group, 4 * count);
+        dispatch(s, self.sum, sum_group, (s.size[0] + 1) / 4 * ((s.size[1] + 1) / 4));
+        dispatch(s, self.blend, self.blend_group.?, count);
     }
 
-    fn dispatch(frame: *gpu.Frame, pipeline: gpu.ComputePipeline, group: gpu.BindGroup, invocations: u32) void {
-        var pass = frame.beginComputePass();
+    fn dispatch(s: *const Stage, pipeline: gpu.ComputePipeline, group: gpu.BindGroup, invocations: u32) void {
+        s.passes.label("eyes");
+        var pass = s.frame.beginComputePass();
         pass.setPipeline(pipeline);
         pass.setBindGroup(group);
         pass.dispatch(std.math.divCeil(u32, invocations, 64) catch unreachable);

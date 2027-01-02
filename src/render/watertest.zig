@@ -101,7 +101,7 @@ pub const WaterTest = struct {
     pub fn init(allocator: std.mem.Allocator, device: *gpu.Device) !WaterTest {
         var r = try render.Renderer.init(device);
         errdefer r.deinit(allocator);
-        r.taa.on = false;
+        r.smoothing.on = false;
         r.shadows.settings.cache = false;
         const words = try allocator.alloc(u16, samples * samples);
         defer allocator.free(words);
@@ -212,12 +212,12 @@ pub const WaterTest = struct {
             },
             .frozen => {
                 w.ripples = true;
-                r.taa.on = true;
-                r.taa.cut();
+                r.smoothing.on = true;
+                r.smoothing.cut();
             },
-            .running => r.taa.cut(),
+            .running => r.smoothing.cut(),
             .dry => {
-                r.taa.cut();
+                r.smoothing.cut();
                 r.live_detail = .{ .side = 256, .foam_side = 1024 };
             },
             .still => {

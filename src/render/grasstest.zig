@@ -92,10 +92,10 @@ pub const GrassTest = struct {
         const r = &self.renderer;
         const g = &r.grass.?;
         if (self.index == 0) switch (self.step) {
-            .counts => r.taa.on = false,
+            .counts => r.smoothing.on = false,
             .still, .high, .bare => {
-                r.taa.on = true;
-                r.taa.cut();
+                r.smoothing.on = true;
+                r.smoothing.cut();
                 g.on = self.step != .bare;
             },
             else => {},

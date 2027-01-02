@@ -1,6 +1,14 @@
 const std = @import("std");
 const gpu = @import("../gpu.zig");
 
+pub const Seen = struct { depth: gpu.Texture, ids: gpu.Texture };
+
+pub const Scene = struct { colour: gpu.Texture, depth: gpu.Texture, flow: ?Flow = null };
+
+pub const Flow = struct { texture: gpu.Texture, window: [4]f32 };
+
+pub const Steady = struct { colour: gpu.Texture, depth: gpu.Texture, motion: ?gpu.Texture = null, worn: ?f32 = null };
+
 pub const PictureGroups = struct {
     items: [4]?struct { texture: gpu.Texture, group: gpu.BindGroup } = @splat(null),
     next: usize = 0,

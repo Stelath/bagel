@@ -36,7 +36,7 @@ test {
     _ = @import("render/rooms.zig");
     _ = @import("render/shared.zig");
     _ = @import("render/sky.zig");
-    _ = @import("render/taa.zig");
+    _ = @import("render/smoothing.zig");
     _ = @import("render/shadow.zig");
     _ = @import("render/shadowmaps.zig");
     _ = @import("render/solids.zig");

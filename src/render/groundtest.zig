@@ -151,7 +151,7 @@ pub const GroundTest = struct {
             .ground = undefined,
         };
         errdefer self.deinit();
-        self.renderer.taa.on = false;
+        self.renderer.smoothing.on = false;
         self.renderer.bounce.settings.enabled = false;
         const scale = 1.0 / 1024.0;
         const offset = -16;

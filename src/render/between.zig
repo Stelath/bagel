@@ -1,6 +1,7 @@
 const std = @import("std");
 const gpu = @import("../gpu.zig");
 const steps = @import("../steps.zig");
+const Stage = @import("stage.zig").Stage;
 
 pub const Between = struct {
     packages: []const steps.Step = &.{},
@@ -65,8 +66,9 @@ pub const Between = struct {
         return o.drawn;
     }
 
-    pub fn draw(self: *Between, d: *gpu.Device, frame: *gpu.Frame, picture: *steps.Picture, lens: ?gpu.Buffer) !void {
+    pub fn draw(self: *Between, s: *const Stage, picture: *steps.Picture, lens: ?gpu.Buffer) !void {
         if (steps.between.len == 0) return;
+        const d = s.device;
         const o = &self.open.?;
         if (lens) |uniform| {
             if (self.bend == null) self.bend = try d.createRenderPipeline(.{
@@ -81,15 +83,18 @@ pub const Between = struct {
                 .texture = try d.createTexture(.{ .width = (picture.out[0] + 1) / 2, .height = (picture.out[1] + 1) / 2, .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true } }),
                 .group = try d.createBindGroup(self.bend.?, &.{.{ .buffer = uniform }}),
             };
-            var pass = frame.beginRenderPass(.{ .color = .{ .texture = o.bent.?.texture } });
+            s.passes.label("bent");
+            var pass = s.frame.beginRenderPass(.{ .color = .{ .texture = o.bent.?.texture } });
             pass.setPipeline(self.bend.?);
             pass.setBindGroup(o.bent.?.group);
             pass.draw(3, 1);
             pass.end();
             picture.bent = o.bent.?.texture;
         }
-        try o.package.step.draw(o.package.self, frame, picture.*);
-        var pass = frame.beginRenderPass(.{});
+        s.passes.label(o.package.step.name);
+        try o.package.step.draw(o.package.self, s.frame, picture.*);
+        s.passes.label("show");
+        var pass = s.frame.beginRenderPass(.{});
         pass.setPipeline(self.copy.?);
         pass.setBindGroup(o.group);
         pass.draw(3, 1);

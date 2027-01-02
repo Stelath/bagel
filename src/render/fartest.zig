@@ -49,7 +49,7 @@ pub const FarTest = struct {
         if (files.names.len == 0) return null;
         var r = try render.Renderer.init(device);
         errdefer r.deinit(allocator);
-        r.taa.on = false;
+        r.smoothing.on = false;
         r.bounce.settings.enabled = false;
         const blobs = try allocator.alloc([]const u8, files.names.len);
         errdefer allocator.free(blobs);

@@ -85,7 +85,7 @@ pub const RoomTest = struct {
     pub fn init(allocator: std.mem.Allocator, device: *gpu.Device) !RoomTest {
         var r = try render.Renderer.init(device);
         errdefer r.deinit(allocator);
-        r.taa.on = false;
+        r.smoothing.on = false;
         r.bounce.settings.rooms = true;
         r.bounce.settings.bounce_stride = 3;
         r.bounce.furnace = .{ .radiance = @splat(1), .albedo = true };
@@ -146,7 +146,7 @@ pub const RoomTest = struct {
         }
         if (walking and self.index == 0) self.origin = near.?.boxes[0].origin;
         const at = places[@min(self.room, places.len - 1)] + eye + @as(math.Vec3, .{ 0, 0, if (walking) walk_far * @as(f32, @floatFromInt(self.index)) / walk_frames else 0 });
-        r.taa.on = turning;
+        r.smoothing.on = turning;
         const way = if (turning and self.index & 1 == 0) ahead + math.Vec3{ turn, 0, 0 } else ahead;
         r.bounce.settings.rooms = self.room != boxed;
         r.bounce.settings.rays = if (!walking and self.index == rooms.settled + 2 * rooms.levels - 1) 32 else 1;

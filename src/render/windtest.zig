@@ -6,7 +6,7 @@ const render = @import("renderer.zig");
 const Solids = @import("solids.zig").Solids;
 const lighting = @import("lighting.zig");
 const View = @import("view.zig").View;
-const taa = @import("taa.zig");
+const smoothing = @import("smoothing.zig");
 const wind = @import("wind.zig");
 const selftest = @import("selftest.zig");
 const shared = @import("shared.zig");
@@ -90,7 +90,7 @@ pub const WindTest = struct {
         self.forest = try render.Renderer.init(device);
         errdefer self.forest.deinit(allocator);
         const f = &self.forest;
-        f.taa.on = false;
+        f.smoothing.on = false;
         f.bounce.settings.enabled = false;
         f.meter.on = false;
         f.solids.far.switch_px = 0;
@@ -119,7 +119,7 @@ pub const WindTest = struct {
         const b = &self.bars;
         b.shadows.settings.enabled = false;
         b.bounce.settings.enabled = false;
-        b.taa.scale = 1;
+        b.smoothing.scale = 1;
         const m = try barMesh(allocator, device.size());
         defer m.deinit(allocator);
         const bars_id = try b.solids.addBakedMesh(allocator, m.mesh());
@@ -174,10 +174,10 @@ pub const WindTest = struct {
         }
         const r = if (self.onBars()) &self.bars else &self.forest;
         if (self.index == 0) switch (self.step) {
-            .reference, .single => r.taa.on = false,
+            .reference, .single => r.smoothing.on = false,
             .windy => {
-                r.taa.on = true;
-                r.taa.cut();
+                r.smoothing.on = true;
+                r.smoothing.cut();
             },
             else => {},
         };
@@ -248,7 +248,7 @@ pub const WindTest = struct {
                 const v: View = .init(size, .{ 0, eye_height, bar_distance }, .{ 0, eye_height, 0 }, fov_y, 0.1);
                 if (self.step != .reference) return v;
                 const k: f32 = @floatFromInt(if (self.sums.len == 0) 0 else self.sums[self.sums.len - 1]);
-                return taa.jittered(v, size, .{ (@mod(k, 4) + 0.5) / 4 - 0.5, (@floor(k / 4) + 0.5) / 4 - 0.5 });
+                return smoothing.jittered(v, size, .{ (@mod(k, 4) + 0.5) / 4 - 0.5, (@floor(k / 4) + 0.5) / 4 - 0.5 });
             },
             .rest_still, .rest_wind => return cardView(size),
             .shade_still, .shade_wind => return shadeView(size),
@@ -263,9 +263,9 @@ pub const WindTest = struct {
 
     fn checkBindings(self: *WindTest) void {
         const resolve = bound(&(Solids.resolve_bindings ++ lighting.bindings));
-        const aa = bound(&taa.Taa.sway_bindings);
+        const aa = bound(&smoothing.Smoothing.sway_bindings);
         const visibility = bound(&Solids.visibility_alpha_bindings);
-        const far_aa = bound(&taa.Taa.far_bindings);
+        const far_aa = bound(&smoothing.Smoothing.far_bindings);
         const far = bound(&Solids.voxel_bindings);
         const select = bound(&Solids.select_bindings);
         const ok = @max(resolve[0], aa[0], visibility[0], far_aa[0], far[0]) <= 16 and @max(resolve[1], aa[1], visibility[1], select[1], far_aa[1], far[1]) <= 8;

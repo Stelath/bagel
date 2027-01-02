@@ -272,7 +272,7 @@ pub fn main(init: std.process.Init) !u8 {
     if (rays) |n| app.renderer.bounce.settings.rays = n;
     if (!lens) app.renderer.lens_on = false;
     if (!grade) app.renderer.grade_on = false;
-    if (scale) |s| app.renderer.taa.scale = s;
+    if (scale) |s| app.renderer.smoothing.scale = s;
     if (error_px) |px| app.error_px = px;
     if (relax) |r| {
         app.steady = null;
@@ -298,7 +298,7 @@ pub fn main(init: std.process.Init) !u8 {
         if (bench and frames == bench_frames) {
             try printBench(&app, &device, offscreen, start, frames, gpu_seconds, gpu_frames);
             std.mem.sort(u64, &samples, {}, std.sort.asc(u64));
-            const internal = app.renderer.taa.sceneSize(device.size());
+            const internal = app.renderer.smoothing.sceneSize(device.size());
             std.debug.print("scene {d}x{d}, what is far relaxed by {d:.3}, frame intervals ms: p50 {d:.2}, p95 {d:.2}, p99 {d:.2}, worst {d:.2}\n", .{ internal[0], internal[1], app.relax, milliseconds(samples[149]), milliseconds(samples[284]), milliseconds(samples[296]), milliseconds(samples[299]) });
             if (passes) breakdown.print();
             if (split) try bagel.split.print(&app, &device);
@@ -437,8 +437,8 @@ fn writeFrame(app: *bagel.App, device: *bagel.gpu.Device, io: std.Io, path: []co
         for (0..bagel.settled_frames) |_| try app.render();
         rooms.near.hurry = false;
     };
-    app.renderer.taa.cut();
-    if (app.renderer.taa.on and !shot.reference) for (0..15) |_| try app.render();
+    app.renderer.smoothing.cut();
+    if (app.renderer.smoothing.on and !shot.reference) for (0..15) |_| try app.render();
     if (shot.times) return writeTimes(app, device, io, path, shot);
     const size = device.size();
     const average = try app.allocator.alloc(u8, @as(usize, size[0]) * size[1] * 4);
@@ -484,8 +484,8 @@ fn writeFrame(app: *bagel.App, device: *bagel.gpu.Device, io: std.Io, path: []co
     for (shot.also) |show| {
         app.renderer.show = show;
         app.frame_seconds = 0;
-        app.renderer.taa.cut();
-        if (app.renderer.taa.on) for (0..15) |_| try app.render();
+        app.renderer.smoothing.cut();
+        if (app.renderer.smoothing.on) for (0..15) |_| try app.render();
         const extension = std.fs.path.extension(path);
         const name = try std.fmt.allocPrint(app.allocator, "{s}_{s}{s}", .{ path[0 .. path.len - extension.len], @tagName(show), extension });
         defer app.allocator.free(name);
@@ -558,7 +558,7 @@ fn writeWav(allocator: std.mem.Allocator, io: std.Io, path: []const u8, samples:
 fn supersample(app: *bagel.App, device: *bagel.gpu.Device, average: []u8) ![]const u8 {
     const step = app.frame_seconds;
     defer app.frame_seconds = step;
-    const t = &app.renderer.taa;
+    const t = &app.renderer.smoothing;
     const on = t.on;
     const scale = t.scale;
     defer {
@@ -613,7 +613,7 @@ fn writePpm(device: *bagel.gpu.Device, io: std.Io, path: []const u8, bytes: []co
 
 fn startBenchView(app: *bagel.App, v: u32, shot: Shot) !void {
     app.bench_view = v;
-    app.renderer.taa.cut();
+    app.renderer.smoothing.cut();
     try game.update(app, 0);
     if (shot.look) |l| lookFrom(app, l);
     if (shot.wind) |speed| app.environment.weather.wind_speed = speed;

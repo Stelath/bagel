@@ -96,6 +96,9 @@ pub const Solids = struct {
     reference: bool = false,
     streamed: ?streamed.Streamed = null,
     bender: ?Bender = null,
+    motion: ?gpu.Buffer = null,
+    motion_capacity: usize = 0,
+    motion_count: u32 = 0,
     targets: ?Targets = null,
 
     const GpuMesh = union(enum) {
@@ -544,6 +547,17 @@ pub const Solids = struct {
     fn sphereOf(b: math.Vec4, at: Instance) math.Vec4 {
         const c = @as(math.Vec3, at.position) + math.rotate(at.rotation, math.Vec3{ b[0], b[1], b[2] }) * @as(math.Vec3, @splat(at.scale));
         return .{ c[0], c[1], c[2], b[3] * at.scale };
+    }
+
+    pub fn setMotion(self: *Solids, objects: []const shared.Motion) !void {
+        const d = self.device;
+        if (objects.len > self.motion_capacity) {
+            const count = try std.math.ceilPowerOfTwo(usize, @max(64, objects.len));
+            self.motion = try d.createBuffer(.{ .size = count * @sizeOf(shared.Motion), .usage = .{ .storage = true, .copy_dst = true } });
+            self.motion_capacity = count;
+        }
+        self.motion_count = @intCast(objects.len);
+        if (objects.len > 0) d.writeBuffer(self.motion.?, 0, std.mem.sliceAsBytes(objects));
     }
 
     pub fn setSwitch(self: *Solids, mesh: MeshId, px: f32) void {

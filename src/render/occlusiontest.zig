@@ -107,10 +107,10 @@ pub const OcclusionTest = struct {
             .off_args, .on_args, .draws, .far, .depth => true,
             .off, .on, .again => false,
         };
-        r.taa.on = true;
-        r.taa.scale = 1;
-        r.taa.cut();
-        r.taa.index = @intCast(self.index);
+        r.smoothing.on = true;
+        r.smoothing.scale = 1;
+        r.smoothing.cut();
+        r.smoothing.index = @intCast(self.index);
         try r.render(self.allocator, &f, v, self.environment);
         switch (self.phase) {
             .off, .on, .again => f.readPixels(),
@@ -220,8 +220,8 @@ pub const OcclusionTest = struct {
         const shot = self.shots[self.index];
         const r = self.renderer;
         const size = self.device.size();
-        r.taa.index = @intCast(self.index);
-        const v = r.taa.frameView(view(shot, size), size);
+        r.smoothing.index = @intCast(self.index);
+        const v = r.smoothing.frameView(view(shot, size), size);
         var drawn: std.AutoHashMapUnmanaged(u64, void) = .empty;
         defer drawn.deinit(self.allocator);
         const cap = shared.pair_capacity;

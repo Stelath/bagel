@@ -69,7 +69,7 @@ pub const GiTest = struct {
     pub fn init(allocator: std.mem.Allocator, device: *gpu.Device, mesh: baked.Mesh) !GiTest {
         var r = try render.Renderer.init(device);
         errdefer r.deinit(allocator);
-        r.taa.on = false;
+        r.smoothing.on = false;
         r.bounce.settings.rays = 0;
         const words = try allocator.alloc(u16, samples * samples);
         defer allocator.free(words);
@@ -156,19 +156,19 @@ pub const GiTest = struct {
                 };
                 c.cones = if (self.step == .open or self.step == .reference) 64 else 2;
                 r.bounce.settings.irradiance_volume = self.step == .furnace;
-                r.taa.on = self.step == .noise_two;
+                r.smoothing.on = self.step == .noise_two;
                 c.built = @splat(null);
                 c.resweep = true;
                 self.writePoints();
             },
             .noise_many => {
                 c.cones = 64;
-                r.taa.cut();
+                r.smoothing.cut();
             },
             .flicker_on, .flicker_off => {
                 c.cones = 2;
                 r.bounce.settings.enabled = self.step == .flicker_on;
-                r.taa.cut();
+                r.smoothing.cut();
             },
             .still, .walk, .done => {},
         };

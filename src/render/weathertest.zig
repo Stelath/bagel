@@ -68,7 +68,7 @@ pub const WeatherTest = struct {
     pub fn init(allocator: std.mem.Allocator, device: *gpu.Device) !WeatherTest {
         var r = try render.Renderer.init(device);
         errdefer r.deinit(allocator);
-        r.taa.on = false;
+        r.smoothing.on = false;
         r.bounce.settings.enabled = false;
         r.meter.on = false;
         const words = try allocator.alloc(u16, samples * samples);

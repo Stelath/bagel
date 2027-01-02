@@ -51,8 +51,8 @@ pub fn print(app: anytype, device: *gpu.Device) !void {
     const st = r.solids.stream.?;
     r.solids.freeze = true;
     defer r.solids.freeze = false;
-    r.taa.fixed = .{ 0, 0 };
-    defer r.taa.fixed = null;
+    r.smoothing.fixed = .{ 0, 0 };
+    defer r.smoothing.fixed = null;
     const counts = std.mem.bytesToValue(shared.Counts, try readBack(app, device, .{ .buffer = .{ st.args, @sizeOf(shared.Counts) } }));
     const draws = try gpa.dupe(u8, try readBack(app, device, .{ .buffer = .{ st.draws, shared.list_count * shared.pair_capacity * @sizeOf(shared.Pair) } }));
     defer gpa.free(draws);

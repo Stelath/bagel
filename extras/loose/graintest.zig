@@ -24,7 +24,7 @@ pub const GrainTest = struct {
 
     pub fn init(allocator: std.mem.Allocator, d: *gpu.Device) !GrainTest {
         var r = try bagel.Renderer.init(d);
-        r.taa.on = false;
+        r.smoothing.on = false;
         r.bounce.settings.enabled = false;
         r.meter.on = false;
         r.extras.loose.grains = try Grains.init(d, &.{
