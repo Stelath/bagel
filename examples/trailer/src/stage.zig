@@ -187,6 +187,7 @@ pub const Stage = struct {
     strands: []const water.Strand = &.{},
     sheets: []const water.Sheet = &.{},
     lamps: []bagel.Lamp = &.{},
+    panes: []const u32 = &.{},
     snows: bool = false,
     bounce: bool = true,
     move: ?*const fn (*Stage, f32) anyerror!void = null,
@@ -329,6 +330,7 @@ pub const Stage = struct {
 
     pub fn strike(s: *Stage) !void {
         for (s.parts.items) |p| try s.app.removeInstance(p.id);
+        for (s.panes) |p| try s.app.extras().glass.move(s.app, p, .{ .position = @splat(0), .scale = 0, .rotation = no_turn });
     }
 
     pub fn clear(s: *Stage) !void {

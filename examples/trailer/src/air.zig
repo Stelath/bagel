@@ -1,6 +1,7 @@
 const std = @import("std");
 const bagel = @import("bagel");
 const math = bagel.math;
+const camera = @import("camera.zig");
 const kit = @import("kit.zig");
 const shots = @import("shots.zig");
 const stage = @import("stage.zig");
@@ -411,25 +412,144 @@ fn high(s: *Stage) void {
     s.environment.exposure = 14.2;
 }
 
+const Canopy = struct {
+    var laid: ?u32 = null;
+    const side = 1024;
+    const Ghost = struct { light: Colour, soft: f32, corners: []const [2]f32 };
+    const warm: Colour = .{ 0.36, 0.31, 0.27 };
+    const ghosts = [_]Ghost{
+        .{ .light = warm, .soft = 1.6, .corners = &.{ .{ 350, 206 }, .{ 361, 213 }, .{ 380, 238 }, .{ 400, 275 }, .{ 415, 300 }, .{ 406, 340 }, .{ 397, 370 }, .{ 359, 359 }, .{ 350, 330 }, .{ 342, 307 }, .{ 344, 285 }, .{ 336, 261 }, .{ 341, 235 } } },
+        .{ .light = .{ 0.33, 0.28, 0.25 }, .soft = 2, .corners = &.{ .{ 364, 205 }, .{ 377, 213 }, .{ 397, 232 }, .{ 410, 256 }, .{ 419, 288 }, .{ 405, 267 }, .{ 388, 240 } } },
+        .{ .light = .{ 0.034, 0.03, 0.022 }, .soft = 5, .corners = &.{ .{ 299, 218 }, .{ 346, 198 }, .{ 338, 260 }, .{ 323, 263 } } },
+        .{ .light = .{ 0.19, 0.2, 0.28 }, .soft = 2.5, .corners = &.{ .{ 426, 346 }, .{ 443, 392 }, .{ 418, 379 } } },
+        .{ .light = .{ 0.05, 0.05, 0.06 }, .soft = 3, .corners = &.{ .{ 421, 338 }, .{ 436, 372 }, .{ 415, 377 } } },
+        .{ .light = .{ 0.38, 0.38, 0.34 }, .soft = 2.5, .corners = &.{ .{ 97, 375 }, .{ 118, 358 }, .{ 136, 348 }, .{ 147, 356 }, .{ 156, 372 }, .{ 105, 379 } } },
+        .{ .light = .{ 0.3, 0.32, 0.36 }, .soft = 2, .corners = &.{ .{ 160, 328 }, .{ 166, 326 }, .{ 170, 334 }, .{ 165, 335 } } },
+        .{ .light = .{ 0.2, 0.22, 0.26 }, .soft = 2, .corners = &.{ .{ 170, 332 }, .{ 175, 333 }, .{ 179, 344 }, .{ 173, 339 } } },
+        .{ .light = .{ 1, 1, 1 }, .soft = 1.5, .corners = &.{ .{ 441, 324 }, .{ 444, 324 }, .{ 444, 327 }, .{ 441, 327 } } },
+        .{ .light = .{ 0.028, 0.026, 0.028 }, .soft = 4, .corners = &.{ .{ 808, 186 }, .{ 960, 100 }, .{ 1160, -20 }, .{ 1460, -20 }, .{ 1100, 130 }, .{ 850, 223 } } },
+        .{ .light = .{ 0.012, 0.011, 0.012 }, .soft = 14, .corners = &.{ .{ 520, 370 }, .{ 640, 250 }, .{ 800, 178 }, .{ 1100, 10 }, .{ 1160, 10 }, .{ 840, 215 }, .{ 680, 300 } } },
+        .{ .light = .{ 0.005, 0.10, 0.045 }, .soft = 10, .corners = &.{ .{ 858, 486 }, .{ 905, 470 }, .{ 950, 478 }, .{ 977, 514 }, .{ 946, 600 }, .{ 902, 634 }, .{ 846, 626 }, .{ 846, 560 } } },
+        .{ .light = .{ 0.3, 0.27, 0.16 }, .soft = 16, .corners = &.{ .{ 440, 480 }, .{ 500, 455 }, .{ 560, 440 }, .{ 500, 500 } } },
+    };
+
+    fn far(x: f32, y: f32) f32 {
+        return 1.62 - 0.68 * smooth(0.1, 0.8, x) + 0.10 * y;
+    }
+
+    fn glass(s: *Stage, cabin: bagel.Instance) !void {
+        const app = s.app;
+        const layer = &app.extras().glass;
+        defer s.panes = (&laid.?)[0..1];
+        if (laid) |id| return layer.move(app, id, cabin);
+        var shell = s.shape();
+        try shell.sheet(64, 40, s.shot, struct {
+            fn at(shot: shots.Shot, u: f32, v: f32) V {
+                const x = 1.1 * u - 0.05;
+                const y = 1.05 - 1.1 * v;
+                return camera.towards(shot.fov, shot.bend, shot.wide, x, y) * splat(far(x, y));
+            }
+        }.at);
+        const map = try s.a.alloc([2]f32, shell.vertices.items.len);
+        for (map, 0..) |*m, i| m.* = .{ 1.1 * @as(f32, @floatFromInt(i % 65)) / 64 - 0.05, 1.05 - 1.1 * @as(f32, @floatFromInt(i / 65)) / 40 };
+        const wiped = math.cross(camera.towards(s.shot.fov, s.shot.bend, 0, 1310.0 / 1920.0, 262.0 / 1080.0), camera.towards(s.shot.fov, s.shot.bend, 0, 1400.0 / 1920.0, 480.0 / 1080.0));
+        const texels = try film(s.a);
+        laid = try layer.add(app, .{ .vertices = shell.vertices.items, .indices = shell.indices.items, .color = splat(1) }, .{
+            .colour = splat(0.97),
+            .thickness = 1e-5,
+            .open = 0.05,
+            .wear = .{ .scratches = 0.9, .wiped = 0.45, .way = wiped, .veil = 0.03, .uncovered = 0.0016 },
+            .film = .{ .texels = texels, .map = map, .light = 40 },
+        }, &.{cabin});
+    }
+
+    fn film(a: std.mem.Allocator) ![]u8 {
+        const light = try a.alloc(V, side * side);
+        @memset(light, splat(0));
+        for (ghosts) |g| {
+            var lo: [2]f32 = @splat(1e9);
+            var hi: [2]f32 = @splat(-1e9);
+            for (g.corners) |c| inline for (0..2) |k| {
+                lo[k] = @min(lo[k], c[k] - g.soft);
+                hi[k] = @max(hi[k], c[k] + g.soft);
+            };
+            for (texel(lo[1] / 1080)..texel(hi[1] / 1080) + 1) |j| for (texel(lo[0] / 1920)..texel(hi[0] / 1920) + 1) |i| {
+                const p = [2]f32{ (@as(f32, @floatFromInt(i)) + 0.5) * 1920 / side, (@as(f32, @floatFromInt(j)) + 0.5) * 1080 / side };
+                const inside = smooth(-g.soft, g.soft, -outside(g.corners, p));
+                light[j * side + i] += @as(V, g.light) * splat(inside * (1 + 0.10 * stage.hills(p[0] / 40 + 7, p[1] / 14)));
+            };
+        }
+        const texels = try a.alloc(u8, 4 * side * side);
+        for (light, 0..) |c, n| {
+            const x = @as(f32, @floatFromInt(n % side)) * 1920 / side;
+            const y = @as(f32, @floatFromInt(n / side)) * 1080 / side;
+            const along = 0.9 * x + 0.42 * y;
+            const across = -0.42 * x + 0.9 * y;
+            const smear = 0.5 + 0.5 * stage.noise(along / 150, across / 11) * stage.noise(along / 330 + 9, across / 60) + 0.35 * stage.noise(along / 60, across / 4);
+            const clouded = smooth(-0.3, 0.9, stage.noise(x / 260, y / 190) + 0.5 * stage.noise(x / 90 + 3, y / 70));
+            const left = smooth(900, 200, x);
+            const dirt = std.math.clamp((0.10 + 0.5 * clouded) * smear * (0.35 + 0.9 * left + 0.8 * smooth(1500, 1800, x)), 0, 1);
+            inline for (0..3) |k| texels[4 * n + k] = @intFromFloat(255 * std.math.pow(f32, std.math.clamp(c[k], 0, 1), 1.0 / 2.2) + 0.5);
+            texels[4 * n + 3] = @intFromFloat(255 * dirt);
+        }
+        return texels;
+    }
+
+    fn texel(x: f32) usize {
+        return @intFromFloat(std.math.clamp(x, 0, 1) * (side - 1));
+    }
+
+    fn outside(corners: []const [2]f32, p: [2]f32) f32 {
+        var near: f32 = std.math.inf(f32);
+        var within = false;
+        for (corners, 0..) |a, i| {
+            const b = corners[(i + 1) % corners.len];
+            const way = [2]f32{ b[0] - a[0], b[1] - a[1] };
+            const to = [2]f32{ p[0] - a[0], p[1] - a[1] };
+            const k = std.math.clamp((to[0] * way[0] + to[1] * way[1]) / (way[0] * way[0] + way[1] * way[1]), 0, 1);
+            near = @min(near, std.math.hypot(to[0] - k * way[0], to[1] - k * way[1]));
+            if ((a[1] > p[1]) != (b[1] > p[1]) and to[0] < way[0] * to[1] / way[1]) within = !within;
+        }
+        return if (within) -near else near;
+    }
+};
+
 pub fn overShoulder(s: *Stage) !void {
     s.sun(42.5, 45.5, .clear);
     s.environment.atmosphere = .{ .rayleigh_scattering = .{ 1.29e-6, 3.02e-6, 7.38e-6 }, .mie_scattering = 0.15e-6, .mie_absorption = 0.05e-6, .mie_scale_height = 4000, .ozone_center = 13_000, .eclipse = .{ 90_000, 58_000, 21_000 } };
     s.environment.ground_albedo = @splat(0.6);
     s.environment.exposure = 7;
+    s.environment.lens.glare = 0.004;
     s.environment.grade.white = .{ 1.06, 0.9, 0.66 };
-    s.environment.grade.offset = .{ 0.03, 0.028, 0.02 };
-    s.turns = &.{};
     s.keys = &.{.{ .pitch = 29.73, .roll = -9.87 }};
+    const turns = try s.a.alloc([4]f32, 61);
+    for (turns, 0..) |*turn, i| turn.* = camera.turned(-0.0097 * (@as(f32, @floatFromInt(i)) - 30), 0.006 * (@as(f32, @floatFromInt(i)) - 30), 0);
+    s.turns = turns;
+    s.move = struct {
+        fn move(st: *Stage, t: f32) !void {
+            const zoom = 1 + 0.000577 * (t - 30);
+            const shot = shots.all[st.number];
+            const half = @tan(shot.fov * rad / 2);
+            const middle = half * (1 - shot.bend) / zoom;
+            const edge = half * shot.bend / (zoom * zoom * zoom);
+            st.shot.fov = 2 * std.math.atan(middle + edge) / rad;
+            st.app.environment.lens.distortion = edge / (middle + edge);
+        }
+    }.move;
+    const cabin: bagel.Instance = .{ .position = s.eye(30).at, .scale = 1, .rotation = s.eye(30).turn };
     s.environment.sky_light = 0.4;
-    s.lamps = try s.a.dupe(bagel.Lamp, &.{.{ .position = bagel.math.rotate(s.eye(0).turn, .{ -0.6, -0.2, 0.35 }), .light = .{ 72, 77, 92 }, .radius = 0.15, .reach = 3, .highlight = 0.4 }});
-    if (!try s.use("cockpit", .camera, place.still)) return;
+    s.lamps = try s.a.dupe(bagel.Lamp, &.{.{ .position = bagel.math.rotate(cabin.rotation, .{ -0.6, -0.2, 0.35 }), .light = .{ 72, 77, 92 }, .radius = 0.15, .reach = 3, .highlight = 0.4 }});
+    if (!try s.use("cockpit", .ground, cabin)) return;
     _ = try s.use("cockpit_deck", .ground, place.still);
+    try Canopy.glass(s, cabin);
     const lights = try s.model("cockpit_lights") orelse return;
-    const shine = [_]V{ splat(1.5e5), .{ 500, 560, 640 }, .{ 0, 12, 170 }, .{ 70, 75, 85 }, .{ 2, 6, 70 }, .{ 12, 180, 60 }, .{ 260, 12, 9 }, .{ 3, 40, 18 }, .{ 5, 12, 64 } };
+    const shine = [_]V{
+        splat(1.5e5),       .{ 500, 480, 700 }, .{ 0, 7.7, 150 }, .{ 2, 2.4, 9.6 }, .{ 0, 19, 122 },  .{ 19, 48, 600 },
+        .{ 4.3, 6.7, 21 },  .{ 0, 30, 164 },    .{ 4, 90, 40 },   .{ 60, 4, 4 },    .{ 177, 18, 30 }, .{ 2.6, 4.4, 8 },
+        .{ 1.6, 2.2, 3.3 }, .{ 11.4, 13, 17 },  .{ 37, 27, 21 },  .{ 14, 15, 30 },  .{ 14, 24, 30 },  .{ 2, 26, 20 },
+    };
     for (shine, 0..) |light, i| try s.app.setFinish(lights, @intCast(i), .{ .glow = light });
-    const part = try s.addAt(lights, place.still);
-    s.parts.items[part].with = .camera;
-    s.parts.items[part].from = place.still;
+    _ = try s.addAt(lights, cabin);
 }
 
 pub fn yellowPlane(s: *Stage) !void {

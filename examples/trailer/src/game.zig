@@ -184,6 +184,7 @@ fn build(app: *bagel.App, i: usize) !*Stage {
     app.renderer.steps.bounce.settings.ray_detail = null;
     app.renderer.steps.shadows.settings.contact = false;
     try shot.build(s);
+    s.environment.lamps = s.lamps;
     var all = std.mem.tokenizeScalar(u8, sets, ',');
     while (all.next()) |one| {
         const is = std.mem.indexOfScalar(u8, one, '=') orelse return error.NoSuchValue;

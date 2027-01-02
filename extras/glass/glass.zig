@@ -11,25 +11,53 @@ pub const Glass = struct {
     thickness: f32 = 0.004,
     refraction: f32 = 1.5,
     round: bool = false,
+    /// How much of the sky a mirrored ray meets where the picture doesn't show what is there. Lower it inside a room.
+    open: f32 = 1,
+    wear: Wear = .{},
+    film: ?Film = null,
+};
+
+/// What use leaves on a pane: scratches that flash round the sun, and a veil of finer ones.
+pub const Wear = struct {
+    scratches: f32 = 0,
+    veil: f32 = 0,
+    /// The share of the scratches that run along `way`, which is in the mesh's own space.
+    wiped: f32 = 0,
+    way: [3]f32 = .{ 1, 0, 0 },
+    /// The share of the sun that an `Atmosphere.eclipse` leaves for the wear to catch.
+    uncovered: f32 = 0,
+};
+
+/// A square sRGB picture on the pane: the colour is light it gives off, such as the mirror image of what the picture doesn't show, and alpha is dirt. `map` is where in it each vertex of the mesh lies.
+pub const Film = struct {
+    texels: []const u8,
+    map: []const [2]f32,
+    light: f32 = 0,
 };
 
 pub const Id = u32;
+
+const Corner = extern struct { position: [3]f32, normal: [3]f32, map: [3]f32 };
 
 const Uniform = extern struct {
     place: [4]f32,
     rotation: [4]f32,
     colour: [4]f32,
     body: [4]f32,
+    wear: [4]f32,
+    wipe: [4]f32,
+    open: [4]f32,
 };
 
 const max_groups = 6;
-const own_bindings = [_]gpu.Binding{ .uniform, .uniform, .texture, .texture };
+const own_bindings = [_]gpu.Binding{ .uniform, .uniform, .texture, .texture, .texture };
 
 const Piece = struct {
     vertices: gpu.Buffer,
     indices: gpu.Buffer,
     args: gpu.Buffer,
     uniform: gpu.Buffer,
+    film: gpu.Texture,
     glass: Glass,
     box: Box,
     placed: Box,
@@ -112,16 +140,24 @@ pub const Layer = struct {
         try m.validate();
         const d = app.renderer.device;
         const allocator = app.allocator;
-        const vertices = try upload(d, std.mem.sliceAsBytes(m.vertices), .{ .vertex = true, .copy_dst = true });
+        if (glass.film) |f| if (f.map.len != m.vertices.len) return error.FilmMap;
+        const corners = try allocator.alloc(Corner, m.vertices.len);
+        defer allocator.free(corners);
+        for (corners, m.vertices, 0..) |*c, v, i| c.* = .{ .position = v.position, .normal = v.normal, .map = if (glass.film) |f| f.map[i] ++ .{0} else @splat(0) };
+        const vertices = try upload(d, std.mem.sliceAsBytes(corners), .{ .vertex = true, .copy_dst = true });
         const indices = try upload(d, std.mem.sliceAsBytes(m.indices), .{ .index = true, .copy_dst = true });
         const args = try upload(d, std.mem.asBytes(&bagel.DrawArgs{ .index_count = @intCast(m.indices.len), .instance_count = 1 }), .{ .indirect = true, .copy_dst = true });
+        const texels: []const u8 = if (glass.film) |f| f.texels else &@as([4]u8, @splat(0));
+        const side = std.math.sqrt(texels.len / 4);
+        if (side == 0 or texels.len != 4 * @as(usize, side) * side) return error.FilmSize;
+        const film = try bagel.mipTexture(d, allocator, texels, side, .rgba8_unorm_srgb, false);
         try self.pieces.ensureUnusedCapacity(allocator, instances.len);
         try self.seen.ensureTotalCapacity(allocator, self.pieces.items.len + instances.len);
         self.forget(d, allocator);
         const first: Id = @intCast(self.pieces.items.len);
         for (instances, first..) |i, id| {
             const uniform = try d.createBuffer(.{ .size = @sizeOf(Uniform), .usage = .{ .uniform = true, .copy_dst = true } });
-            self.pieces.appendAssumeCapacity(.{ .vertices = vertices, .indices = indices, .args = args, .uniform = uniform, .glass = glass, .box = .of(m.vertices), .placed = undefined });
+            self.pieces.appendAssumeCapacity(.{ .vertices = vertices, .indices = indices, .args = args, .uniform = uniform, .film = film, .glass = glass, .box = .of(m.vertices), .placed = undefined });
             self.place(d, @intCast(id), i);
         }
         return first;
@@ -157,6 +193,9 @@ pub const Layer = struct {
             .rotation = to.rotation,
             .colour = glass.colour ++ .{glass.roughness},
             .body = .{ glass.thickness * to.scale, glass.refraction, @floatFromInt(@intFromBool(glass.round)), 0 },
+            .wear = .{ glass.wear.scratches, glass.wear.wiped, glass.wear.veil, if (glass.film) |f| f.light / bagel.light_unit else 0 },
+            .wipe = @as([3]f32, math.normalize(glass.wear.way)) ++ .{0},
+            .open = .{ glass.open, glass.wear.uncovered, 0, 0 },
         }));
         p.placed = p.box.at(to);
     }
@@ -184,7 +223,7 @@ pub const Layer = struct {
         for ([_]gpu.Texture{ scene.colour, made[0], made[1] }, 0..) |source, k| {
             u.copies[k] = try d.createBindGroup(pipelines.copy, &.{.{ .texture = source }});
             for (self.pieces.items, u.pieces) |p, *groups| groups[k] = try d.createBindGroup(pipelines.glass[0], &([_]gpu.Resource{
-                .{ .buffer = s.uniform }, .{ .buffer = p.uniform }, .{ .texture = source }, .{ .texture = scene.depth },
+                .{ .buffer = s.uniform }, .{ .buffer = p.uniform }, .{ .texture = source }, .{ .texture = scene.depth }, .{ .texture = p.film },
             } ++ light.resources()));
         }
         self.under.appendAssumeCapacity(u);
@@ -284,9 +323,10 @@ fn glassPipeline(d: *gpu.Device, code: []const u8) !gpu.RenderPipeline {
         .module = try d.createShaderModule(code),
         .vertex_entry = "vs_main",
         .fragment_entry = "fs_main",
-        .vertex = .{ .stride = @sizeOf(Vertex), .attributes = &.{
-            .{ .format = .float32x3, .offset = @offsetOf(Vertex, "position"), .location = 0 },
-            .{ .format = .float32x3, .offset = @offsetOf(Vertex, "normal"), .location = 1 },
+        .vertex = .{ .stride = @sizeOf(Corner), .attributes = &.{
+            .{ .format = .float32x3, .offset = @offsetOf(Corner, "position"), .location = 0 },
+            .{ .format = .float32x3, .offset = @offsetOf(Corner, "normal"), .location = 1 },
+            .{ .format = .float32x3, .offset = @offsetOf(Corner, "map"), .location = 2 },
         } },
         .color_format = .rgba16_float,
         .depth = .{ .compare = .greater, .write = true },

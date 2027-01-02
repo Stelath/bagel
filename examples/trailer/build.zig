@@ -52,7 +52,8 @@ pub fn build(b: *std.Build) void {
                     mesh.materials = soil;
                 };
                 if (std.mem.eql(u8, mesh.name, "night_moto_steer")) continue;
-                if (std.mem.eql(u8, mesh.name, "cockpit_deck")) mesh.materials = ours(b, "../materials/materials", &.{"cloud_deck"}, 4096);
+                if (std.mem.eql(u8, mesh.name, "cockpit_lights")) mesh.wood_error = 0.1;
+                if (std.mem.eql(u8, mesh.name, "cockpit_deck")) mesh.materials = ours(b, "../materials/materials", &.{ "cloud_deck", "cloud_deck_dusk" }, 4096);
                 meshes.append(b.allocator, mesh) catch @panic("OOM");
             };
         } else |_| std.debug.print("-Dassets: no {s}, so every shot is plain shapes\n", .{folder});
@@ -128,7 +129,7 @@ pub fn build(b: *std.Build) void {
     bagel.addGame(b, .{
         .name = "trailer",
         .root = b.path("src/game.zig"),
-        .use = if (model != null) &.{ snow, crew, bagel.varied, bagel.lamps, bagel.dust, bagel.haze, bagel.planet, bagel.ground, bagel.plume, bagel.loose, bagel.water } else &.{ snow, bagel.varied, bagel.lamps, bagel.dust, bagel.haze, bagel.planet, bagel.ground, bagel.plume, bagel.loose, bagel.water },
+        .use = if (model != null) &.{ snow, crew, bagel.varied, bagel.lamps, bagel.dust, bagel.haze, bagel.planet, bagel.ground, bagel.plume, bagel.loose, bagel.water, bagel.glass } else &.{ snow, bagel.varied, bagel.lamps, bagel.dust, bagel.haze, bagel.planet, bagel.ground, bagel.plume, bagel.loose, bagel.water, bagel.glass },
         .clashes = .{ .air = .stack, .surface = .last },
         .extras = .{ .wide_lens = true },
         .meshes = meshes.items,

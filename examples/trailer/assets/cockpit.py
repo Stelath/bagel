@@ -59,23 +59,32 @@ class Helmet:
     def hit(s, x, y, off=0.0):
         d, o = at(x, y, 1.0) / s.r, -s.c / s.r; a, b, c = d @ d, d @ o, o @ o - 1; h = b * b - a * c; k = (-b - np.sqrt(max(h, 0))) / a; q = o + k * d; q /= np.linalg.norm(q); n = q / s.r; return s.c + q * s.r + off * n / np.linalg.norm(n), q
 
+    def sides(s): e = np.cross(s.up, (0, 0, 1)); e /= np.linalg.norm(e); return e, np.cross(e, s.up)
+
+    def turned(s, x, y): e, f = s.sides(); q = s.hit(x, y)[1]; return np.array([np.arctan2(q @ f, q @ e) / 2 / np.pi % 1, (1 - q @ s.up) / 2])
+
     def shell(s):
-        e = np.cross(s.up, (0, 0, 1)); e /= np.linalg.norm(e); f = np.cross(e, s.up); v, u = np.linspace(-1, 1, 260), np.linspace(0, 1, 400)
+        e, f = s.sides(); v, u = np.linspace(-1, 1, 260), np.linspace(0, 1, 400)
         a, h = np.meshgrid(2 * np.pi * u, np.sin(v * np.pi / 2)); r = np.sqrt(1 - h * h); q = (r * np.cos(a))[..., None] * e + (r * np.sin(a))[..., None] * f + h[..., None] * s.up
         n = q / s.r; n /= np.linalg.norm(n, axis=-1, keepdims=True); g = q * s.r + s.c; p, _, t, uv = sheet(g, np.stack([a / 2 / np.pi, (1 - h) / 2], -1)); n = n.reshape(-1, 3); k = np.einsum('ij,ij->i', np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]]), n[t[:, 0]]).sum()
         return p, n, t if k > 0 else t[:, ::-1], uv
 
 
-def shell_paint(levels, n=4096):
-    v = 1 - 2 * (np.arange(n) + 0.5) / n; step = np.mean(np.diff(levels)); more = sorted(set(levels) | {levels[0] - step * k for k in range(1, 4)} | {levels[-1] + step * k for k in range(1, 9)}); wander = 0.0025 * lumps(n, 3, (5, 1), (19, 0.4))
-    far = np.min([np.abs(v[:, None] - m + wander) for m in more], 0); lap = np.min([np.where((k := v[:, None] - m + wander) > 0, k, 9) for m in more], 0); line = np.exp(-(far / 0.0022) ** 2) * np.clip(0.55 + 0.5 * lumps(n, 4, (40, 1), (160, 0.7)), 0.12, 1); tone = np.zeros((n, 1), np.float32); r = np.random.default_rng(5)
-    for m in more: tone[v < m] = r.normal(0, 0.05)
-    dirt = lumps(n, 6, (6, 1), (21, 0.8), (90, 0.5), (400, 0.3)); mark = np.zeros((n, n), np.uint8)
-    for _ in range(260):
-        x, y, a, l = r.uniform(0, n), r.uniform(0, n), r.normal(0.6, 0.9), 10 ** r.uniform(0.9, 2.1); c, s = np.cos(a), np.sin(a); cv2.line(mark, (int(x * 8), int(y * 8)), (int((x + l * c) * 8), int((y + l * s) * 8)), int(r.uniform(40, 230)), int(r.integers(1, 5)), cv2.LINE_AA, 3)
-    mark = cv2.GaussianBlur(mark, (0, 0), 1.2).astype(np.float32) / 255; spot = np.clip(lumps(n, 8, (330, 1)) - 3.1, 0, 0.7)
-    c = np.float32((0.60, 0.605, 0.60)) * np.exp(tone + 0.045 * dirt)[..., None] * (1 - 0.80 * line - 0.55 * mark - 0.8 * spot)[..., None] * (1 - 0.10 * np.exp(-lap / 0.012))[..., None]; h = 1.2 * np.exp(-np.clip(lap, 0, 1) / 0.004) - 2.2 * line - 0.4 * mark + 0.05 * lumps(n, 9, (60, 1), (300, 0.6))
-    return painted(c.astype(np.float32), np.clip(0.36 + 0.05 * dirt + 0.3 * mark + 0.3 * line, 0.15, 0.9), relief(h.astype(np.float32), 1.4))
+MARKS = [([(2510, 1876), (2544, 1910), (2580, 1928), (2608, 1936)], 5, 0.75), ([(2616, 1874), (2614, 1900)], 7, 0.45), ([(2654, 1872), (2652, 1908)], 7, 0.35), ([(2460, 1534), (2490, 1510), (2516, 1496)], 4, 0.45), ([(2280, 1614), (2292, 1580), (2300, 1560)], 3, 0.25), ([(2002, 1344), (2024, 1340)], 9, 0.5), ([(1938, 1638), (1920, 1660)], 5, 0.2), ([(2630, 2010), (2672, 2006)], 9, 0.45), ([(2780, 1764), (2822, 1762)], 9, 0.5), ([(2496, 2124), (2512, 2128)], 16, 0.85), ([(2866, 1628), (2872, 1634)], 12, 0.7), ([(2492, 1606), (2504, 1606)], 8, 0.5), ([(2430, 1864), (2470, 1868), (2492, 1856)], 9, 0.35), ([(2176, 1254), (2192, 1246)], 8, 0.35), ([(2158, 1438), (2162, 1440)], 9, 0.5), ([(2590, 1532), (2596, 1534)], 9, 0.5), ([(2510, 1364), (2530, 1368)], 11, 0.2), ([(2050, 1602), (2062, 1606)], 12, 0.25), ([(2260, 1508), (2290, 1502)], 6, 0.25), ([(1790, 1896), (1786, 1940), (1782, 1990)], 4, 0.35), ([(1606, 1952), (1680, 2070), (1722, 2170)], 4, 0.5), ([(1600, 1900), (2000, 1888), (2300, 1872)], 2.5, 0.3), ([(1790, 1640), (1860, 1602), (1920, 1574)], 2.5, 0.25), ([(1700, 1780), (1900, 1690), (2180, 1656)], 2.5, 0.25)]
+
+
+def shell_paint(helmet, n=4096):
+    levels = helmet.levels; v = 1 - 2 * (np.arange(n) + 0.5) / n; step = np.mean(np.diff(levels)); more = sorted(set(levels) | {levels[0] - step * k for k in range(1, 4)} | {levels[-1] + step * k for k in range(1, 9)}); wander = 0.0035 * lumps(n, 3, (5, 1), (19, 0.4))
+    far = np.min([np.abs(v[:, None] - m + wander) for m in more], 0); lap = np.min([np.where((k := v[:, None] - m + wander) > 0, k, 9) for m in more], 0); line = np.exp(-(far / 0.0019) ** 2) * np.clip(0.62 + 0.30 * lumps(n, 4, (24, 1), (160, 0.5)), 0.2, 1); tone = np.zeros((n, 1), np.float32); r = np.random.default_rng(5)
+    for m in more: tone[v < m] = r.normal(0, 0.02)
+    dirt = lumps(n, 6, (6, 1), (21, 0.8), (90, 0.4), (400, 0.15)); mark = np.zeros((n, n), np.uint8); told = np.zeros((n, n), np.uint8); own = lambda q: (helmet.turned(*q) * n * 8).astype(int).tolist()
+    for _ in range(150):
+        x, y, a, l = r.uniform(0, n), r.uniform(0, n), r.normal(0.6, 0.9), 10 ** r.uniform(0.9, 1.9); c, s = np.cos(a), np.sin(a); cv2.line(mark, (int(x * 8), int(y * 8)), (int((x + l * c) * 8), int((y + l * s) * 8)), int(r.uniform(15, 90)), int(r.integers(1, 4)), cv2.LINE_AA, 3)
+    for path, wide, dark in MARKS:
+        for p, q in zip(path[:-1], path[1:]): cv2.line(told, own(p), own(q), int(255 * dark), max(1, int(wide * 1.3)), cv2.LINE_AA, 3)
+    mark = np.maximum(cv2.GaussianBlur(mark, (0, 0), 1.6), cv2.GaussianBlur(told, (0, 0), 1.8)).astype(np.float32) / 255; spot = np.clip(lumps(n, 8, (330, 1)) - 3.3, 0, 0.5); smudge = np.clip(lumps(n, 10, (40, 1), (120, 0.6)) - 1.5, 0, 1)
+    c = np.float32((0.60, 0.605, 0.60)) * np.exp(tone + 0.025 * dirt)[..., None] * (1 - 0.62 * line - 0.8 * mark - 0.7 * spot - 0.10 * smudge)[..., None] * (1 - 0.05 * np.exp(-lap / 0.012))[..., None]; h = 0.5 * np.exp(-np.clip(lap, 0, 1) / 0.004) - 0.8 * line - 0.2 * mark + 0.02 * lumps(n, 9, (60, 1), (300, 0.5))
+    return painted(np.clip(c, 0.01, 1).astype(np.float32), np.clip(0.15 + 0.02 * dirt + 0.25 * mark + 0.25 * line + 0.12 * smudge, 0.08, 0.9), relief(h.astype(np.float32), 1.0))
 
 
 def worn(c=(0.013, 0.013, 0.014), rough=0.48, chips=0.10, seed=2):
@@ -83,8 +92,15 @@ def worn(c=(0.013, 0.013, 0.014), rough=0.48, chips=0.10, seed=2):
     return painted((np.float32(c) * (1 + 0.5 * dust[..., None]) + np.float32((0.20, 0.19, 0.17)) * np.clip(chip, 0, 1)[..., None]).astype(np.float32), rough + 0.10 * dust, relief((0.3 * lumps(n, seed + 2, (200, 1), (500, 0.5)) - chip).astype(np.float32), 0.35))
 
 
-def webbing(n=512):
-    u = np.arange(n) / n; rib = np.abs(np.sin(np.pi * 16 * u))[:, None] ** 0.6 * np.ones((1, n)); weave = 0.5 + 0.5 * np.sin(2 * np.pi * 64 * u)[None]; return painted((np.float32((0.105, 0.105, 0.110)) * (0.35 + 0.65 * rib * (0.8 + 0.2 * weave))[..., None]).astype(np.float32), 0.85 + 0 * rib, relief((3 * rib + 0.6 * weave * rib).astype(np.float32), 1.2))
+def webbing(light, ribs, n=1024):
+    u = np.arange(n) / n; rib = np.abs(np.sin(np.pi * ribs * u))[:, None] ** 0.5 * np.ones((1, n)); weave = 0.5 + 0.5 * np.sin(2 * np.pi * 96 * u)[None]; fray = np.exp(0.10 * lumps(n, 61, (30, 1), (300, 1)))
+    return painted((np.float32((1, 0.98, 1.0)) * (light * (0.22 + 0.78 * rib * (0.85 + 0.15 * weave)) * fray)[..., None]).astype(np.float32), 0.85 + 0 * rib, relief((4 * rib + 0.5 * weave * rib).astype(np.float32), 1.2))
+
+
+def wrapped(n=1024):
+    """Tape wound about a rail: laps across it, and creases that run askew."""
+    u = np.arange(n) / n; x, y = np.meshgrid(u, u); bend = 0.03 * lumps(n, 71, (4, 1), (11, 0.6)); crease = np.abs(np.sin(np.pi * (5 * (x + 0.45 * y + bend)))) ** 14 * np.clip(0.3 + lumps(n, 72, (5, 1)), 0, 1.5); fold = lumps(n, 73, (9, 1), (26, 0.7)); rub = np.clip(lumps(n, 74, (12, 1), (90, 0.7), (300, 0.5)) - 0.9, 0, 1)
+    return painted((np.float32((0.040, 0.040, 0.041)) * (np.exp(0.15 * lumps(n, 75, (60, 1), (350, 0.7))) + 2.2 * rub + 0.8 * np.clip(crease, 0, 1))[..., None]).astype(np.float32), np.clip(0.36 + 0.12 * rub + 0.05 * fold, 0.15, 0.9), relief((2.4 * crease + 1.6 * fold + 0.1 * lumps(n, 76, (200, 1))).astype(np.float32), 0.8))
 
 
 def between(a, b, across=((0, 0), (1, 0)), n=80):
@@ -100,6 +116,11 @@ def letters(words, x, y, high, far, slant=0.0, thick=1):
     return patches(out, far)
 
 
+def scuffed(points, wide, seed, bare=0.35):
+    """A bead of sealant worn through in places."""
+    r = np.random.default_rng(seed); n = len(points); rough = np.convolve(r.normal(size=n + 8), np.ones(3) / 3, 'valid')[:n] + 1.6 * np.interp(np.arange(n), np.arange(0, n + 9, 9), r.normal(size=len(np.arange(0, n + 9, 9)))); keep = np.clip(rough / 1.2 + 0.5 - bare, 0, 1.5); return pipe(points, np.maximum(wide * keep, 1e-5), 6)
+
+
 def patches(corners, far):
     v = np.array([[at(*c, far) for c in q] for q in corners]).reshape(-1, 3); k = 4 * np.arange(len(corners))[:, None, None]; t = (k + np.array([[0, 2, 1], [0, 3, 2]])).reshape(-1, 3); n = -v / np.linalg.norm(v, axis=1, keepdims=True); return v, n, t, np.zeros((len(v), 2))
 
@@ -111,80 +132,108 @@ def line(points, wide, far):
 
 
 def cabin():
-    p, h = Parts(), Helmet(); black, matt, tape, grey, cloth = worn(), worn((0.010, 0.010, 0.011), 0.75, 0.03, 12), worn((0.05, 0.048, 0.042), 0.5, 0.2, 22), worn((0.16, 0.165, 0.17), 0.5, 0.03, 32), webbing(); rubber = {'factor': (0.012, 0.012, 0.013), 'roughness': 0.62}; seal = worn((0.30, 0.30, 0.28), 0.45, 0.05, 42); steel = {'factor': (0.55, 0.54, 0.52), 'roughness': 0.3, 'metallic': 1}
+    p, h = Parts(), Helmet(); black, matt, tape, grey, cloth, tight = worn((0.009, 0.009, 0.010), 0.40, 0.012), worn((0.006, 0.006, 0.0065), 0.7, 0.01, 12), wrapped(), worn((0.16, 0.165, 0.17), 0.45, 0.02, 32), webbing(0.34, 19), webbing(0.13, 30); rubber = {'factor': (0.012, 0.012, 0.013), 'roughness': 0.62}; seal = worn((0.22, 0.22, 0.20), 0.5, 0.05, 42); steel = {'factor': (0.55, 0.54, 0.52), 'roughness': 0.3, 'metallic': 1}
     print('helmet', h.c.round(3), h.r.round(3), 'seams', np.round(h.levels, 3), 'eye turned', np.round(horizon(LEVEL), 2))
     outer = [(-200, 1030, 1.05), (0, 960, 1.05), (370, 885, 1.05), (640, 895, 1.06), (930, 965, 1.07), (1230, 1120, 1.08), (1480, 1310, 1.10), (1620, 1480, 1.12), (1740, 1680, 1.15), (1800, 1900, 1.2)]; inner = [(-200, 1850, 1.40), (0, 1610, 1.40), (90, 1520, 1.40), (220, 1410, 1.40), (400, 1320, 1.40), (600, 1275, 1.40), (690, 1280, 1.40), (1060, 1340, 1.40), (1200, 1450, 1.40), (1370, 1620, 1.40), (1470, 1820, 1.42), (1530, 2060, 1.45)]
     p.add(black, between(outer, inner, ((0, 0.05), (0.01, 0.0), (0.09, -0.012), (0.10, 0.004), (0.40, 0.0), (0.43, -0.022), (0.50, -0.022), (0.53, 0.0), (0.78, 0.0), (0.80, -0.03), (0.97, -0.03), (1.0, 0.0), (1.0, 0.09)), 220), 0.35)
     o, i = curve(outer, 200), curve(inner, 200); r = np.random.default_rng(3)
-    for k, far, wide, lo, hi in ((0.985, -0.034, 0.0016, 20, 175), (0.55, -0.004, 0.0013, 30, 120), (0.80, -0.034, 0.0010, 60, 190), (0.07, -0.012, 0.0010, 45, 150)): q = (o * (1 - k) + i * k)[lo:hi]; p.add(seal, pipe([at(*(c + [0, 0, far])) for c in q], wide * (1 + 0.35 * np.convolve(r.normal(size=len(q)), np.ones(5) / 5, 'same')), 6), 0.2)
+    for m, (k, far, wide, lo, hi, bare) in enumerate(((0.985, -0.034, 0.0022, 20, 60, 0.5), (0.985, -0.034, 0.0012, 60, 175, 0.55), (0.94, -0.034, 0.0016, 5, 52, 0.6), (0.50, -0.022, 0.0012, 40, 130, 0.25), (0.80, -0.034, 0.0008, 90, 190, 0.4), (0.07, -0.012, 0.0006, 45, 150, 0.6))): q = (o * (1 - k) + i * k)[lo:hi]; p.add(seal, scuffed(np.array([at(*(c + [0, 0, far])) for c in q]), wide, 40 + m, bare), 0.2)
     for k in (18, 40, 62, 84, 106, 124, 142, 158, 172):
-        for f in (0.25, 0.66): m, c = stand(*(o[k] * (1 - f) + i[k] * f)[:2], (o[k] * (1 - f) + i[k] * f)[2] - 0.004, 40 * k); p.add(tape, put(rounded((0.013, 0.013, 0.006), 0.0028, 0.0007), m, c), 0.1)
+        for f in (0.25, 0.66): m, c = stand(*(o[k] * (1 - f) + i[k] * f)[:2], (o[k] * (1 - f) + i[k] * f)[2] - 0.002, 40 * k); p.add(black, put(rounded((0.011, 0.011, 0.004), 0.0018, 0.0006), m, c), 0.1)
     for a, b in (((1375, 1220), (1430, 1270)), ((1475, 1305), (1520, 1355))): p.add(black, pipe([at(*a, 1.05), at(*b, 1.05)], 0.011, 10), 0.2)
     left, right = [(860, 1330, 1.55), (858, 1400, 1.55), (848, 1470, 1.56), (800, 1560, 1.57), (720, 1700, 1.58), (640, 1800, 1.60), (560, 1900, 1.62)], [(1050, 1325, 1.55), (1020, 1400, 1.55), (1000, 1440, 1.56), (930, 1590, 1.57), (850, 1720, 1.58), (740, 1840, 1.60), (650, 1960, 1.62)]
-    p.add(tape, between(left, right, ((0, 0.05), (0.02, 0.0), (0.18, -0.012), (0.24, 0.006), (0.62, 0.0), (0.66, -0.014), (0.95, -0.010), (1.0, 0.05)), 80), 0.3); l, q = curve(left, 60), curve(right, 60)
-    for k, wide in ((0.03, 0.0018), (0.24, 0.0010), (0.66, 0.0014), (1.02, 0.0016)): p.add(seal, pipe([at(*(a * (1 - k) + b * k + [0, 0, -0.012])) for a, b in zip(l, q)], wide * (1 + 0.4 * np.convolve(r.normal(size=60), np.ones(4) / 4, 'same')), 6), 0.2)
-    m, c = stand(95, 1230, 1.0, -28, 14); p.add(black, put(rounded((0.25, 0.20, 0.030), 0.012, 0.002), m, c), 0.3); p.add({'factor': (0.55, 0.58, 0.62), 'roughness': 0.04, 'metallic': 1}, put(rounded((0.225, 0.175, 0.008), 0.003, 0.0015), m, c + m @ (0, 0, 0.015)))
+    p.add(black, between(left, right, ((0, 0.05), (0.02, 0.0), (0.18, -0.012), (0.24, 0.006), (0.62, 0.0), (0.66, -0.014), (0.95, -0.010), (1.0, 0.05)), 80), 0.3); l, q = curve(left, 60), curve(right, 60)
+    for m, (k, wide, bare) in enumerate(((0.03, 0.0014, 0.2), (0.24, 0.0009, 0.3), (0.66, 0.0017, 0.35), (0.72, 0.0010, 0.6), (1.02, 0.0012, 0.35))): p.add(seal, scuffed(np.array([at(*(a * (1 - k) + b * k + [0, 0, -0.012])) for a, b in zip(l, q)]), wide, 60 + m, bare), 0.2)
+    p.add(matt, towards(sheet([[at(x, y, 1.0) for x in np.linspace(a, b, 8)] for y, a, b in ((1000, -120, 120), (1030, -120, 205), (1060, -120, 225), (1110, -120, 258), (1170, -120, 276), (1210, -120, 268), (1260, -120, 200), (1320, -120, 130), (1380, -120, 60), (1430, -120, -20))])), 0.3)
     p.add(black, pipe([at(930, 962, 1.10), at(1380, 760, 0.97), at(1870, 495, 0.84), at(2240, 300, 0.75), at(2820, -5, 0.66), at(3100, -160, 0.62)], 0.0085, 16), 0.2)
     p.add(tape, pipe([at(900, 1100, 1.10), at(1250, 925, 1.00), at(1620, 745, 0.90), at(2115, 530, 0.79), at(2610, 330, 0.70), at(3250, 60, 0.62), at(3700, -140, 0.57)], 0.0145, 20), 0.12)
     low = [(1000, 1200, 1.12), (1240, 1115, 1.05), (1500, 1000, 0.97), (2000, 785, 0.85), (2560, 540, 0.75), (3120, 295, 0.67), (3560, 110, 0.60), (4000, -90, 0.55)]; high = [(860, 1110, 1.12), (1200, 960, 1.05), (1470, 830, 0.97), (1960, 610, 0.85), (2520, 380, 0.75), (3080, 130, 0.67), (3500, -60, 0.60), (3900, -260, 0.55)]
     p.add(black, between(high, low, ((0, 0.06), (0.0, 0.02), (0.55, 0.012), (0.58, 0.0), (0.80, 0.0), (0.82, 0.010), (0.97, 0.010), (1.0, 0.02), (1.0, 0.07)), 90), 0.3); e = curve(low, 90)
-    p.add(seal, pipe([at(*(a + [0, -3, 0.008])) for a in e[2:]], 0.0007, 6), 0.2)
+    p.add(seal, scuffed(np.array([at(*(a + [0, -3, 0.008])) for a in curve(low, 400)[10:]]), 0.00065, 80, -0.1), 0.2)
     for a, b, c, d, far in (((2620, 292), (2872, 215), (2872, 312), (2668, 396), 0.655), ((2690, 468), (2882, 396), (2926, 502), (2744, 578), 0.690), ((1662, 902), (1828, 862), (1846, 962), (1716, 1008), 0.895), ((1450, 806), (1572, 748), (1606, 772), (1480, 856), 0.925)):
-        q = np.array([[at(*((np.array(a) * (1 - u) + np.array(b) * u) * (1 - v) + (np.array(d) * (1 - u) + np.array(c) * u) * v), far - 0.012 * np.sin(np.pi * v) - 0.004 * np.sin(np.pi * u)) for u in np.linspace(0, 1, 14)] for v in np.linspace(0, 1, 14)]); g = np.stack(np.meshgrid(np.linspace(0, 1, 14), np.linspace(0, 1, 14)), -1); s = towards(sheet(q, g)); p.add(cloth, both(s))
-        deep = np.array([q[-1] * (1 + 0.035 * np.sin(k)) + (q[-2] - q[-1]) * 0.9 * (1 - np.cos(k)) for k in np.linspace(0, np.pi, 12)]); p.add(cloth, both(towards(sheet(deep, np.stack(np.meshgrid(np.linspace(0, 1, 14), np.linspace(0, 0.3, 12)), -1)))))
-    p.add(shell_paint(h.levels), h.shell()); top, foot = curve([(2190, 1182), (2260, 1148), (2400, 1140), (2530, 1165), (2600, 1215)], 40), curve([(2235, 1290), (2260, 1291), (2400, 1286), (2500, 1290), (2634, 1304)], 40)
-    fuzz = 0.0008 * np.random.default_rng(6).normal(size=(24, 40)); p.add({'factor': (0.007, 0.007, 0.008), 'roughness': 0.95}, towards(sheet([[h.hit(*(a * (1 - v) + b * v), 0.0035 * min(1, 9 * v * (1 - v), 14 * u * (1 - u)) + 0.0003 + fuzz[j, i] * min(1, 9 * v * (1 - v)))[0] for i, (u, a, b) in enumerate(zip(np.linspace(0, 1, 40), top, foot))] for j, v in enumerate(np.linspace(0, 1, 24))])), 0.05)
-    trim = curve([(1648, 1640), (1612, 1740), (1598, 1840), (1588, 1920), (1520, 2030), (1484, 2110), (1470, 2230)], 40); p.add(rubber, pipe([h.hit(*c, 0.001)[0] for c in trim], 0.0024, 10)); p.add(steel, pipe([h.hit(c[0] - 14, c[1], 0.0002)[0] for c in trim[14:]], 0.0007, 6))
-    for a, b, wide in (((1588, 1612), (1722, 1412), 0.0085), ((2838, 1352), (3010, 1600), 0.0060)): c = curve([a, ((a[0] + b[0]) / 2 - 12, (a[1] + b[1]) / 2 - 8), b], 24); u = np.linspace(0, 1, 24); p.add(rubber, pipe([h.hit(*k, 0.004)[0] for k in c], wide * np.clip(np.sqrt(np.clip(1 - np.abs(2 * u - 1) ** 7, 0, 1)), 0.05, 1), 18))
+        q = np.array([[at(*((np.array(a) * (1 - u) + np.array(b) * u) * (1 - v) + (np.array(d) * (1 - u) + np.array(c) * u) * v), far - 0.012 * np.sin(np.pi * v) - 0.004 * np.sin(np.pi * u)) for u in np.linspace(0, 1, 14)] for v in np.linspace(0, 1, 14)]); g = np.stack(np.meshgrid(np.linspace(0, 1, 14), np.linspace(0, 1, 14)), -1); s = towards(sheet(q, g)); p.add(cloth if far == 0.655 else tight, both(s))
+        deep = np.array([q[-1] * (1 + 0.035 * np.sin(k)) + (q[-2] - q[-1]) * 0.9 * (1 - np.cos(k)) for k in np.linspace(0, np.pi, 12)]); p.add(cloth if far == 0.655 else tight, both(towards(sheet(deep, np.stack(np.meshgrid(np.linspace(0, 1, 14), np.linspace(0, 0.3, 12)), -1)))))
+    p.add(shell_paint(h), h.shell()); top, foot = curve([(2190, 1184), (2200, 1168), (2225, 1158), (2300, 1149), (2400, 1146), (2490, 1160), (2550, 1184), (2590, 1220)], 110), curve([(2215, 1262), (2228, 1284), (2262, 1293), (2340, 1290), (2420, 1288), (2500, 1293), (2590, 1302), (2630, 1302)], 110)
+    fuzz = 0.00018 * np.random.default_rng(6).normal(size=(60, 110)); p.add({'factor': (0.007, 0.007, 0.008), 'roughness': 0.95}, towards(sheet([[h.hit(*(a * (1 - v) + b * v), 0.0035 * min(1, 9 * v * (1 - v), 14 * u * (1 - u)) + 0.0003 + fuzz[j, i] * min(1, 9 * v * (1 - v)))[0] for i, (u, a, b) in enumerate(zip(np.linspace(0, 1, 110), top, foot))] for j, v in enumerate(np.linspace(0, 1, 60))])), 0.05)
+    trim = curve([(1648, 1640), (1612, 1740), (1598, 1840), (1588, 1920), (1520, 2030), (1484, 2110), (1470, 2230)], 40); p.add(rubber, pipe([h.hit(*c, 0.001)[0] for c in trim], 0.0011, 10))
+    for a, b, wide in (((1588, 1612), (1722, 1412), 0.0085), ((2842, 1368), (2984, 1572), 0.0040)): c = curve([a, ((a[0] + b[0]) / 2 - 12, (a[1] + b[1]) / 2 - 8), b], 24); u = np.linspace(0, 1, 24); p.add(rubber, pipe([h.hit(*k, 0.004)[0] for k in c], wide * np.clip(np.sqrt(np.clip(1 - np.abs(2 * u - 1) ** 7, 0, 1)), 0.05, 1), 18))
     edge = curve([(-300, 1760, 1.22), (0, 1772, 1.22), (160, 1802, 1.22), (340, 1862, 1.20), (450, 1872, 1.20), (640, 1842, 1.20), (760, 1856, 1.20), (960, 1944, 1.18), (1110, 1992, 1.16), (1330, 2040, 1.12), (1600, 2100, 1.1)], 120); rim = edge + [0, 175, -0.24]
     p.add(matt, between(edge, rim, ((0, 0.2), (0, 0.0), (0.25, 0.0), (0.5, -0.02), (0.75, -0.01), (0.96, 0.0), (1, 0.012)), 120), 0.4); p.add(matt, between(rim + [0, 0, 0.012], rim + [0, 420, 0.06], ((0, 0), (0.02, 0.02), (1, 0.02)), 120), 0.4)
     for a, b, wide in (((165, 1806), (300, 1862), 0.0055), ((225, 1812), (395, 1876), 0.0050), ((330, 1850), (440, 1880), 0.0060)): p.add(grey, pipe([at(*a, 1.16), at(*b, 1.12)], wide, 14), 0.1)
     m, c = stand(20, 1800, 1.05, 0); p.add(matt, put(rounded((0.16, 0.05, 0.08), 0.02, 0.0025), m, c), 0.2)
-    m, c = stand(547, 1716, 1.10, -4, 12); wide = np.linalg.norm(at(650, 1716, 1.1) - at(445, 1716, 1.1)); p.add(rubber, put(rounded((wide * 0.96, wide * 0.92, 0.036), 0.010, 0.0012), m, c)); p.add(matt, put(rounded((wide * 0.72, wide * 0.60, 0.004), 0.004, 0.0009), m, c + m @ (0.004, -0.002, 0.018)), 0.1); p.add(matt, pipe([at(540, 1800, 1.10), at(540, 1880, 1.12)], 0.013, 12), 0.1); p.add(rubber, pipe([at(465, 1836, 1.08), at(615, 1826, 1.08)], 0.008, 12))
-    m, c = stand(828, 1898, 1.07, -10, 10); wide = np.linalg.norm(at(965, 1900, 1.07) - at(690, 1900, 1.07)); p.add(grey, put(rounded((wide, 0.052, 0.10), 0.008, 0.0014), m, c), 0.2); p.add(rubber, put(rounded((wide * 0.44, 0.046, 0.004), 0.004, 0.001), m, c + m @ (wide * 0.27, 0, 0.051)))
+    m, c = stand(550, 1720, 1.10, 6, 16); wide = np.linalg.norm(at(650, 1716, 1.1) - at(445, 1716, 1.1)); p.add(rubber, put(rounded((wide * 0.96, wide * 0.92, 0.036), 0.010, 0.0012), m, c)); p.add(matt, put(rounded((wide * 0.72, wide * 0.60, 0.004), 0.004, 0.0009), m, c + m @ (0.004, -0.002, 0.018)), 0.1); p.add(matt, pipe([at(540, 1800, 1.10), at(540, 1880, 1.12)], 0.013, 12), 0.1); p.add(rubber, pipe([at(465, 1836, 1.08), at(615, 1826, 1.08)], 0.008, 12))
+    m, c = stand(828, 1900, 1.07, 7, 8); wide = np.linalg.norm(at(965, 1900, 1.07) - at(690, 1900, 1.07)); p.add(grey, put(rounded((wide, 0.046, 0.10), 0.009, 0.0014), m, c), 0.2); p.add(rubber, put(rounded((wide * 0.34, 0.038, 0.004), 0.004, 0.001), m, c + m @ (wide * 0.31, 0, 0.051)))
     p.add(rubber, pipe([at(*q) for q in curve([(960, 1908, 1.06), (1010, 1918, 1.05), (1050, 1950, 1.03), (1078, 1990, 1.0), (1100, 1960, 0.98), (1150, 1955, 0.96)], 30)], 0.0022, 8)); p.add(rubber, pipe([at(*q) for q in curve([(975, 1900, 1.06), (1040, 1935, 1.04), (1110, 1945, 0.97)], 20)], 0.0018, 8))
     m, c = stand(765, 1385, 1.34, 14, -28); p.add(matt, put(rounded((0.115, 0.165, 0.12), 0.006, 0.0018), m, c), 0.2); m, c = stand(640, 1400, 1.30, 14, -40); p.add(rubber, put(rounded((0.030, 0.125, 0.075), 0.014, 0.0015), m, c)); p.add({'factor': (0.05, 0.052, 0.048), 'roughness': 0.08}, put(rounded((0.045, 0.10, 0.055), 0.022, 0.0012), m, c + m @ (-0.022, 0, 0))); p.add(steel, pipe([at(600, 1445, 1.29), at(690, 1482, 1.29)], 0.0016, 8))
     p.add(rubber, put(rounded((0.170, 0.30, 0.020), 0.010, 0.0016), *stand(1303, 1990, 0.90, 9))); dark = [(3745, 1080), (3860, 1050), (3860, 1600), (3860, 2230), (3530, 2230)]
-    p.add(matt, towards(sheet([[at(*q, 0.36), at(4100, q[1], 0.34)] for q in curve([(3745, 1070), (3690, 1400), (3620, 1800), (3535, 2230)], 30)])), 0.2); p.add(matt, towards(sheet([[at(*q, 0.36), at(q[0] + 10, q[1], 0.40)] for q in curve([(3745, 1070), (3690, 1400), (3620, 1800), (3535, 2230)], 30)])), 0.2); p.add(black, pipe([at(3835, -50, 0.42), at(3828, 420, 0.42), at(3850, 900, 0.42)], 0.0060, 12), 0.2)
-    m, c = stand(1318, 1640, 0.86, 6, 24); b = Block((-0.075, -0.075, -0.045), (0.075, 0.075, 0.045), 0.0011); far = np.sqrt((np.hypot(b.x, b.y * 0.96) - 0.041) ** 2 + (1.12 * b.z) ** 2); ring = (0.0265 - far + 0.0011 * b.noise(0.022, 3, 2) + 0.0007 * b.noise(0.0032, 4, 1) - 0.0022 * np.exp(-((b.z - 0.002) / 0.0016) ** 2) * (np.hypot(b.x, b.y) > 0.041)).astype(np.float32); v, n, t = b.mesh(ring, None, None)[0:4:1][0], None, None
-    q = b.mesh(ring, None); v, n, t = q[0], q[1], q[3]; front = v[t].mean(1)[:, 2] > 0.002
-    for some, colour in ((front, (0.40, 0.17, 0.055)), (~front, (0.62, 0.42, 0.20))): p.add({'factor': colour, 'roughness': 0.95}, put((v, n, t[some]), m, c), 0.05)
-    r = np.random.default_rng(8); seed = rounded((0.0055, 0.0030, 0.0020), 0.0009, 0.0004)
-    for _ in range(64): a, g = r.uniform(0, 2 * np.pi), r.uniform(-1.0, 1.0); w = np.array([np.cos(a) * np.sin(g), np.sin(a) * np.sin(g), np.cos(g)]); s = np.array([np.cos(a), np.sin(a), 0]) * 0.041 + w * [0.0268, 0.0268, 0.0238]; e = np.cross(w, r.normal(size=3)); e /= np.linalg.norm(e); p.add({'factor': (0.80, 0.70, 0.48), 'roughness': 0.8} if False else SEED, put(seed, m @ np.stack([e, np.cross(w, e), w], 1), m @ s + c), 0.02)
-    links = curve([(1338, 1290, 0.95), (1350, 1345, 0.92), (1346, 1400, 0.89), (1338, 1460, 0.87), (1334, 1492, 0.86)], 9)
+    p.add(matt, towards(sheet([[at(*q, 0.36), at(4100, q[1], 0.34)] for q in curve([(3745, 1070), (3690, 1400), (3620, 1800), (3535, 2230)], 30)])), 0.2); p.add(matt, towards(sheet([[at(*q, 0.36), at(q[0] + 10, q[1], 0.40)] for q in curve([(3745, 1070), (3690, 1400), (3620, 1800), (3535, 2230)], 30)])), 0.2); p.add(grey, between([(3800, -60, 0.42), (3806, 300, 0.42), (3814, 560, 0.42), (3828, 800, 0.42), (3834, 1046, 0.42)], [(3960, -60, 0.42), (3960, 300, 0.42), (3960, 560, 0.42), (3960, 800, 0.42), (3960, 1046, 0.42)], ((0, 0.02), (0, 0), (1, 0)), 40), 0.2)
+    for y in (236, 888): m, c = stand(3826, y, 0.417); p.add(steel, put(rounded((0.0045, 0.0045, 0.003), 0.0012, 0.0003), m, c))
+    p.add(seal, scuffed(np.array([at(*q, 0.358) for q in curve([(3745, 1070), (3690, 1400), (3620, 1800), (3535, 2230)], 200)[90:]]), 0.00035, 90, -0.3), 0.2)
+    toy(p); m, c = stand(1318, 1640, 0.86, 6, 24)
+    links = curve([(1342, 1296, 0.95), (1354, 1345, 0.92), (1348, 1395, 0.89), (1338, 1435, 0.87), (1332, 1466, 0.865)], 9)
     for k, q in enumerate(links): m_, c_ = stand(*q, 0, 90 * (k % 2)); a = np.linspace(0, 2 * np.pi, 19); p.add(steel, pipe(np.stack([0.0042 * np.cos(a), 0.0085 * np.sin(a), 0 * a], 1) @ m_.T + c_, 0.0011, 8))
-    p.add(grey, put(rounded((0.017, 0.034, 0.0012), 0.0005, 0.0004), *stand(1330, 1835, 0.84, 4)), 0.05); p.write('cockpit')
+    p.write('cockpit')
 
 
-SEED = {'factor': (0.80, 0.70, 0.48), 'roughness': 0.8}
+def plush(rows, far, deep, paint, nap=0.35, seed=0, n=1024):
+    """A stuffed body: `rows` gives its left and right edge down the picture, `paint(x, y)` its colour there."""
+    k = np.linalg.norm(at(rows[0][1] + 10, rows[0][0], far) - at(rows[0][1], rows[0][0], far)) / 10; y, l, q = curve([(r[0], r[1], r[2]) for r in rows], 90).T; shut = np.sqrt(np.clip(1 - np.abs(np.linspace(-1, 1, 90)) ** 9, 0, 1)); mid, half = (l + q) / 2, (q - l) / 2 * shut; r = np.random.default_rng(seed); a = np.linspace(0, 2 * np.pi, 121)
+    wool = nap * r.normal(size=(90, 120)); wool = np.c_[wool, wool[:, :1]]; g = np.array([[at(mid[j] + (half[j] + wool[j, i]) * np.cos(b), y[j], far - deep * k * (half[j] + wool[j, i]) * np.sin(b)) for i, b in enumerate(a)] for j in range(90)]); v, _, t, uv = sheet(g, np.stack(np.meshgrid(a / 2 / np.pi, np.linspace(0, 1, 90)), -1)); nn = sheet(np.array([[at(mid[j] + half[j] * np.cos(b), y[j], far - deep * k * half[j] * np.sin(b)) for b in a] for j in range(90)]))[1]
+    if (nn * (v - v.mean(0))).sum() < 0: nn, t = -nn, t[:, ::-1]
+    row = np.linspace(0, 1, n); u = 2 * np.pi * row; X = np.interp(row, np.linspace(0, 1, 90), mid)[:, None] + np.interp(row, np.linspace(0, 1, 90), half)[:, None] * np.cos(u)[None]; Y = np.interp(row, np.linspace(0, 1, 90), y)[:, None] * np.ones((1, n)); fur = lumps(n, 90 + seed, (90, 1), (260, 0.9), (500, 0.6))
+    return painted((paint(X, Y) * np.exp(0.10 * fur)[..., None]).astype(np.float32), 0.92 + 0 * fur, relief(fur.astype(np.float32), 0.35)), (v, nn, t, uv)
+
+
+def egg(x, y, far, wide, high, deep, roll=0.0):
+    k = np.linalg.norm(at(x + 10, y, far) - at(x, y, far)) / 10; m, o = stand(x, y, far, roll); a, h = np.meshgrid(np.linspace(0, 2 * np.pi, 33), np.linspace(0, np.pi, 17)); d = np.stack([np.cos(a) * np.sin(h), np.cos(h), np.sin(a) * np.sin(h)], -1); v, n, t = sheet(d * np.array([wide, high, deep]) * k); n = v / (np.array([wide, high, deep]) * k) ** 2; n /= np.linalg.norm(n, axis=1, keepdims=True); f = np.einsum('ij,ij->i', np.cross(v[t[:, 1]] - v[t[:, 0]], v[t[:, 2]] - v[t[:, 0]]), n[t].mean(1)).sum(); return put((v, n, t if f > 0 else t[:, ::-1]), m, o)
+
+
+def toy(p):
+    white, coal, beak, foot = (np.float32(c) for c in ((0.62, 0.61, 0.61), (0.014, 0.014, 0.015), (0.50, 0.17, 0.09), (0.62, 0.36, 0.06)))
+    edge = lambda y: np.interp(y, [1534, 1620, 1690, 1730, 1764, 1780, 1788, 1794], [1251, 1240, 1235, 1242, 1264, 1288, 1304, 1700]); cap = lambda x: np.interp(x, [1240, 1280, 1304, 1330, 1342, 1350], [1446, 1448, 1454, 1470, 1496, 1540]); two = lambda some: np.where(some[..., None], white, coal)
+    p.add(*plush([(1526, 1262, 1342), (1544, 1244, 1349), (1584, 1228, 1360), (1640, 1215, 1374), (1690, 1215, 1396), (1720, 1222, 1412), (1750, 1230, 1418), (1778, 1246, 1415), (1800, 1276, 1404), (1818, 1310, 1384)], 0.86, 0.85, lambda x, y: two((x < edge(y)) | (y > 1792))))
+    p.add(*plush([(1440, 1272, 1318), (1448, 1256, 1334), (1466, 1244, 1344), (1490, 1243, 1348), (1514, 1250, 1347), (1530, 1258, 1342), (1538, 1270, 1326)], 0.85, 0.9, lambda x, y: two(y > cap(x)), 0.25, 1))
+    p.add({'factor': beak.tolist(), 'roughness': 0.9}, egg(1228, 1466, 0.855, 26, 24, 16, 8)); p.add({'factor': (0.004, 0.004, 0.005), 'roughness': 0.12}, egg(1271, 1465, 0.812, 9, 9, 7)); m = {'factor': foot.tolist(), 'roughness': 0.9}
+    for e in ((1194, 1824, 0.845, 34, 17, 15, 12), (1224, 1826, 0.84, 30, 24, 15, -20), (1244, 1796, 0.85, 14, 30, 13, 18)): p.add(m, egg(*e))
+    p.add({'factor': (0.10, 0.11, 0.14), 'roughness': 0.8}, patches([[(1297, 1784), (1329, 1789), (1317, 1884), (1285, 1879)]], 0.80))
+
+
+def filled(corners, far, step=2):
+    c = 2 * np.array(corners, float); low = c.min(0); w, h = (np.ceil((c.max(0) - low) / step) + 2).astype(int); m = np.zeros((h, w), np.uint8); cv2.fillPoly(m, [np.round((c - low) / step).astype(int)], 1)
+    return patches([[(low[0] + step * a, low[1] + step * j), (low[0] + step * b, low[1] + step * j), (low[0] + step * b, low[1] + step * (j + 1)), (low[0] + step * a, low[1] + step * (j + 1))] for j in range(h) for a, b in np.flatnonzero(np.diff(np.concatenate([[0], m[j], [0]]))).reshape(-1, 2)], far)
+
+
+KINDS = ('sun', 'white', 'blue', 'dark', 'head', 'strip', 'land', 'pfd', 'green', 'red', 'rose', 'navy', 'ball', 'pale', 'amber', 'lilac', 'ghost', 'ghost_green')
 
 
 def lights():
-    p = Parts(); kinds = [{'factor': (0, 0, 0.001 * k), 'roughness': 1} for k in range(9)]; ring, scratch, blue, white, sea, green, red, ghost, land = kinds; p.of = {id(k): [] for k in kinds}; r = np.random.default_rng(12)
-    c, a = np.array((2703, 670.0)), np.linspace(0, 2 * np.pi, 49); moon = c + (2.5, 1.0); p.add(ring, patches([[c + 19 * np.array([np.cos(u), np.sin(u)]), c + 19 * np.array([np.cos(w), np.sin(w)]), moon + (8.6, 12.4) * np.array([np.cos(w), np.sin(w)]), moon + (8.6, 12.4) * np.array([np.cos(u), np.sin(u)])] for u, w in zip(a[:-1], a[1:])], 900.0))
-    some = []
-    for _ in range(1500):
-        wiped = r.uniform() < 0.45; far = 30 + (r.exponential(95) if not wiped else r.exponential(140)); g = r.uniform(0, 2 * np.pi) if not wiped else (np.pi / 2 - 0.24 + r.normal(0, 0.10)) + np.pi * (r.uniform() < 0.35)
-        if far > 520: continue
-        o = c + far * np.array([np.cos(g), np.sin(g)]); e = np.array([-np.sin(g), np.cos(g)]) @ np.array([[1, 0.0], [0, 1]]); l = r.uniform(1.5, 5) + 0.03 * far * r.uniform() ** 2; w = r.uniform(0.35, 1.0) * np.exp(-far / 420); n = np.array([-e[1], e[0]]); bow = n * l * l / far / 2
-        some.append([o - e * l - n * w / 2, o + e * l - n * w / 2, o + e * l + n * w / 2, o - e * l + n * w / 2])
-    p.add(scratch, patches(some, 0.52))
-    lean = lambda x, y: (1165 + x + 9 * (1 - x / 250) - 0.13 * y, 1834 + y + 0.035 * x); far = 0.878; tile = lambda x0, y0, x1, y1: [lean(x0, y0), lean(x1, y0), lean(x1, y1), lean(x0, y1)]
-    p.add(blue, patches([tile(0, 0, 250, 360)], far + 0.012)); p.add(sea, patches([tile(4 + 62 * i, 24 + 44 * j, 60 + 62 * i, 44 + 44 * j) for i in range(4) for j in range(3)], far + 0.0006)); tag = lambda words, x, y, high, kind=white: p.add(kind, letters(words, *lean(x, y), high, far, 0.035))
-    for i, j, words in ((0, 0, 'DIST'), (1, 0, 'BRG'), (2, 0, 'TRK'), (3, 0, 'ETA'), (0, 1, '--.-'), (1, 1, '---'), (2, 1, '188'), (3, 1, '52190'), (0, 2, 'BATT'), (1, 2, '2310'), (2, 2, '--.-'), (3, 2, '17:51')): tag(words, 7 + 62 * i, 20 + 44 * j + 20 * (j > 0), 15 if j else 12)
-    coast = [(168, 200), (182, 176), (205, 160), (214, 186), (240, 196), (226, 214), (252, 226), (236, 262), (212, 254), (224, 292), (246, 300), (238, 352), (214, 360), (196, 330), (180, 318), (190, 270), (176, 250), (188, 226)]; m = np.zeros((360, 256), np.uint8); cv2.fillPoly(m, [np.array(coast)], 1); rows = [(j, *e) for j in range(0, 360, 2) for e in np.flatnonzero(np.diff(np.concatenate([[0], m[j], [0]]))).reshape(-1, 2)]; p.add(land, patches([tile(a, j, b, j + 2) for j, a, b in rows], far + 0.0006))
-    p.add(white, line([lean(*q) for q in ((98, 136), (92, 142), (92, 236), (98, 246), (106, 142), (98, 136))], 2.2, far)); p.add(white, line([lean(*q) for q in ((98, 200), (104, 262), (112, 312), (166, 340), (180, 356))], 2.2, far)); p.add(white, line([lean(86, 256), lean(106, 256)], 3, far)); p.add(white, line([lean(96, 244), lean(96, 266)], 3, far))
-    p.add(blue, patches([[(172, 2092), (382, 2104), (376, 2240), (160, 2240)]], 0.990)); p.add(green, letters('AP', 176, 2116, 20, 0.974, 0.05)); p.add(green, letters('YD', 176, 2140, 20, 0.974, 0.05)); p.add(green, letters('NAV  50000  ALT', 224, 2112, 13, 0.974, 0.05)); u = np.linspace(-0.9, 0.9, 13); p.add(white, patches([[(275 + 88 * np.sin(k) - 1, 2205 - 88 * np.cos(k)), (275 + 88 * np.sin(k) + 1, 2205 - 88 * np.cos(k)), (275 + 78 * np.sin(k) + 1, 2205 - 78 * np.cos(k)), (275 + 78 * np.sin(k) - 1, 2205 - 78 * np.cos(k))] for k in u], 0.974)); p.add(red, letters('+ 10', 500, 2108, 24, 0.965, 0.03))
-    q = np.linspace(0, 2 * np.pi, 25); p.add(green, patches([[(510, 1965), (510 + 14 * np.cos(a), 1965 + 14 * np.sin(a)), (510 + 14 * np.cos((a + b) / 2), 1965 + 14 * np.sin((a + b) / 2)), (510 + 14 * np.cos(b), 1965 + 14 * np.sin(b))] for a, b in zip(q[:-1], q[1:])], 0.985)); p.add(green, patches([[(892, 1873), (900, 1874), (903, 1892), (895, 1891)], [(910, 1876), (918, 1877), (921, 1895), (913, 1894)]], 1.0)); p.add(red, patches([[(493, 1714), (502, 1714), (502, 1724), (493, 1724)]], 1.0))
-    for x, y, words in ((1945, 1092, '1 8 0 5'), (2150, 880, 'N2 41'), (2150, 912, 'FF 88')): p.add(ghost, letters(words, x, y + 20, 30, 0.9, -0.06, 1))
+    p = Parts(); k = {name: {'factor': (0, 0, 0.001 * i), 'roughness': 1} for i, name in enumerate(KINDS)}; p.of = {id(m): [] for m in k.values()}; add = lambda kind, shape: p.add(k[kind], shape); r = np.random.default_rng(12)
+    c, a = np.array((2703.4, 670.0)), np.linspace(0, 2 * np.pi, 49); moon = c + (5.4, 1.0); add('sun', patches([[c + 19 * np.array([np.cos(u), np.sin(u)]), c + 19 * np.array([np.cos(w), np.sin(w)]), moon + (5.6, 9.6) * np.array([np.cos(w), np.sin(w)]), moon + (5.6, 9.6) * np.array([np.cos(u), np.sin(u)])] for u, w in zip(a[:-1], a[1:])], 900.0))
+    lean = lambda x, y: (1174 + 0.964 * x - 0.13 * y, 1836 + y + 0.10 * x); far = 0.878; tile = lambda x0, y0, x1, y1: [lean(x0, y0), lean(x1, y0), lean(x1, y1), lean(x0, y1)]; tag = lambda words, x, y, high, kind='white', thick=1: add(kind, letters(words, *lean(x, y), high, far, 0.10, thick))
+    add('blue', patches([tile(0, 0, 250, 360)], far + 0.012)); add('strip', patches([tile(0, 94, 18, 360)], far + 0.006)); add('strip', patches([tile(0, j * 31 - 1, 250, j * 31 + 0.6) for j in range(4)] + [tile(62.5 * i - 0.8, 0, 62.5 * i + 0.8, 93) for i in range(5)], far + 0.0003))
+    add('head', patches([tile(1 + 62.5 * i, 31 * j, 62 + 62.5 * i, 11 + 31 * j) for i in range(4) for j in range(3)], far + 0.0006)); add('dark', patches([tile(1 + 62.5 * i, 11 + 31 * j, 62 + 62.5 * i, 30 + 31 * j) for i in range(4) for j in range(3)], far + 0.0006))
+    for i, j, label, words in ((0, 0, 'DIST', '---'), (1, 0, 'BRG', '---'), (2, 0, 'TRK', '---'), (3, 0, 'ETA', '-:--'), (0, 1, 'NEXT', '----'), (1, 1, 'DTK', '---'), (2, 1, 'HDG', '188'), (3, 1, 'ALT', '52190'), (0, 2, 'BATT', ''), (1, 2, 'GS', '2310'), (2, 2, 'XTK', '---'), (3, 2, 'TIME', '17:51')): tag(label, 20 + 62.5 * i, 9 + 31 * j, 7); tag(words, (8 if len(words) < 5 else 3) + 62.5 * i, 27 + 31 * j, 13, thick=2)
+    add('green', patches([tile(8, 74, 50, 90)], far))
+    add('land', filled([(669, 1009), (676, 1012), (681, 1020), (686, 1030), (683, 1042), (684, 1060), (680, 1080), (672, 1080), (668, 1060), (651, 1053), (662, 1047), (668, 1044), (664, 1034), (648, 1030), (656, 1027), (652, 1021), (661, 1022), (662, 1014)], far + 0.0006))
+    for path in (((627, 1034), (627, 980), (629, 976), (631, 980), (632, 1000), (631, 1014), (634, 1040), (639, 1060), (662, 1074)), ((568, 1081), (600, 1077), (640, 1073), (662, 1071)), ((631, 1014), (629, 1034)), ((622, 1035), (633, 1036)), ((627, 1029), (627, 1041))): add('white', line([(2 * x, 2 * y) for x, y in path], 3.0, far))
+    add('pfd', patches([[(172, 2092), (382, 2104), (376, 2240), (160, 2240)]], 0.990)); add('green', letters('AP', 168, 2114, 20, 0.974, 0.05, 2)); add('green', letters('YD', 168, 2140, 20, 0.974, 0.05, 2)); add('green', letters('NAV 50000 ALT', 226, 2110, 13, 0.974, 0.05)); u = np.linspace(-0.9, 0.9, 13)
+    add('white', patches([[(275 + 88 * np.sin(q) - 1, 2205 - 88 * np.cos(q)), (275 + 88 * np.sin(q) + 1, 2205 - 88 * np.cos(q)), (275 + 78 * np.sin(q) + 1, 2205 - 78 * np.cos(q)), (275 + 78 * np.sin(q) - 1, 2205 - 78 * np.cos(q))] for q in u], 0.974)); add('amber', filled([(134, 1060), (143, 1060), (138.5, 1068)], 0.974)); add('amber', filled([(138.5, 1068), (143, 1077), (134, 1077)], 0.974))
+    add('red', letters('+ 10', 504, 2108, 22, 0.965, 0.03)); disc = lambda x, y, size: [(x + size * np.cos(q), y + size * np.sin(q)) for q in np.linspace(0, 2 * np.pi, 20)[:-1]]
+    add('green', filled(disc(255, 982, 7), 0.985, 1)); add('green', patches([[(892, 1876), (900, 1877), (903, 1892), (895, 1891)], [(910, 1879), (918, 1880), (921, 1895), (913, 1894)]], 0.99)); add('red', filled(disc(249, 860, 3), 1.0, 1)); add('white', patches([[(606 + 10 * i, 1676 + 2 * i), (610 + 10 * i, 1676 + 2 * i), (606 + 10 * i, 1694 + 2 * i), (601 + 10 * i, 1694 + 2 * i)] for i in range(2)], 1.0))
+    add('navy', filled([(37, 552), (80, 529), (90, 527), (102, 534), (120, 560), (131, 580), (132, 592), (125, 607), (62, 652), (49, 651), (45, 645), (46, 562)], 0.985)); add('ball', filled([(-5, 572), (26, 556), (37, 554), (43, 575), (44, 640), (20, 656), (-5, 664)], 0.985)); add('pale', filled([(-5, 596), (6, 598), (16, 606), (28, 626), (27, 634), (9, 646), (4, 636), (-5, 630)], 0.98)); add('amber', filled([(14, 668), (30, 656), (49, 646), (45, 664), (38, 674), (18, 690), (8, 704)], 0.98)); add('lilac', filled([(-5, 666), (14, 664), (8, 704), (-5, 712)], 0.98))
+    add('ghost', letters('N2', 2146, 866, 24, 0.9, -0.05, 2)); add('ghost', letters('41', 2192, 862, 24, 0.9, -0.05, 2)); add('ghost', letters('FF88', 2150, 898, 22, 0.9, -0.05, 2)); add('ghost', letters('3:17', 2156, 928, 22, 0.9, -0.05, 2)); add('ghost_green', letters('BEGT:J', 1944, 1108, 34, 0.9, -0.14, 2))
+    h = Helmet(); q = np.array([h.hit(1630 + 17 * np.cos(u), 2126 + 19 * np.sin(u), 0.0012)[0] for u in np.linspace(0, 2 * np.pi, 25)[:-1]]); mid = h.hit(1630, 2126, 0.0016)[0]; v = np.concatenate([[mid], q]); add('rose', (v, np.tile(-mid / np.linalg.norm(mid), (25, 1)), np.array([[0, 1 + (i + 1) % 24, 1 + i] for i in range(24)]), np.zeros((25, 2))))
     p.write('cockpit_lights')
 
 
 def deck():
-    p = Parts(); r = np.concatenate([[0], np.geomspace(400, 600000, 160)]); a = np.linspace(0, 2 * np.pi, 193); way = np.stack([np.cos(a), np.sin(a)], -1); g = np.stack([r[:, None] * way[:, 0], (-9000.0 / (1 + (r / 250000) ** 2))[:, None] * np.ones(len(a)), r[:, None] * way[:, 1]], -1)
-    v, n, t, uv = sheet(g, 0.5 + 0.5 * (r / (r + 120000))[:, None, None] * way); n = np.tile([0, 1.0, 0], (len(v), 1)); f = np.cross(v[t[:, 1]] - v[t[:, 0]], v[t[:, 2]] - v[t[:, 0]])[:, 1].sum(); p.add({'name': 'cloud_deck'}, (v, n, t if f > 0 else t[:, ::-1], uv)); p.write('cockpit_deck')
+    p = Parts(); r = np.concatenate([[0], np.geomspace(400, 700000, 160)]); high = (-9000.0 / (1 + (r / 250000) ** 2)) + 2200 * np.clip((r - 400000) / 300000, 0, 1) ** 2
+    for name, turn in (('cloud_deck', 115), ('cloud_deck_dusk', -65)):
+        a = np.radians(np.linspace(turn, turn + 180, 97)); way = np.stack([np.cos(a), np.sin(a)], -1); g = np.stack([r[:, None] * way[:, 0], high[:, None] * np.ones(len(a)), r[:, None] * way[:, 1]], -1)
+        v, n, t, uv = sheet(g, 0.5 + 0.5 * (r / (r + 120000))[:, None, None] * way); n = np.tile([0, 1.0, 0], (len(v), 1)); f = np.cross(v[t[:, 1]] - v[t[:, 0]], v[t[:, 2]] - v[t[:, 0]])[:, 1].sum(); p.add({'name': name}, (v, n, t if f > 0 else t[:, ::-1], uv))
+    p.write('cockpit_deck')
 
 
 if __name__ == '__main__':
     lot.OUT = sys.argv[1]; assert np.allclose(at(1920, 1080, 2.0), (0, 0, -2)) and abs(horizon([(0, 1080), (3840, 1080)])[1]) < 1e-6, 'the middle of the picture lies straight ahead'
-    cabin(); lights(); deck()
+    for part in sys.argv[2:] or ('cabin', 'lights', 'deck'): {'cabin': cabin, 'lights': lights, 'deck': deck}[part]()
