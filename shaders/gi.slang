@@ -626,7 +626,7 @@ void cs_rays(uint3 group : SV_GroupID, uint of : SV_GroupIndex) {
     if (heldCount(o) != 0) {
         uint count = min(heldCount(o), HELD_MOST);
         float now = luminance(unpackLight(o.light)) * takes(n, leaf, normalize(o.at - p));
-        float change = handed(o, heldFrom(h, gp), q);
+        float change = handed(o, view.eye.xyz + local * (f16tof32(h.seen) / dist), q);
         float w = now * o.weight * change * float(count);
         sum += w;
         if (change > 0 || o.weight <= 0) total += float(count);
