@@ -1063,7 +1063,7 @@ float2 grassPush(Wind w, uint4 b, float sway) {
         float cycles = floor(64 * often * (0.65 + 0.6 * share(seed, 0)));
         swing += sin(2 * PI * frac(cycles * w.drift.z + float2(share(seed, 4), share(seed, 8)) + late));
     }
-    return sway * ((1 + 0.23 * swing.x) * w.field.xz + 0.27 * swing.y * float2(w.field.z, -w.field.x));
+    return sway * ((1 + 0.28 * swing.x) * w.field.xz + 0.33 * swing.y * float2(w.field.z, -w.field.x));
 }
 
 static const float GRASS_SHRINK = 0.25;
