@@ -25,6 +25,7 @@ pub fn init(app: *bagel.App) !void {
         const s = baked.bounds;
         if (i > 0) x += s[3];
         b.* = .{ .x = x, .middle = .{ s[0], s[1], s[2] }, .radius = s[3] };
+        std.log.info("{s}: x {d:.2}, middle {d:.2} high, {d:.2} m to its farthest", .{ name, x, s[1], s[3] });
         x += s[3] + 1;
         const bend: bagel.WindResponse = if (s[1] + s[3] < 1.5) .{ .limp = 0.35, .branch = 1 } else .{ .bend = std.math.clamp(8 / (s[1] + s[3]), 1, 6), .branch = 1 };
         const grows = for (baked.materials) |m| {

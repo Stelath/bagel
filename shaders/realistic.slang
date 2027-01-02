@@ -103,6 +103,7 @@ struct Realistic : ISurface {
             float back = dot(sb, 1);
             float kept = giKept(e, (sf + sb) / samples);
             e *= lerp(1, passedOn(f.albedo, kept), seen_thin * (1 - shadow.baked));
+            if (tr <= 0.75) front = back = 0.5;
             colour = (sun * lit / PI + sun * (fresnel * highlight) + ss / PI * kept) / samples + f.albedo / PI * e * (front + seen_thin * back) / max(front + back, 1e-6);
         } else {
             colour = ((sun * lit + f.albedo * (sf + seen_thin * sb)) / PI + sun * (fresnel * highlight) + ss / PI) / samples;

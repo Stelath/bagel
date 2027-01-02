@@ -107,7 +107,7 @@ float hash(uint2 p, uint salt) {
     return float(h >> 8) / 16777216.0;
 }
 
-float3 gather<G : IGrid>(G grid, Gi g, float3 p, float3 n, uint2 seed, uint salt) {
+float3 gather<G : IGrid>(G grid, Gi g, uint cones, float3 p, float3 n, uint2 seed, uint salt) {
     float3 t, b;
     basis(n, t, b);
     float2 r = frac(float2(hash(seed, salt), hash(seed, salt + 1)) + float(g.frame) * float2(0.7548777, 0.5698403));
@@ -115,8 +115,8 @@ float3 gather<G : IGrid>(G grid, Gi g, float3 p, float3 n, uint2 seed, uint salt
     float kept = 0;
     float sky_total = 0;
     float side = finestSide(g, p);
-    for (uint k = 0; k < g.cones; k++) {
-        float u = (k + r.x) / g.cones;
+    for (uint k = 0; k < cones; k++) {
+        float u = (k + r.x) / cones;
         float phi = 2 * PI * frac(k * 0.618034 + r.y);
         float s_phi, c_phi;
         sincos(phi, s_phi, c_phi);
@@ -127,5 +127,5 @@ float3 gather<G : IGrid>(G grid, Gi g, float3 p, float3 n, uint2 seed, uint salt
         kept += c.kept * l;
         sky_total += l;
     }
-    return PI * light / g.cones + openIrradiance(g, n) * kept / max(sky_total, 1e-6);
+    return PI * light / cones + openIrradiance(g, n) * kept / max(sky_total, 1e-6);
 }

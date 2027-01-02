@@ -79,6 +79,7 @@ pub const MeshSource = struct {
     triangle_budget: ?u32 = null,
     foliage_error: ?f32 = null,
     wood_error: ?f32 = null,
+    voxel_side: ?u32 = null,
 
     pub const AlphaMask = struct { material: []const u8, image: std.Build.LazyPath };
     pub const MaterialUse = struct { material: []const u8, textures: Material };
@@ -269,6 +270,7 @@ fn bakeRun(b: *std.Build, tool: *std.Build.Step.Compile, mesh: MeshSource, max_t
     if (mesh.triangle_budget) |n| run.addArgs(&.{ "--triangle-budget", b.fmt("{d}", .{n}) });
     if (mesh.foliage_error) |e| run.addArgs(&.{ "--foliage-error", b.fmt("{d}", .{e}) });
     if (mesh.wood_error) |e| run.addArgs(&.{ "--wood-error", b.fmt("{d}", .{e}) });
+    if (mesh.voxel_side) |n| run.addArgs(&.{ "--voxel-side", b.fmt("{d}", .{n}) });
     run.addFileArg(mesh.source);
     const blob = run.addOutputFileArg(mesh.name);
     _ = run.addDepFileOutputArg(b.fmt("{s}.d", .{mesh.name}));

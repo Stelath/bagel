@@ -328,7 +328,9 @@ pub const Plant = struct {
     const most_of_bearer = 0.8;
 
     pub fn join(p: *Plant, placed: bool) !void {
-        p.mesh.joints = try joints.of(p.gpa, p.mesh, p.grown.items, placed) orelse &.{};
+        var bears: std.ArrayList(V) = .empty;
+        if (!placed) for (p.pieces.items) |piece| for (piece.places.items) |at| try bears.append(p.gpa, at[12..15].*);
+        p.mesh.joints = try joints.of(p.gpa, p.mesh, p.grown.items, placed, bears.items) orelse &.{};
     }
 
     pub fn crown(p: *Plant, c: Crown) !Tree {

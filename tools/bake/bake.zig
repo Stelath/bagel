@@ -30,6 +30,7 @@ pub const Input = struct {
     triangle_budget: ?usize = null,
     foliage_error: f32 = default_foliage_error,
     wood_error: f32 = 1,
+    voxel_side: u32 = voxel.default_side,
     io: ?std.Io = null,
     keep_alpha: bool = false,
 
@@ -94,6 +95,9 @@ pub fn dilates(m: baked.Material) bool {
 
 pub const opaque_share = 0.995;
 
+const stand_in_places = 64;
+const stand_in_triangles = 8000;
+
 pub fn bake(gpa: std.mem.Allocator, given: Input) !Result {
     try validate(given);
     var arena: std.heap.ArenaAllocator = .init(gpa);
@@ -106,13 +110,14 @@ pub fn bake(gpa: std.mem.Allocator, given: Input) !Result {
     var input = source;
     if (source.triangle_budget) |limit| if (source.indices.len / 3 > limit) {
         if (source.follows.len > 0) return error.InvalidMesh;
-        budget = try simplify(gpa, source, config, limit);
+        budget = try simplify(gpa, source, config, limit, false);
         input.vertices = budget.?.vertices;
         input.indices = budget.?.indices;
         input.triangle_materials = budget.?.triangle_materials;
         input.joints = budget.?.joints;
     };
     var whole = try unfolded(arena.allocator(), input);
+    if (input.places.len >= stand_in_places) input = try withStandIn(gpa, arena.allocator(), input, whole, config);
     const vertices = input.vertices;
     const triangles = whole.indices.len / 3;
 
@@ -161,7 +166,7 @@ pub fn bake(gpa: std.mem.Allocator, given: Input) !Result {
             config.simplify_dilate_borders = dilates(material);
             const weights = attributeWeights(vertices, subset.items);
             out.material = @intCast(m);
-            const build = if (material.finish.hair == 0 and dilates(material)) &meshopt.clodBuildFoliage else if (weights[0] > 0 and !dilates(material)) &meshopt.clodBuildTextured else &meshopt.clodBuild;
+            const build = if (material.finish.hair == 0 and dilates(material)) (if (material.alpha_cutoff < 0) &meshopt.clodBuildSolidFoliage else &meshopt.clodBuildFoliage) else if (weights[0] > 0 and !dilates(material)) &meshopt.clodBuildTextured else &meshopt.clodBuild;
             build(config, clodMesh(work, subset.items, locks, &weights), &out, Output.callback);
             if (out.failed) return error.OutOfMemory;
         }
@@ -631,6 +636,7 @@ fn validate(input: Input) !void {
     }
     if (in_parts > triangles) return error.InvalidMesh;
     if (input.joints.len != 0 and input.joints.len != vertices.len) return error.InvalidMesh;
+    if (!std.math.isPowerOfTwo(input.voxel_side) or input.voxel_side < 4 or input.voxel_side > voxel.max_side) return error.InvalidMesh;
     for (input.places) |p| if (p.part >= input.parts.len) return error.InvalidMesh;
     if (input.materials.len == 0 or input.materials.len > 1 << 24) return error.InvalidMesh;
     for (input.triangle_materials) |m| if (m >= input.materials.len) return error.InvalidMesh;
@@ -645,6 +651,29 @@ fn validate(input: Input) !void {
         if (i.pixels.len != @as(usize, i.width) * i.height * 4) return error.InvalidTexture;
     }
     if (input.max_texture_size == 0 or input.triangle_budget == 0 or !(input.foliage_error > 0 and std.math.isFinite(input.foliage_error)) or !(input.wood_error > 0 and std.math.isFinite(input.wood_error))) return error.InvalidMesh;
+}
+
+fn withStandIn(gpa: std.mem.Allocator, arena: std.mem.Allocator, input: Input, whole: Input, config: meshopt.Config) !Input {
+    const s = try simplify(gpa, whole, config, stand_in_triangles, true);
+    defer s.deinit(gpa);
+    var out = input;
+    out.vertices = try std.mem.concat(arena, baked.Vertex, &.{ input.vertices, s.vertices });
+    const indices = try arena.alloc(u32, input.indices.len + s.indices.len);
+    @memcpy(indices[0..input.indices.len], input.indices);
+    for (indices[input.indices.len..], s.indices) |*to, i| to.* = i + @as(u32, @intCast(input.vertices.len));
+    out.indices = indices;
+    const triangle_materials = try arena.alloc(u32, indices.len / 3);
+    for (triangle_materials[0 .. input.indices.len / 3], 0..) |*m, t| m.* = materialOf(input, t);
+    @memcpy(triangle_materials[input.indices.len / 3 ..], s.triangle_materials);
+    out.triangle_materials = triangle_materials;
+    if (input.joints.len > 0) {
+        const joints = try arena.alloc(baked.Joints, out.vertices.len);
+        @memcpy(joints[0..input.joints.len], input.joints);
+        @memset(joints[input.joints.len..], std.mem.zeroes(baked.Joints));
+        out.joints = joints;
+    }
+    out.parts = try std.mem.concat(arena, Part, &.{ input.parts, &.{.{ .triangles = s.indices.len / 3 }} });
+    return out;
 }
 
 pub fn unfolded(arena: std.mem.Allocator, input: Input) !Input {
@@ -725,7 +754,7 @@ const Simplified = struct {
     }
 };
 
-fn simplify(gpa: std.mem.Allocator, input: Input, config: meshopt.Config, limit: usize) !Simplified {
+fn simplify(gpa: std.mem.Allocator, input: Input, config: meshopt.Config, limit: usize, thin: bool) !Simplified {
     const triangles = input.indices.len / 3;
     const work = try gpa.dupe(baked.Vertex, input.vertices);
     defer gpa.free(work);
@@ -753,7 +782,7 @@ fn simplify(gpa: std.mem.Allocator, input: Input, config: meshopt.Config, limit:
         const start = indices.items.len;
         try indices.resize(gpa, start + subset.items.len);
         var err: f32 = 0;
-        const count = meshopt.clodSimplify(c, clodMesh(work, subset.items, locks, &weights), target, indices.items[start..].ptr, &err);
+        const count = meshopt.clodSimplify(c, clodMesh(work, subset.items, locks, &weights), target, thin and dilates(material), indices.items[start..].ptr, &err);
         indices.shrinkRetainingCapacity(start + count);
         try materials.appendNTimes(gpa, @intCast(m), count / 3);
         budget.@"error" = @max(budget.@"error", err);
@@ -1601,7 +1630,7 @@ test "foliage error 1 bakes the same bytes as before it existed" {
     defer arena.deinit();
     const gpa = arena.allocator();
     const result = try bake(gpa, try foliageTestInput(gpa, 1));
-    try testing.expectEqual(@as(u64, 0x9556dd133269dee9), std.hash.Wyhash.hash(0, result.blob));
+    try testing.expectEqual(@as(u64, 0xd67542a5f7271da7), std.hash.Wyhash.hash(0, result.blob));
 }
 
 const ClusterRecord = struct {
@@ -1840,6 +1869,55 @@ test "leaves become fewer where they stand, small ones and long ones too, and br
             try testing.expect(past <= e);
         }
     }
+}
+
+test "a leaf that nothing cuts out becomes one triangle of its area before any goes" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const cards = 1000;
+    var input = try cardAtlas(gpa, cards);
+    for ([_]bool{ true, false }) |whole| {
+        if (!whole) input = try cardAtlas(gpa, cards) else for (0..input.textures[0].image.pixels.len / 4) |i| {
+            @constCast(input.textures[0].image.pixels)[i * 4 + 3] = 255;
+        }
+        const mesh = try baked.read((try bake(gpa, input)).blob);
+        const e = 0.11 / default_foliage_error;
+        var drawn: usize = 0;
+        var area: f64 = 0;
+        for (mesh.clusters) |c| if (c.self_error <= e and c.parent_error > e) {
+            drawn += c.triangleCount();
+            area += surfaceArea(mesh.vertices, mesh.indices[c.index_offset..][0 .. c.triangleCount() * 3]);
+        };
+        try testing.expectEqual(@as(usize, if (whole) cards else 2 * cards), drawn);
+        try testing.expectApproxEqRel(cards * 0.09, area, 0.01);
+    }
+}
+
+test "a mesh of many places has a last part that is all of it in one piece" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    var input = try cardAtlas(gpa, 600);
+    input.parts = &.{.{ .triangles = input.indices.len / 3 }};
+    var places: [stand_in_places]baked.Place = undefined;
+    for (&places, 0..) |*p, i| p.* = .{ .position = .{ @floatFromInt(i % 8 * 5), @floatFromInt(i / 8 * 5), 0 }, .scale = 1, .rotation = .{ 0, 0, 0, 1 }, .part = 0 };
+    input.places = places[1..];
+    try testing.expectEqual(null, (try baked.read((try bake(gpa, input)).blob)).standIn());
+    input.places = &places;
+    const mesh = try baked.read((try bake(gpa, input)).blob);
+    try testing.expectEqual(1, mesh.standIn());
+    var areas: [2]f64 = .{ 0, 0 };
+    var triangles: usize = 0;
+    for (&areas, 0..) |*area, k| {
+        const part = mesh.part(k);
+        for (part.clusters) |c| if (c.self_error == 0) for (0..c.triangleCount()) |t| {
+            area.* += surfaceArea(part.vertices, part.indices[c.index_offset + t * 3 ..][0..3]);
+            triangles += k;
+        };
+    }
+    try testing.expect(triangles <= stand_in_triangles);
+    try testing.expectApproxEqRel(stand_in_places * areas[0], areas[1], 0.15);
 }
 
 test "a card atlas keeps the area its alpha test passes over in every mip level, as compressed and filtered" {

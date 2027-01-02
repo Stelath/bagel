@@ -29,6 +29,7 @@ pub const Far = struct {
     band: f32 = 15,
     handover: f32 = 0,
     handover_band: f32 = 100,
+    throw: u32 = 0,
 };
 
 pub const FarClass = struct {

@@ -9,8 +9,8 @@ const tones = [_]plant.Tone{
 };
 
 pub const materials = .{
-    .leaf = plant.Leaf(.{ .long = 0.06, .texels = 1024, .wide = 0.56, .widest = 0.45, .foot = 0.5, .tip = 0.8, .stalk = 0.12, .teeth = 9, .bite = 0.05, .veins = 7, .curl = 0.9, .roll = -0.6, .fold = 0.15, .wave = 0.07, .stray = 2, .rows = 6, .across = 4, .roughness = 0.8, .through = plant.dead, .tones = &tones }),
-    .lobed = plant.Leaf(.{ .long = 0.1, .texels = 1024, .wide = 0.58, .widest = 0.62, .foot = 0.8, .tip = 0.5, .stalk = 0.06, .lobes = 4, .veins = 4, .curl = 1, .roll = -0.7, .fold = 0.15, .wave = 0.09, .stray = 2, .rows = 8, .across = 4, .roughness = 0.8, .through = plant.dead, .tones = &tones }),
+    .leaf = plant.Leaf(.{ .lying = true, .long = 0.06, .texels = 1024, .wide = 0.56, .widest = 0.45, .foot = 0.5, .tip = 0.8, .stalk = 0.12, .teeth = 9, .bite = 0.05, .veins = 7, .curl = 0.9, .roll = -0.6, .fold = 0.15, .wave = 0.07, .stray = 2, .rows = 6, .across = 4, .roughness = 0.8, .through = plant.dead, .tones = &tones }),
+    .lobed = plant.Leaf(.{ .lying = true, .long = 0.1, .texels = 1024, .wide = 0.58, .widest = 0.62, .foot = 0.8, .tip = 0.5, .stalk = 0.06, .lobes = 4, .veins = 4, .curl = 1, .roll = -0.7, .fold = 0.15, .wave = 0.09, .stray = 2, .rows = 8, .across = 4, .roughness = 0.8, .through = plant.dead, .tones = &tones }),
 };
 
 pub fn make(p: *plant.Plant) !void {
