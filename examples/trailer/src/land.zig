@@ -453,16 +453,31 @@ pub fn gardenTrain(s: *Stage) !void {
     s.environment.exposure -= 2.3;
     s.environment.grade.slope = .{ 1.10, 1.16, 1.24 };
     s.environment.grade.power = @splat(1.95);
-    s.keys = &.{ .{ .at = .{ 0.067, 0.118, 0.075 }, .pitch = -2 }, .{ .frame = 44, .at = .{ -0.015, 0.118, 0.04 + 44 * line.speed }, .pitch = -2 } };
+    s.turns = &.{};
+    s.keys = &.{
+        .{ .at = .{ 0.017, 0.123, -0.448 }, .yaw = -3.44, .pitch = -1.31, .roll = -1.07 },
+        .{ .frame = 4, .at = .{ 0.016, 0.124, -0.392 }, .yaw = -3.48, .pitch = -1.25, .roll = -1.25 },
+        .{ .frame = 8, .at = .{ 0.009, 0.123, -0.336 }, .yaw = -3.71, .pitch = -1.23, .roll = -1.5 },
+        .{ .frame = 12, .at = .{ 0.002, 0.122, -0.278 }, .yaw = -4.18, .pitch = -1.3, .roll = -1.84 },
+        .{ .frame = 16, .at = .{ -0.002, 0.12, -0.219 }, .yaw = -4.86, .pitch = -1.47, .roll = -2.24 },
+        .{ .frame = 20, .at = .{ -0.004, 0.118, -0.161 }, .yaw = -5.62, .pitch = -1.72, .roll = -2.64 },
+        .{ .frame = 24, .at = .{ -0.004, 0.116, -0.104 }, .yaw = -6.29, .pitch = -2, .roll = -2.95 },
+        .{ .frame = 28, .at = .{ 0.002, 0.115, -0.043 }, .yaw = -6.8, .pitch = -2.15, .roll = -3.21 },
+        .{ .frame = 32, .at = .{ 0.009, 0.113, 0.018 }, .yaw = -7.25, .pitch = -2.34, .roll = -3.48 },
+        .{ .frame = 36, .at = .{ 0.017, 0.113, 0.075 }, .yaw = -7.61, .pitch = -2.48, .roll = -3.7 },
+        .{ .frame = 40, .at = .{ 0.025, 0.113, 0.133 }, .yaw = -7.93, .pitch = -2.5, .roll = -3.9 },
+        .{ .frame = 43, .at = .{ 0.032, 0.116, 0.178 }, .yaw = -8.16, .pitch = -2.48, .roll = -4.07 },
+    };
     inline for (.{ "train_ground", "train_garden" }) |name| _ = try s.use(name, .ground, place.still);
-    try s.plant(&.{ .{ "saxifrage", "saxifrage_other" }, .{ "sword_fern", "sword_fern_other" }, .{ "meadow", "meadow_other" }, .{ "box_tree", "box_tree_other" }, .{ "oak_live", "oak_live_other" }, .{ "granite", "granite_other" } }, &beds);
+    try s.plant(&.{ .{ "garden_cover", "garden_cover_other" }, .{ "garden_fern", "garden_fern_other" }, .{ "meadow", "meadow_other" }, .{ "box_tree", "box_tree_other" }, .{ "oak_live", "oak_live_other" }, .{ "garden_cypress", "garden_cypress_other" }, .{ "garden_snag", "garden_snag_other" } }, &beds);
     const engine = try s.model("train_engine") orelse return;
-    try s.app.setFinish(engine, 4, .{ .glow = .{ 9000, 5200, 1500 } });
+    try s.app.setFinish(engine, 4, .{ .glow = .{ 900, 560, 60 } });
+    try s.app.setFinish(engine, 5, .{ .glow = .{ 24000, 15000, 4200 } });
     s.movers[0] = try s.addAt(engine, place.still);
     for (s.movers[1..5]) |*m| m.* = try s.addAt(try s.model("train_coach") orelse return, place.still);
     s.move = struct {
         fn move(st: *Stage, t: f32) !void {
-            const nose = -0.18 + line.speed * t;
+            const nose = -0.262 + line.speed * t;
             try st.put(st.movers[0], line.on(nose, 0.138, 0.434));
             for (st.movers[1..5], 0..) |part, k| try st.put(part, line.on(nose - 0.549 - 0.859 * @as(f32, @floatFromInt(k)), 0.110, 0.724));
         }
@@ -471,13 +486,13 @@ pub fn gardenTrain(s: *Stage) !void {
 const beds align(4) = @embedFile("garden").*;
 
 const line = struct {
-    const bend = 0.95;
-    const speed = 0.014;
+    const bend = 0.734;
+    const speed = 0.0151;
 
     fn at(m: f32) V {
         const a = std.math.clamp(-m / bend, 0, std.math.pi / 2.0);
         const on_ = if (m > 0) m else @min(m + bend * std.math.pi / 2.0, 0);
-        return V{ -bend + bend * @cos(a) + on_ * @sin(a), 0, -bend * @sin(a) + on_ * @cos(a) };
+        return V{ -0.002 - bend + bend * @cos(a) + on_ * @sin(a), 0, -0.393 - bend * @sin(a) + on_ * @cos(a) };
     }
 
     fn on(m: f32, front: f32, back: f32) bagel.Instance {
