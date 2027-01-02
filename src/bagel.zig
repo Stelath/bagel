@@ -5,6 +5,7 @@ pub const View = @import("render/view.zig").View;
 const mesh = @import("render/mesh.zig");
 const shared = @import("render/shared.zig");
 const shadow = @import("render/shadow.zig");
+const shadowmaps = @import("render/shadowmaps.zig");
 const Steady = @import("render/steady.zig").Steady;
 const files = @import("render/files.zig");
 const bakedlight = @import("render/bakedlight.zig");
@@ -41,18 +42,18 @@ pub const DrawArgs = shared.DrawArgs;
 pub const LodView = @import("render/lod.zig").View;
 pub const Culling = shared.Culling;
 pub const Shadows = shadow.Settings;
-pub const Show = shadow.Show;
+pub const Show = shared.Show;
 pub const IndirectLight = @import("render/gi.zig").Settings;
 pub const settled_frames = @import("render/rooms.zig").settled + 16;
-pub const Stage = @import("render/stage.zig").Stage;
-pub const Extras = @import("render/stage.zig").Extras;
-pub const Quality = @import("render/stage.zig").Quality;
-pub const LayerOf = @import("render/stage.zig").LayerOf;
+pub const Stage = @import("render/extras.zig").Given;
+pub const Extras = @import("render/extras.zig").Extras;
+pub const Quality = @import("render/extras.zig").Quality;
+pub const LayerOf = @import("render/extras.zig").LayerOf;
 pub const expectLayout = shared.expectLayout;
 pub const expectConstants = shared.expectConstants;
 pub const mipTexture = @import("render/mips.zig").mipTexture;
 pub const Shading = @import("render/shading.zig").Shading;
-pub const PictureGroups = @import("render/lens.zig").Lens.Groups;
+pub const PictureGroups = @import("render/picturegroups.zig").PictureGroups;
 pub const flow = @import("render/flow.zig");
 pub const Volume = @import("render/volume.zig").Grid;
 pub const light_unit = shared.light_unit;
@@ -102,7 +103,7 @@ pub const DrawStats = struct {
     world_instances: u64 = 0,
     far_instances: u64 = 0,
     splats: u64 = 0,
-    cascades: [shadow.cascade_count]shadow.Stats = @splat(.{}),
+    cascades: [shadowmaps.cascade_count]shadow.Stats = @splat(.{}),
 };
 
 pub const WorldKind = struct {
@@ -215,29 +216,29 @@ pub const App = struct {
 
     pub fn setEffects(self: *App, options: Effects) void {
         const r = &self.renderer;
-        if (options.shadows) |v| r.shadows.enabled = v;
-        if (options.fine_casters) |v| r.shadows.fine_casters = v;
-        if (options.contact_shadows) |v| r.shadows.contact = v;
-        if (options.folds) |v| r.shadows.folds = v;
-        if (options.leaf_folds) |v| r.gi.leaf_folds = v;
-        if (options.soft_shadows) |v| r.shadows.soft = v;
-        if (options.indirect_light) |v| r.gi.enabled = v;
-        if (options.screen_bounce) |v| r.gi.screen_bounce = v;
-        if (options.irradiance_volume) |v| r.gi.irradiance_volume = v;
-        if (options.baked_light) |v| r.gi.baked = v;
-        if (options.rooms) |v| r.gi.rooms = v;
+        if (options.shadows) |v| r.shadows.settings.enabled = v;
+        if (options.fine_casters) |v| r.shadows.settings.fine_casters = v;
+        if (options.contact_shadows) |v| r.shadows.settings.contact = v;
+        if (options.folds) |v| r.shadows.settings.folds = v;
+        if (options.leaf_folds) |v| r.bounce.settings.leaf_folds = v;
+        if (options.soft_shadows) |v| r.shadows.settings.soft = v;
+        if (options.indirect_light) |v| r.bounce.settings.enabled = v;
+        if (options.screen_bounce) |v| r.bounce.settings.screen_bounce = v;
+        if (options.irradiance_volume) |v| r.bounce.settings.irradiance_volume = v;
+        if (options.baked_light) |v| r.bounce.settings.baked = v;
+        if (options.rooms) |v| r.bounce.settings.rooms = v;
         if (options.temporal_aa) |v| r.taa.on = v;
         if (options.metering) |v| r.meter.on = v;
         if (options.voxel_switch_px) |v| {
             self.voxel_switch = v;
-            r.far.switch_px = v;
+            r.solids.far.switch_px = v;
         }
-        if (options.ray_detail) |v| r.gi.ray_detail = v;
+        if (options.ray_detail) |v| r.bounce.settings.ray_detail = v;
         if (options.world_scale) |v| {
-            r.shadows.reach = .{ .near = 12 * v, .far = 1000 * v };
-            r.gi.scale = v;
+            r.shadows.settings.reach = .{ .near = 12 * v, .far = 1000 * v };
+            r.bounce.settings.scale = v;
         }
-        if (options.near_shadows) |v| r.shadows.reach.near = v;
+        if (options.near_shadows) |v| r.shadows.settings.reach.near = v;
         if (r.grass) |*g| {
             if (options.grass) |v| g.on = v;
             if (options.grass_range) |v| g.range_scale = v;
@@ -247,7 +248,7 @@ pub const App = struct {
             if (options.ripples) |v| w.ripples = v;
             if (options.live_water) |v| w.live.on = v;
         }
-        r.cascades.invalidate();
+        r.shadows.invalidate();
         self.cameraCut();
     }
 
@@ -268,14 +269,14 @@ pub const App = struct {
     }
 
     pub fn setWind(self: *App, id: MeshId, wood: WindResponse, foliage: WindResponse) void {
-        for (self.renderer.baked.items[self.renderer.meshes.items[id].baked].materials, 0..) |m, i| {
-            self.renderer.setWind(id, @intCast(i), if (m.alpha_cutoff > 0 or m.two_sided != 0) foliage else wood);
+        for (self.renderer.solids.baked.items[self.renderer.solids.meshes.items[id].baked].materials, 0..) |m, i| {
+            self.renderer.solids.setWind(id, @intCast(i), if (m.alpha_cutoff > 0 or m.two_sided != 0) foliage else wood);
         }
     }
 
     pub fn cameraCut(self: *App) void {
         self.renderer.taa.cut();
-        self.renderer.history = null;
+        self.renderer.solids.history = null;
     }
 
     pub fn cameraCutFrom(self: *App, was: Camera) void {
@@ -290,7 +291,7 @@ pub const App = struct {
     pub fn restart(self: *App) !void {
         self.cameraCut();
         const r = &self.renderer;
-        const c = &r.clipmap;
+        const c = &r.bounce;
         c.built = @splat(null);
         c.stale = @splat(false);
         c.lit = null;
@@ -300,9 +301,9 @@ pub const App = struct {
         c.frame = 0;
         c.probes_valid = false;
         if (c.rooms) |*rooms| rooms.near.reset();
-        r.cascades.drawn = @splat(null);
-        r.cascades.swept = null;
-        r.cascades.next = 0;
+        r.shadows.drawn = @splat(null);
+        r.shadows.swept = null;
+        r.shadows.next = 0;
         r.sky.clouds = .{ 0, 0 };
         r.sky.clouds_at = null;
         r.sky.built = null;
@@ -311,7 +312,7 @@ pub const App = struct {
             w.time = 0;
             w.live.restart();
         }
-        try @import("render/stage.zig").restart(&r.extras, self);
+        try @import("render/extras.zig").restart(&r.extras, self);
         r.meter.restart(r.device);
         if (self.steady != null) {
             self.steady = .{};
@@ -337,24 +338,24 @@ pub const App = struct {
             .balanced => 0.85,
             .fast => 2.0 / 3.0,
         };
-        const far = &self.renderer.far;
+        const far = &self.renderer.solids.far;
         if (far.switch_px > 0) far.switch_px = self.voxel_switch * @as(f32, switch (quality) {
             .high => 50.0 / 32.0,
             else => 1,
         });
         far.voxel_limit_px = if (quality == .high) 3 else 2;
-        self.renderer.gi.bounce_stride = switch (quality) {
+        self.renderer.bounce.settings.bounce_stride = switch (quality) {
             .fast => 4,
             .high, .balanced => 3,
             else => 2,
         };
-        self.renderer.gi.indoors = switch (quality) {
+        self.renderer.bounce.settings.indoors = switch (quality) {
             .ultra => .{ .stride = 2, .tile = 8, .turns = 1, .rays = 4, .lines = 4, .ray_stride = 1 },
             .native => .{ .stride = 4, .tile = 24 },
             .fast => .{ .stride = 4, .tile = 24 },
             else => .{},
         };
-        self.renderer.shadows.behind = switch (quality) {
+        self.renderer.shadows.settings.behind = switch (quality) {
             .auto, .ultra, .native => 0.5,
             else => 2,
         };
@@ -376,7 +377,7 @@ pub const App = struct {
             .balanced => 0.82,
             else => 1,
         };
-        if (self.renderer.canopy != null) self.renderer.far.handover = self.renderer.canopy_start * @as(f32, switch (quality) {
+        if (self.renderer.canopy != null) self.renderer.solids.far.handover = self.renderer.canopy_start * @as(f32, switch (quality) {
             .high => 0.75,
             .fast => 0.68,
             .balanced => 0.85,
@@ -440,19 +441,19 @@ pub const App = struct {
 
     pub fn addMesh(self: *App, m: Mesh) !MeshId {
         try m.validate();
-        return self.renderer.addMesh(self.allocator, .{ .vertices = m.vertices, .indices = m.indices, .bounds = mesh.boundingSphere(m.vertices), .color = m.color });
+        return self.renderer.solids.addMesh(self.allocator, .{ .vertices = m.vertices, .indices = m.indices, .bounds = mesh.boundingSphere(m.vertices), .color = m.color });
     }
 
     pub fn addBakedMesh(self: *App, mesh_name: []const u8) !MeshId {
         const blob = try files.load(self.io, self.allocator, mesh_name);
         defer files.free(self.allocator, blob);
         const from = baked.read(blob) catch unreachable;
-        const id = try self.renderer.addBakedMesh(self.allocator, from);
+        const id = try self.renderer.solids.addBakedMesh(self.allocator, from);
         for (from.materials) |m| if (undrawn(m.finish)) |package| {
             std.log.warn("{s}: its finish is not drawn without {s} in the game's `use`", .{ mesh_name, package });
             break;
         };
-        self.renderer.detail.items[self.renderer.meshes.items[id].baked].name = for (files.names) |n| {
+        self.renderer.solids.detail.items[self.renderer.solids.meshes.items[id].baked].name = for (files.names) |n| {
             if (std.mem.eql(u8, n, mesh_name)) break n;
         } else "";
         return id;
@@ -463,7 +464,7 @@ pub const App = struct {
         defer self.allocator.free(bytes);
         const rig: baked.rigged.Rig = try .read(bytes);
         const id = try self.addBakedMesh(mesh_name);
-        return .{ .mesh = id, .rig = rig.header, .bend = try self.renderer.bend(self.allocator, id, .{ .person = rig }, reach) };
+        return .{ .mesh = id, .rig = rig.header, .bend = try self.renderer.solids.bend(self.allocator, id, .{ .person = rig }, reach) };
     }
 
     pub fn conditions(self: *const App) audio.Conditions {
@@ -472,19 +473,19 @@ pub const App = struct {
     }
 
     pub fn stand(self: *App, person: Person, stance: Stance) void {
-        self.renderer.bender.?.stand(self.renderer.device, person.bend, stance);
+        self.renderer.solids.bender.?.stand(self.renderer.device, person.bend, stance);
     }
 
     pub fn loadLight(self: *App) !void {
         const bytes = try files.loadLight(self.io, self.allocator);
         defer self.allocator.free(bytes);
-        self.renderer.clipmap.baked = try .init(self.renderer.device, bytes);
+        self.renderer.bounce.baked = try .init(self.renderer.device, bytes);
     }
 
     pub fn writeLightScene(self: *App, path: []const u8) !void {
         const r = &self.renderer;
         var frame = try r.device.beginFrame() orelse return error.NoFrame;
-        self.read = .{ .texture = try bakedlight.drawSky(r.device, r, &frame) };
+        self.read = .{ .texture = try bakedlight.drawSky(r.device, &r.sky, &frame) };
         frame.present();
         try self.render();
         const bytes = for (0..10_000) |_| {
@@ -494,7 +495,7 @@ pub const App = struct {
         const sky = try self.allocator.alloc([4]f16, bytes.len / 8);
         defer self.allocator.free(sky);
         @memcpy(std.mem.sliceAsBytes(sky), bytes[0 .. sky.len * 8]);
-        try bakedlight.writeScene(self.allocator, self.io, r, self.environment, sky, path);
+        try bakedlight.writeScene(self.allocator, self.io, &r.solids, self.environment, r.sky.clouds, sky, path);
     }
 
     pub fn extras(self: *App) *Extras {
@@ -527,29 +528,29 @@ pub const App = struct {
         if (undrawn(finish) != null) return error.FinishNotDrawn;
         if (!finish.valid()) return error.InvalidFinish;
         const r = &self.renderer;
-        if (m >= r.meshes.items.len or r.meshes.items[m] != .baked) return error.InvalidMesh;
-        if (material >= r.baked.items[r.meshes.items[m].baked].materials.len) return error.InvalidMaterial;
-        r.setFinish(m, material, finish);
+        if (m >= r.solids.meshes.items.len or r.solids.meshes.items[m] != .baked) return error.InvalidMesh;
+        if (material >= r.solids.baked.items[r.solids.meshes.items[m].baked].materials.len) return error.InvalidMaterial;
+        r.solids.setFinish(m, material, finish);
     }
 
     pub fn removeMesh(self: *App, m: MeshId) !void {
-        if (m >= self.renderer.meshes.items.len) return error.InvalidMesh;
+        if (m >= self.renderer.solids.meshes.items.len) return error.InvalidMesh;
         for (self.slots.items) |*slot| if (slot.mesh == m) {
             self.writeInstance(slot, .{ .position = @splat(0), .scale = 0, .rotation = .{ 0, 0, 0, 1 } });
             if (slot.active) slot.generation +%= 1;
             slot.active = false;
             slot.free = true;
         };
-        self.renderer.removeMesh(self.allocator, m);
+        self.renderer.solids.removeMesh(self.allocator, m);
     }
 
     pub fn addDetailMesh(self: *App, name_: []const u8, limits: struct { minimum_px: f32 = 0, landmark: bool = false, mineral: bool = false }) !MeshId {
         const id = try self.addBakedMesh(name_);
-        self.renderer.setMinimum(id, limits.minimum_px);
-        const detail = &self.renderer.detail.items[self.renderer.meshes.items[id].baked];
+        self.renderer.solids.setMinimum(id, limits.minimum_px);
+        const detail = &self.renderer.solids.detail.items[self.renderer.solids.meshes.items[id].baked];
         detail.mineral = limits.mineral;
         detail.voxels = false;
-        if (limits.landmark) self.renderer.setSwitch(id, -1);
+        if (limits.landmark) self.renderer.solids.setSwitch(id, -1);
         return id;
     }
 
@@ -575,11 +576,11 @@ pub const App = struct {
             };
             const entry = try loaded.getOrPut(self.allocator, k.mesh);
             if (!entry.found_existing) entry.value_ptr.* = try self.addBakedMesh(k.mesh);
-            if (!k.voxels) self.renderer.detail.items[self.renderer.meshes.items[entry.value_ptr.*].baked].voxels = false;
-            if (k.switch_px) |px| self.renderer.setSwitch(entry.value_ptr.*, px);
+            if (!k.voxels) self.renderer.solids.detail.items[self.renderer.solids.meshes.items[entry.value_ptr.*].baked].voxels = false;
+            if (k.switch_px) |px| self.renderer.solids.setSwitch(entry.value_ptr.*, px);
             if (k.wind) |wind| self.setWind(entry.value_ptr.*, wind.wood, wind.foliage);
-            if (k.minimum_px > 0) self.renderer.setMinimum(entry.value_ptr.*, k.minimum_px);
-            kinds[i] = .{ .mesh = self.renderer.meshes.items[entry.value_ptr.*].baked, .scale = k.scale };
+            if (k.minimum_px > 0) self.renderer.solids.setMinimum(entry.value_ptr.*, k.minimum_px);
+            kinds[i] = .{ .mesh = self.renderer.solids.meshes.items[entry.value_ptr.*].baked, .scale = k.scale };
         }
         const layers = try self.allocator.alloc(@import("render/terrain.zig").Layer, d.ground.len);
         defer self.allocator.free(layers);
@@ -606,8 +607,8 @@ pub const App = struct {
             try self.renderer.drawWater(self.allocator, if (d.water != null) w.stream else &.{}, w.ground, .{ .absorption = medium.absorption, .scattering = medium.scattering }, d.sea);
         }
         const c = d.canopy orelse return;
-        if (w.radius < c.handover + self.renderer.far.handover_band) {
-            std.log.err("drawWorld: the world's radius, {d} m, ends before the canopy's hand-over and its band, {d} m", .{ w.radius, c.handover + self.renderer.far.handover_band });
+        if (w.radius < c.handover + self.renderer.solids.far.handover_band) {
+            std.log.err("drawWorld: the world's radius, {d} m, ends before the canopy's hand-over and its band, {d} m", .{ w.radius, c.handover + self.renderer.solids.far.handover_band });
             return error.WorldRadiusShort;
         }
         const shape = try w.readMap(self.allocator, c.shape);
@@ -625,11 +626,11 @@ pub const App = struct {
     }
 
     pub fn addGlazing(self: *App, glazing: Glazing) error{TooMuchGlazing}!GlazingId {
-        return self.renderer.glazing.add(glazing);
+        return self.renderer.bounce.glazing.add(glazing);
     }
 
     pub fn moveGlazing(self: *App, id: GlazingId, to: Glazing) void {
-        self.renderer.glazing.all[id] = to;
+        self.renderer.bounce.glazing.all[id] = to;
     }
 
     pub fn loadWorld(self: *App) !void {
@@ -644,7 +645,7 @@ pub const App = struct {
     }
 
     pub fn addInstances(self: *App, m: MeshId, instances: []const Instance) !void {
-        if (m >= self.renderer.meshes.items.len) return error.InvalidMesh;
+        if (m >= self.renderer.solids.meshes.items.len) return error.InvalidMesh;
         try self.renderer.addInstances(self.allocator, m, instances);
     }
 
@@ -654,56 +655,56 @@ pub const App = struct {
         const r = &self.renderer;
         var count: usize = 0;
         for (layers) |l| {
-            if (l.mesh >= r.meshes.items.len or r.meshes.items[l.mesh] != .baked) return error.InvalidMesh;
+            if (l.mesh >= r.solids.meshes.items.len or r.solids.meshes.items[l.mesh] != .baked) return error.InvalidMesh;
             if (l.rule.capacity() == 0 or !(l.rule.scale > 0)) return error.InvalidScatter;
             count = try std.math.add(usize, count, l.rule.capacity());
         }
         if (count == 0) return;
         const a = self.allocator;
         const limit = shared.max_instances;
-        const reserved = if (r.streamed) |*world_| world_.capacity() else 0;
-        if (count > limit -| reserved -| r.baked_instances.items.len) return error.TooManyInstances;
-        try r.baked_instances.ensureUnusedCapacity(a, count);
-        try r.instance_meshes.ensureUnusedCapacity(a, count);
+        const reserved = if (r.solids.streamed) |*world_| world_.capacity() else 0;
+        if (count > limit -| reserved -| r.solids.baked_instances.items.len) return error.TooManyInstances;
+        try r.solids.baked_instances.ensureUnusedCapacity(a, count);
+        try r.solids.instance_meshes.ensureUnusedCapacity(a, count);
         try self.cover.ensureUnusedCapacity(a, layers.len);
         try self.masks.ensureUnusedCapacity(a, 1);
         const copy = try a.dupe(u8, mask);
         self.masks.appendAssumeCapacity(copy);
         for (layers) |l| {
-            self.cover.appendAssumeCapacity(.{ .rule = l.rule, .mask = copy, .start = r.baked_instances.items.len });
+            self.cover.appendAssumeCapacity(.{ .rule = l.rule, .mask = copy, .start = r.solids.baked_instances.items.len });
             const capacity = l.rule.capacity();
-            r.instance_meshes.appendNTimesAssumeCapacity(r.meshes.items[l.mesh].baked, capacity);
-            r.baked_instances.items.len += capacity;
+            r.solids.instance_meshes.appendNTimesAssumeCapacity(r.solids.meshes.items[l.mesh].baked, capacity);
+            r.solids.baked_instances.items.len += capacity;
         }
-        r.stale = true;
+        r.solids.stale = true;
     }
 
     fn trim(self: *App) void {
         const r = &self.renderer;
-        const left = @import("slots.zig").trimmed(self.slots.items, r.baked_instances.items.len);
-        if (left != r.baked_instances.items.len) r.stale = true;
-        r.baked_instances.shrinkRetainingCapacity(left);
-        r.instance_meshes.shrinkRetainingCapacity(left);
+        const left = @import("slots.zig").trimmed(self.slots.items, r.solids.baked_instances.items.len);
+        if (left != r.solids.baked_instances.items.len) r.solids.stale = true;
+        r.solids.baked_instances.shrinkRetainingCapacity(left);
+        r.solids.instance_meshes.shrinkRetainingCapacity(left);
         self.removed = false;
     }
 
     pub fn addInstance(self: *App, m: MeshId, value: Instance) !InstanceId {
         const r = &self.renderer;
         if (self.removed) self.trim();
-        if (m >= r.meshes.items.len) return error.InvalidMesh;
+        if (m >= r.solids.meshes.items.len) return error.InvalidMesh;
         for (self.slots.items, 0..) |*slot, i| {
             if (slot.active or slot.mesh != m and !slot.free) continue;
-            if (slot.plain != (r.meshes.items[m] == .plain)) continue;
+            if (slot.plain != (r.solids.meshes.items[m] == .plain)) continue;
             if (slot.index) |index| {
-                if (slot.free) switch (r.meshes.items[m]) {
-                    .plain => r.sets.items[index].mesh = m,
+                if (slot.free) switch (r.solids.meshes.items[m]) {
+                    .plain => r.solids.sets.items[index].mesh = m,
                     .baked => |b| {
-                        r.instance_meshes.items[index] = b;
-                        r.stale = true;
+                        r.solids.instance_meshes.items[index] = b;
+                        r.solids.stale = true;
                     },
                 };
             } else {
-                slot.index = r.baked_instances.items.len;
+                slot.index = r.solids.baked_instances.items.len;
                 errdefer slot.index = null;
                 try self.addInstances(m, &.{value});
             }
@@ -716,8 +717,8 @@ pub const App = struct {
             return .{ .slot = i, .generation = slot.generation };
         }
         try self.slots.ensureUnusedCapacity(self.allocator, 1);
-        const plain = r.meshes.items[m] == .plain;
-        const index = if (plain) r.sets.items.len else r.baked_instances.items.len;
+        const plain = r.solids.meshes.items[m] == .plain;
+        const index = if (plain) r.solids.sets.items.len else r.solids.baked_instances.items.len;
         try self.addInstances(m, &.{value});
         self.slots.appendAssumeCapacity(.{ .mesh = m, .index = index, .plain = plain, .previous = value, .current = value });
         return .{ .slot = self.slots.items.len - 1, .generation = 1 };
@@ -734,12 +735,12 @@ pub const App = struct {
         slot.current = value;
         const r = &self.renderer;
         const index = slot.index orelse return;
-        if (slot.plain) r.device.writeBuffer(r.sets.items[index].instances, 0, std.mem.asBytes(&value)) else r.moveInstance(index, value);
+        if (slot.plain) r.device.writeBuffer(r.solids.sets.items[index].instances, 0, std.mem.asBytes(&value)) else r.moveInstance(index, value);
     }
 
     fn isBent(self: *const App, slot: Slot) bool {
-        const bender = if (self.renderer.bender) |*b| b else return false;
-        return switch (self.renderer.meshes.items[slot.mesh]) {
+        const bender = if (self.renderer.solids.bender) |*b| b else return false;
+        return switch (self.renderer.solids.meshes.items[slot.mesh]) {
             .plain => false,
             .baked => |mesh_index| if (bender.of(mesh_index)) |x| x.due > 0 else false,
         };
@@ -761,8 +762,8 @@ pub const App = struct {
     pub fn render(self: *App) !void {
         const r = &self.renderer;
         const device = r.device;
-        if (r.stale) self.trim();
-        if (r.streamed != null) r.applyWorld(try self.world.?.update(self.camera.position));
+        if (r.solids.stale) self.trim();
+        if (r.solids.streamed != null) r.applyWorld(try self.world.?.update(self.camera.position));
         for (self.cover.items) |*layer| layer.update(self.world.?.ground, self.world.?.index.texels, self.camera.position, r);
         self.motion.clearRetainingCapacity();
         for (self.slots.items) |slot| if (slot.active and slot.current.scale != 0 and self.isBent(slot)) r.stirInstance(slot.index.?);
@@ -776,8 +777,8 @@ pub const App = struct {
         std.mem.sort(shared.Motion, self.motion.items, {}, shared.Motion.lessThan);
         try r.taa.setMotion(device, self.motion.items);
         var frame = try device.beginFrame() orelse return;
-        const sets = r.sets.items;
-        if (self.stats_set) |*i| if (i.* <= sets.len + shadow.cascade_count) {
+        const sets = r.solids.sets.items;
+        if (self.stats_set) |*i| if (i.* <= sets.len + shadowmaps.cascade_count) {
             if (self.stats_pending) if (device.readback()) |bytes| {
                 if (i.* > sets.len) {
                     self.stats.cascades[i.* - sets.len - 1] = .of(std.mem.bytesToValue(shared.Counts, bytes));
@@ -795,7 +796,7 @@ pub const App = struct {
                         if (l >= shared.list_count) self.stats.second_pairs += a.draw.instance_count;
                         self.stats.triangles += a.triangles;
                     }
-                    for (args[0..shared.list_count], args[shared.list_count..]) |a, b| self.stats.overflow = self.stats.overflow or a.pairs + b.pairs > r.capacity;
+                    for (args[0..shared.list_count], args[shared.list_count..]) |a, b| self.stats.overflow = self.stats.overflow or a.pairs + b.pairs > r.solids.capacity;
                 }
                 self.stats_pending = false;
                 i.* += 1;
@@ -809,13 +810,13 @@ pub const App = struct {
         if (r.water) |*water| water.step = r.frame_seconds;
         try r.render(self.allocator, &frame, self.view(), self.environment);
         self.environment.seconds += self.frame_seconds;
-        if (self.stats_set) |i| if (i <= sets.len + shadow.cascade_count and !self.stats_pending) {
+        if (self.stats_set) |i| if (i <= sets.len + shadowmaps.cascade_count and !self.stats_pending) {
             if (i < sets.len)
                 frame.readBuffer(sets[i].args, 0, @sizeOf(shared.DrawArgs))
             else if (i == sets.len)
-                frame.readBuffer(r.stream.?.args, 0, @sizeOf(shared.Counts))
+                frame.readBuffer(r.solids.stream.?.args, 0, @sizeOf(shared.Counts))
             else
-                frame.readBuffer(r.cascades.counts[i - sets.len - 1], 0, @sizeOf(shared.Counts));
+                frame.readBuffer(r.shadows.counts[i - sets.len - 1], 0, @sizeOf(shared.Counts));
             self.stats_pending = true;
         };
         if (self.capture) frame.readPixels();
@@ -852,13 +853,13 @@ pub const App = struct {
 
     pub fn drawStats(self: *App) ?DrawStats {
         const i = self.stats_set orelse return null;
-        if (i <= self.renderer.sets.items.len + shadow.cascade_count) return null;
+        if (i <= self.renderer.solids.sets.items.len + shadowmaps.cascade_count) return null;
         self.stats_set = null;
         if (self.renderer.terrain) |*t| {
             self.stats.terrain_patches = t.selection.patches.items.len;
             self.stats.terrain_triangles = t.selection.triangles();
         }
-        if (self.renderer.streamed) |*s| self.stats.world_instances = s.loaded();
+        if (self.renderer.solids.streamed) |*s| self.stats.world_instances = s.loaded();
         return self.stats;
     }
 

@@ -6,13 +6,10 @@ const math = @import("math");
 const shared = @import("shared.zig");
 const environment = @import("environment.zig");
 const View = @import("view.zig").View;
-const shadow = @import("shadow.zig");
-const gi = @import("gi.zig");
 const clouds = @import("clouds.zig");
 const planets = @import("planet.zig");
 
-pub const own_bindings = [_]gpu.Binding{ .uniform, .texture, .sampler };
-pub const bindings = own_bindings ++ shadow.bindings ++ gi.Light.bindings ++ (if (round) planets.bindings else [0]gpu.Binding{});
+pub const bindings = [_]gpu.Binding{ .uniform, .texture, .sampler };
 const round = @import("build_options").planet;
 
 const transmittance_size = .{ 256, 64 };
@@ -38,8 +35,6 @@ pub const Sky = struct {
     sky_view: gpu.Texture,
     tables: gpu.Texture,
     sampler: gpu.Sampler,
-    shadows: shadow.Maps,
-    gi: gi.Light,
     planet: ?planets.Planet = null,
     dome: ?struct { texture: gpu.Texture, pipeline: gpu.RenderPipeline, group: gpu.BindGroup } = null,
     pipelines: [4]gpu.RenderPipeline,
@@ -70,8 +65,6 @@ pub const Sky = struct {
             .sky_view = try d.createTexture(.{ .width = sky_view_size[0], .height = sky_view_size[1], .format = .rgba16_float, .usage = target }),
             .tables = try d.createTexture(.{ .width = tables_size[0], .height = tables_size[1], .format = .rgba16_float, .usage = .{ .render_target = true, .sampled = true, .copy_dst = true } }),
             .sampler = try d.createSampler(.{ .mip_filter = .nearest, .address_mode = .clamp_to_edge }),
-            .shadows = try .init(d),
-            .gi = try .init(d),
             .pipelines = undefined,
             .skylight_weather = undefined,
             .haze_pipeline = undefined,
@@ -112,7 +105,7 @@ pub const Sky = struct {
     }
 
     pub fn resources(self: *const Sky) [bindings.len]gpu.Resource {
-        return [_]gpu.Resource{ .{ .buffer = self.uniform }, .{ .texture = self.tables }, .{ .sampler = self.sampler } } ++ self.shadows.resources() ++ self.gi.resources() ++ (if (round) self.planet.?.resources() else [0]gpu.Resource{});
+        return .{ .{ .buffer = self.uniform }, .{ .texture = self.tables }, .{ .sampler = self.sampler } };
     }
 
     pub fn update(self: *Sky, frame: *gpu.Frame, e: environment.Environment, view: View, salt: u32) void {

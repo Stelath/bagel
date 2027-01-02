@@ -3,14 +3,17 @@ const gpu = @import("../gpu.zig");
 const math = @import("math");
 const baked = @import("baked");
 const shared = @import("shared.zig");
-const render = @import("renderer.zig");
+const Stage = @import("stage.zig").Stage;
+const Solids = @import("solids.zig").Solids;
+const lighting = @import("lighting.zig");
+const shadowmaps = @import("shadowmaps.zig");
+const Params = shadowmaps.Params;
+const cascade_count = shadowmaps.cascade_count;
+const resolution = shadowmaps.resolution;
 const view_layer = @import("view.zig");
 const Terrain = @import("terrain.zig").Terrain;
-const Environment = @import("environment.zig").Environment;
 const wind = @import("wind.zig");
 
-pub const cascade_count = 4;
-pub const resolution = 2048;
 pub const Reach = struct {
     near: f32 = 12,
     far: f32 = 1000,
@@ -46,40 +49,6 @@ pub const Settings = struct {
     behind: f32 = 0.5,
 };
 
-pub const Show = enum(u32) {
-    picture,
-    cascades,
-    plain,
-    colour,
-    normals,
-    roughness,
-    depth,
-    clay,
-    direct,
-    indirect,
-};
-
-pub const Params = extern struct {
-    proj: [cascade_count][4][4]f32 = @splat(@splat(@splat(0))),
-    cascade: [cascade_count][4]f32 = @splat(@splat(0)),
-    ground: [4]f32 = @splat(0),
-    ground_depth: [4]f32 = @splat(0),
-    screen: [2]f32 = .{ 1, 1 },
-    count: u32 = 0,
-    terrain: u32 = 0,
-    show: Show = .picture,
-    frame: u32 = 0,
-    near: u32 = 0,
-    soft: f32 = 0,
-    contact: u32 = 0,
-    folds: u32 = 0,
-    baked: f32 = 0,
-    veiled: u32 = 0,
-    winds: [cascade_count]shared.Wind = @splat(.{}),
-    veil: [3][4]f32 = @splat(@splat(0)),
-    glow: [4]f32 = @splat(0),
-};
-
 pub const Sweep = extern struct {
     origin: [2]f32,
     texel: f32,
@@ -90,28 +59,6 @@ pub const Sweep = extern struct {
     base: f32,
     per_metre: f32,
     _pad: [2]u32 = @splat(0),
-};
-
-pub const bindings = [_]gpu.Binding{ .uniform, .texture, .sampler };
-
-pub const Maps = struct {
-    params: gpu.Buffer,
-    depth: gpu.Texture,
-    compare: gpu.Sampler,
-
-    pub fn init(d: *gpu.Device) !Maps {
-        const m: Maps = .{
-            .params = try d.createBuffer(.{ .size = @sizeOf(Params), .usage = .{ .uniform = true, .copy_dst = true } }),
-            .depth = try d.createTexture(.{ .width = resolution, .height = resolution, .dimension = .@"2d_array", .layers = cascade_count + 2, .format = .depth32_float, .usage = .{ .render_target = true, .sampled = true } }),
-            .compare = try d.createSampler(.{ .mip_filter = .nearest, .address_mode = .clamp_to_edge, .compare = .greater_equal }),
-        };
-        d.writeBuffer(m.params, 0, std.mem.asBytes(&Params{}));
-        return m;
-    }
-
-    pub fn resources(m: *const Maps) [bindings.len]gpu.Resource {
-        return .{ .{ .buffer = m.params }, .{ .texture = m.depth }, .{ .sampler = m.compare } };
-    }
 };
 
 pub const Square = struct {
@@ -171,8 +118,8 @@ fn corners(view: view_layer.View, widen: f32) [4]math.Vec3 {
     return .{ f + a + b, f - a + b, f - a - b, f + a - b };
 }
 
-fn blowing(r: *const render.Renderer) shared.Wind {
-    if (wind.on(r.wind_now)) for (r.wind.items) |mesh| for (mesh) |response| if (response.moves()) return r.wind_now;
+fn blowing(stage: *const Stage, solids: *const Solids) shared.Wind {
+    if (wind.on(stage.wind)) for (solids.wind.items) |mesh| for (mesh) |response| if (response.moves()) return stage.wind;
     return .{};
 }
 
@@ -207,6 +154,8 @@ pub const Stats = struct {
 };
 
 pub const Cascades = struct {
+    settings: Settings = .{},
+    maps: shadowmaps.Maps,
     fine_casters: bool = false,
     reach: Reach = .{},
     lists: [shared.list_count]gpu.RenderPipeline,
@@ -215,7 +164,6 @@ pub const Cascades = struct {
     sweep: gpu.ComputePipeline,
     layer: gpu.RenderPipeline,
     contact: gpu.RenderPipeline,
-    by_rays: bool = false,
     folds: ?struct { look: gpu.RenderPipeline, both: gpu.RenderPipeline, seen: ?struct { depth: gpu.Texture, found: gpu.Texture, look: gpu.BindGroup, both: gpu.BindGroup } = null } = null,
     sweep_buffer: gpu.Buffer,
     views: [cascade_count]gpu.Buffer,
@@ -260,6 +208,7 @@ pub const Cascades = struct {
         const terrain_shadow = try d.createShaderModule(@embedFile("shaders/terrainshadow"));
         const depth: gpu.DepthState = .{ .compare = .greater, .write = true };
         var c: Cascades = .{
+            .maps = try .init(d),
             .lists = try casters(d, visibility),
             .voxels = undefined,
             .sweep = try d.createComputePipeline(.{ .module = terrain_shadow, .entry = "cs_sweep", .workgroup_size = 64, .bindings = &.{ .uniform, .storage, .uniform, .texture } }),
@@ -324,7 +273,7 @@ pub const Cascades = struct {
                 .color_format = null,
                 .depth = .{ .compare = .greater, .write = true },
                 .cull_mode = if (i & 1 != 0) .none else .back,
-                .bindings = if (alpha_tested) &render.Renderer.visibility_alpha_bindings else render.Renderer.visibility_alpha_bindings[0 .. render.Renderer.visibility_opaque_bindings + 1],
+                .bindings = if (alpha_tested) &Solids.visibility_alpha_bindings else Solids.visibility_alpha_bindings[0 .. Solids.visibility_opaque_bindings + 1],
             });
         }
         return lists;
@@ -396,79 +345,77 @@ pub const Cascades = struct {
         return k + 1 < cascade_count and stale[k + 1] and kept[k + 1].?.finer > 0 and kept[k + 1].?.turn < kept[k].?.turn;
     }
 
-    pub fn draw(c: *Cascades, r: *render.Renderer, frame: *gpu.Frame, view: view_layer.View, e: Environment) !void {
-        const d = r.device;
-        const l = e.sunDirection();
-        const size = r.targets.?.size;
-        var p: Params = .{ .screen = .{ @floatFromInt(size[0]), @floatFromInt(size[1]) }, .show = r.show, .soft = if (r.shadows.soft) r.shadows.wide else 0, .frame = r.taa.noise()[1] };
+    pub fn draw(c: *Cascades, stage: *const Stage, solids: *const Solids, light: lighting.Lighting, ground: ?*const Terrain, veil: ?Veil, weighed: lighting.Weighed) !void {
+        const l = stage.environment.sunDirection();
+        const size = stage.size;
+        var p: Params = .{ .screen = .{ @floatFromInt(size[0]), @floatFromInt(size[1]) }, .show = stage.show, .soft = if (c.settings.soft) c.settings.wide else 0, .frame = stage.salt };
         c.redrawn = 0;
-        const lit = r.shadows.enabled and l[1] > lowest_sun;
+        const lit = c.settings.enabled and l[1] > lowest_sun;
         if (lit) {
-            if (r.terrain) |*t| try c.drawTerrain(r, frame, t, l, &p);
-            if (r.stream.?.instance_count > 0) try c.drawCascades(r, frame, view, l, &p);
+            if (ground) |t| try c.drawTerrain(stage, t, l, &p);
+            if (solids.stream.?.instance_count > 0) try c.drawCascades(stage, solids, ground, l, &p);
         }
-        if (r.veil) |veil| if (lit) {
+        if (veil) |v| if (lit) {
             p.veiled = 1;
-            p.veil = veil.rows;
-            p.glow = veil.glow;
+            p.veil = v.rows;
+            p.glow = v.glow;
         };
-        p.contact = @intFromBool(lit and r.shadows.contact);
-        const traced = if (r.clipmap.rooms) |x| x.rays != null and r.gi.enabled and r.gi.rays > 0 else false;
-        c.by_rays = traced and p.contact != 0;
-        if (c.by_rays) {
+        p.contact = @intFromBool(lit and c.settings.contact);
+        c.maps.by_rays = weighed.rays and p.contact != 0;
+        if (c.maps.by_rays) {
             p.contact = 2;
             p.soft = 1;
             p.near = 2 * (std.math.divCeil(u32, @max(size[0], size[1]), 2 * resolution) catch unreachable);
         }
-        p.baked = r.clipmap.share;
-        p.folds = @intFromBool(r.shadows.folds and r.gi.enabled and r.gi.rooms and !traced);
-        if (!c.by_rays and p.contact + p.folds > 0) try c.drawNear(r, frame, size, &p);
-        d.writeBuffer(r.sky.shadows.params, 0, std.mem.asBytes(&p));
+        p.baked = weighed.share;
+        p.folds = @intFromBool(c.settings.folds and weighed.rooms and !weighed.rays);
+        if (!c.maps.by_rays and p.contact + p.folds > 0) try c.drawNear(stage, light, solids.targets.?.depth, &p);
+        stage.device.writeBuffer(c.maps.params, 0, std.mem.asBytes(&p));
     }
 
-    fn drawCascades(c: *Cascades, r: *render.Renderer, frame: *gpu.Frame, view: view_layer.View, l: math.Vec3, p: *Params) !void {
-        const st = r.stream.?;
-        const blows = blowing(r);
-        if (wind.on(blows) and c.windy_lists == null) c.windy_lists = try casters(r.device, try r.device.createShaderModule(@embedFile("shaders/visibility_wind")));
-        if (c.stream == null or !std.meta.eql(c.stream.?.instances, st.instances)) try c.build(r);
-        const low: f32, const high: f32 = if (r.terrain) |*t| .{ t.selection.uniform.low - below, t.selection.uniform.high + above } else no_ground;
+    fn drawCascades(c: *Cascades, stage: *const Stage, solids: *const Solids, ground: ?*const Terrain, l: math.Vec3, p: *Params) !void {
+        const st = solids.stream.?;
+        const blows = blowing(stage, solids);
+        if (wind.on(blows) and c.windy_lists == null) c.windy_lists = try casters(stage.device, try stage.device.createShaderModule(@embedFile("shaders/visibility_wind")));
+        if (c.stream == null or !std.meta.eql(c.stream.?.instances, st.instances)) try c.build(stage.device, solids);
+        const low: f32, const high: f32 = if (ground) |t| .{ t.selection.uniform.low - below, t.selection.uniform.high + above } else no_ground;
         var squares: [cascade_count]Square = undefined;
         var stale: [cascade_count]bool = undefined;
         var swung: [cascade_count]f32 = @splat(0);
-        var first = !r.shadows.cache or c.fine_casters != r.shadows.fine_casters or !std.meta.eql(c.reach, r.shadows.reach);
-        c.fine_casters = r.shadows.fine_casters;
-        c.reach = r.shadows.reach;
+        var first = !c.settings.cache or c.fine_casters != c.settings.fine_casters or !std.meta.eql(c.reach, c.settings.reach);
+        c.fine_casters = c.settings.fine_casters;
+        c.reach = c.settings.reach;
         for (&squares, &stale, &swung, c.drawn, 0..) |*s, *stale_k, *swung_k, drawn, k| {
-            s.* = square(l, view.lod.eye, k, c.reach, low, high);
+            s.* = square(l, stage.unjittered.lod.eye, k, c.reach, low, high);
             const dr = drawn orelse {
                 first = true;
                 stale_k.* = true;
                 continue;
             };
-            stale_k.* = dr.dirty or !std.meta.eql(dr.sun, l) or !std.meta.eql(dr.square.centre, s.centre) or !holds(dr.region, view);
-            if (!stale_k.*) swung_k.* = lag(r.shadows.behind, s.texel, r.wind_went, wind.way(dr.wind, blows));
+            stale_k.* = dr.dirty or !std.meta.eql(dr.sun, l) or !std.meta.eql(dr.square.centre, s.centre) or !holds(dr.region, stage.unjittered);
+            if (!stale_k.*) swung_k.* = lag(c.settings.behind, s.texel, stage.went, wind.way(dr.wind, blows));
         }
         const pick: [cascade_count]bool = if (first) @splat(true) else sway(choose(&c.drawn, &c.next, stale), swung);
-        for (pick, squares, 0..) |picked, s, k| if (picked) try c.drawOne(r, frame, view, l, k, s);
+        for (pick, squares, 0..) |picked, s, k| if (picked) try c.drawOne(stage, solids, l, k, s);
         for (&c.drawn, 0..) |*x, k| {
             const dr = &x.*.?;
             if (!dr.apart or dr.way <= dr.square.texel / 2) continue;
-            c.drawCasters(r, frame, cascade_count + k, r.sky.shadows.depth, @intCast(k), c.copies[k].?.group);
+            c.drawCasters(stage, solids, cascade_count + k, c.maps.depth, @intCast(k), c.copies[k].?.group);
             dr.way = 0;
         }
         p.count = cascade_count;
         for (c.drawn, &p.proj, &p.cascade, &p.winds) |dr, *proj, *cascade, *w| {
             const s = dr.?.square;
-            w.* = wind.told(dr.?.wind, r.wind_now, r.taa.last_wind);
+            w.* = wind.told(dr.?.wind, stage.wind, stage.last_wind);
             proj.* = @bitCast(s.view_proj);
             cascade.* = .{ s.texel, s.depth, 1.0 / @as(f32, resolution), 0 };
         }
     }
 
-    fn drawOne(c: *Cascades, r: *render.Renderer, frame: *gpu.Frame, view: view_layer.View, l: math.Vec3, k: usize, s: Square) !void {
-        const d = r.device;
-        const st = r.stream.?;
-        const blows = blowing(r);
+    fn drawOne(c: *Cascades, stage: *const Stage, solids: *const Solids, l: math.Vec3, k: usize, s: Square) !void {
+        const d = stage.device;
+        const st = solids.stream.?;
+        const blows = blowing(stage, solids);
         const eye = s.x * splat(s.centre[0]) + s.y * splat(s.centre[1]) + l * splat(sun_distance);
         d.writeBuffer(c.views[k], 0, std.mem.asBytes(&shared.View{
             .view_proj = @bitCast(s.view_proj),
@@ -481,24 +428,24 @@ pub const Cascades = struct {
             .proj_px = sun_distance / s.texel / voxel_texels,
             .threshold_px = (if (k < 2 and c.fine_casters) @as(f32, 1.5) else error_texels) / voxel_texels,
             .near = 0.1,
-            .instance_total = r.activeCount(),
+            .instance_total = solids.activeCount(),
             .capacity = pair_capacity,
             .stride = pair_capacity,
-            .band = r.far.band,
-            .switch_px = r.far.switch_px / voxel_texels,
+            .band = solids.far.band,
+            .switch_px = solids.far.switch_px / voxel_texels,
             .far_positions = st.far_positions,
-            .walk_threads = r.walkThreads(),
+            .walk_threads = solids.walkThreads(),
             .wind = blows,
         }));
         const back = c.reach.radius(k) * snap;
-        const planes = region(view, back, turn_margin[k]);
+        const planes = region(stage.unjittered, back, turn_margin[k]);
         var finer: f32 = 0;
         if (k > 0) if (c.drawn[k - 1]) |f| if (std.meta.eql(f.sun, l)) {
             const half = f.square.radius - edge_texels * f.square.texel - (c.reach.radius(k - 1) * snap + back) / 2 - edge_texels * s.texel;
             const apart = @max(@abs(f.square.centre[0] - s.centre[0]), @abs(f.square.centre[1] - s.centre[1]));
             if (half > 0 and apart + half <= f.square.radius - edge_texels * f.square.texel) finer = half;
         };
-        const split = r.moving and r.shadows.cache;
+        const split = solids.moving and c.settings.cache;
         for ([_]usize{ k, cascade_count + k }) |i| d.writeBuffer(c.occlusions[i], 0, std.mem.asBytes(&shared.Occlusion{
             .view_proj = @bitCast(s.view_proj),
             .size = .{ resolution, resolution },
@@ -516,19 +463,19 @@ pub const Cascades = struct {
             const depth = try d.createTexture(.{ .width = resolution, .height = resolution, .format = .depth32_float, .usage = .{ .render_target = true, .sampled = true } });
             c.copies[k] = .{ .depth = depth, .group = try d.createBindGroup(c.still, &.{.{ .texture = depth }}) };
         }
-        if (split) c.drawCasters(r, frame, k, c.copies[k].?.depth, 0, null) else c.drawCasters(r, frame, k, r.sky.shadows.depth, @intCast(k), null);
+        if (split) c.drawCasters(stage, solids, k, c.copies[k].?.depth, 0, null) else c.drawCasters(stage, solids, k, c.maps.depth, @intCast(k), null);
         c.drawn[k] = .{ .square = s, .sun = l, .wind = blows, .region = planes, .finer = finer, .turn = c.redraws, .apart = split, .way = std.math.inf(f32) };
         c.redrawn += 1;
         c.redraws += 1;
     }
 
-    fn drawCasters(c: *Cascades, r: *render.Renderer, frame: *gpu.Frame, i: usize, depth: gpu.Texture, layer: u32, copy: ?gpu.BindGroup) void {
-        const d = r.device;
-        const st = r.stream.?;
+    fn drawCasters(c: *Cascades, stage: *const Stage, solids: *const Solids, i: usize, depth: gpu.Texture, layer: u32, copy: ?gpu.BindGroup) void {
+        const d = stage.device;
+        const st = solids.stream.?;
         const groups = c.stream.?;
         const k = i % cascade_count;
-        const windy = wind.on(blowing(r));
-        const select = if (windy) r.wind_pipelines.?.select else r.select_pipelines;
+        const windy = wind.on(blowing(stage, solids));
+        const select = if (windy) solids.wind_pipelines.?.select else solids.select_pipelines;
         var args: shared.Counts = .{ .lists = @splat(.{ .draw = .{ .index_count = baked.max_triangles * 3, .instance_count = 0 } }), .far = undefined };
         for (&args.far, 0..) |*a, slot| a.* = .{ .draw = .{
             .index_count = 3 * st.far_records[slot % shared.far_slots / 2],
@@ -538,34 +485,34 @@ pub const Cascades = struct {
         d.writeBuffer(c.counts[i], 0, std.mem.asBytes(&args));
 
         const label = labels[k];
-        var compute = frame.beginComputePass();
-        r.label(label[0]);
+        var compute = stage.frame.beginComputePass();
+        stage.passes.label(label[0]);
         compute.setPipeline(select[0]);
         compute.setBindGroup(groups.select[i][0]);
-        compute.dispatch(std.math.divCeil(u32, r.activeCount(), 64) catch unreachable);
+        compute.dispatch(std.math.divCeil(u32, solids.activeCount(), 64) catch unreachable);
         compute.end();
-        compute = frame.beginComputePass();
-        r.label(label[0]);
+        compute = stage.frame.beginComputePass();
+        stage.passes.label(label[0]);
         compute.setPipeline(select[1]);
         compute.setBindGroup(groups.select[i][1]);
-        compute.dispatch(r.walkThreads() / 64);
+        compute.dispatch(solids.walkThreads() / 64);
         compute.end();
         if (st.far_level_count > 0) {
-            compute = frame.beginComputePass();
-            r.label(label[0]);
-            compute.setPipeline(r.far_pipeline);
+            compute = stage.frame.beginComputePass();
+            stage.passes.label(label[0]);
+            compute.setPipeline(solids.far_pipeline);
             compute.setBindGroup(groups.far[i]);
             compute.dispatch(shared.retest_threads / 64);
             compute.end();
         }
-        var pass = frame.beginRenderPass(.{ .color = null, .depth = .{ .texture = depth, .layer = layer } });
-        r.label(label[1]);
+        var pass = stage.frame.beginRenderPass(.{ .color = null, .depth = .{ .texture = depth, .layer = layer } });
+        stage.passes.label(label[1]);
         if (copy) |g| {
             pass.setPipeline(c.still);
             pass.setBindGroup(g);
             pass.draw(3, 1);
         }
-        pass.setIndexBuffer(r.cluster_indices);
+        pass.setIndexBuffer(solids.cluster_indices);
         for (if (windy) c.windy_lists.? else c.lists, groups.lists[k], 0..) |pipeline, group, list| {
             pass.setPipeline(pipeline);
             pass.setBindGroup(group);
@@ -589,40 +536,39 @@ pub const Cascades = struct {
         break :blk l;
     };
 
-    fn build(c: *Cascades, r: *render.Renderer) !void {
-        const d = r.device;
-        const st = r.stream.?;
+    fn build(c: *Cascades, d: *gpu.Device, solids: *const Solids) !void {
+        const st = solids.stream.?;
         const draws = try d.createBuffer(.{ .size = shared.list_count * pair_capacity * @sizeOf(shared.Pair), .usage = .{ .storage = true } });
         const far_list = try d.createBuffer(.{ .size = (shared.far_header + @as(u64, st.instance_count)) * 4, .usage = .{ .storage = true } });
         var g: Groups = .{ .instances = st.instances, .select = undefined, .far = undefined, .lists = undefined, .voxels = undefined };
         for (0..2 * cascade_count) |i| {
             const k = i % cascade_count;
             const all = [_]gpu.Resource{
-                .{ .buffer = c.views[k] },  .{ .buffer = c.occlusions[i] }, .{ .buffer = st.instances }, .{ .buffer = st.instance_meshes }, .{ .buffer = st.meshes },
-                .{ .buffer = c.counts[i] }, .{ .buffer = r.pyramid.? },     .{ .buffer = st.retest },    .{ .buffer = st.selectables },     .{ .buffer = draws },
+                .{ .buffer = c.views[k] },  .{ .buffer = c.occlusions[i] },  .{ .buffer = st.instances }, .{ .buffer = st.instance_meshes }, .{ .buffer = st.meshes },
+                .{ .buffer = c.counts[i] }, .{ .buffer = solids.pyramid.? }, .{ .buffer = st.retest },    .{ .buffer = st.selectables },     .{ .buffer = draws },
             };
-            g.select[i] = .{ try d.createBindGroup(r.select_pipelines[0], all[0..8]), try d.createBindGroup(r.select_pipelines[1], &all) };
-            g.far[i] = try d.createBindGroup(r.far_pipeline, &.{ .{ .buffer = c.views[k] }, .{ .buffer = r.list_buffers[0] }, .{ .buffer = c.counts[i] }, .{ .buffer = st.retest }, .{ .buffer = far_list } });
+            g.select[i] = .{ try d.createBindGroup(solids.select_pipelines[0], all[0..8]), try d.createBindGroup(solids.select_pipelines[1], &all) };
+            g.far[i] = try d.createBindGroup(solids.far_pipeline, &.{ .{ .buffer = c.views[k] }, .{ .buffer = solids.list_buffers[0] }, .{ .buffer = c.counts[i] }, .{ .buffer = st.retest }, .{ .buffer = far_list } });
         }
         for (0..cascade_count) |k| {
             for (&g.voxels[k], c.voxels) |*group, pipeline| group.* = try d.createBindGroup(pipeline, &.{ .{ .buffer = c.views[k] }, .{ .buffer = st.instances }, .{ .buffer = far_list }, .{ .buffer = st.voxels } });
             for (&g.lists[k], c.lists, 0..) |*group, pipeline, i| {
                 const resources = [_]gpu.Resource{
-                    .{ .buffer = c.views[k] },       .{ .buffer = r.list_buffers[i] }, .{ .buffer = st.instances },     .{ .buffer = st.clusters },
-                    .{ .buffer = draws },            .{ .buffer = st.indices },        .{ .buffer = st.vertices },      .{ .buffer = st.materials },
-                    .{ .texture = st.arrays[0][0] }, .{ .texture = st.arrays[0][1] },  .{ .texture = st.arrays[0][2] }, .{ .texture = st.arrays[0][3] },
-                    .{ .sampler = r.sampler },
+                    .{ .buffer = c.views[k] },       .{ .buffer = solids.list_buffers[i] }, .{ .buffer = st.instances },     .{ .buffer = st.clusters },
+                    .{ .buffer = draws },            .{ .buffer = st.indices },             .{ .buffer = st.vertices },      .{ .buffer = st.materials },
+                    .{ .texture = st.arrays[0][0] }, .{ .texture = st.arrays[0][1] },       .{ .texture = st.arrays[0][2] }, .{ .texture = st.arrays[0][3] },
+                    .{ .sampler = solids.sampler },
                 };
-                group.* = try d.createBindGroup(pipeline, if (i & 2 != 0) &resources else resources[0 .. render.Renderer.visibility_opaque_bindings + 1]);
+                group.* = try d.createBindGroup(pipeline, if (i & 2 != 0) &resources else resources[0 .. Solids.visibility_opaque_bindings + 1]);
             }
         }
         c.stream = g;
         c.drawn = @splat(null);
     }
 
-    fn drawNear(c: *Cascades, r: *render.Renderer, frame: *gpu.Frame, size: [2]u32, p: *Params) !void {
-        const d = r.device;
-        const depth = r.targets.?.depth;
+    fn drawNear(c: *Cascades, stage: *const Stage, light: lighting.Lighting, depth: gpu.Texture, p: *Params) !void {
+        const d = stage.device;
+        const size = stage.size;
         var pipeline = c.contact;
         var group: gpu.BindGroup = undefined;
         if (p.folds != 0) {
@@ -637,12 +583,12 @@ pub const Cascades = struct {
                 f.seen = .{
                     .depth = depth,
                     .found = found,
-                    .look = try d.createBindGroup(f.look, &.{ .{ .buffer = r.view_buffer }, .{ .texture = depth }, .{ .buffer = r.sky.gi.uniform } }),
-                    .both = try d.createBindGroup(f.both, &.{ .{ .buffer = r.view_buffer }, .{ .texture = depth }, .{ .texture = found }, .{ .buffer = r.sky.uniform } }),
+                    .look = try d.createBindGroup(f.look, &.{ .{ .buffer = stage.uniform }, .{ .texture = depth }, .{ .buffer = light.bounced.uniform } }),
+                    .both = try d.createBindGroup(f.both, &.{ .{ .buffer = stage.uniform }, .{ .texture = depth }, .{ .texture = found }, .{ .buffer = light.sky.uniform } }),
                 };
             }
-            var pass = frame.beginRenderPass(.{ .color = .{ .texture = f.seen.?.found } });
-            r.label("folds");
+            var pass = stage.frame.beginRenderPass(.{ .color = .{ .texture = f.seen.?.found } });
+            stage.passes.label("folds");
             pass.setPipeline(f.look);
             pass.setBindGroup(f.seen.?.look);
             pass.draw(3, 1);
@@ -651,20 +597,20 @@ pub const Cascades = struct {
             group = f.seen.?.both;
         } else {
             if (c.seen == null or !std.meta.eql(c.seen.?.depth, depth))
-                c.seen = .{ .depth = depth, .group = try d.createBindGroup(c.contact, &.{ .{ .buffer = r.view_buffer }, .{ .texture = depth }, .{ .buffer = r.sky.uniform } }) };
+                c.seen = .{ .depth = depth, .group = try d.createBindGroup(c.contact, &.{ .{ .buffer = stage.uniform }, .{ .texture = depth }, .{ .buffer = light.sky.uniform } }) };
             group = c.seen.?.group;
         }
         p.near = std.math.divCeil(u32, @max(size[0], size[1]), resolution) catch unreachable;
-        var pass = frame.beginRenderPass(.{ .color = null, .depth = .{ .texture = r.sky.shadows.depth, .layer = cascade_count + 1 } });
-        r.label("near shadows");
+        var pass = stage.frame.beginRenderPass(.{ .color = null, .depth = .{ .texture = c.maps.depth, .layer = cascade_count + 1 } });
+        stage.passes.label("near shadows");
         pass.setPipeline(pipeline);
         pass.setBindGroup(group);
         pass.draw(6, 1);
         pass.end();
     }
 
-    fn drawTerrain(c: *Cascades, r: *render.Renderer, frame: *gpu.Frame, t: *const Terrain, l: math.Vec3, p: *Params) !void {
-        const d = r.device;
+    fn drawTerrain(c: *Cascades, stage: *const Stage, t: *const Terrain, l: math.Vec3, p: *Params) !void {
+        const d = stage.device;
         const across = @sqrt(l[0] * l[0] + l[2] * l[2]);
         if (across < 1e-4) return;
         const u = t.selection.uniform;
@@ -689,14 +635,14 @@ pub const Cascades = struct {
         const slope = @min(@abs(dir[0]), @abs(dir[1])) / @max(@abs(dir[0]), @abs(dir[1]));
         const lines: u32 = resolution + @as(u32, @intFromFloat(@ceil(resolution * slope))) + 1;
         d.writeBuffer(c.sweep_buffer, 0, std.mem.asBytes(&Sweep{ .origin = .{ u.origin, u.origin }, .texel = texel, .n = resolution, .dir = dir, .fall = fall, .lines = lines, .base = base, .per_metre = per_metre }));
-        var compute = frame.beginComputePass();
-        r.label("terrain shadow");
+        var compute = stage.frame.beginComputePass();
+        stage.passes.label("terrain shadow");
         compute.setPipeline(c.sweep);
         compute.setBindGroup(c.ground.?.sweep);
         compute.dispatch(std.math.divCeil(u32, lines, 64) catch unreachable);
         compute.end();
-        var pass = frame.beginRenderPass(.{ .color = null, .depth = .{ .texture = r.sky.shadows.depth, .layer = cascade_count } });
-        r.label("terrain shadow");
+        var pass = stage.frame.beginRenderPass(.{ .color = null, .depth = .{ .texture = c.maps.depth, .layer = cascade_count } });
+        stage.passes.label("terrain shadow");
         pass.setPipeline(c.layer);
         pass.setBindGroup(c.ground.?.layer);
         pass.draw(3, 1);
@@ -833,6 +779,5 @@ test "shaders repeat these constants" {
 }
 
 test "layouts match slangc's reflection" {
-    try shared.expectLayouts("resolve", .{.{ Params, "shadow" }});
     try shared.expectLayouts("terrainshadow", .{.{ Sweep, "sweep" }});
 }

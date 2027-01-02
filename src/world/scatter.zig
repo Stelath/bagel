@@ -39,13 +39,13 @@ pub const Layer = struct {
             }
             const slot: usize = @intCast(@mod(z, side) * side + @mod(x, side));
             const first = layer.start + slot * count;
-            const batch = renderer.baked_instances.items[first..][0..count];
+            const batch = renderer.solids.baked_instances.items[first..][0..count];
             layer.fill(ground, n, .{ x, z }, batch, if (renderer.water) |*w| &w.levels else null);
-            if (!renderer.stale) renderer.device.writeBuffer(renderer.stream.?.instances, first * @sizeOf(Instance), std.mem.sliceAsBytes(batch));
+            if (!renderer.solids.stale) renderer.device.writeBuffer(renderer.solids.stream.?.instances, first * @sizeOf(Instance), std.mem.sliceAsBytes(batch));
         };
         layer.center = center;
-        renderer.cascades.invalidate();
-        renderer.clipmap.invalidate();
+        renderer.shadows.invalidate();
+        renderer.bounce.invalidate();
     }
 
     fn fill(layer: Layer, ground: Ground, n: usize, tile: Tile, batch: []Instance, levels: ?*const format.StreamLevels) void {

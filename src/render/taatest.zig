@@ -38,10 +38,10 @@ pub const TaaTest = struct {
     pub fn init(allocator: std.mem.Allocator, device: *gpu.Device) !TaaTest {
         var r = try render.Renderer.init(device);
         errdefer r.deinit(allocator);
-        r.shadows.enabled = false;
-        r.gi.enabled = false;
+        r.shadows.settings.enabled = false;
+        r.bounce.settings.enabled = false;
         const m = barMesh(device.size());
-        const id = try r.addBakedMesh(allocator, m.mesh());
+        const id = try r.solids.addBakedMesh(allocator, m.mesh());
         try r.addInstances(allocator, id, &.{.{ .position = .{ 0, eye_height, 0 }, .scale = 1, .rotation = .{ 0, 0, 0, 1 } }});
         var self: TaaTest = .{ .allocator = allocator, .device = device, .renderer = r };
         self.checkJitter();
@@ -169,7 +169,7 @@ pub const TaaTest = struct {
             .scale => {
                 const r = &self.renderer;
                 const size = self.device.size();
-                const scene = r.targets.?.size;
+                const scene = r.solids.targets.?.size;
                 const want = r.taa.sceneSize(size);
                 const sized = bytes.len == @as(usize, size[0]) * size[1] * 4 and std.meta.eql(r.taa.history.?.size, size) and std.meta.eql(scene, want) and scene[1] < size[1];
                 const got = self.difference(bytes, self.still);

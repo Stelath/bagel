@@ -276,7 +276,7 @@ const Plume = struct {
         self.now = ~self.now;
         row.veil = veilOf(b, row.corner[0..3].*, e.sunDirection());
         d.writeBuffer(self.uniform, @offsetOf(Row, "veil"), std.mem.asBytes(&row.veil));
-        var pass = frame.beginRenderPass(.{ .color = .{ .texture = s.light.tables, .load = .load } });
+        var pass = frame.beginRenderPass(.{ .color = .{ .texture = s.light.sky.tables, .load = .load } });
         s.passes.label("plume shadow");
         pass.setPipeline(self.veil_pipeline);
         pass.setBindGroup(self.veil_groups[self.now]);

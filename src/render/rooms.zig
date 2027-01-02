@@ -2,7 +2,9 @@ const std = @import("std");
 const gpu = @import("../gpu.zig");
 const math = @import("math");
 const shared = @import("shared.zig");
-const render = @import("renderer.zig");
+const Stage = @import("stage.zig").Stage;
+const Solids = @import("solids.zig").Solids;
+const Lighting = @import("lighting.zig").Lighting;
 const sky = @import("sky.zig");
 const glazing = @import("glazing.zig");
 
@@ -97,7 +99,7 @@ pub const Rooms = struct {
     const find_bindings = [_]gpu.Binding{ .uniform, .storage, .storage, .storage, .storage, .storage };
     const fill_bindings = [_]gpu.Binding{ .uniform, .storage, .storage, .storage, .storage, .storage, .storage, .storage, .storage, .texture, .texture, .texture, .texture, .sampler };
     const face_bindings = [_]gpu.Binding{ .storage, .uniform, .storage, .storage, .storage };
-    const light_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .storage, .storage, .storage } ++ sky.own_bindings;
+    const light_bindings = [_]gpu.Binding{ .uniform, .uniform, .storage, .storage, .storage, .storage } ++ sky.bindings;
     const smooth_bindings = [_]gpu.Binding{ .uniform, .storage, .storage, .storage };
     pub const bindings = [_]gpu.Binding{ .uniform, .storage, .storage };
 
@@ -144,10 +146,13 @@ pub const Rooms = struct {
         return .{ .{ .buffer = self.uniforms[0] }, .{ .buffer = self.cells }, .{ .buffer = self.faces } };
     }
 
-    pub fn draw(self: *Rooms, r: *render.Renderer, frame: *gpu.Frame, eye: math.Vec3, grid: gpu.Buffer, sun: f32, changed: bool, traced: bool) !void {
-        const d = r.device;
-        try self.bind(r, grid);
-        r.glazing.writeLight(d, self.cells, cell_words * 4);
+    pub const Lit = struct { sun: f32, changed: bool, traced: bool, rays: u32 };
+
+    pub fn draw(self: *Rooms, s: *const Stage, solids: *const Solids, light: Lighting, ground: [2]gpu.Resource, panes: *const glazing.Layer, grid: gpu.Buffer, by: Lit) !void {
+        const d = s.device;
+        const eye = s.unjittered.lod.eye;
+        try self.bind(d, solids, light, ground, grid);
+        panes.writeLight(d, self.cells, cell_words * 4);
         const groups = &self.groups.?;
         var build: ?Build = null;
         var built: usize = 0;
@@ -163,22 +168,22 @@ pub const Rooms = struct {
         };
         var spent: [sides.len]u32 = undefined;
         for (&self.boxes, self.uniforms, &spent, lit, 0..) |*b, uniform, *threads_now, whole, k| {
-            const budget = if (traced) whole / 2 else whole;
+            const budget = if (by.traced) whole / 2 else whole;
             const mine = build != null and built == k;
             b.age +|= 1;
             b.rest -|= 1;
-            b.since = if (changed or (build != null and !build.?.fresh)) 0 else b.since +| 1;
+            b.since = if (by.changed or (build != null and !build.?.fresh)) 0 else b.since +| 1;
             threads_now.* = if (b.age < start or self.hurry) face_capacity else if (b.since > quiet) budget / 4 else budget;
             var u: shared.Rooms = .{
                 .origin = origins,
                 .level = @intCast(k),
                 .first = b.faces * face_capacity,
-                .instances = r.activeCount(),
+                .instances = solids.activeCount(),
                 .frame = self.frame,
                 .threads = threads_now.*,
                 .spent = b.spent,
-                .shut = 1e-4 * sun,
-                .rays = if (self.hurry) hurried else ray_count * r.gi.indoors.rays,
+                .shut = 1e-4 * by.sun,
+                .rays = if (self.hurry) hurried else ray_count * by.rays,
                 .most = if (b.since < turns * face_capacity / budget) kept else samples,
             };
             b.spent +%= threads_now.*;
@@ -193,32 +198,32 @@ pub const Rooms = struct {
             d.writeBuffer(self.work, 0, &std.mem.zeroes([8]u8));
             d.writeBuffer(self.faces, @as(u64, self.boxes[built].faces) * face_capacity * 16, &std.mem.zeroes([16]u8));
             const volume: u32 = @intCast((b.hi[0] - b.lo[0]) * (b.hi[1] - b.lo[1]) * (b.hi[2] - b.lo[2]));
-            dispatch(r, frame, "rooms clear", self.pipelines.clear, own.clear, volume);
-            if (r.activeCount() > 0) {
-                dispatch(r, frame, "rooms list", self.pipelines.list, own.list, r.activeCount());
-                dispatch(r, frame, "rooms walk", self.pipelines.walk, own.walk, threads);
-                dispatch(r, frame, "rooms fill", self.pipelines.fill, own.fill, threads);
+            dispatch(s, "rooms clear", self.pipelines.clear, own.clear, volume);
+            if (solids.activeCount() > 0) {
+                dispatch(s, "rooms list", self.pipelines.list, own.list, solids.activeCount());
+                dispatch(s, "rooms walk", self.pipelines.walk, own.walk, threads);
+                dispatch(s, "rooms fill", self.pipelines.fill, own.fill, threads);
             }
-            dispatch(r, frame, "rooms bricks", self.pipelines.bricks, own.bricks, cell_count / 64);
-            dispatch(r, frame, "rooms faces", self.pipelines.faces, own.faces, cell_count);
+            dispatch(s, "rooms bricks", self.pipelines.bricks, own.bricks, cell_count / 64);
+            dispatch(s, "rooms faces", self.pipelines.faces, own.faces, cell_count);
         }
-        var light = frame.beginComputePass();
-        r.label("rooms light");
-        light.setPipeline(self.pipelines.light[@intFromBool(r.sky.weather)]);
+        var pass = s.frame.beginComputePass();
+        s.passes.label("rooms light");
+        pass.setPipeline(self.pipelines.light[@intFromBool(s.weather)]);
         for (groups.of, spent, self.boxes) |own, n, b| if (b.origin != null) {
-            light.setBindGroup(own.light);
-            light.dispatch(std.math.divCeil(u32, n, 64) catch unreachable);
+            pass.setBindGroup(own.light);
+            pass.dispatch(std.math.divCeil(u32, n, 64) catch unreachable);
         };
-        light.end();
+        pass.end();
         for (groups.of, spent, self.boxes) |own, n, b| if (b.origin != null) {
-            for (self.pipelines.smooth, own.smooth) |pipeline, group| dispatch(r, frame, "rooms smooth", pipeline, group, n);
+            for (self.pipelines.smooth, own.smooth) |pipeline, group| dispatch(s, "rooms smooth", pipeline, group, n);
         };
         self.frame +%= 1;
     }
 
-    pub fn leaveOut(self: *Rooms, r: *render.Renderer, grid: gpu.Buffer, sun: f32) !void {
-        try self.bind(r, grid);
-        for (self.uniforms, 0..) |uniform, k| r.device.writeBuffer(uniform, 0, std.mem.asBytes(&shared.Rooms{ .level = @intCast(k), .first = 0, .instances = 0, .frame = self.frame, .threads = 0, .spent = 0, .shut = 1e-4 * sun, .rays = 0, .most = 0 }));
+    pub fn leaveOut(self: *Rooms, s: *const Stage, solids: *const Solids, light: Lighting, ground: [2]gpu.Resource, grid: gpu.Buffer, sun: f32) !void {
+        try self.bind(s.device, solids, light, ground, grid);
+        for (self.uniforms, 0..) |uniform, k| s.device.writeBuffer(uniform, 0, std.mem.asBytes(&shared.Rooms{ .level = @intCast(k), .first = 0, .instances = 0, .frame = self.frame, .threads = 0, .spent = 0, .shut = 1e-4 * sun, .rays = 0, .most = 0 }));
         self.frame +%= 1;
     }
 
@@ -227,41 +232,38 @@ pub const Rooms = struct {
         return at;
     }
 
-    fn dispatch(r: *render.Renderer, frame: *gpu.Frame, name: []const u8, pipeline: gpu.ComputePipeline, group: gpu.BindGroup, count: u32) void {
-        var pass = frame.beginComputePass();
-        r.label(name);
+    fn dispatch(s: *const Stage, name: []const u8, pipeline: gpu.ComputePipeline, group: gpu.BindGroup, count: u32) void {
+        var pass = s.frame.beginComputePass();
+        s.passes.label(name);
         pass.setPipeline(pipeline);
         pass.setBindGroup(group);
         pass.dispatch(std.math.divCeil(u32, count, 64) catch unreachable);
         pass.end();
     }
 
-    fn bind(self: *Rooms, r: *render.Renderer, grid: gpu.Buffer) !void {
-        const d = r.device;
-        const st = r.stream.?;
-        const ground = if (r.terrain) |*x| .{ x.uniform_buffer, x.heights } else .{ r.clipmap.no_terrain.uniform, r.clipmap.no_terrain.heights };
-        if (self.groups) |g| if (std.meta.eql(g.instances, st.instances) and std.meta.eql(g.terrain, ground[0]) and std.meta.eql(g.arrays, st.arrays[0][0])) return;
+    fn bind(self: *Rooms, d: *gpu.Device, solids: *const Solids, light: Lighting, ground: [2]gpu.Resource, grid: gpu.Buffer) !void {
+        const st = solids.stream.?;
+        if (self.groups) |g| if (std.meta.eql(g.instances, st.instances) and std.meta.eql(g.terrain, ground[0].buffer) and std.meta.eql(g.arrays, st.arrays[0][0])) return;
         self.reset();
         const p = &self.pipelines;
-        const own = sky.own_bindings.len;
-        const air = r.sky.resources()[0..own].*;
-        var g: Groups = .{ .instances = st.instances, .terrain = ground[0], .arrays = st.arrays[0][0], .of = undefined };
+        const air = light.sky.resources();
+        var g: Groups = .{ .instances = st.instances, .terrain = ground[0].buffer, .arrays = st.arrays[0][0], .of = undefined };
         for (&g.of, self.uniforms) |*of, uniform| {
             const u: gpu.Resource = .{ .buffer = uniform };
             const find = [_]gpu.Resource{ u, .{ .buffer = st.instances }, .{ .buffer = st.instance_meshes }, .{ .buffer = st.meshes }, .{ .buffer = self.work }, .{ .buffer = st.selectables } };
             const build = [_]gpu.Resource{ .{ .buffer = self.cells }, u, .{ .buffer = self.faces }, .{ .buffer = self.paint }, .{ .buffer = self.measured } };
             const share = [_]gpu.Resource{ u, .{ .buffer = self.cells }, .{ .buffer = self.faces }, .{ .buffer = self.measured } };
             of.* = .{
-                .clear = try d.createBindGroup(p.clear, &.{ u, .{ .buffer = self.cells }, .{ .buffer = self.paint }, .{ .buffer = ground[0] }, .{ .texture = ground[1] }, air[0] }),
+                .clear = try d.createBindGroup(p.clear, &.{ u, .{ .buffer = self.cells }, .{ .buffer = self.paint }, ground[0], ground[1], air[0] }),
                 .list = try d.createBindGroup(p.list, find[0..5]),
                 .walk = try d.createBindGroup(p.walk, &find),
                 .fill = try d.createBindGroup(p.fill, &.{
-                    u,                               .{ .buffer = self.cells },       .{ .buffer = self.paint },       .{ .buffer = self.work },        .{ .buffer = st.instances }, .{ .buffer = st.clusters }, .{ .buffer = st.indices }, .{ .buffer = st.vertices }, .{ .buffer = st.materials },
-                    .{ .texture = st.arrays[0][0] }, .{ .texture = st.arrays[0][1] }, .{ .texture = st.arrays[0][2] }, .{ .texture = st.arrays[0][3] }, .{ .sampler = r.sampler },
+                    u,                               .{ .buffer = self.cells },       .{ .buffer = self.paint },       .{ .buffer = self.work },        .{ .buffer = st.instances },    .{ .buffer = st.clusters }, .{ .buffer = st.indices }, .{ .buffer = st.vertices }, .{ .buffer = st.materials },
+                    .{ .texture = st.arrays[0][0] }, .{ .texture = st.arrays[0][1] }, .{ .texture = st.arrays[0][2] }, .{ .texture = st.arrays[0][3] }, .{ .sampler = solids.sampler },
                 }),
                 .bricks = try d.createBindGroup(p.bricks, build[0..2]),
                 .faces = try d.createBindGroup(p.faces, &build),
-                .light = try d.createBindGroup(p.light[0], &([_]gpu.Resource{ u, .{ .buffer = r.sky.gi.uniform }, .{ .buffer = self.cells }, .{ .buffer = self.faces }, .{ .buffer = grid }, .{ .buffer = self.measured } } ++ air)),
+                .light = try d.createBindGroup(p.light[0], &([_]gpu.Resource{ u, .{ .buffer = light.bounced.uniform }, .{ .buffer = self.cells }, .{ .buffer = self.faces }, .{ .buffer = grid }, .{ .buffer = self.measured } } ++ air)),
                 .smooth = .{ try d.createBindGroup(p.smooth[0], &share), try d.createBindGroup(p.smooth[1], &share) },
             };
         }

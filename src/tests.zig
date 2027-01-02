@@ -38,6 +38,8 @@ test {
     _ = @import("render/sky.zig");
     _ = @import("render/taa.zig");
     _ = @import("render/shadow.zig");
+    _ = @import("render/shadowmaps.zig");
+    _ = @import("render/solids.zig");
     _ = @import("render/terrain.zig");
     _ = @import("render/view.zig");
     _ = @import("render/water.zig");

@@ -50,7 +50,7 @@ pub const FarTest = struct {
         var r = try render.Renderer.init(device);
         errdefer r.deinit(allocator);
         r.taa.on = false;
-        r.gi.enabled = false;
+        r.bounce.settings.enabled = false;
         const blobs = try allocator.alloc([]const u8, files.names.len);
         errdefer allocator.free(blobs);
         const meshes = try allocator.alloc(baked.Mesh, files.names.len);
@@ -71,10 +71,10 @@ pub const FarTest = struct {
         }.less);
         for (order, 0..) |k, n| instances[k] = .{ .position = .{ 0, @floatFromInt(n * spacing), 0 }, .scale = 1, .rotation = .{ 0, 0, 0, 1 } };
         for (meshes, instances) |m, *inst| {
-            const id = try r.addBakedMesh(allocator, m);
+            const id = try r.solids.addBakedMesh(allocator, m);
             try r.addInstances(allocator, id, inst[0..1]);
         }
-        r.culling = .{ .instances = false, .clusters = false };
+        r.solids.culling = .{ .instances = false, .clusters = false };
         var linear: [256]f32 = undefined;
         for (&linear, 0..) |*l, c| l.* = srgbToLinear(@intCast(c));
         return .{ .linear = linear, .allocator = allocator, .device = device, .renderer = r, .meshes = meshes, .blobs = blobs, .instances = instances };
@@ -104,21 +104,21 @@ pub const FarTest = struct {
         if (self.pending) return null;
         self.pending = true;
         const r = &self.renderer;
-        r.far = switch (self.step) {
+        r.solids.far = switch (self.step) {
             .data, .distance, .band => .{},
             .voxels, .voxels_light => .{ .switch_px = 2 * self.pixels(), .band = 0 },
             else => .{ .switch_px = 0 },
         };
-        r.capacity = if (self.step == .background or self.step == .zoomed_background) 0 else shared.pair_capacity;
+        r.solids.capacity = if (self.step == .background or self.step == .zoomed_background) 0 else shared.pair_capacity;
         try r.render(self.allocator, &f, self.view(), self.environment());
         switch (self.step) {
             .data => {
-                const positions: u64 = r.stream.?.far_positions;
-                f.readBuffer(r.stream.?.voxels, 0, positions * 16 + (positions - shared.far_records) * 4);
+                const positions: u64 = r.solids.stream.?.far_positions;
+                f.readBuffer(r.solids.stream.?.voxels, 0, positions * 16 + (positions - shared.far_records) * 4);
             },
-            .distance => f.readBuffer(r.stream.?.args, 0, @sizeOf(shared.Counts)),
-            .band => f.readTexture(r.targets.?.ids),
-            .mesh_light, .voxels_light, .reference_light => f.readTexture(r.targets.?.scene),
+            .distance => f.readBuffer(r.solids.stream.?.args, 0, @sizeOf(shared.Counts)),
+            .band => f.readTexture(r.solids.targets.?.ids),
+            .mesh_light, .voxels_light, .reference_light => f.readTexture(r.solids.targets.?.scene),
             else => f.readPixels(),
         }
         return null;
@@ -239,16 +239,16 @@ pub const FarTest = struct {
     }
 
     fn checkData(self: *FarTest, bytes: []const u8) void {
-        const positions = self.renderer.stream.?.far_positions * 16;
+        const positions = self.renderer.solids.stream.?.far_positions * 16;
         var level: usize = 0;
         var checked: usize = 0;
         var wrong: usize = 0;
-        const count = self.renderer.stream.?.far_positions - shared.far_records;
+        const count = self.renderer.solids.stream.?.far_positions - shared.far_records;
         if (bytes.len != @as(usize, positions) + @as(usize, count) * 4) return self.report(false, "far field: wrong readback size {d}", .{bytes.len});
         for (self.meshes, 0..) |m, i| {
-            if (!self.renderer.hasFarLevels(i)) continue;
+            if (!self.renderer.solids.hasFarLevels(i)) continue;
             for (m.voxel_levels) |l| {
-                if (level >= self.renderer.stream.?.far_level_count) return self.report(false, "far field: missing level {d}", .{level});
+                if (level >= self.renderer.solids.stream.?.far_level_count) return self.report(false, "far field: missing level {d}", .{level});
                 const far = std.mem.bytesToValue(shared.FarLevel, bytes[level * @sizeOf(shared.FarLevel) ..][0..@sizeOf(shared.FarLevel)]);
                 level += 1;
                 const b = l.brickDims();
@@ -267,7 +267,7 @@ pub const FarTest = struct {
                 };
             }
         }
-        self.report(checked == count and level == self.renderer.stream.?.far_level_count and checked > 0 and wrong == 0, "far field: voxel records and positions on the GPU against a walk of every level's bricks: {d} voxels, {d} wrong", .{ checked, wrong });
+        self.report(checked == count and level == self.renderer.solids.stream.?.far_level_count and checked > 0 and wrong == 0, "far field: voxel records and positions on the GPU against a walk of every level's bricks: {d} voxels, {d} wrong", .{ checked, wrong });
     }
 
     fn checkDistance(self: *FarTest, counts: shared.Counts) void {
@@ -277,8 +277,8 @@ pub const FarTest = struct {
         var want_pairs: u32 = 0;
         var base: u32 = 0;
         for (self.meshes, self.instances, 0..) |m, inst, k| {
-            const far = r.farOf(k);
-            want_pairs += lod.countPairs(v.lod, m, far, r.bounds.items[k], &.{inst});
+            const far = r.solids.farOf(k);
+            want_pairs += lod.countPairs(v.lod, m, far, r.solids.bounds.items[k], &.{inst});
             const f = lod.farClass(v.lod, m, far, inst);
             if (f.voxels and @import("cull.zig").visible(v.lod.planes, m.bounds, inst)) want[2 * (base + f.level) + @intFromBool(f.dither != 0)] += 1;
             if (far.switch_px > 0) base += @intCast(m.voxel_levels.len);
@@ -364,7 +364,7 @@ pub const FarTest = struct {
     }
 
     fn measure(self: *FarTest, reference_light: []const f32) void {
-        if (!self.renderer.hasFarLevels(self.kind())) {
+        if (!self.renderer.solids.hasFarLevels(self.kind())) {
             self.report(std.mem.eql(u8, self.images[1], self.images[2]), "far field: {s} stays on clusters when the level table is full at {d} pixels", .{ files.names[self.kind()], self.pixels() });
             return;
         }

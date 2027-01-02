@@ -143,7 +143,7 @@ fn show(app: *bagel.App) !void {
         }
         if (s.strands.len + s.sheets.len > 0) try app.drawFalls(s.strands, s.sheets);
         app.error_px = 1 - 0.7 * s.shot.bend;
-        app.renderer.gi.enabled = s.bounce;
+        app.renderer.bounce.settings.enabled = s.bounce;
         if (snowed and !s.snows) {
             app.extras().loose.setSolids(&.{});
             try app.extras().loose.lay(app, null);
@@ -172,11 +172,11 @@ fn build(app: *bagel.App, i: usize) !*Stage {
     s.environment.lens = .{ .distortion = shot.bend, .wide = shot.wide, .glare = 0.02, .corner_softness = 0.6 };
     s.environment.tone_curve = .agx_contrast;
     s.environment.grade.saturation = 1.1;
-    app.renderer.shadows.reach = .{};
-    app.renderer.shadows.reach.near = 12;
-    app.renderer.shadows.wide = 1;
-    app.renderer.gi.ray_detail = null;
-    app.renderer.shadows.contact = false;
+    app.renderer.shadows.settings.reach = .{};
+    app.renderer.shadows.settings.reach.near = 12;
+    app.renderer.shadows.settings.wide = 1;
+    app.renderer.bounce.settings.ray_detail = null;
+    app.renderer.shadows.settings.contact = false;
     try shot.build(s);
     var all = std.mem.tokenizeScalar(u8, sets, ',');
     while (all.next()) |one| {

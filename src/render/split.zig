@@ -48,17 +48,17 @@ fn pct(x: u64, n: f64) f64 {
 pub fn print(app: anytype, device: *gpu.Device) !void {
     const r = &app.renderer;
     const gpa = app.allocator;
-    const st = r.stream.?;
-    r.freeze = true;
-    defer r.freeze = false;
+    const st = r.solids.stream.?;
+    r.solids.freeze = true;
+    defer r.solids.freeze = false;
     r.taa.fixed = .{ 0, 0 };
     defer r.taa.fixed = null;
     const counts = std.mem.bytesToValue(shared.Counts, try readBack(app, device, .{ .buffer = .{ st.args, @sizeOf(shared.Counts) } }));
     const draws = try gpa.dupe(u8, try readBack(app, device, .{ .buffer = .{ st.draws, shared.list_count * shared.pair_capacity * @sizeOf(shared.Pair) } }));
     defer gpa.free(draws);
-    const ids = try gpa.dupe(u8, try readBack(app, device, .{ .texture = r.targets.?.ids }));
+    const ids = try gpa.dupe(u8, try readBack(app, device, .{ .texture = r.solids.targets.?.ids }));
     defer gpa.free(ids);
-    const scene = try gpa.dupe(u8, try readBack(app, device, .{ .texture = r.targets.?.scene }));
+    const scene = try gpa.dupe(u8, try readBack(app, device, .{ .texture = r.solids.targets.?.scene }));
     defer gpa.free(scene);
     const pairs: []align(1) const shared.Pair = std.mem.bytesAsSlice(shared.Pair, draws);
 
@@ -70,7 +70,7 @@ pub fn print(app: anytype, device: *gpu.Device) !void {
         e.value_ptr[id & 127] +|= 1;
     };
 
-    const meshes = r.baked.items;
+    const meshes = r.solids.baked.items;
     const starts = try gpa.alloc(u32, meshes.len + 1);
     defer gpa.free(starts);
     starts[0] = 0;
@@ -93,7 +93,7 @@ pub fn print(app: anytype, device: *gpu.Device) !void {
         kind_light[k] += 0.2126 * @as(f64, c[0]) + 0.7152 * @as(f64, c[1]) + 0.0722 * @as(f64, c[2]);
     }
 
-    const size = r.targets.?.size;
+    const size = r.solids.targets.?.size;
     const c = app.camera;
     const aspect = @as(f32, @floatFromInt(size[0])) / @as(f32, @floatFromInt(size[1]));
     const vp = math.mul(math.perspective(c.fov_y, aspect, c.near), math.lookAt(c.position, c.target, c.up));
@@ -179,9 +179,9 @@ fn meshOf(starts: []const u32, global: u32) usize {
 }
 
 fn instanceOf(r: *const render.Renderer, i: u32) ?shared.Instance {
-    const own = r.baked_instances.items.len;
-    if (i < own) return r.baked_instances.items[i];
-    const s = if (r.streamed) |*s| s else return null;
+    const own = r.solids.baked_instances.items.len;
+    if (i < own) return r.solids.baked_instances.items[i];
+    const s = if (r.solids.streamed) |*s| s else return null;
     return (s.drawn(i - own) orelse return null)[0];
 }
 

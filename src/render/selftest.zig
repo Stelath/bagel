@@ -21,7 +21,7 @@ const ShadowTest = @import("shadowtest.zig").ShadowTest;
 const DepthTest = @import("depthtest.zig").DepthTest;
 const VolumeTest = @import("volumetest.zig").VolumeTest;
 const VolumeLightTest = @import("volumelighttest.zig").VolumeLightTest;
-const extra_tests = @import("stage.zig").tests;
+const extra_tests = @import("extras.zig").tests;
 const TaaTest = @import("taatest.zig").TaaTest;
 const GiTest = @import("gitest.zig").GiTest;
 const RoomTest = @import("roomtest.zig").RoomTest;
@@ -320,8 +320,8 @@ pub const SelfTest = struct {
         const renderer = &self.renderer;
         errdefer renderer.deinit(allocator);
         renderer.taa.on = false;
-        renderer.gi.enabled = false;
-        const box = try renderer.addMesh(allocator, .{ .vertices = mesh.box.vertices, .indices = mesh.box.indices, .bounds = box_bounds });
+        renderer.bounce.settings.enabled = false;
+        const box = try renderer.solids.addMesh(allocator, .{ .vertices = mesh.box.vertices, .indices = mesh.box.indices, .bounds = box_bounds });
         const instances = try allocator.alloc(render.Instance, instance_count);
         errdefer allocator.free(instances);
         var prng: std.Random.DefaultPrng = .init(3);
@@ -343,12 +343,12 @@ pub const SelfTest = struct {
         const material_renderer = &self.material_renderer;
         errdefer material_renderer.deinit(allocator);
         material_renderer.taa.on = false;
-        material_renderer.gi.enabled = false;
-        material_renderer.texture_size = material_layer_size;
-        material_renderer.removeMesh(allocator, try material_renderer.addBakedMesh(allocator, (MaterialMesh.init(false)).mesh()));
+        material_renderer.bounce.settings.enabled = false;
+        material_renderer.solids.texture_size = material_layer_size;
+        material_renderer.solids.removeMesh(allocator, try material_renderer.solids.addBakedMesh(allocator, (MaterialMesh.init(false)).mesh()));
         for ([_]bool{ true, false }, material_instances) |reversed, position| {
             const m: MaterialMesh = .init(reversed);
-            const id = try material_renderer.addBakedMesh(allocator, m.mesh());
+            const id = try material_renderer.solids.addBakedMesh(allocator, m.mesh());
             try material_renderer.addInstances(allocator, id, &.{.{ .position = position, .scale = 1, .rotation = .{ 0, 0, 0, 1 } }});
         }
 
@@ -356,20 +356,20 @@ pub const SelfTest = struct {
         const raster_renderer = &self.raster_renderer;
         errdefer raster_renderer.deinit(allocator);
         raster_renderer.taa.on = false;
-        raster_renderer.gi.enabled = false;
+        raster_renderer.bounce.settings.enabled = false;
         const grid: GridMesh(grid_side) = .init(2, white_material);
-        _ = try raster_renderer.addBakedMesh(allocator, grid.mesh());
+        _ = try raster_renderer.solids.addBakedMesh(allocator, grid.mesh());
         try raster_renderer.addInstances(allocator, 0, &.{.{ .position = .{ 0, 0, 0 }, .scale = 1, .rotation = math.axisAngle(.{ 0.6, 0.8, 0 }, 0.5) }});
 
         self.probe_renderer = try render.Renderer.init(device);
         const probe_renderer = &self.probe_renderer;
         errdefer probe_renderer.deinit(allocator);
         probe_renderer.taa.on = false;
-        probe_renderer.gi.enabled = false;
+        probe_renderer.bounce.settings.enabled = false;
         const sun = environment.sunDirection();
         for ([_]baked.Material{ white_material, leaf_material, card_material }, 0..) |material, i| {
             const quad: GridMesh(1) = .init(probe_side, material);
-            const id = try probe_renderer.addBakedMesh(allocator, quad.mesh());
+            const id = try probe_renderer.solids.addBakedMesh(allocator, quad.mesh());
             const normal = if (i == 0) sun else -sun;
             try probe_renderer.addInstances(allocator, id, &.{.{ .position = probePosition(i), .scale = 1, .rotation = facing(normal) }});
         }
@@ -404,14 +404,14 @@ pub const SelfTest = struct {
         var lod_renderer = try render.Renderer.init(device);
         errdefer lod_renderer.deinit(allocator);
         lod_renderer.taa.on = false;
-        lod_renderer.gi.enabled = false;
-        _ = try lod_renderer.addBakedMesh(allocator, self.lod_mesh);
+        lod_renderer.bounce.settings.enabled = false;
+        _ = try lod_renderer.solids.addBakedMesh(allocator, self.lod_mesh);
         try lod_renderer.addInstances(allocator, 0, trees);
-        lod_renderer.far.switch_px = 0;
+        lod_renderer.solids.far.switch_px = 0;
         var opaque_renderer = try render.Renderer.init(device);
         errdefer opaque_renderer.deinit(allocator);
         opaque_renderer.taa.on = false;
-        opaque_renderer.gi.enabled = false;
+        opaque_renderer.bounce.settings.enabled = false;
         const materials = try allocator.alloc(baked.Material, self.lod_mesh.materials.len);
         defer allocator.free(materials);
         for (materials, self.lod_mesh.materials) |*to, from| {
@@ -420,11 +420,11 @@ pub const SelfTest = struct {
         }
         var opaque_mesh = self.lod_mesh;
         opaque_mesh.materials = materials;
-        _ = try opaque_renderer.addBakedMesh(allocator, opaque_mesh);
+        _ = try opaque_renderer.solids.addBakedMesh(allocator, opaque_mesh);
         try opaque_renderer.addInstances(allocator, 0, trees);
-        opaque_renderer.far.switch_px = 0;
-        lod_renderer.shadows.cache = false;
-        opaque_renderer.shadows.cache = false;
+        opaque_renderer.solids.far.switch_px = 0;
+        lod_renderer.shadows.settings.cache = false;
+        opaque_renderer.shadows.settings.cache = false;
         self.lod_renderer = lod_renderer;
         self.opaque_renderer = opaque_renderer;
         self.lod_blob = blob;
@@ -470,8 +470,8 @@ pub const SelfTest = struct {
         }
         if (self.step == .done and self.occlusion_shots.len > 0) {
             if (self.occlusion == null) {
-                self.lod_renderer.?.far = .{};
-                self.lod_renderer.?.reference = false;
+                self.lod_renderer.?.solids.far = .{};
+                self.lod_renderer.?.solids.reference = false;
                 self.occlusion = try .init(self.allocator, self.device, &self.lod_renderer.?, "forest", self.occlusion_shots);
             }
             const passed = try self.occlusion.?.frame() orelse return null;
@@ -503,9 +503,9 @@ pub const SelfTest = struct {
             },
             .done => {},
             else => {
-                r.capacity = if (s == .overflow) tiny_capacity else shared.pair_capacity;
-                r.reference = s == .reference_image;
-                r.culling = switch (s) {
+                r.solids.capacity = if (s == .overflow) tiny_capacity else shared.pair_capacity;
+                r.solids.reference = s == .reference_image;
+                r.solids.culling = switch (s) {
                     .pairs, .detail_image, .lod_image, .overflow, .distance_count, .distance_image, .raster => no_occlusion,
                     else => .{},
                 };
@@ -514,21 +514,21 @@ pub const SelfTest = struct {
         }
         if (s != .done and !self.pending) {
             self.pending = true;
-            const t = r.targets;
+            const t = r.solids.targets;
             switch (readOf(s)) {
                 .none => unreachable,
                 .buffer => switch (s) {
-                    .count => f.readBuffer(self.renderer.sets.items[0].args, @offsetOf(shared.DrawArgs, "instance_count"), 4),
-                    .id_pairs => f.readBuffer(r.stream.?.draws, 0, shared.list_count * shared.pair_capacity * @sizeOf(shared.Pair)),
+                    .count => f.readBuffer(self.renderer.solids.sets.items[0].args, @offsetOf(shared.DrawArgs, "instance_count"), 4),
+                    .id_pairs => f.readBuffer(r.solids.stream.?.draws, 0, shared.list_count * shared.pair_capacity * @sizeOf(shared.Pair)),
                     .furnace => f.readBuffer(self.furnace.albedo, 0, furnace_values * 4),
-                    else => f.readBuffer(r.stream.?.args, 0, @sizeOf(shared.Counts)),
+                    else => f.readBuffer(r.solids.stream.?.args, 0, @sizeOf(shared.Counts)),
                 },
                 .pixels => f.readPixels(),
                 .ids => f.readTexture(t.?.ids),
                 .scene => f.readTexture(t.?.scene),
                 .probes => f.readTexture(self.probe.target),
             }
-            if (s == .id_args) r.freeze = true;
+            if (s == .id_args) r.solids.freeze = true;
         }
         f.present();
         return null;
@@ -693,12 +693,12 @@ pub const SelfTest = struct {
             },
             .pairs => {
                 const got = sum(bytes);
-                const want = lod.countPairs(v.lod, self.lod_mesh, self.lod_renderer.?.farOf(0), self.lodBounds(), self.lod_instances);
+                const want = lod.countPairs(v.lod, self.lod_mesh, self.lod_renderer.?.solids.farOf(0), self.lodBounds(), self.lod_instances);
                 self.report(got.pairs == want and got.kept == got.pairs, "lod camera {d}: pairs: GPU {d} ({d} kept, {d} triangles), CPU {d}", .{ i, got.pairs, got.kept, got.triangles, want });
                 self.step = .detail_image;
             },
             .overflow => {
-                const want = lod.countPairs(v.lod, self.lod_mesh, self.lod_renderer.?.farOf(0), self.lodBounds(), self.lod_instances);
+                const want = lod.countPairs(v.lod, self.lod_mesh, self.lod_renderer.?.solids.farOf(0), self.lodBounds(), self.lod_instances);
                 var exact = true;
                 var overflowed = false;
                 for (std.mem.bytesAsSlice(shared.ClusterArgs, bytes[0 .. 2 * shared.list_count * @sizeOf(shared.ClusterArgs)])) |a| {
@@ -736,7 +736,7 @@ pub const SelfTest = struct {
             },
             .id_image => {
                 self.checkIds(std.mem.bytesAsSlice(u32, bytes));
-                self.lod_renderer.?.freeze = false;
+                self.lod_renderer.?.solids.freeze = false;
                 self.allocator.free(self.frozen_pairs);
                 self.frozen_pairs = &.{};
                 self.step = .reference_ids;
@@ -911,7 +911,7 @@ pub const SelfTest = struct {
 
     fn checkRaster(self: *SelfTest, v: View, size: [2]u32, ids: []align(1) const u32) void {
         const grid: GridMesh(grid_side) = .init(2, white_material);
-        const inst = self.raster_renderer.baked_instances.items[0];
+        const inst = self.raster_renderer.solids.baked_instances.items[0];
         var tris: [grid_side * grid_side * 2][3][2]f32 = undefined;
         for (&tris, 0..) |*t, k| for (t, 0..) |*corner, j| {
             const p: math.Vec3 = grid.vertices[grid.indices[k * 3 + j]].position;
@@ -1060,12 +1060,12 @@ pub const SelfTest = struct {
             .fragment_entry = "fs_main",
             .color_format = .rgba16_float,
             .cull_mode = .none,
-            .bindings = &([_]gpu.Binding{ .storage, .texture } ++ sky.own_bindings),
+            .bindings = &([_]gpu.Binding{ .storage, .texture } ++ sky.bindings),
         });
         const probes = try device.createBuffer(.{ .size = probe_count * @sizeOf(shared.Probe), .usage = .{ .storage = true, .copy_dst = true } });
         return .{
             .pipeline = pipeline,
-            .group = try device.createBindGroup(pipeline, &([_]gpu.Resource{ .{ .buffer = probes }, .{ .texture = s.transmittance } } ++ s.resources()[0..sky.own_bindings.len].*)),
+            .group = try device.createBindGroup(pipeline, &([_]gpu.Resource{ .{ .buffer = probes }, .{ .texture = s.transmittance } } ++ s.resources())),
             .probes = probes,
             .target = try device.createTexture(.{ .width = probe_count, .height = 1, .format = .rgba16_float, .usage = .{ .render_target = true, .copy_src = true } }),
         };
@@ -1160,7 +1160,7 @@ pub const SelfTest = struct {
     }
 
     fn lodBounds(self: *const SelfTest) []const lod.Bounds {
-        return self.lod_renderer.?.bounds.items[0];
+        return self.lod_renderer.?.solids.bounds.items[0];
     }
 
     fn freeFirst(self: *SelfTest) void {

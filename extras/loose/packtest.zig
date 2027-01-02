@@ -21,7 +21,7 @@ pub const PackTest = struct {
     pub fn init(allocator: std.mem.Allocator, d: *gpu.Device) !PackTest {
         var r = try bagel.Renderer.init(d);
         r.taa.on = false;
-        r.gi.enabled = false;
+        r.bounce.settings.enabled = false;
         r.meter.on = false;
         try r.extras.loose.layIn(&r, allocator, ground);
         const probe = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/packprobe")), .entry = "cs_main", .workgroup_size = 256, .bindings = &.{ .storage, .storage } });

@@ -1,8 +1,8 @@
 const std = @import("std");
 const gpu = @import("../gpu.zig");
 const math = @import("math");
-const render = @import("renderer.zig");
-const sky = @import("sky.zig");
+const Stage = @import("stage.zig").Stage;
+const lighting = @import("lighting.zig");
 
 pub const Glazing = struct {
     corner: math.Vec3,
@@ -66,29 +66,29 @@ pub const Layer = struct {
         d.writeBuffer(to, offset, std.mem.sliceAsBytes(words[0 .. 1 + words_each * self.count]));
     }
 
-    pub fn mirror(self: *Layer, r: *render.Renderer, frame: *gpu.Frame, order: []const GlazingId, to: gpu.Texture) !void {
+    pub fn arrange(self: *Layer, d: *gpu.Device, order: []const GlazingId) !u32 {
         if (self.mirrored) return error.GlazingMirroredTwice;
         self.mirrored = true;
         var rows: [most]Glazing.Row = undefined;
         for (order, rows[0..order.len]) |id, *row| row.* = self.all[id].row();
-        r.device.writeBuffer(self.rows, 0, std.mem.sliceAsBytes(rows[0..order.len]));
-        const count: u32 = @intCast(order.len);
-        r.label("glazing mirror");
-        if (r.clipmap.mirrorGlazing(r, frame, to, count)) return;
-        if (self.screen == null or self.screen.?.renewed != r.renewed) {
-            const pipeline = if (self.screen) |s| s.pipeline else try r.device.createRenderPipeline(.{
-                .module = try r.device.createShaderModule(@embedFile("shaders/glazingmirror")),
+        d.writeBuffer(self.rows, 0, std.mem.sliceAsBytes(rows[0..order.len]));
+        return @intCast(order.len);
+    }
+
+    pub fn mirror(self: *Layer, s: *const Stage, scene: gpu.Texture, depth: gpu.Texture, light: lighting.Lighting, count: u32, to: gpu.Texture) !void {
+        if (self.screen == null or self.screen.?.renewed != s.renewed) {
+            const pipeline = if (self.screen) |old| old.pipeline else try s.device.createRenderPipeline(.{
+                .module = try s.device.createShaderModule(@embedFile("shaders/glazingmirror")),
                 .vertex_entry = "vs_mirror",
                 .fragment_entry = "fs_mirror",
                 .color_format = .rgba16_float,
                 .cull_mode = .none,
-                .bindings = &([_]gpu.Binding{ .uniform, .storage, .texture, .texture } ++ sky.bindings),
+                .bindings = &([_]gpu.Binding{ .uniform, .storage, .texture, .texture } ++ lighting.bindings),
             });
-            const targets = r.targets.?;
-            const resources = [_]gpu.Resource{ .{ .buffer = r.view_buffer }, .{ .buffer = self.rows }, .{ .texture = targets.scene }, .{ .texture = targets.depth } } ++ r.sky.resources();
-            self.screen = .{ .pipeline = pipeline, .group = try r.device.createBindGroup(pipeline, &resources), .renewed = r.renewed };
+            const resources = [_]gpu.Resource{ .{ .buffer = s.uniform }, .{ .buffer = self.rows }, .{ .texture = scene }, .{ .texture = depth } } ++ light.resources();
+            self.screen = .{ .pipeline = pipeline, .group = try s.device.createBindGroup(pipeline, &resources), .renewed = s.renewed };
         }
-        var pass = frame.beginRenderPass(.{ .color = .{ .texture = to } });
+        var pass = s.frame.beginRenderPass(.{ .color = .{ .texture = to } });
         pass.setPipeline(self.screen.?.pipeline);
         pass.setBindGroup(self.screen.?.group);
         pass.draw(6 * count, 1);

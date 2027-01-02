@@ -1,6 +1,7 @@
 const std = @import("std");
 const gpu = @import("../gpu.zig");
-const render = @import("renderer.zig");
+const Stage = @import("stage.zig").Stage;
+const Sky = @import("sky.zig").Sky;
 const View = @import("view.zig").View;
 const math = @import("math");
 const Sea = @import("sea.zig").Sea;
@@ -420,9 +421,16 @@ pub const Cascade = struct {
         for ([_]gpu.Buffer{ self.uniform, self.shots, self.drops, self.deposits, self.projection.buffer }) |b| d.destroyBuffer(b);
     }
 
-    pub fn advance(self: *Cascade, r: *render.Renderer, frame: *gpu.Frame, c: Settings, eye: @Vector(3, f32), ray: [3]@Vector(3, f32), level: f32, wind: [2]f32, seconds: f64, sun: @Vector(3, f32), size: [2]u32, scene: gpu.Texture, depth: gpu.Texture, t: Sea.Target) !void {
-        const d = r.device;
-        const sea = &r.water.?.sea.?;
+    pub fn advance(self: *Cascade, s: *const Stage, c: Settings, sea: *const Sea, sky: *const Sky, scene: gpu.Texture, depth: gpu.Texture, t: Sea.Target) !void {
+        const d = s.device;
+        const frame = s.frame;
+        const eye = s.view.lod.eye;
+        const ray = s.view.ray;
+        const size = s.size;
+        const level = sea.settings.level;
+        const wind = sea.settings.wind();
+        const seconds = s.environment.seconds;
+        const sun = s.environment.sunDirection();
         const anew = self.fog == null;
         if (anew) {
             const half: gpu.TextureDesc = .{ .width = (size[0] + 1) / 2, .height = (size[1] + 1) / 2, .format = .rgba16_float, .usage = .{ .sampled = true, .storage = true, .copy_src = true } };
@@ -444,7 +452,7 @@ pub const Cascade = struct {
             errdefer d.destroyTexture(kept[1]);
             const R = gpu.Resource;
             const u = R{ .buffer = self.uniform };
-            const v = R{ .buffer = r.view_buffer };
+            const v = R{ .buffer = s.uniform };
             const noise = [_]R{ .{ .texture = sea.speckle }, .{ .sampler = sea.bands_sampler } };
             if (self.liquid == null) self.liquid = try .init(d, self.uniform, self.river, self.clamp, noise, self.deposits);
             const liquid = R{ .texture = self.liquid.?.after };
@@ -463,7 +471,7 @@ pub const Cascade = struct {
             const heaps = R{ .texture = self.heaps };
             const seen = [_]R{ .{ .texture = depth }, .{ .texture = t.grid } };
             const fallen = [_]R{ .{ .texture = body }, .{ .texture = far } };
-            const lights = r.sky.resources()[0..3].*;
+            const lights = sky.resources();
             for (&self.groups, 0..) |*g, i| {
                 const old = R{ .texture = self.river[1 - i] };
                 const air = R{ .texture = self.air[0] };
@@ -532,7 +540,7 @@ pub const Cascade = struct {
         self.beside = shared and self.takes > 1 and !anew and !reset;
         self.each = if (self.weave == null or self.takes > 1) 2 else 1;
         var shots, const many = c.shots(level, seconds);
-        for (&shots) |*s| s.head[1] += 6 * (c.crest - level) / 54 * (1 - @exp(-s.since_apart / 1.2));
+        for (&shots) |*shot| shot.head[1] += 6 * (c.crest - level) / 54 * (1 - @exp(-shot.since_apart / 1.2));
         const u: Uniform = .{
             .rim = c.centre ++ .{ c.radius, c.crest },
             .pool = .{ level, c.speed, @floatCast(@mod(seconds, 4096)), dt },
@@ -546,8 +554,8 @@ pub const Cascade = struct {
             .shot_stretches = @floatFromInt(many),
             .spray_quarter = @floatFromInt(self.count % 4),
             .bends = c.bends,
-            .turn = (if (self.each == 1) turns[0] else turns[if (self.takes > 1) self.count % 8 else self.count % 4]) ++ r.taa.jitter(),
-            .was = if (reset or anew) @splat(@splat(0)) else if (r.taa.last) |last| @bitCast(last) else @splat(@splat(0)),
+            .turn = (if (self.each == 1) turns[0] else turns[if (self.takes > 1) self.count % 8 else self.count % 4]) ++ s.jitter,
+            .was = if (reset or anew) @splat(@splat(0)) else if (s.last) |last| @bitCast(last) else @splat(@splat(0)),
             .lap_weft = self.lap_weft,
             .lap_ends = @floatCast(@mod(self.lap_ends, 4096)),
             .lap_lasts = self.lap_lasts,
@@ -565,24 +573,24 @@ pub const Cascade = struct {
         self.fresh = false;
         self.side ^= 1;
         const g = self.groups[self.side];
-        for (self.transforms, self.fft_groups) |pipeline, group| flow.run(frame, &r.passes, "river FFT", pipeline, group, 128);
+        for (self.transforms, self.fft_groups) |pipeline, group| flow.run(frame, s.passes, "river FFT", pipeline, group, 128);
         const last = self.takes - 1;
-        if (take == last) self.liquid.?.step(d, &r.passes, frame, self.side, reset);
-        if (self.weave) |*w| if (self.takes == 1) w.step(&r.passes, frame, if (reset) @intFromFloat(@ceil(1.2 * flight / dt)) else null) else if (take == 0) w.fold(&r.passes, frame, shared);
-        if (self.weave != null and take == 0) flow.run(frame, &r.passes, "falls shine", self.shine, g.shine, weave.wide_cells / 64);
-        flow.run(frame, &r.passes, "falls spray", self.particles_step, g.drops, particles / 64);
-        if (take == @min(1, last)) flow.run(frame, &r.passes, "falls impact", self.air_step, g.air, cells / 64);
+        if (take == last) self.liquid.?.step(d, s.passes, frame, self.side, reset);
+        if (self.weave) |*w| if (self.takes == 1) w.step(s.passes, frame, if (reset) @intFromFloat(@ceil(1.2 * flight / dt)) else null) else if (take == 0) w.fold(s.passes, frame, shared);
+        if (self.weave != null and take == 0) flow.run(frame, s.passes, "falls shine", self.shine, g.shine, weave.wide_cells / 64);
+        flow.run(frame, s.passes, "falls spray", self.particles_step, g.drops, particles / 64);
+        if (take == @min(1, last)) flow.run(frame, s.passes, "falls impact", self.air_step, g.air, cells / 64);
         const times: u32 = if (reset) bounces else 1;
-        for (1..times + 1) |i| flow.run(frame, &r.passes, "falls glow", self.bounce, self.groups[self.side ^ @as(u1, @truncate(times - i))].bounce, cells / 64);
-        if (take == @min(2, last)) self.projection.draw(frame, &r.passes, cells, "falls pressure");
-        flow.run(frame, &r.passes, "falls shade", self.thicken, g.dims, 8 * cells / 64 / self.takes);
-        flow.run(frame, &r.passes, "falls flow", self.flow_step, g.flow, strip / 64);
+        for (1..times + 1) |i| flow.run(frame, s.passes, "falls glow", self.bounce, self.groups[self.side ^ @as(u1, @truncate(times - i))].bounce, cells / 64);
+        if (take == @min(2, last)) self.projection.draw(frame, s.passes, cells, "falls pressure");
+        flow.run(frame, s.passes, "falls shade", self.thicken, g.dims, 8 * cells / 64 / self.takes);
+        flow.run(frame, s.passes, "falls flow", self.flow_step, g.flow, strip / 64);
     }
 
-    pub fn draw(self: *const Cascade, r: *render.Renderer, frame: *gpu.Frame, colour: gpu.Texture, t: Sea.Target) void {
+    pub fn draw(self: *const Cascade, s: *const Stage, sea: *const Sea, colour: gpu.Texture, t: Sea.Target) void {
         const g = self.groups[self.side];
-        const sea = &r.water.?.sea.?;
-        r.label("falls grid");
+        const frame = s.frame;
+        s.passes.label("falls grid");
         var grid = frame.beginRenderPass(.{ .color = .{ .texture = t.moved }, .depth = .{ .texture = t.grid } });
         grid.setPipeline(self.grid);
         grid.setBindGroup(g.grid);
@@ -590,7 +598,7 @@ pub const Cascade = struct {
         grid.drawIndexedIndirect(sea.args, 0);
         grid.end();
         var pass = frame.beginComputePass();
-        r.label("falling water");
+        s.passes.label("falling water");
         const spray_lots = tiles(self.whole, if (self.takes > 1) 4 else 2);
         if (self.beside) {
             pass.setPipeline(self.mist);
@@ -602,16 +610,16 @@ pub const Cascade = struct {
         pass.dispatch(tiles(self.whole, self.each));
         if (self.takes > 1) self.weave.?.share(&pass, self.take, self.takes);
         pass.end();
-        flow.run(frame, &r.passes, "falls settle", self.settle, g.settle, (self.whole[0] * self.whole[1] + 255) / 256);
-        if (!self.beside) flow.run(frame, &r.passes, "falls mist", self.mist, g.mist[0], spray_lots);
-        flow.run(frame, &r.passes, "falls settle", self.haze, g.haze, ((self.whole[0] + 1) / 2 * ((self.whole[1] + 1) / 2) + 255) / 256);
-        r.label("falls optics");
+        flow.run(frame, s.passes, "falls settle", self.settle, g.settle, (self.whole[0] * self.whole[1] + 255) / 256);
+        if (!self.beside) flow.run(frame, s.passes, "falls mist", self.mist, g.mist[0], spray_lots);
+        flow.run(frame, s.passes, "falls settle", self.haze, g.haze, ((self.whole[0] + 1) / 2 * ((self.whole[1] + 1) / 2) + 255) / 256);
+        s.passes.label("falls optics");
         var view = frame.beginRenderPass(.{ .color = .{ .texture = colour }, .depth = .{ .texture = t.depth } });
         view.setPipeline(self.view);
         view.setBindGroup(g.view);
         view.draw(3, 1);
         view.end();
-        r.label("falls drops");
+        s.passes.label("falls drops");
         var spray = frame.beginRenderPass(.{ .color = .{ .texture = colour, .load = .load } });
         spray.setPipeline(self.spray);
         spray.setBindGroup(g.spray);

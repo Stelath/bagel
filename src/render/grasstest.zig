@@ -3,10 +3,10 @@ const gpu = @import("../gpu.zig");
 const math = @import("math");
 const shared = @import("shared.zig");
 const render = @import("renderer.zig");
+const lighting = @import("lighting.zig");
 const View = @import("view.zig").View;
 const terrain = @import("terrain.zig");
 const grass = @import("grass.zig");
-const sky = @import("sky.zig");
 const World = @import("../world/world.zig").World;
 const world_files = @import("../world/files.zig");
 const ground_test = @import("groundtest.zig");
@@ -48,7 +48,7 @@ pub const GrassTest = struct {
         errdefer w.deinit();
         var r = try render.Renderer.init(device);
         errdefer r.deinit(allocator);
-        r.texture_size = 16;
+        r.solids.texture_size = 16;
         const kinds = try allocator.alloc(@import("streamed.zig").Kind, w.index.kinds.count);
         defer allocator.free(kinds);
         @memset(kinds, .{ .mesh = null, .scale = 1 });
@@ -281,11 +281,11 @@ pub const GrassTest = struct {
 
     fn checkBindings(self: *GrassTest) void {
         const pipelines = .{
-            .{ "grass's forward", grass.Grass.bindings ++ sky.bindings },
+            .{ "grass's forward", grass.Grass.bindings ++ lighting.bindings },
             .{ "grass's generation", grass.Grass.gen_bindings },
             .{ "grass's contact shadow", grass.Grass.contact_bindings },
-            .{ "grass's light", grass.Grass.light_bindings ++ sky.bindings },
-            .{ "terrain's forward", terrain.Terrain.bindings ++ sky.bindings },
+            .{ "grass's light", grass.Grass.light_bindings ++ lighting.bindings },
+            .{ "terrain's forward", terrain.Terrain.bindings ++ lighting.bindings },
         };
         const limit = [4]u32{ core_limits.uniforms, core_limits.storage, core_limits.textures, core_limits.samplers };
         inline for (pipelines) |p| {

@@ -30,8 +30,8 @@ fn craft(s: *Stage, module: bagel.Instance, capsule: bagel.Instance) !void {
     s.environment.grade.slope = .{ 1.07, 1.02, 1.028 };
     s.environment.grade.offset = .{ 0, 0.05, 0.042 };
     s.environment.grade.power = @splat(1.15);
-    s.app.renderer.shadows.contact = true;
-    s.app.renderer.gi.ray_detail = 0.001;
+    s.app.renderer.shadows.settings.contact = true;
+    s.app.renderer.bounce.settings.ray_detail = 0.001;
     _ = try s.use("module", .ground, laid(module));
     if (@hasField(bagel.Environment, "planet")) {
         s.environment.atmosphere = .measured;

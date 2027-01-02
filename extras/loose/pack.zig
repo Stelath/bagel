@@ -144,7 +144,7 @@ pub const Pack = struct {
         if (bagel.in_browser) return error.PackOnTheWeb;
         const d = r.device;
         const sky_bindings = &bagel.Stage.light_bindings;
-        const sky = &r.sky.resources();
+        const sky = &r.lights().resources();
         const laid: Laid = try .of(allocator, desc);
         errdefer allocator.free(laid.desc.heights);
         const n = desc.size;

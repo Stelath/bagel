@@ -51,7 +51,7 @@ fn undergrow(app: *bagel.App, w: *bagel.World, mask: []u8, meadow: []const u8, g
     const Leafy = struct {
         fn load(game: *bagel.App, name: []const u8, minimum_px: f32) !bagel.MeshId {
             const id = try game.addDetailMesh(name, .{ .minimum_px = minimum_px });
-            game.renderer.setWind(id, 0, .{ .bend = 6, .branch = 1, .flutter = 0.6 });
+            game.renderer.solids.setWind(id, 0, .{ .bend = 6, .branch = 1, .flutter = 0.6 });
             return id;
         }
     };
@@ -61,7 +61,7 @@ fn undergrow(app: *bagel.App, w: *bagel.World, mask: []u8, meadow: []const u8, g
     const mugwort = try Leafy.load(app, "mugwort", 9);
     const cushion = try Leafy.load(app, "cushion", 9);
     const elder = try app.addDetailMesh("elder", .{});
-    app.renderer.setWind(elder, 0, .{ .bend = 3, .branch = 1, .flutter = 0.6 });
+    app.renderer.solids.setWind(elder, 0, .{ .bend = 3, .branch = 1, .flutter = 0.6 });
     const away = struct {
         fn of(i: usize) f32 {
             const dx = @as(f32, @floatFromInt(i % 2048)) * 4 - 4096 - stops[16].x;
@@ -130,8 +130,8 @@ fn flower(app: *bagel.App, w: *bagel.World, mask: []u8, meadow: []const u8, flow
     const Sway = struct {
         fn load(game: *bagel.App, name: []const u8, minimum_px: f32, bend: f32) !bagel.MeshId {
             const id = try game.addDetailMesh(name, .{ .minimum_px = minimum_px });
-            const materials = game.renderer.baked.items[game.renderer.meshes.items[id].baked].materials.len;
-            for (0..materials) |part| game.renderer.setWind(id, @intCast(part), .{ .bend = bend, .branch = 1 });
+            const materials = game.renderer.solids.baked.items[game.renderer.solids.meshes.items[id].baked].materials.len;
+            for (0..materials) |part| game.renderer.solids.setWind(id, @intCast(part), .{ .bend = bend, .branch = 1 });
             return id;
         }
     };

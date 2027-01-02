@@ -6,6 +6,7 @@ const view_layer = @import("view.zig");
 const environment = @import("environment.zig");
 const Environment = environment.Environment;
 const Eyes = @import("eyes.zig").Eyes;
+const PictureGroups = @import("picturegroups.zig").PictureGroups;
 
 const max_levels = 12;
 const sun_radius = 0.004675;
@@ -34,9 +35,9 @@ pub const Lens = struct {
     glare: ?Glare = null,
     field: ?Field = null,
     smeared: ?Smeared = null,
-    down_groups: Groups = .{},
-    sun_groups: Groups = .{},
-    tone_groups: Groups = .{},
+    down_groups: PictureGroups = .{},
+    sun_groups: PictureGroups = .{},
+    tone_groups: PictureGroups = .{},
 
     const Glare = struct {
         size: [2]u32,
@@ -50,10 +51,10 @@ pub const Lens = struct {
         tile_groups: u32,
         gathered: gpu.Texture,
         blurred: gpu.Texture,
-        coc_groups: Groups = .{},
+        coc_groups: PictureGroups = .{},
         tile_group: gpu.BindGroup,
         gather_group: gpu.BindGroup,
-        over_groups: Groups = .{},
+        over_groups: PictureGroups = .{},
     };
 
     const Smeared = struct {
@@ -63,20 +64,7 @@ pub const Lens = struct {
         tile_groups: u32,
         tile_group: gpu.BindGroup,
         texture: gpu.Texture,
-        over_groups: Groups = .{},
-    };
-
-    pub const Groups = struct {
-        items: [4]?struct { texture: gpu.Texture, group: gpu.BindGroup } = @splat(null),
-        next: usize = 0,
-
-        pub fn get(self: *Groups, d: *gpu.Device, pipeline: anytype, texture: gpu.Texture, resources: []const gpu.Resource) !gpu.BindGroup {
-            for (self.items) |item| if (item) |i| if (std.meta.eql(i.texture, texture)) return i.group;
-            const group = try d.createBindGroup(pipeline, resources);
-            self.items[self.next] = .{ .texture = texture, .group = group };
-            self.next = (self.next + 1) % self.items.len;
-            return group;
-        }
+        over_groups: PictureGroups = .{},
     };
 
     pub fn wanted(e: Environment) bool {

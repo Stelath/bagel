@@ -4,6 +4,8 @@ const gpu = @import("../gpu.zig");
 const math = @import("math");
 const format = @import("world_format");
 const render = @import("renderer.zig");
+const Bounced = @import("lighting.zig").Bounced;
+const lighting = @import("lighting.zig");
 const View = @import("view.zig").View;
 const shared = @import("shared.zig");
 const sky = @import("sky.zig");
@@ -68,7 +70,7 @@ pub const GiTest = struct {
         var r = try render.Renderer.init(device);
         errdefer r.deinit(allocator);
         r.taa.on = false;
-        r.gi.rays = 0;
+        r.bounce.settings.rays = 0;
         const words = try allocator.alloc(u16, samples * samples);
         defer allocator.free(words);
         @memset(words, @intFromFloat(-height_offset / height_scale));
@@ -97,15 +99,15 @@ pub const GiTest = struct {
         const weights = try allocator.alloc(u8, @as(usize, index.texels) * index.texels);
         defer allocator.free(weights);
         @memset(weights, 255);
-        r.terrain = try .init(device, allocator, index, ground, &.{.{ .set = set.mesh(), .weights = weights }}, 64, sky.bindings, r.sky.resources());
-        const id = try r.addBakedMesh(allocator, mesh);
+        r.terrain = try .init(device, allocator, index, ground, &.{.{ .set = set.mesh(), .weights = weights }}, 64, lighting.bindings, r.lights().resources());
+        const id = try r.solids.addBakedMesh(allocator, mesh);
         try r.addInstances(allocator, id, &.{.{ .position = .{ 0, 0, 0 }, .scale = 1, .rotation = .{ 0, 0, 0, 1 } }});
 
         const pipeline = try device.createComputePipeline(.{
             .module = try device.createShaderModule(@embedFile("shaders/giprobe")),
             .entry = "cs_main",
             .workgroup_size = 64,
-            .bindings = &([_]gpu.Binding{ .uniform, .storage, .storage, .storage } ++ sky.own_bindings),
+            .bindings = &([_]gpu.Binding{ .uniform, .storage, .storage, .storage } ++ sky.bindings),
         });
         const points = try device.createBuffer(.{ .size = probe_count * 32, .usage = .{ .storage = true, .copy_dst = true } });
         const results = try device.createBuffer(.{ .size = probe_count * 16, .usage = .{ .storage = true, .copy_src = true } });
@@ -116,7 +118,7 @@ pub const GiTest = struct {
             .ground = ground,
             .probe = .{
                 .pipeline = pipeline,
-                .group = try device.createBindGroup(pipeline, &([_]gpu.Resource{ .{ .buffer = r.sky.gi.uniform }, .{ .buffer = r.clipmap.grid }, .{ .buffer = points }, .{ .buffer = results } } ++ r.sky.resources()[0..sky.own_bindings.len].*)),
+                .group = try device.createBindGroup(pipeline, &([_]gpu.Resource{ .{ .buffer = r.bounce.light.uniform }, .{ .buffer = r.bounce.grid }, .{ .buffer = points }, .{ .buffer = results } } ++ r.sky.resources())),
                 .points = points,
                 .results = results,
             },
@@ -143,17 +145,17 @@ pub const GiTest = struct {
         if (self.step == .done) return !self.failed;
         if (self.pending) return null;
         const r = &self.renderer;
-        const c = &r.clipmap;
+        const c = &r.bounce;
         if (self.index == 0) switch (self.step) {
             .furnace, .open, .reference, .noise_two, .rays => {
-                if (self.step == .rays) r.gi.rays = 2;
+                if (self.step == .rays) r.bounce.settings.rays = 2;
                 c.furnace = switch (self.step) {
                     .furnace => .{ .radiance = furnace, .albedo = false },
                     .reference, .rays => .{ .radiance = @splat(1), .albedo = true },
                     else => null,
                 };
                 c.cones = if (self.step == .open or self.step == .reference) 64 else 2;
-                r.gi.irradiance_volume = self.step == .furnace;
+                r.bounce.settings.irradiance_volume = self.step == .furnace;
                 r.taa.on = self.step == .noise_two;
                 c.built = @splat(null);
                 c.resweep = true;
@@ -165,18 +167,18 @@ pub const GiTest = struct {
             },
             .flicker_on, .flicker_off => {
                 c.cones = 2;
-                r.gi.enabled = self.step == .flicker_on;
+                r.bounce.settings.enabled = self.step == .flicker_on;
                 r.taa.cut();
             },
             .still, .walk, .done => {},
         };
-        if (self.step == .rays) r.gi.rooms = self.index == 1;
+        if (self.step == .rays) r.bounce.settings.rooms = self.index == 1;
         const e: Environment = .{};
         try r.render(self.allocator, &f, self.view(), e);
         self.index += 1;
         switch (self.step) {
             .furnace => {
-                f.readTexture(r.sky.gi.texture);
+                f.readTexture(r.bounce.light.texture);
                 self.pending = true;
             },
             .open, .reference => if (self.index == sweep_frames) {
@@ -189,7 +191,7 @@ pub const GiTest = struct {
                 self.pending = true;
             },
             .noise_two, .noise_many, .rays => if (self.index == settle) {
-                f.readTexture(r.sky.gi.texture);
+                f.readTexture(r.bounce.light.texture);
                 self.pending = true;
             },
             .flicker_on, .flicker_off => if (self.index >= settle) {
@@ -249,7 +251,7 @@ pub const GiTest = struct {
                 var off: f32 = 0;
                 var counted: usize = 0;
                 for (0..size[1]) |y| for (0..size[0]) |x| {
-                    const t = texels[(y * gi.light_size[0] + x) * 4 ..][0..4];
+                    const t = texels[(y * Bounced.size[0] + x) * 4 ..][0..4];
                     if (@as(f32, t[3]) >= 60000) continue;
                     const ratio = @as(f32, t[1]) / (std.math.pi * furnace[1]);
                     off = @max(off, @min(@abs(ratio - 1), @abs(ratio - 2) / 2));
@@ -296,7 +298,7 @@ pub const GiTest = struct {
                 var squares: f64 = 0;
                 var counted: usize = 0;
                 for (0..size[1]) |y| for (0..size[0]) |x| {
-                    const i = (y * gi.light_size[0] + x) * 4;
+                    const i = (y * Bounced.size[0] + x) * 4;
                     if (@as(f32, many[i + 3]) >= 60000) continue;
                     const a = luminance(.{ self.texels[i], self.texels[i + 1], self.texels[i + 2], 0 });
                     const b = luminance(.{ many[i], many[i + 1], many[i + 2], 0 });
@@ -323,20 +325,20 @@ pub const GiTest = struct {
                     self.flicker_on = mean;
                 } else {
                     self.report(self.flicker_on <= max_flicker * @max(mean, 1e-3), "indirect light (i5): with the camera still, frames differ by {d:.3} of 255 on the mean with the indirect light, {d:.3} without ({d} times allowed)", .{ self.flicker_on, mean, max_flicker });
-                    self.renderer.gi.enabled = true;
+                    self.renderer.bounce.settings.enabled = true;
                 }
                 self.next();
             },
             .rays => {
                 const texels = std.mem.bytesAsSlice(f16, bytes);
                 const size = self.device.size();
-                const factor = self.renderer.clipmap.laid(self.renderer.gi, size);
+                const factor = self.renderer.bounce.laid(size);
                 var log_sum: f64 = 0;
                 var seen: usize = 0;
                 for (self.reference[0 .. reference_points / 2], self.expected[0 .. reference_points / 2]) |p, want| {
                     const at: math.Vec3 = .{ p[0][0], p[0][1], p[0][2] };
                     const px = ground_test.project(self.view(), size, at) orelse continue;
-                    const t = texels[(px[1] / factor * gi.light_size[0] + px[0] / factor) * 4 ..][0..4];
+                    const t = texels[(px[1] / factor * Bounced.size[0] + px[0] / factor) * 4 ..][0..4];
                     if (@abs(@as(f32, t[3]) / math.length(at - eye) - 1) > 0.01) continue;
                     log_sum += @log(luminance(.{ t[0], t[1], t[2], 0 }) / @max(want, 1e-6));
                     seen += 1;
@@ -351,7 +353,7 @@ pub const GiTest = struct {
 
     fn texelSize(self: *const GiTest) [2]u32 {
         const s = self.device.size();
-        const factor = self.renderer.clipmap.laid(self.renderer.gi, s);
+        const factor = self.renderer.bounce.laid(s);
         return .{ std.math.divCeil(u32, s[0], factor) catch unreachable, std.math.divCeil(u32, s[1], factor) catch unreachable };
     }
 

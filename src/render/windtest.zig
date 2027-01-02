@@ -3,8 +3,9 @@ const baked = @import("baked");
 const gpu = @import("../gpu.zig");
 const math = @import("math");
 const render = @import("renderer.zig");
+const Solids = @import("solids.zig").Solids;
+const lighting = @import("lighting.zig");
 const View = @import("view.zig").View;
-const sky = @import("sky.zig");
 const taa = @import("taa.zig");
 const wind = @import("wind.zig");
 const selftest = @import("selftest.zig");
@@ -90,12 +91,12 @@ pub const WindTest = struct {
         errdefer self.forest.deinit(allocator);
         const f = &self.forest;
         f.taa.on = false;
-        f.gi.enabled = false;
+        f.bounce.settings.enabled = false;
         f.meter.on = false;
-        f.far.switch_px = 0;
-        f.shadows.cache = false;
-        const tree_id = try f.addBakedMesh(allocator, tree);
-        for (tree.materials, 0..) |m, i| f.setWind(tree_id, @intCast(i), if (m.alpha_cutoff > 0 or m.two_sided != 0) .{ .bend = loose, .branch = loose, .flutter = loose } else .{ .bend = loose, .branch = loose });
+        f.solids.far.switch_px = 0;
+        f.shadows.settings.cache = false;
+        const tree_id = try f.solids.addBakedMesh(allocator, tree);
+        for (tree.materials, 0..) |m, i| f.solids.setWind(tree_id, @intCast(i), if (m.alpha_cutoff > 0 or m.two_sided != 0) .{ .bend = loose, .branch = loose, .flutter = loose } else .{ .bend = loose, .branch = loose });
         var trees: [forest_side * forest_side]render.Instance = undefined;
         for (&trees, 0..) |*t, i| {
             const x: f32 = @floatFromInt(i % forest_side);
@@ -104,11 +105,11 @@ pub const WindTest = struct {
         }
         try f.addInstances(allocator, tree_id, &trees);
         const card: selftest.GridMesh(8) = .init(card_size, .{ .base_color_factor = .{ 0.6, 0.6, 0.6, 1 }, .metallic_factor = 0, .roughness_factor = 0.8 });
-        const card_id = try f.addBakedMesh(allocator, card.mesh());
-        f.setWind(card_id, 0, .{ .bend = loose });
+        const card_id = try f.solids.addBakedMesh(allocator, card.mesh());
+        f.solids.setWind(card_id, 0, .{ .bend = loose });
         const sun = sunAcross();
         const facing = math.axisAngle(.{ 0, 1, 0 }, std.math.atan2(sun[0], sun[2]));
-        const wall_id = try f.addBakedMesh(allocator, card.mesh());
+        const wall_id = try f.solids.addBakedMesh(allocator, card.mesh());
         const up_sun = (Environment{}).sunDirection() * @as(math.Vec3, @splat(shade_reach));
         try f.addInstances(allocator, card_id, &.{ .{ .position = card_at, .scale = 1, .rotation = facing }, .{ .position = shadeAt(-1) + up_sun, .scale = caster_scale, .rotation = facing } });
         try f.addInstances(allocator, wall_id, &.{ .{ .position = wall_at, .scale = 1, .rotation = facing }, .{ .position = shadeAt(1) + up_sun, .scale = caster_scale, .rotation = facing } });
@@ -116,13 +117,13 @@ pub const WindTest = struct {
         self.bars = try render.Renderer.init(device);
         errdefer self.bars.deinit(allocator);
         const b = &self.bars;
-        b.shadows.enabled = false;
-        b.gi.enabled = false;
+        b.shadows.settings.enabled = false;
+        b.bounce.settings.enabled = false;
         b.taa.scale = 1;
         const m = try barMesh(allocator, device.size());
         defer m.deinit(allocator);
-        const bars_id = try b.addBakedMesh(allocator, m.mesh());
-        b.setWind(bars_id, 0, .foliage);
+        const bars_id = try b.solids.addBakedMesh(allocator, m.mesh());
+        b.solids.setWind(bars_id, 0, .foliage);
         try b.addInstances(allocator, bars_id, &.{.{ .position = .{ 0, eye_height - barHeight(device.size()) / 2, 0 }, .scale = 1, .rotation = .{ 0, 0, 0, 1 } }});
         self.checkBindings();
 
@@ -156,7 +157,7 @@ pub const WindTest = struct {
         if (self.pending) return null;
         if (self.step == .speed) {
             const b = &self.bars;
-            const group = try d.createBindGroup(self.probe.pipeline, &.{ .{ .buffer = self.probe.results }, .{ .buffer = b.view_buffer }, .{ .buffer = b.wind_pipelines.?.last }, .{ .buffer = b.stream.?.instances } });
+            const group = try d.createBindGroup(self.probe.pipeline, &.{ .{ .buffer = self.probe.results }, .{ .buffer = b.view_buffer }, .{ .buffer = b.solids.wind_pipelines.?.last }, .{ .buffer = b.solids.stream.?.instances } });
             var pass = f.beginComputePass();
             pass.setPipeline(self.probe.pipeline);
             pass.setBindGroup(group);
@@ -180,7 +181,7 @@ pub const WindTest = struct {
             },
             else => {},
         };
-        r.culling = if (self.step == .unculled) .{ .instances = false, .clusters = false, .frustum = false, .cones = false } else .{};
+        r.solids.culling = if (self.step == .unculled) .{ .instances = false, .clusters = false, .frustum = false, .cones = false } else .{};
         try r.render(self.allocator, &f, self.view(), self.environment());
         switch (self.step) {
             .culled => try self.keepDepth(&f, 0),
@@ -196,7 +197,7 @@ pub const WindTest = struct {
             else => 1,
         };
         if (self.index < count) return null;
-        if (self.onBars()) f.readPixels() else f.readTexture(r.targets.?.scene);
+        if (self.onBars()) f.readPixels() else f.readTexture(r.solids.targets.?.scene);
         self.pending = true;
         return null;
     }
@@ -210,7 +211,7 @@ pub const WindTest = struct {
         const d = self.device;
         const size = d.size();
         const c = &self.depths;
-        if (c.group == null) c.group = try d.createBindGroup(c.pipeline, &.{ .{ .buffer = c.level }, .{ .buffer = c.kept }, .{ .texture = self.forest.targets.?.depth } });
+        if (c.group == null) c.group = try d.createBindGroup(c.pipeline, &.{ .{ .buffer = c.level }, .{ .buffer = c.kept }, .{ .texture = self.forest.solids.targets.?.depth } });
         d.writeBuffer(c.level, 0, std.mem.asBytes(&shared.PyramidLevel{ .src_size = size, .dst_size = size, .src_offset = 0, .dst_offset = place * size[0] * size[1] }));
         var pass = f.beginComputePass();
         pass.setPipeline(c.pipeline);
@@ -261,12 +262,12 @@ pub const WindTest = struct {
     }
 
     fn checkBindings(self: *WindTest) void {
-        const resolve = bound(&(render.Renderer.resolve_bindings ++ sky.bindings));
+        const resolve = bound(&(Solids.resolve_bindings ++ lighting.bindings));
         const aa = bound(&taa.Taa.sway_bindings);
-        const visibility = bound(&render.Renderer.visibility_alpha_bindings);
+        const visibility = bound(&Solids.visibility_alpha_bindings);
         const far_aa = bound(&taa.Taa.far_bindings);
-        const far = bound(&render.Renderer.voxel_bindings);
-        const select = bound(&render.Renderer.select_bindings);
+        const far = bound(&Solids.voxel_bindings);
+        const select = bound(&Solids.select_bindings);
         const ok = @max(resolve[0], aa[0], visibility[0], far_aa[0], far[0]) <= 16 and @max(resolve[1], aa[1], visibility[1], select[1], far_aa[1], far[1]) <= 8;
         self.report(ok, "wind (n1): the wind variants bind, in sampled textures and storage buffers: the resolve {d} and {d}, the anti-aliasing {d} and {d}, the visibility pass {d} and {d}, selection {d} and {d}, and for far trees the anti-aliasing {d} and {d}, the visibility pass {d} and {d} (16 and 8 allowed)", .{ resolve[0], resolve[1], aa[0], aa[1], visibility[0], visibility[1], select[0], select[1], far_aa[0], far_aa[1], far[0], far[1] });
     }

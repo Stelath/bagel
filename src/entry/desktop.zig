@@ -263,13 +263,13 @@ pub fn main(init: std.process.Init) !u8 {
     };
     if (handover) |metres| {
         if (metres > app.renderer.canopy_start) return usage();
-        app.renderer.far.handover = metres;
+        app.renderer.solids.far.handover = metres;
     }
-    app.renderer.culling = culling;
+    app.renderer.solids.culling = culling;
     app.setEffects(effects);
-    if (!shadows.cache) app.renderer.shadows.cache = false;
+    if (!shadows.cache) app.renderer.shadows.settings.cache = false;
     app.renderer.show = show;
-    if (rays) |n| app.renderer.gi.rays = n;
+    if (rays) |n| app.renderer.bounce.settings.rays = n;
     if (!lens) app.renderer.lens_on = false;
     if (!grade) app.renderer.grade_on = false;
     if (scale) |s| app.renderer.taa.scale = s;
@@ -278,7 +278,7 @@ pub fn main(init: std.process.Init) !u8 {
         app.steady = null;
         app.relax = r;
     }
-    if (switch_px) |px| app.renderer.far.switch_px = px;
+    if (switch_px) |px| app.renderer.solids.far.switch_px = px;
     if (passes) device.timePasses(true);
 
     if (shot.path) |path| return writeFrames(&app, &device, init.io, path, shot);
@@ -432,7 +432,7 @@ fn writeFrame(app: *bagel.App, device: *bagel.gpu.Device, io: std.Io, path: []co
     }
     try app.loadWorld();
     for (0..4) |_| try app.render();
-    if (app.renderer.clipmap.rooms) |*rooms| if (!shot.reference) {
+    if (app.renderer.bounce.rooms) |*rooms| if (!shot.reference) {
         rooms.near.hurry = true;
         for (0..bagel.settled_frames) |_| try app.render();
         rooms.near.hurry = false;
@@ -623,8 +623,8 @@ fn startBenchView(app: *bagel.App, v: u32, shot: Shot) !void {
     }
     try app.loadWorld();
     for (0..warm_frames) |_| try app.render();
-    app.renderer.cascades.redraws = 0;
-    app.renderer.cascades.sweeps = 0;
+    app.renderer.shadows.redraws = 0;
+    app.renderer.shadows.sweeps = 0;
 }
 
 fn lookFrom(app: *bagel.App, l: [6]f32) void {
@@ -673,9 +673,9 @@ fn printBench(app: *bagel.App, device: *bagel.gpu.Device, offscreen: bool, start
         stats.instances,         stats.pairs,           stats.second_pairs,  stats.triangles, if (stats.overflow) "OVERFLOWED" else "did not overflow", stats.terrain_patches,
         stats.terrain_triangles, stats.world_instances, stats.far_instances, stats.splats,
     });
-    if (app.renderer.streamed) |*s| std.debug.print("stream: {d} reserved, {d} dispatched including gaps, {d} loaded\n", .{ s.capacity(), s.activeEnd(), s.loaded() });
+    if (app.renderer.solids.streamed) |*s| std.debug.print("stream: {d} reserved, {d} dispatched including gaps, {d} loaded\n", .{ s.capacity(), s.activeEnd(), s.loaded() });
     for (stats.cascades, 0..) |c, k| std.debug.print("shadow cascade {d}, {d:.1} m: {d} instances, {d} cluster pairs with {d} triangles, {d} drawn as voxels with {d} splats, draw list {s}\n", .{
-        k, if (app.renderer.cascades.drawn[k]) |d| d.square.radius else 0, c.instances, c.pairs, c.triangles, c.far_instances, c.splats, if (c.overflow) "OVERFLOWED" else "did not overflow",
+        k, if (app.renderer.shadows.drawn[k]) |d| d.square.radius else 0, c.instances, c.pairs, c.triangles, c.far_instances, c.splats, if (c.overflow) "OVERFLOWED" else "did not overflow",
     });
     if (app.renderer.grass) |*g| if (g.drawn()) {
         g.read = true;
@@ -689,9 +689,9 @@ fn printBench(app: *bagel.App, device: *bagel.gpu.Device, offscreen: bool, start
             g.picked, counts[0], counts[1], counts[2], cap[0], cap[1], cap[2], (counts[0] -| cap[0]) + (counts[1] -| cap[1]) + (counts[2] -| cap[2]),
         });
     };
-    if (app.renderer.gi.enabled) {
-        const Clipmap = @TypeOf(app.renderer.clipmap);
-        app.read = .{ .buffer = .{ app.renderer.clipmap.list, @sizeOf(Clipmap.Counts) } };
+    if (app.renderer.bounce.settings.enabled) {
+        const Clipmap = @TypeOf(app.renderer.bounce);
+        app.read = .{ .buffer = .{ app.renderer.bounce.list, @sizeOf(Clipmap.Counts) } };
         const counts = for (0..100) |_| {
             try app.render();
             _ = finished.fetchAdd(1, .monotonic);
@@ -701,7 +701,7 @@ fn printBench(app: *bagel.App, device: *bagel.gpu.Device, offscreen: bool, start
         for (counts) |n| excess += n -| Clipmap.max_contributors;
         std.debug.print("indirect light: last build per level {any}, {d} dropped\n", .{ counts, excess });
     }
-    std.debug.print("since the view began, shadow cascades redrawn {d} times, the terrain's shadow swept {d}\n", .{ app.renderer.cascades.redraws, app.renderer.cascades.sweeps });
+    std.debug.print("since the view began, shadow cascades redrawn {d} times, the terrain's shadow swept {d}\n", .{ app.renderer.shadows.redraws, app.renderer.shadows.sweeps });
 }
 
 fn parseSize(text: []const u8) ?[2]u32 {

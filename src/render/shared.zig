@@ -315,6 +315,19 @@ pub const Probe = extern struct {
     pub const Kind = enum(u32) { transmittance, radiance, irradiance, haze, open_radiance, sun };
 };
 
+pub const Show = enum(u32) {
+    picture,
+    cascades,
+    plain,
+    colour,
+    normals,
+    roughness,
+    depth,
+    clay,
+    direct,
+    indirect,
+};
+
 pub const Gi = extern struct {
     last_view_proj: [4][4]f32,
     last_eye: [4]f32,

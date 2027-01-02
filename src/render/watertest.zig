@@ -4,9 +4,9 @@ const gpu = @import("../gpu.zig");
 const math = @import("math");
 const format = @import("world_format");
 const render = @import("renderer.zig");
+const lighting = @import("lighting.zig");
 const View = @import("view.zig").View;
 const mesh = @import("mesh.zig");
-const sky = @import("sky.zig");
 const water = @import("water.zig");
 const live = @import("live.zig");
 const cascade = @import("cascade.zig");
@@ -102,7 +102,7 @@ pub const WaterTest = struct {
         var r = try render.Renderer.init(device);
         errdefer r.deinit(allocator);
         r.taa.on = false;
-        r.shadows.cache = false;
+        r.shadows.settings.cache = false;
         const words = try allocator.alloc(u16, samples * samples);
         defer allocator.free(words);
         for (words, 0..) |*w, i| {
@@ -137,8 +137,8 @@ pub const WaterTest = struct {
         const weights = try allocator.alloc(u8, @as(usize, index.texels) * index.texels);
         defer allocator.free(weights);
         @memset(weights, 255);
-        r.terrain = try .init(device, allocator, index, ground, &.{.{ .set = set.mesh(), .weights = weights }}, 64, sky.bindings, r.sky.resources());
-        const id = try r.addMesh(allocator, cardMesh());
+        r.terrain = try .init(device, allocator, index, ground, &.{.{ .set = set.mesh(), .weights = weights }}, 64, lighting.bindings, r.lights().resources());
+        const id = try r.solids.addMesh(allocator, cardMesh());
         try r.addInstances(allocator, id, &.{.{ .position = card, .scale = 1, .rotation = .{ 0, 0, 0, 1 } }});
 
         const points = try allocator.alloc(format.StreamPoint, 4 * stream_end + 1);
@@ -208,7 +208,7 @@ pub const WaterTest = struct {
             .bare, .mirror => {
                 w.ripples = false;
                 const at = if (self.step == .bare) card_away else card;
-                d.writeBuffer(r.sets.items[0].instances, 0, std.mem.asBytes(&render.Instance{ .position = at, .scale = 1, .rotation = .{ 0, 0, 0, 1 } }));
+                d.writeBuffer(r.solids.sets.items[0].instances, 0, std.mem.asBytes(&render.Instance{ .position = at, .scale = 1, .rotation = .{ 0, 0, 0, 1 } }));
             },
             .frozen => {
                 w.ripples = true;
@@ -329,7 +329,7 @@ pub const WaterTest = struct {
     fn checkBindings(self: *WaterTest) void {
         var textures: u32 = 0;
         var storage: u32 = 0;
-        for (water.own_bindings ++ sky.bindings) |b| switch (b) {
+        for (water.own_bindings ++ lighting.bindings) |b| switch (b) {
             .texture => textures += 1,
             .storage => storage += 1,
             else => {},
@@ -578,7 +578,7 @@ const card_corners = blk: {
     break :blk [4]math.Vec3{ -across - up, -across + up, across + up, across - up };
 };
 
-fn cardMesh() render.Mesh {
+fn cardMesh() @import("solids.zig").Mesh {
     const S = struct {
         const vertices = blk: {
             var v: [4]mesh.Vertex = undefined;

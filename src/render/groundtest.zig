@@ -4,6 +4,7 @@ const gpu = @import("../gpu.zig");
 const math = @import("math");
 const format = @import("world_format");
 const render = @import("renderer.zig");
+const lighting = @import("lighting.zig");
 const View = @import("view.zig").View;
 const terrain = @import("terrain.zig");
 
@@ -151,7 +152,7 @@ pub const GroundTest = struct {
         };
         errdefer self.deinit();
         self.renderer.taa.on = false;
-        self.renderer.gi.enabled = false;
+        self.renderer.bounce.settings.enabled = false;
         const scale = 1.0 / 1024.0;
         const offset = -16;
         const words = try allocator.alloc(u16, samples * samples);
@@ -261,8 +262,8 @@ pub const GroundTest = struct {
 
     fn addTerrain(self: *GroundTest, layers: []const terrain.Layer) !void {
         const d = self.device;
-        const sky = @import("sky.zig").bindings;
-        var t = try terrain.Terrain.init(d, self.allocator, self.index, self.ground, layers, 4096, sky, self.renderer.sky.resources());
+        const sky = @import("lighting.zig").bindings;
+        var t = try terrain.Terrain.init(d, self.allocator, self.index, self.ground, layers, 4096, sky, self.renderer.lights().resources());
         errdefer t.deinit(self.allocator);
         const pipeline = try d.createRenderPipeline(.{
             .module = try d.createShaderModule(@embedFile("shaders/terrain")),
