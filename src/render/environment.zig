@@ -285,11 +285,13 @@ pub const Planet = struct {
     weather: Weather = .{ .cloud_cover = 0.5, .cloud_height = 700, .cloud_thickness = 2600, .cloud_depth = 60, .cirrus = 0.5, .cirrus_cover = 0.4, .wind_speed = 7 },
     cirrus_height: f32 = 10_000,
     stillness: f32 = 0.5,
+    wander: f32 = 1,
+    blows: [3]f32 = @splat(0),
     sea: Vec3 = .{ 0.003, 0.018, 0.05 },
     fronts: []const Front = &.{},
     pane: struct { towards: Vec3 = .{ 0, 0, -1 }, wide: f32 = 0.06, light: Vec3 = @splat(0) } = .{},
 
-    pub const Front = struct { over: Vec3, reach: f32, cover: f32 = 0, stillness: f32 = 0, ice: f32 = 0 };
+    pub const Front = struct { over: Vec3, to: ?Vec3 = null, reach: f32, cover: f32 = 0, stillness: f32 = 0, wind: f32 = 0, ice: f32 = 0 };
 
     pub fn under(p: Planet, eye: Vec3, radius: f32) math.Quat {
         const turn = p.turn / @as(math.Quat, @splat(@sqrt(@reduce(.Add, p.turn * p.turn))));

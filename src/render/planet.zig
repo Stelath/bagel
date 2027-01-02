@@ -13,7 +13,7 @@ const map_side = 1024;
 const map_cell = 1;
 const map_levels = 5;
 const map_reach = 0.025;
-const fronts = 16;
+const fronts = 96;
 
 pub const World = extern struct {
     air: shared.Air,
@@ -33,7 +33,9 @@ const Stretch = extern struct {
     up: [4]f32,
     ahead: [4]f32,
     weather: [4]f32,
+    blows: [4]f32,
     places: [fronts][4]f32,
+    ends: [fronts][4]f32,
     brings: [fronts][4]f32,
 };
 
@@ -124,13 +126,14 @@ pub const Planet = struct {
         const up = math.rotate(turn, .{ 0, 1, 0 });
         const right = math.rotate(turn, .{ 1, 0, 0 });
         const ahead = math.rotate(turn, .{ 0, 0, 1 });
-        var s: Stretch = .{ .right = .{ right[0], right[1], right[2], radius / 1000 }, .up = .{ up[0], up[1], up[2], map_cell }, .ahead = .{ ahead[0], ahead[1], ahead[2], @floatFromInt(p.fronts.len) }, .weather = .{ p.weather.cloud_cover, p.weather.wind_speed, p.stillness, 0 }, .places = @splat(@splat(0)), .brings = @splat(@splat(0)) };
-        for (p.fronts, s.places[0..p.fronts.len], s.brings[0..p.fronts.len]) |front, *place, *brings| {
+        var s: Stretch = .{ .right = .{ right[0], right[1], right[2], radius / 1000 }, .up = .{ up[0], up[1], up[2], map_cell }, .ahead = .{ ahead[0], ahead[1], ahead[2], @floatFromInt(p.fronts.len) }, .weather = .{ p.weather.cloud_cover, p.weather.wind_speed, p.stillness, p.wander }, .blows = p.blows ++ .{0}, .places = @splat(@splat(0)), .ends = @splat(@splat(0)), .brings = @splat(@splat(0)) };
+        for (p.fronts, s.places[0..p.fronts.len], s.ends[0..p.fronts.len], s.brings[0..p.fronts.len]) |front, *place, *end, *brings| {
             place.* = @as([3]f32, math.normalize(front.over)) ++ .{front.reach};
-            brings.* = .{ front.cover, front.stillness, front.ice, 0 };
+            end.* = @as([3]f32, math.normalize(front.to orelse front.over)) ++ .{0};
+            brings.* = .{ front.cover, front.stillness, front.ice, front.wind };
         }
         const m = self.made orelse return s;
-        const same = std.meta.eql(.{ m.weather, m.places, m.brings, m.right[3], m.ahead[3] }, .{ s.weather, s.places, s.brings, s.right[3], s.ahead[3] });
+        const same = std.meta.eql(.{ m.weather, m.blows, m.places, m.ends, m.brings, m.right[3], m.ahead[3] }, .{ s.weather, s.blows, s.places, s.ends, s.brings, s.right[3], s.ahead[3] });
         return if (same and math.dot(up, m.up[0..3].*) > @cos(map_reach)) m else s;
     }
 };

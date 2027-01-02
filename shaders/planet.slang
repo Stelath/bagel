@@ -104,7 +104,7 @@ struct Matter {
         }
         m.spread = sqrt(dot(lost, lost) + apart * apart + finest * finest + taper * taper);
         float thick = full * (1 - exp(-max(x, 0) / f.first.z));
-        m.water = lerp(min(0.1 + 1.5 * pow(max(x, 0), 1.5), 4), saturate(x / 1.2 + 0.1), heap);
+        m.water = lerp(min(0.1 + 1.5 * pow(max(x, 0), 1.5), 4), max(saturate(x / 1.2) * saturate(x / 1.2), 0.012), heap);
         m.depth = world.clouds.w / world.clouds.z * m.water * thick * min(1, pow(thick / 0.2, 0.67));
         h -= min(h / 0.15, 1) * (f.second.w * dot(float3(0.35, 0.8, 0.6) * shown.xyz, float3(wide.zw, close.z)) + f.second.x);
         m.past = x + f.first.z * log(clamp(1 - h / full, 1e-30, 1));
