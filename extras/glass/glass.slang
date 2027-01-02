@@ -62,7 +62,7 @@ float3 behind(float2 at, float radius, float surface, float angle) {
     return count > 0 ? sum / count : scene.SampleLevel(sky_sampler, at / view.size, 0).rgb;
 }
 
-static const float SCRATCH_CELL = 0.02;
+static const float SCRATCH_CELL = 0.012;
 static const uint SCRATCHES = 8;
 
 /// How much of a pixel scratches cover, and how much they throw towards the eye of a light straight behind them.
@@ -82,13 +82,13 @@ float2 scratched(float3 p, float3 n, float3 past, float pixel) {
         if (hash01(key, own + 7) < piece.wear.y) way = piece.wipe.xyz + 0.12 * way;
         way = normalize(way - n * dot(way, n));
         off -= n * dot(off, n);
-        float long = dot(off, way), half = SCRATCH_CELL * (0.15 + 0.27 * hash01(key, own + 8));
+        float long = dot(off, way), half = SCRATCH_CELL * (0.10 + 0.32 * hash01(key, own + 8));
         if (abs(long) > half) continue;
         float3 side = cross(n, way);
         float bow = 20 * (hash01(key, own + 9) * 2 - 1);
         float across = (dot(off, side) - bow * long * long) / pixel;
         float deep = hash01(key, own + 10);
-        float cover = lerp(5e-6, 6e-5, deep * deep * deep) / pixel * exp(-across * across) * (1 - long * long / (half * half));
+        float cover = lerp(1.2e-6, 1.1e-5, deep * deep * deep) / pixel * exp(-across * across) * (1 - long * long / (half * half));
         float along = dot(past, normalize(way + 2 * bow * long * side)) / 0.014;
         sum += cover * float2(1, exp(-along * along));
     }
@@ -98,7 +98,7 @@ float2 scratched(float3 p, float3 n, float3 past, float pixel) {
 float3 worn(float3 light, VsOut input, float3 n, float3 v, float nv) {
     float4 back = piece.rotation * float4(-1, -1, -1, 1);
     float3 p = input.world, past = v + sky.sun_direction.xyz;
-    float pixel = 0.7 * length(view.eye.xyz - p) / view.proj_px;
+    float pixel = 0.5 * length(view.eye.xyz - p) / view.proj_px;
     float4 print = film.Sample(sky_sampler, input.map);
     float2 cut = piece.wear.x > 0 ? scratched(input.own, rotate(back, n), rotate(back, past), pixel) / max(nv, 0.3) : 0;
     uint cascade;
