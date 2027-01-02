@@ -1,5 +1,3 @@
-//! Lava crusting over: black plates of rock, the melt still glowing in the cracks.
-
 const material = @import("material");
 const smooth = material.smooth;
 

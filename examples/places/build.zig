@@ -1,7 +1,6 @@
 const std = @import("std");
 const bagel = @import("bagel");
 
-/// A mesh a site places under its name. Without its file under `-Dassets` the place does without it.
 const Mesh = struct {
     name: []const u8,
     file: []const u8,
@@ -10,7 +9,6 @@ const Mesh = struct {
 
 const meshes = [_]Mesh{
     .{ .name = "conifer", .file = "converted/conifer.glb" },
-    // The headland's and the dune's plants and the tide's wrack, from tools/grow_plants.py.
     .{ .name = "fireweed_tall", .file = "converted/places/fireweed_tall.glb", .source = .{ .foliage_error = 1 } },
     .{ .name = "fireweed_late", .file = "converted/places/fireweed_late.glb", .source = .{ .foliage_error = 1 } },
     .{ .name = "fireweed_young", .file = "converted/places/fireweed_young.glb", .source = .{ .foliage_error = 1.5 } },
@@ -56,7 +54,6 @@ const meshes = [_]Mesh{
     .{ .name = "rock_block_a", .file = "converted/places/rock_block_a.glb", .source = .{ .triangle_budget = 20000 } },
     .{ .name = "rock_block_b", .file = "converted/places/rock_block_b.glb", .source = .{ .triangle_budget = 20000 } },
     .{ .name = "rock_awash", .file = "converted/places/rock_awash.glb", .source = .{ .triangle_budget = 20000 } },
-    // The falls' plants, by tools/grow_falls.sh, and some of the forest's.
     .{ .name = "turf_long", .file = "converted/places/turf_long.glb", .source = .{ .foliage_error = 0.7 } },
     .{ .name = "turf_mid", .file = "converted/places/turf_mid.glb", .source = .{ .foliage_error = 0.7 } },
     .{ .name = "turf_short", .file = "converted/places/turf_short.glb", .source = .{ .foliage_error = 1.2 } },
@@ -96,17 +93,18 @@ pub fn build(b: *std.Build) void {
         }
     }.path;
     const noise = b.createModule(.{ .root_source_file = forest(b, "world/noise.zig") });
+    const format = bagel.worldFormatModule(b);
     const imports: []const std.Build.Module.Import = &.{
         .{ .name = "noise", .module = noise },
-        .{ .name = "world_format", .module = bagel.worldFormatModule(b) },
+        .{ .name = "world_format", .module = format },
+        .{ .name = "math", .module = format.import_table.get("math").? },
         .{ .name = "baked", .module = bagel.bakedFormatModule(b) },
-        // Its table of strands; the tool never calls what needs the engine.
         .{ .name = "water", .module = b.createModule(.{ .root_source_file = b.path("src/falls.zig") }) },
     };
     const tool = b.addExecutable(.{ .name = "world", .root_module = b.createModule(.{ .root_source_file = b.path("tools/world.zig"), .target = b.graph.host, .optimize = .ReleaseFast, .imports = imports }) });
     const run = b.addRunArtifact(tool);
     const world = run.addOutputDirectoryArg("world");
-    const water = run.addOutputFileArg("water");
+    const falls = run.addOutputFileArg("falls");
     var found: std.ArrayList(bagel.MeshSource) = .empty;
     if (assets) |root| for (meshes) |m| {
         const file = b.pathJoin(&.{ root, m.file });
@@ -125,14 +123,12 @@ pub fn build(b: *std.Build) void {
         }) catch @panic("OOM");
     };
     const blobs = bagel.bakeMeshes(b, found.items);
-    // The falls' water strikes the rocks; none are baked yet while the bake's own library is being fetched.
     for (found.items, 0..) |m, i| {
         if (std.mem.startsWith(u8, m.name, "rock_") and i < blobs.desktop.len) run.addPrefixedFileArg(b.fmt("{s}=", .{m.name}), blobs.desktop[i]) else run.addArg(m.name);
     }
     const tests = b.step("test", "Run the world tool's tests");
     tests.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "world-test", .root_module = b.createModule(.{ .root_source_file = b.path("tools/world.zig"), .target = b.graph.host, .imports = imports }) })).step);
 
-    // The beach's generated sands and the forest's grounds.
     const ground = b.createModule(.{ .root_source_file = forest(b, "ground.zig"), .target = b.graph.host, .optimize = .ReleaseFast });
     const images = b.addRunArtifact(b.addExecutable(.{ .name = "ground", .root_module = ground })).addOutputDirectoryArg("ground");
     const sand = b.createModule(.{ .root_source_file = b.path("tools/sand.zig"), .target = b.graph.host, .optimize = .ReleaseFast, .imports = &.{.{ .name = "ground", .module = ground }} });
@@ -160,7 +156,6 @@ pub fn build(b: *std.Build) void {
             .height = from.path(b, b.fmt("{s}_height.png", .{l.images orelse l.name})),
             .mean = l.mean,
         };
-        // Sand scanned on a beach in its place, where the folder of models has it: Poly Haven's 4K images.
         if (assets) |root| if (l.sand) |scan| {
             const stem = b.pathJoin(&.{ root, "polyhaven/sand", scan });
             if (std.Io.Dir.cwd().access(b.graph.io, b.fmt("{s}_Diffuse.jpg", .{stem}), .{})) {
@@ -172,7 +167,6 @@ pub fn build(b: *std.Build) void {
                 set.max_texture_size = 2048;
             } else |_| {}
         };
-        // A scanned surface in its place, where the folder of models has it: Megascans' 4K JPEG download.
         const root = assets orelse continue;
         const scan = l.scan orelse continue;
         const lower = std.ascii.allocLowerString(b.allocator, scan[0]) catch @panic("OOM");
@@ -184,5 +178,5 @@ pub fn build(b: *std.Build) void {
         set.height = .{ .cwd_relative = b.fmt("{s}Displacement.jpg", .{stem}) };
         set.max_texture_size = 2048;
     }
-    bagel.addGame(b, .{ .name = "places", .root = b.path("src/game.zig"), .meshes = found.items, .baked = blobs, .ground = sets, .world = world, .data = &.{.{ .name = "water", .file = water }} });
+    bagel.addGame(b, .{ .name = "places", .root = b.path("src/game.zig"), .use = &.{ bagel.nature, bagel.footsteps, bagel.marks, bagel.ground, bagel.water }, .meshes = found.items, .baked = blobs, .ground = sets, .world = world, .data = &.{.{ .name = "falls", .file = falls }} });
 }

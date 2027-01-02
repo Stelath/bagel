@@ -1,32 +1,21 @@
-// Shares light between the faces of one surface (shaders/rooms.slang) after some have been lit: a face's own rays are few
-// and a window is a small mark for them, so faces side by side come out unlike and a plain wall looks stained. Two passes,
-// along each of a face's axes in turn, average what the faces within a metre measured, more of it for those with more
-// samples. A walk ends where the surface does or something stands on it, so none crosses into another room. Faces that
-// have things nearer or farther than this one count for less, and it looks less far the nearer things are, as light changes
-// faster there, and the more samples it has. How alike their light is does not count: that would gather noise into spots.
 import shared;
 import rooms;
 
 ConstantBuffer<Rooms> params;
 StructuredBuffer<uint> cells;
 RWStructuredBuffer<uint4> faces;
-RWStructuredBuffer<uint4> measured; // see `Measured`
+RWStructuredBuffer<uint4> measured;
 
-/// Metres a face looks each way at most, and as a share of how far off things are.
 static const float REACH = 1;
 static const float REACH_SHARE = 0.25;
-/// Samples from which on it looks less far.
 static const float ENOUGH = 96;
 
-/// Whether something stands between a face and the next one along its axis `way` (0 or 1 after its own), from their cell
-/// words; `on` for the way of greater coordinates.
 bool parted(uint from, uint to, uint way, bool on) {
     uint a = crossed(from, way);
     uint b = crossed(to, way);
     return (a != 0 && ((a & 4) != 0) != on) || (b != 0 && ((b & 4) != 0) == on);
 }
 
-/// The face on side `side` of cell `c`, or of the next cell out or in where a slanted surface goes on; moves `c` there.
 uint follow(inout int3 c, uint side) {
     for (uint j = 0; j < 3; j++) {
         int3 near = c + (j == 0 ? 0 : (j == 1 ? 1 : -1)) * int3(sideNormal(side));
@@ -39,19 +28,16 @@ uint follow(inout int3 c, uint side) {
     return 0;
 }
 
-/// Averages along axis `way` for the face at `at`; `again` for the second pass, over what the first left.
 float3 spread(uint at, uint way, bool again) {
     uint4 own = faces[at];
     uint side = own.w >> 20 & 7;
     int3 step = 0;
     step[(side / 2 + 1 + way) % 3] = 1;
-    // A row that lies half in a floor or a ceiling does not see what stands on it: the row beside it, on the lit side, does.
     int3 beside = 0;
     uint across = crossed(own.w, 1 - way);
     if (across != 0) beside[(side / 2 + 2 - way) % 3] = (across & 4) != 0 ? 1 : -1;
     Measured mine = unpackMeasured(measured[at]);
     uint count = own.z & 0x7ff;
-    // In cells. A face's error falls with about that power of its samples.
     float reach = max(min(REACH, REACH_SHARE / max(mine.near, 0.01)) / ROOM_SIDES[params.level], 1) * min(1, pow(ENOUGH / count, 0.7)) + 1;
     float3 sum = count * (again ? mine.across : mine.light);
     float total = count;
@@ -87,13 +73,11 @@ float3 spread(uint at, uint way, bool again) {
     return sum / total;
 }
 
-/// The face thread `i` has to do, the same ones as just lit; 0 for none.
 uint turn(uint i) {
     uint n = min(faces[params.first].x, ROOM_FACES - 1);
     if (i >= min(n, params.threads)) return 0;
     uint at = params.first + 1 + (params.spent + i) % n;
     Face f = unpackFace(faces[at]);
-    // What was new when it was lit has the samples of that turn by now.
     return f.count == 0 || (f.count >= newUntil(params, f) + 4 && waits(params, at, n, (params.spent + i) / n)) ? 0 : at;
 }
 

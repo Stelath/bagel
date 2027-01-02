@@ -1,0 +1,7 @@
+.{
+    .name = .toyworld,
+    .version = "0.0.1",
+    .dependencies = .{ .bagel = .{ .path = "../.." } },
+    .paths = .{""},
+    .fingerprint = 0xe0bec6585c1e77a3,
+}

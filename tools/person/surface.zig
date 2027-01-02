@@ -1,22 +1,22 @@
-//! A surface of quads with an image laid over it: made finer, and painted texel by texel where it lies in space.
-
 const std = @import("std");
 const vec = @import("material").space;
 const model = @import("model.zig");
 const V = vec.V;
 const Region = model.Region;
+const Move = @import("pose.zig").Move;
+const Follow = @import("material").Follow;
 
 pub const Surface = struct {
     points: []V,
     regions: []Region,
+    moves: []Move = &.{},
+    follows: []Follow = &.{},
     normals: []V = &.{},
-    /// Of the sky over each point, the share that nothing near it shuts out (folds.zig).
     open: []f32 = &.{},
+    hairs: []f32 = &.{},
     quads: []const [4]u32,
-    /// From the image's top left.
     uvs: []const [4][2]f32,
 
-    /// Every quad cut into four and the whole rounded (Catmull and Clark 1978); open edges keep their line.
     pub fn finer(s: Surface, gpa: std.mem.Allocator) !Surface {
         const Edge = struct { faces: [2]u32, count: u32, index: u32 };
         var edges: std.AutoArrayHashMapUnmanaged([2]u32, Edge) = .empty;
@@ -31,13 +31,10 @@ pub const Surface = struct {
         };
         const m: u32 = @intCast(edges.count());
         const points = try gpa.alloc(V, n + f + m);
-        const regions = try gpa.alloc(Region, n + f + m);
-        // Round each old point: the means of the faces and of the edges' middles about it, and those along an open edge.
         const about = try gpa.alloc(struct { faces: V = @splat(0), edges: V = @splat(0), open: V = @splat(0), n: f32 = 0, ends: f32 = 0 }, n);
         @memset(about, .{});
         for (s.quads, n..) |q, to| {
             points[to] = (s.points[q[0]] + s.points[q[1]] + s.points[q[2]] + s.points[q[3]]) * vec.splat(0.25);
-            for (&regions[to], 0..) |*r, c| r.* = 0.25 * (s.regions[q[0]][c] + s.regions[q[1]][c] + s.regions[q[2]][c] + s.regions[q[3]][c]);
             for (q) |i| {
                 about[i].faces += points[to];
                 about[i].n += 1;
@@ -46,7 +43,6 @@ pub const Surface = struct {
         for (edges.keys(), edges.values(), n + f..) |ends, e, to| {
             const middle = (s.points[ends[0]] + s.points[ends[1]]) * vec.splat(0.5);
             points[to] = if (e.count == 2) (middle + (points[n + e.faces[0]] + points[n + e.faces[1]]) * vec.splat(0.5)) * vec.splat(0.5) else middle;
-            for (&regions[to], 0..) |*r, c| r.* = 0.5 * (s.regions[ends[0]][c] + s.regions[ends[1]][c]);
             for (ends) |i| {
                 about[i].edges += middle;
                 if (e.count != 2) {
@@ -56,7 +52,6 @@ pub const Surface = struct {
             }
         }
         for (s.points, about, 0..) |p, a, i| {
-            regions[i] = s.regions[i];
             points[i] = if (a.n == 0 or a.ends > 2) p else if (a.ends > 0) p * vec.splat(0.5) + a.open / vec.splat(2 * a.ends) else (a.faces / vec.splat(a.n) + a.edges * vec.splat(2 / a.n) + p * vec.splat(a.n - 3)) / vec.splat(a.n);
         }
         const quads = try gpa.alloc([4]u32, s.quads.len * 4);
@@ -70,7 +65,89 @@ pub const Surface = struct {
                 uvs[i * 4 + k] = .{ uv[k], middleOf(uv[k], uv[(k + 1) % 4]), centre, middleOf(uv[k], uv[(k + 3) % 4]) };
             }
         }
-        return .{ .points = points, .regions = regions, .quads = quads, .uvs = uvs };
+        return .{ .points = points, .regions = try between(Region, gpa, s.regions, s.quads, edges.keys()), .moves = try between(Move, gpa, s.moves, s.quads, edges.keys()), .follows = try mean(gpa, s.follows, s.quads, edges.keys()), .quads = quads, .uvs = uvs };
+    }
+
+    pub fn finerWhere(s: Surface, gpa: std.mem.Allocator, wanted: []bool) !Surface {
+        var cuts: std.AutoHashMapUnmanaged([2]u32, void) = .empty;
+        while (true) {
+            for (s.quads, wanted) |q, w| if (w) for (0..4) |k| try cuts.put(gpa, key(q[k], q[(k + 1) % 4]), {});
+            var more = false;
+            for (s.quads, wanted) |q, *w| if (!w.*) {
+                var n: u32 = 0;
+                for (0..4) |k| n += @intFromBool(cuts.contains(key(q[k], q[(k + 1) % 4])));
+                if (n > 1) {
+                    if (q[2] == q[3]) return error.TooNear;
+                    w.* = true;
+                    more = true;
+                }
+            };
+            if (!more) break;
+        }
+        var part = s;
+        var quads: std.ArrayList([4]u32) = .empty;
+        var uvs: std.ArrayList([4][2]f32) = .empty;
+        for (s.quads, s.uvs, wanted) |q, uv, w| if (w) {
+            try quads.append(gpa, q);
+            try uvs.append(gpa, uv);
+        };
+        part.quads = quads.items;
+        part.uvs = uvs.items;
+        var out = try part.finer(gpa);
+        const held = try gpa.alloc(bool, s.points.len);
+        @memset(held, false);
+        for (s.quads, wanted) |q, w| if (!w) for (q) |i| {
+            held[i] = true;
+        };
+        for (out.points[0..s.points.len], s.points, held) |*p, was, h| {
+            if (h) p.* = was;
+        }
+        var middles: std.AutoHashMapUnmanaged([2]u32, u32) = .empty;
+        for (part.quads, 0..) |q, i| for (0..4) |k| try middles.put(gpa, key(q[k], q[(k + 1) % 4]), out.quads[i * 4 + k][1]);
+        quads = .empty;
+        uvs = .empty;
+        try quads.appendSlice(gpa, out.quads);
+        try uvs.appendSlice(gpa, out.uvs);
+        for (s.quads, s.uvs, wanted) |q, uv, w| if (!w) {
+            const side: ?usize = for (0..4) |k| {
+                if (q[k] != q[(k + 1) % 4] and middles.contains(key(q[k], q[(k + 1) % 4]))) break k;
+            } else null;
+            if (side) |k| {
+                const m = middles.get(key(q[k], q[(k + 1) % 4])).?;
+                const t = middleOf(uv[k], uv[(k + 1) % 4]);
+                const a = [3]usize{ (k + 1) % 4, (k + 2) % 4, (k + 3) % 4 };
+                try quads.appendSlice(gpa, &.{ .{ m, q[a[0]], q[a[1]], q[a[2]] }, .{ q[k], m, q[a[2]], q[a[2]] } });
+                try uvs.appendSlice(gpa, &.{ .{ t, uv[a[0]], uv[a[1]], uv[a[2]] }, .{ uv[k], t, uv[a[2]], uv[a[2]] } });
+            } else {
+                try quads.append(gpa, q);
+                try uvs.append(gpa, uv);
+            }
+        };
+        out.quads = quads.items;
+        out.uvs = uvs.items;
+        return out;
+    }
+
+    fn mean(gpa: std.mem.Allocator, rows: []const Follow, quads: []const [4]u32, edges: []const [2]u32) ![]Follow {
+        if (rows.len == 0) return &.{};
+        const out = try gpa.alloc(Follow, rows.len + quads.len + edges.len);
+        @memcpy(out[0..rows.len], rows);
+        for (quads, out[rows.len..][0..quads.len]) |q, *to| to.* = .mean(&.{ rows[q[0]], rows[q[1]], rows[q[2]], rows[q[3]] });
+        for (edges, out[rows.len + quads.len ..]) |e, *to| to.* = .mean(&.{ rows[e[0]], rows[e[1]] });
+        return out;
+    }
+
+    fn between(comptime Row: type, gpa: std.mem.Allocator, rows: []const Row, quads: []const [4]u32, edges: []const [2]u32) ![]Row {
+        if (rows.len == 0) return &.{};
+        const out = try gpa.alloc(Row, rows.len + quads.len + edges.len);
+        @memcpy(out[0..rows.len], rows);
+        for (quads, out[rows.len..][0..quads.len]) |q, *to| for (to, 0..) |*r, c| {
+            r.* = 0.25 * (rows[q[0]][c] + rows[q[1]][c] + rows[q[2]][c] + rows[q[3]][c]);
+        };
+        for (edges, out[rows.len + quads.len ..]) |e, *to| for (to, 0..) |*r, c| {
+            r.* = 0.5 * (rows[e[0]][c] + rows[e[1]][c]);
+        };
+        return out;
     }
 
     pub fn findNormals(s: *Surface, gpa: std.mem.Allocator) !void {
@@ -83,7 +160,42 @@ pub const Surface = struct {
         for (s.normals) |*n| n.* = vec.unit(n.*);
     }
 
-    /// Lets the regions run into each other over `rounds` of neighbours.
+    pub fn placed(s: Surface, gpa: std.mem.Allocator, which: []const u32) ![]V {
+        const out = try gpa.alloc(V, which.len);
+        for (out, which) |*p, i| p.* = s.points[i];
+        return out;
+    }
+
+    pub fn rim(s: Surface, gpa: std.mem.Allocator) ![]bool {
+        var ways: std.AutoHashMapUnmanaged([2]u32, void) = .empty;
+        defer ways.deinit(gpa);
+        for (s.quads) |q| for (0..4) |k| try ways.put(gpa, .{ q[k], q[(k + 1) % 4] }, {});
+        const out = try gpa.alloc(bool, s.points.len);
+        @memset(out, false);
+        for (s.quads) |q| for (0..4) |k| if (!ways.contains(.{ q[(k + 1) % 4], q[k] })) {
+            out[q[k]] = true;
+            out[q[(k + 1) % 4]] = true;
+        };
+        return out;
+    }
+
+    pub fn smoothed(s: *Surface, gpa: std.mem.Allocator, rounds: usize) !void {
+        const fixed = try s.rim(gpa);
+        const sums = try gpa.alloc(V, s.points.len);
+        const counts = try gpa.alloc(f32, s.points.len);
+        for (0..rounds) |_| {
+            @memset(sums, @splat(0));
+            @memset(counts, 0);
+            for (s.quads) |q| for (0..4) |k| {
+                sums[q[k]] += s.points[q[(k + 1) % 4]];
+                counts[q[k]] += 1;
+            };
+            for (s.points, sums, counts, fixed) |*p, sum, n, stays| {
+                if (n > 0 and !stays) p.* = (p.* + sum / vec.splat(n)) * vec.splat(0.5);
+            }
+        }
+    }
+
     pub fn soften(s: Surface, gpa: std.mem.Allocator, rounds: usize) !void {
         const sums = try gpa.alloc(Region, s.points.len);
         const counts = try gpa.alloc(f32, s.points.len);
@@ -100,7 +212,6 @@ pub const Surface = struct {
         }
     }
 
-    /// Only the quads `keep` wants, by their first point's place; the points stay.
     pub fn only(s: Surface, gpa: std.mem.Allocator, context: anytype, keep: fn (@TypeOf(context), Surface, usize) bool) !Surface {
         var quads: std.ArrayList([4]u32) = .empty;
         var uvs: std.ArrayList([4][2]f32) = .empty;
@@ -122,12 +233,9 @@ fn middleOf(a: [2]f32, b: [2]f32) [2]f32 {
     return .{ 0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1]) };
 }
 
-/// Where a texel lies.
-pub const Place = struct { p: V, n: V, uv: [2]f32, region: Region, open: f32 = 1 };
-/// What it has there: `height` in metres over the mesh; `mask` is the red of the roughness image, and `shut` its blue.
+pub const Place = struct { p: V, n: V, uv: [2]f32, region: Region, open: f32 = 1, hairs: f32 = 0 };
 pub const Texel = struct { color: V, height: f32, roughness: f32, mask: f32 = 1, shut: f32 = 0 };
 
-/// RGBA images, as tools/material's `png` takes them.
 pub const Images = struct { color: []u8, normal: []u8, roughness: []u8, mask: []u8, shut: []u8 };
 
 pub fn blank(gpa: std.mem.Allocator, side: u32) !Images {
@@ -139,7 +247,6 @@ pub fn blank(gpa: std.mem.Allocator, side: u32) !Images {
     return out;
 }
 
-/// Asks `painter.at(Place)` for a Texel wherever one of `side` across the image falls on `s`, on every core.
 pub fn paint(gpa: std.mem.Allocator, s: Surface, side: u32, painter: anytype) !Images {
     const n = @as(usize, side) * side;
     const Spot = struct { quad: u32 = none, a: f32 = 0, b: f32 = 0 };
@@ -185,6 +292,9 @@ pub fn paint(gpa: std.mem.Allocator, s: Surface, side: u32, painter: anytype) !I
                         place.open = 0;
                         for (k, w) |c, by_| place.open += surface.open[q[c]] * by_;
                     }
+                    if (surface.hairs.len > 0) for (k, w) |c, by_| {
+                        place.hairs += surface.hairs[q[c]] * by_;
+                    };
                     place.n = vec.unit(place.n);
                     to[i] = by.at(place);
                 };
@@ -197,7 +307,6 @@ pub fn paint(gpa: std.mem.Allocator, s: Surface, side: u32, painter: anytype) !I
     for (threads[0..cores]) |*t| t.* = try .spawn(.{}, Job.run, .{ &rows, s, side, spots, texels, painter });
     for (threads[0..cores]) |t| t.join();
 
-    // Metres a texel is wide and high, from its triangle.
     const out = try blank(gpa, side);
     for (0..side) |y| for (0..side) |x| {
         const i = y * side + x;
@@ -226,7 +335,6 @@ pub fn paint(gpa: std.mem.Allocator, s: Surface, side: u32, painter: anytype) !I
             out.shut[i * 4 + c] = byte(t.shut);
         }
     };
-    // The islands run over their edges, for the smaller levels of the images.
     const filled = try gpa.alloc(bool, n);
     for (filled, spots) |*f, spot| f.* = spot.quad != none;
     var step: usize = 1;
@@ -252,7 +360,6 @@ pub fn paint(gpa: std.mem.Allocator, s: Surface, side: u32, painter: anytype) !I
 
 const none = std.math.maxInt(u32);
 
-/// How the height rises from the texel before `i` to the one after, a step of `stride` apart, over one.
 fn slope(spots: anytype, texels: []const Texel, i: usize, at: usize, side: u32, stride: usize) f32 {
     const ahead = at + 1 < side and spots[i + stride].quad != none;
     const behind = at > 0 and spots[i - stride].quad != none;
@@ -289,7 +396,11 @@ test "a cube made finer closes, turns round and keeps its images" {
         try std.testing.expect(vec.length(p) > 0.8 and vec.length(p) < 1.05 and vec.dot(vec.unit(p), n) > 0.95);
         try std.testing.expectApproxEqAbs(1, r[0], 1e-5);
     }
-    // A slope across the image tilts its normals the other way.
+    const wanted = try a.alloc(bool, s.quads.len);
+    for (wanted, s.quads) |*w, q| w.* = s.points[q[0]][0] > 0.5 and s.points[q[0]][1] > 0.5;
+    const some = try s.finerWhere(a, wanted);
+    try std.testing.expect(some.quads.len > s.quads.len);
+    for (try some.rim(a)) |open| try std.testing.expect(!open);
     const flat: Surface = .{ .points = &points, .regions = &regions, .normals = &points, .quads = quads[1..2], .uvs = uvs[0..1] };
     const Ramp = struct {
         fn at(_: @This(), place: Place) Texel {

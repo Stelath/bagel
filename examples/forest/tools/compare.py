@@ -8,7 +8,6 @@ import statistics
 import subprocess
 from pathlib import Path
 
-# Eye and target in world metres. The camera moves by the same amount each frame.
 ROUTES = {
     "meadow": ("-2782,154.3,-2662,-2735.8,153.0,-2643", "0.06,0,0.04,0.001", "partly"),
     "wildflowers": ("-1012,186.45,-1932,-1062,179,-2018.6", "-0.02,0,-0.035,0.001", "partly"),
@@ -31,7 +30,6 @@ def run(binary, log, *options):
 
 
 def measurements(data):
-    """Pair each view with the counters printed before the next view."""
     chunks = re.split(r"^bench view ", data, flags=re.MULTILINE)[1:]
     if len(chunks) != 3:
         raise ValueError("Expected one aerial, interior and hilltop view")
@@ -79,7 +77,6 @@ def frame_pixels(path):
 
 
 def check_stop(binary, folder, upscaler):
-    """Translate 1.25 m in 40 steps and compare to a stationary camera at the exact endpoint."""
     for tag, x, step in (("strafe", -2977.25, 0.03125), ("fixed", -2976, 0)):
         run(binary, folder / f"{tag}.log", "--frame", folder / f"{tag}.ppm",
             "--look", f"{x},137.64,-2616,{x+12},127.64,-2664",
@@ -106,7 +103,6 @@ def check_stop(binary, folder, upscaler):
 
 
 def check_motion(binary, folder, upscaler):
-    """Track fixed scene points through a yaw sweep at the reference woodland stop."""
     width, height = 960, 540
     f = height / (2 * math.tan(0.88 / 2))
     cp, sp = math.cos(-0.20), math.sin(-0.20)

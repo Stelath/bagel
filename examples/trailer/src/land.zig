@@ -1,8 +1,11 @@
-//! Shots on dirt, roads and trails, and in towns.
 const std = @import("std");
 const bagel = @import("bagel");
+const GrainKind = @import("loose").GrainKind;
 const kit = @import("kit.zig");
+const math = bagel.math;
+const place = @import("place.zig");
 const stage = @import("stage.zig");
+const trail = @import("trail.zig");
 const Stage = stage.Stage;
 const Key = stage.Key;
 const V = stage.V;
@@ -27,7 +30,6 @@ fn lay(s: *Stage, colour: Colour, x: f32, z: f32, size: f32, n: u32, comptime he
     _ = try s.add(colour, it);
 }
 
-/// Keys that follow `height` along -z, `eye` over it, at `pace` metres a frame, bending as `aside` says.
 fn ride(s: *Stage, comptime height: Height, comptime aside: fn (f32) f32, count: usize, pace: f32, eye: f32, pitch: f32) !void {
     const keys = try s.a.alloc(Key, count);
     for (keys, 0..) |*k, i| {
@@ -125,7 +127,6 @@ pub fn eagle(s: *Stage) !void {
         var wing = s.shape();
         for (0..14) |i| {
             const a = @as(f32, @floatFromInt(i)) / 13;
-            // Pinions, longest at the tip.
             const root = V{ side * (0.05 + 0.72 * a), 0.02, 0.05 };
             const out = V{ side * (0.15 + 0.5 * a), 0, -0.42 + 0.12 * a };
             try wing.box(root + out * splat(0.5), .{ 0.075, 0.008, bagel.math.length(out) }, turned(side * std.math.atan2(@abs(out[0]), -out[2]) / std.math.rad_per_deg, 0, 0));
@@ -138,7 +139,6 @@ pub fn eagle(s: *Stage) !void {
     s.movers[3] = try s.add(.{ 0.5, 0.33, 0.03 }, feet);
     s.move = struct {
         fn move(st: *Stage, t: f32) !void {
-            // He comes down on the rock in the first third, then folds his wings.
             const in = 1 - smooth(0, 20, t);
             const at = V{ 0.18 + 0.15 * smooth(18, 60, t), -0.68, -1.25 } + V{ -0.1, 0.18, -0.1 } * splat(in);
             const body_turn = turned(155, -25 * in - 5, 0);
@@ -206,43 +206,170 @@ pub fn flowerTrail(s: *Stage) !void {
 }
 
 pub fn dogTrail(s: *Stage) !void {
-    s.sun(40, 35, .{ .cloud_cover = 1, .cloud_depth = 16, .fog_density = 0.012, .fog_falloff = 80 });
-    const H = struct {
-        fn at(x: f32, z: f32) f32 {
-            return 0.02 * z + 0.12 * smooth(0.6, 1.5, @abs(x)) + 0.12 * stage.hills(x / 2, z / 2) - 0.12 * @max(@abs(x) - 5, 0);
-        }
-        fn path(x: f32, z: f32) f32 {
-            return at(x, z) + 0.05 - 0.2 * smooth(0.4, 0.8, @abs(x));
-        }
-        fn grows(x: f32, _: f32) bool {
-            return @abs(x) > 2.6;
-        }
+    s.sun(40, 35, .{ .cloud_cover = 1, .cloud_depth = 16, .fog_density = 0.004, .fog_falloff = 80, .fog_tint = .{ 0.95, 1, 1.05 }, .fog_shadow_range = 60, .wetness = 0.5, .snow = 0.008, .wind_speed = 1 });
+    s.environment.exposure -= 3.0;
+    s.environment.lens.shutter = 1.0 / 100.0;
+    s.environment.lens.glare = 0.06;
+    s.environment.lens.softness = 0.9;
+    s.environment.lens.corner_softness = 2.2;
+    s.environment.grade.saturation = 0.86;
+    s.environment.grade.slope = .{ 1.22, 1.3, 1.36 };
+    s.environment.grade.offset = .{ -0.123, -0.121, -0.129 };
+    s.environment.grade.power = @splat(1.12);
+    try ride(s, trail.height, trail.aside, 8, 0.146, 1.5, -38.4);
+    inline for (0..trail.stretches + 1) |i| _ = try s.addAt((try s.detail(std.fmt.comptimePrint("trail_floor_{d}", .{i}), 0)).?, stage.place.still);
+
+    var kinds = [_]bagel.Settler{
+        .{ .tries = 0.012, .grows = Wood.stands, .apart = 6, .foot = 0.4, .crown = 2, .shade = 0.3 },
+        .{ .by_hand = &.{Wood.marked}, .tries = 0.1, .grows = Wood.stands, .apart = 1.9, .foot = 0.25, .crown = 1.6, .shade = 0.3, .scale = .{ 0.85, 1.1 } },
+        .{ .by_hand = &.{on(-2.9, -1.9, 40, 2.5)}, .tries = 0.1, .grows = Wood.stands, .apart = 1.9, .foot = 0.25, .crown = 1.6, .shade = 0.3, .scale = .{ 0.85, 1.1 } },
+        .{ .tries = 0.12, .grows = Wood.squeezed, .apart = 0.9, .foot = 0.1, .scale = .{ 0.7, 1.2 } },
+        .{ .tries = 0.035, .grows = Wood.outer, .apart = 2.6, .foot = 0.4, .crown = 2.4, .shade = 0.5, .scale = .{ 0.5, 1.1 } },
+        .{ .tries = 0.2, .grows = Wood.young, .apart = 1.3, .foot = 0.3, .crown = 1.2, .shade = 0.4, .scale = .{ 0.6, 1.1 } },
+        .{ .tries = 0.006, .grows = Wood.stands, .apart = 5, .foot = 0.3 },
+        .{ .tries = 0.012, .grows = Wood.stands, .apart = 4, .foot = 0.35 },
+        .{ .by_hand = &.{ on(-1.35, -21.5, 25, 0.35), on(-1.7, -23.6, 70, 0.3) }, .tries = 0.03, .grows = Wood.fell, .apart = 3, .foot = 0.2, .lies = true, .sink = 0.03, .scale = .{ 0.3, 0.6 } },
+        .{ .by_hand = &.{ on(-2.75, -12.7, 24, 0.8), leant(-3.25, -12.2, 70, 14, 0.7), on(-3.2, -10.9, 10, 0.6) }, .tries = 0, .foot = 0.3, .lies = true },
+        .{ .by_hand = &.{ leant(-2.5, -12.2, 38, 6, 1), leant(-2.85, -12.35, 52, -20, 0.9), leant(-2.6, -12.65, 12, 24, 0.8), leant(-3.0, -11.95, 95, -12, 0.75), leant(-2.2, -12.9, 120, 9, 0.6), leant(-3.05, -11.1, 150, 18, 0.7), leant(-1.2, -16.6, 100, 10, 0.6) }, .tries = 0, .foot = 0.3, .lies = true },
+        .{ .tries = 0.5, .grows = Wood.brush, .apart = 0.7, .foot = 0.1, .crown = 1.4, .shade = 0.15, .clump = 6, .scale = .{ 0.9, 1.4 } },
+        .{ .tries = 0.5, .grows = Wood.brush, .apart = 0.5, .foot = 0.1, .crown = 1, .shade = 0.1, .clump = 6, .scale = .{ 1, 1.7 } },
+        .{ .tries = 0.9, .grows = Wood.scrub, .apart = 0.45, .foot = 0.1, .crown = 0.5, .shade = 0.1, .clump = 5, .scale = .{ 0.7, 1.3 } },
+        .{ .tries = 0.5, .grows = Wood.fallen, .apart = 0.8, .foot = 0.1, .crown = 1, .shade = 0.1, .lies = true, .scale = .{ 0.8, 1.3 } },
+        .{ .tries = 0.5, .grows = Wood.fallen, .apart = 0.9, .foot = 0.1, .crown = 1, .shade = 0.1, .lies = true, .scale = .{ 0.8, 1.3 } },
     };
-    try ride(s, H.at, straight, 8, 0.26, 1.5, -14);
-    try lay(s, .{ 0.05, 0.085, 0.02 }, 0, -30, 160, 240, H.at);
-    try lay(s, .{ 0.07, 0.045, 0.03 }, 0, -30, 160, 240, H.path);
-    var trunks = s.shape();
-    var i: i32 = 0;
-    while (i < 420) : (i += 1) {
-        const x = 40 * stage.hash(i, 1);
-        const z = -45 + 50 * stage.hash(i, 2);
-        if (!H.grows(x, z)) continue;
-        const lean = 0.6 * stage.hash(i, 4);
-        try trunks.tube(&.{ .{ x, H.at(x, z) - 0.2, z }, .{ x + lean, 16, z } }, &.{ 0.16 + 0.07 * stage.hash(i, 3), 0.08 });
+    const large = [_]Wood.Mesh{ .{ "pole_old", null, 1 }, .{ "pole", null, 1 }, .{ "pole_other", null, 1 }, .{ "pole_thin", null, 1 }, .{ "spruce", null, 1 }, .{ "spruce_trail", null, 1 }, .{ "snag", null, 0 }, .{ "stump", null, 0 }, .{ "log", null, 0 }, .{ "cut_log", null, 0 }, .{ "split_log", null, 0 }, .{ "brush", 5, 3 }, .{ "brush_other", 5, 3 }, .{ "brush_low", 5, 3 }, .{ "windfall", 4, 0 }, .{ "windfall_other", 4, 0 } };
+    const found = try bagel.settle(s.a, .{ -36, trail.end + 2 }, .{ 34, trail.begin - 1 }, {}, Wood.height, &kinds, 20);
+    try Wood.put(s, &large, found);
+    for (&kinds, found) |*k, those| {
+        k.tries = 0;
+        k.by_hand = those;
     }
-    _ = try s.add(.{ 0.06, 0.05, 0.04 }, trunks);
-    try kit.bars(s, kit.black, .{ 0.45, 0.24, 0.17 }, kit.black, 0.6, 0.46, 0.4);
-    try fourLegged(s, 0, .{ 0.42, 0.15, 0.035 }, 0.55);
-    s.move = struct {
-        fn move(st: *Stage, t: f32) !void {
-            const z = -0.26 * t - 3.1 - 0.5 * smooth(0, 60, t);
-            const bound = @sin(t * 0.75);
-            for (st.movers[0..2]) |part| try st.put(part, .{ .position = .{ 0.05 + 0.1 * @sin(t / 12), H.at(0, z) + 0.05 + 0.09 * @max(0, bound), z }, .scale = 1, .rotation = turned(180, 9 * bound, 0) });
-        }
-    }.move;
+    const low = [_]bagel.Settler{
+        .{ .tries = 28, .grows = Wood.green, .clump = 1.3, .scale = .{ 0.3, 0.65 } },
+        .{ .tries = 0.35, .grows = Wood.pale, .clump = 1.4, .scale = .{ 0.4, 1.2 } },
+        .{ .tries = 1, .grows = Wood.pale, .clump = 1.7, .scale = .{ 0.4, 1 } },
+        .{ .tries = 6.5, .grows = Wood.sticks, .lies = true },
+        .{ .tries = 14, .grows = Wood.litter, .lies = true, .clump = 1.2, .scale = .{ 0.55, 0.9 } },
+        .{ .tries = 36, .grows = Wood.edge, .lies = true, .sink = -0.01, .clump = 0.7, .scale = .{ 0.3, 0.55 } },
+        .{ .tries = 1.2, .grows = Wood.crumbs, .lies = true, .clump = 0.8 },
+        .{ .tries = 2.4, .grows = Wood.green, .lies = true, .sink = -0.02 },
+        .{ .tries = 3, .grows = Wood.blades, .clump = 1.7, .scale = .{ 0.25, 0.5 } },
+        .{ .tries = 1, .grows = Wood.green, .clump = 2.6, .scale = .{ 0.5, 0.9 } },
+        .{ .tries = 4, .grows = Wood.straw, .clump = 2, .scale = .{ 0.4, 0.9 } },
+    };
+    const lowest = try bagel.settle(s.a, .{ -9, trail.end + 2 }, .{ 11, trail.begin - 1 }, {}, Wood.height, &(kinds ++ low), 21);
+    try Wood.put(s, &.{ .{ "archangel", 6, 3 }, .{ "archangel_pale", 6, 3 }, .{ "archangel_fading", 6, 3 }, .{ "sticks", 6, 0 }, .{ "litter", 8, 0 }, .{ "litter", 8, 0 }, .{ "crumbs", 8, 0 }, .{ "crumbs", 8, 0 }, .{ "grass", 6, 3 }, .{ "ground_ivy", 6, 1 }, .{ "grass_dead", 6, 2 } }, lowest[kinds.len..]);
+    var mark = s.shape();
+    for ([_]f32{ 1.5, 1.6 }) |up| for (0..6) |i| {
+        const turn = turned(14 * (@as(f32, @floatFromInt(i)) - 2.5), 0, 0);
+        try mark.box(@as(V, Wood.marked.position) + V{ 0, up, 0 } + math.rotate(turn, V{ 0, 0, 0.16 }), .{ 0.05, 0.05, 0.08 }, turn);
+    };
+    _ = try s.add(.{ 0.28, 0.29, 0.27 }, mark);
+    s.move = snowing;
 }
 
-/// A dog or a horse `tall` at the shoulder that faces +z, its body in mover `at` and its legs in the next.
+pub const flakes = [_]GrainKind{.{ .count = 30_000, .colour = .{ 0.8, 0.82, 0.86 }, .density = 25, .forward = 0.2, .bounce = 0, .flies = 1.4, .lies = 0 }};
+
+fn snowing(s: *Stage, t: f32) !void {
+    const State = struct {
+        var last: f32 = -1000;
+    };
+    const gone = t - State.last;
+    State.last = t;
+    const share = if (gone < 0 or gone > 3) 1 else @min(s.app.frame_seconds, 0.05) / flakes[0].flies;
+    const e = s.eye(t);
+    for ([_]f32{ -4.5, 4.5 }) |side| s.app.extras().loose.throw(.{ .kind = stage.firstOf(&flakes), .count = @intFromFloat(@round(3500 * share)), .at = e.at + V{ side, 1, -7.5 }, .round = 4.2, .velocity = .{ 0, -1.4, 0 }, .scatter = 0.9, .size = .{ 0.002, 0.0055 }, .uneven = 0 });
+}
+
+fn on(x: f32, z: f32, turn: f32, scale: f32) bagel.Instance {
+    return .{ .position = .{ x, trail.height(x, z), z }, .scale = scale, .rotation = turned(turn, 0, 0) };
+}
+
+fn leant(x: f32, z: f32, turn: f32, roll: f32, scale: f32) bagel.Instance {
+    var it = on(x, z, turn, scale);
+    it.rotation = turned(turn, roll, 0);
+    it.position[1] += 0.004 * @abs(roll) * scale;
+    return it;
+}
+
+const Wood = struct {
+    const marked = on(1.0, -11.8, 0, 1.4);
+    const Mesh = struct { []const u8, ?f32, f32 };
+
+    fn put(s: *Stage, meshes: []const Mesh, found: []const []const bagel.Instance) !void {
+        for (meshes, found) |m, those| {
+            const mesh = (if (m[1]) |px| try s.detail(m[0], px) else try s.model(m[0])).?;
+            if (m[2] > 0) s.app.setWind(mesh, .{ .bend = m[2], .branch = 1 }, .{ .bend = m[2], .branch = 1, .flutter = 1 });
+            for (those) |at| _ = try s.addAt(mesh, at);
+        }
+    }
+
+    fn height(_: void, x: f32, z: f32) f32 {
+        return trail.top(x, z);
+    }
+
+    fn stands(s: bagel.Site) f32 {
+        return @max(smooth(2.9, 3.6, trail.off(s.x, s.z)), across(s)) * smooth(0.6, 1.4, s.clear) * belt(s);
+    }
+    fn across(s: bagel.Site) f32 {
+        return smooth(-40, -46, s.z);
+    }
+    fn belt(s: bagel.Site) f32 {
+        return if (s.x < 0) (0.6 + 0.4 * smooth(13, 7, -s.x)) * smooth(28, 22, -s.x) else smooth(14, 9, s.x);
+    }
+    fn young(s: bagel.Site) f32 {
+        return (if (s.x < 0) smooth(17, 24, -s.x) else smooth(4.2, 5.5, s.x) * smooth(14, 10, s.x)) * smooth(0.4, 1, s.clear);
+    }
+    fn outer(s: bagel.Site) f32 {
+        return @max(across(s), if (s.x < 0) 0.25 * smooth(9, 12, -s.x) * smooth(20, 16, -s.x) else smooth(4.5, 6.5, s.x) * smooth(18, 15, s.x)) * smooth(0.5, 1.2, s.clear);
+    }
+    fn squeezed(s: bagel.Site) f32 {
+        return smooth(2.1, 2.6, trail.off(s.x, s.z)) * smooth(0.2, 0.6, s.clear) * (0.25 + 0.75 * smooth(0.95, 0.6, s.light)) * belt(s);
+    }
+    fn fell(s: bagel.Site) f32 {
+        return smooth(2.4, 3.2, trail.off(s.x, s.z)) * smooth(0.5, 1.2, s.clear);
+    }
+    fn brush(s: bagel.Site) f32 {
+        return (if (s.x > 0) 0.4 * smooth(2.8, 3.8, s.x) else 0.12 * smooth(4.5, 6, -s.x) + 0.6 * smooth(9, 12, -s.x)) * smooth(-1, -0.1, s.patch);
+    }
+    fn fallen(s: bagel.Site) f32 {
+        return (if (s.x > 0) smooth(2.8, 3.8, s.x) * smooth(9, 7, s.x) else 0.25 * smooth(3.4, 5, -s.x)) * smooth(-1, 0.2, s.patch);
+    }
+    fn scrub(s: bagel.Site) f32 {
+        return if (s.x > 0) smooth(2.5, 3.1, s.x) else smooth(2.7, 3.8, -s.x);
+    }
+    fn green(s: bagel.Site) f32 {
+        const d = trail.off(s.x, s.z);
+        const from: f32 = (if (s.x < 0) 1.2 * smooth(-4.5, -1.5, s.z) - 1.2 else -1.5) + 0.9 * smooth(-9.5, -12.5, s.z);
+        return smooth(0.6, 0.95, d) * smooth(4.2, 2.8, d - 0.7 * s.patch) * smooth(from, from + 0.8, s.patch);
+    }
+    fn blades(s: bagel.Site) f32 {
+        return green(s) * (if (s.x < 0) @as(f32, 0.3) else 1);
+    }
+    fn pale(s: bagel.Site) f32 {
+        return green(s) * smooth(0.45, 0.7, s.patch);
+    }
+    fn sticks(s: bagel.Site) f32 {
+        return smooth(1.2, 2, trail.off(s.x, s.z)) * (0.3 + 0.7 * smooth(1.2, 0.3, s.clear)) * (if (s.x < 0) @as(f32, 1) else 0.6);
+    }
+    fn litter(s: bagel.Site) f32 {
+        const d = trail.off(s.x, s.z);
+        return (0.75 + 0.25 * s.patch - 0.65 * green(s)) * (if (s.x < 0) @as(f32, 1) else 0.65) * smooth(9, 5, d) * (0.04 + 0.96 * smooth(0.65, 1.1, d));
+    }
+    fn edge(s: bagel.Site) f32 {
+        const d = trail.off(s.x, s.z);
+        return smooth(0.6, 1, d) * smooth(3, 1.8, d) * (0.65 + 0.35 * s.patch) * (1 - 0.95 * green(s));
+    }
+    fn crumbs(s: bagel.Site) f32 {
+        const d = trail.off(s.x, s.z);
+        return smooth(if (s.x < 0) 6 else 2.4, 0.9, d) * (0.8 + 0.4 * s.patch);
+    }
+    fn straw(s: bagel.Site) f32 {
+        const d = trail.off(s.x, s.z);
+        return (if (s.x > 0) smooth(2.2, 3.6, d) else 0.4 * smooth(2.4, 4, d)) * smooth(-0.5, 0.5, s.patch) + 0.3 * green(s);
+    }
+};
+
 fn fourLegged(s: *Stage, at: usize, coat: Colour, tall: f32) !void {
     var body = s.shape();
     try body.tube(&.{ .{ 0, 0.9 * tall, -0.55 * tall }, .{ 0, 0.9 * tall, 0.3 * tall }, .{ 0, 1.25 * tall, 0.72 * tall } }, &.{ 0.2 * tall, 0.22 * tall, 0.1 * tall });
@@ -267,7 +394,6 @@ pub fn tower(s: *Stage) !void {
         }
     }.at);
     _ = try s.add(.{ 0.5, 0.015, 0.02 }, deck);
-    // The bulb, the shaft and the mast, by their radii from the top down.
     const outline = [_][2]f32{ .{ 60, 0.1 }, .{ 34, 0.5 }, .{ 33, 2.4 }, .{ 14, 2.6 }, .{ 13, 6 }, .{ 9, 6.4 }, .{ 7, 9 }, .{ 5, 9.2 }, .{ 0.4, 9 }, .{ 0, 12.9 }, .{ -3, 13.1 }, .{ -3.4, 11.4 }, .{ -6, 12 }, .{ -6.4, 10.4 }, .{ -9, 11 }, .{ -9.4, 9 }, .{ -14, 8 }, .{ -20, 5 }, .{ -24, 4.2 }, .{ -300, 5.5 } };
     var white = s.shape();
     var dark = s.shape();
@@ -310,7 +436,6 @@ pub fn tower(s: *Stage) !void {
     }
     s.move = struct {
         fn move(st: *Stage, t: f32) !void {
-            // Two run to the edge and leap after the eye.
             for (0..2) |k| {
                 const late = 6 * @as(f32, @floatFromInt(k));
                 const run = smooth(0, 26, t - late);
@@ -324,57 +449,43 @@ pub fn tower(s: *Stage) !void {
 }
 
 pub fn gardenTrain(s: *Stage) !void {
-    s.sun(130, 48, .clear);
-    s.keys = &.{ .{ .at = .{ 0, 0.32, 0 }, .pitch = -4 }, .{ .frame = 44, .at = .{ 0.03, 0.32, 0.02 }, .pitch = -4 } };
-    const H = struct {
-        fn at(x: f32, z: f32) f32 {
-            return 0.10 * smooth(0.12, 0.4, @abs(z + 1.0 + 0.1 * x)) + 0.05 * stage.hills(x * 3, z * 3);
-        }
-        fn grows(x: f32, z: f32) bool {
-            return @abs(z + 1.0) > 0.22 and z < -0.5 and !(x > 0.5 and z > -1.5);
-        }
-    };
-    try lay(s, .{ 0.03, 0.02, 0.015 }, 0, -3, 16, 160, H.at);
-    try kit.trees(s, .broad, .{ 0.07, 0.17, 0.05 }, 1300, 0, -2.4, 2.6, 0.22, H.at, H.grows);
-    var fence = s.shape();
-    var i: i32 = 0;
-    while (i < 60) : (i += 1) try fence.box(.{ -4.5 + 0.15 * @as(f32, @floatFromInt(i)), 0.9, -4.6 }, .{ 0.14, 1.8, 0.02 }, turned(0, 0, 0.6 * stage.hash(i, 1)));
-    _ = try s.add(.{ 0.2, 0.15, 0.11 }, fence);
-    var oak = s.shape();
-    for (0..90) |k| {
-        const n: i32 = @intCast(k);
-        try oak.ball(.{ 5.5 * stage.hash(n, 1), 2.6 + 0.9 * stage.hash(n, 2), -5 + 1.4 * stage.hash(n, 3) }, splat(0.42 + 0.15 * stage.hash(n, 4)));
-    }
-    try oak.ball(.{ 1.0, 1.35, -2.6 }, .{ 0.8, 0.5, 0.6 });
-    _ = try s.add(leaf, oak);
-    var house = s.shape();
-    try house.box(.{ 0.98, 0.42, -1.25 }, .{ 0.5, 0.5, 0.4 }, turned(-18, 0, 0));
-    _ = try s.add(.{ 0.5, 0.35, 0.12 }, house);
-    var roof = s.shape();
-    try roof.box(.{ 0.9, 0.72, -1.06 }, .{ 0.62, 0.03, 0.36 }, turned(-18, 35, 0));
-    try roof.box(.{ 1.02, 0.72, -1.4 }, .{ 0.62, 0.03, 0.36 }, turned(-18, -35, 0));
-    _ = try s.add(.{ 0.06, 0.05, 0.045 }, roof);
-    // An engine with a round nose and what it pulls, 1 in 22.
-    var body = s.shape();
-    var under = s.shape();
-    try body.tube(&.{ .{ 0, 0.13, -0.62 }, .{ 0, 0.13, 0.0 } }, &.{0.075});
-    try body.tube(&.{ .{ 0, 0.10, -0.6 }, .{ 0, 0.10, 0.06 } }, &.{0.075});
-    try body.box(.{ 0, 0.2, -0.17 }, .{ 0.13, 0.06, 0.12 }, turned(0, 0, 0));
-    try under.box(.{ 0, 0.035, -0.28 }, .{ 0.11, 0.05, 0.6 }, stage.no_turn);
-    for (1..5) |k| {
-        const z = -0.72 * @as(f32, @floatFromInt(k)) - 0.3;
-        try body.box(.{ 0, 0.14, z }, .{ 0.14, 0.15, 0.66 }, stage.no_turn);
-        try under.box(.{ 0, 0.04, z }, .{ 0.1, 0.05, 0.6 }, stage.no_turn);
-    }
-    s.movers[0] = try s.add(.{ 0.7, 0.42, 0.01 }, body);
-    s.movers[1] = try s.add(kit.black, under);
+    s.sun(-28, 50, .{ .cloud_cover = 1, .cloud_depth = 1.5 });
+    s.environment.exposure -= 2.3;
+    s.environment.grade.slope = .{ 1.10, 1.16, 1.24 };
+    s.environment.grade.power = @splat(1.95);
+    s.keys = &.{ .{ .at = .{ 0.067, 0.118, 0.075 }, .pitch = -2 }, .{ .frame = 44, .at = .{ -0.015, 0.118, 0.04 + 44 * line.speed }, .pitch = -2 } };
+    inline for (.{ "train_ground", "train_garden" }) |name| _ = try s.use(name, .ground, place.still);
+    try s.plant(&.{ .{ "saxifrage", "saxifrage_other" }, .{ "sword_fern", "sword_fern_other" }, .{ "meadow", "meadow_other" }, .{ "box_tree", "box_tree_other" }, .{ "oak_live", "oak_live_other" }, .{ "granite", "granite_other" }, .{ "oak", "oak_other" } }, &beds);
+    const engine = try s.model("train_engine") orelse return;
+    try s.app.setFinish(engine, 4, .{ .glow = .{ 9000, 5200, 1500 } });
+    s.movers[0] = try s.addAt(engine, place.still);
+    for (s.movers[1..5]) |*m| m.* = try s.addAt(try s.model("train_coach") orelse return, place.still);
     s.move = struct {
         fn move(st: *Stage, t: f32) !void {
-            const at = V{ -0.16 + 0.004 * t, 0.06, -0.72 };
-            for (st.movers[0..2]) |part| try st.put(part, .{ .position = at, .scale = 1, .rotation = turned(52 - 0.75 * t, 0, 0) });
+            const nose = -0.18 + line.speed * t;
+            try st.put(st.movers[0], line.on(nose, 0.138, 0.434));
+            for (st.movers[1..5], 0..) |part, k| try st.put(part, line.on(nose - 0.549 - 0.859 * @as(f32, @floatFromInt(k)), 0.110, 0.724));
         }
     }.move;
 }
+const beds align(4) = @embedFile("garden").*;
+
+const line = struct {
+    const bend = 0.95;
+    const speed = 0.014;
+
+    fn at(m: f32) V {
+        const a = std.math.clamp(-m / bend, 0, std.math.pi / 2.0);
+        const on_ = if (m > 0) m else @min(m + bend * std.math.pi / 2.0, 0);
+        return V{ -bend + bend * @cos(a) + on_ * @sin(a), 0, -bend * @sin(a) + on_ * @cos(a) };
+    }
+
+    fn on(m: f32, front: f32, back: f32) bagel.Instance {
+        const a = at(m - front);
+        const way = math.normalize(a - at(m - back));
+        return .{ .position = a + way * splat(front), .scale = 1, .rotation = turned(std.math.atan2(way[0], -way[2]) / std.math.rad_per_deg, 0, 0) };
+    }
+};
 
 pub fn moorHorses(s: *Stage) !void {
     s.sun(-60, 24, .{ .cloud_cover = 0.9, .cloud_depth = 14, .cloud_height = 900, .cloud_thickness = 400 });
@@ -478,7 +589,6 @@ pub fn wideRoad(s: *Stage) !void {
 
 pub fn greenSlope(s: *Stage) !void {
     s.sun(165, 40, .clear);
-    // Down the in-run, off its lip, over the slope of green matting and onto it.
     const H = struct {
         fn mat(z: f32) f32 {
             const d = -z - 26;
@@ -514,7 +624,6 @@ pub fn greenSlope(s: *Stage) !void {
         fn at(_: void, u: f32, v: f32) V {
             const z = -26.3 - 130 * v;
             const x = 15 * (u - 0.5);
-            // Its rows overlap like shingles.
             const row = 40 * v - @floor(40 * v);
             return .{ x, H.mat(z) + 0.12 * row, z };
         }

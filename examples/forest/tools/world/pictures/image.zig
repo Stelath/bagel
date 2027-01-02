@@ -1,5 +1,3 @@
-//! Trial pictures: binary PPM files, shaded relief and colour ramps.
-
 const std = @import("std");
 const pool = @import("../pool.zig");
 
@@ -41,7 +39,6 @@ pub const Image = struct {
     }
 };
 
-/// Lambert shading with the sun in the north-west, 45 degrees up. North is -z, the top of a picture.
 pub fn shade(h: []const f32, n: usize, spacing: f32, x: usize, z: usize, exaggeration: f32) f32 {
     const l = if (x == 0) x else x - 1;
     const r = if (x == n - 1) x else x + 1;
@@ -50,11 +47,9 @@ pub fn shade(h: []const f32, n: usize, spacing: f32, x: usize, z: usize, exagger
     const gx = exaggeration * (h[z * n + r] - h[z * n + l]) / (@as(f32, @floatFromInt(r - l)) * spacing);
     const gz = exaggeration * (h[d * n + x] - h[u * n + x]) / (@as(f32, @floatFromInt(d - u)) * spacing);
     const len = @sqrt(gx * gx + gz * gz + 1);
-    // Normal (-gx, 1, -gz) / len against the light direction (-0.5, 0.7071, -0.5).
     return @max(0, (0.5 * gx + 0.7071 * 1 + 0.5 * gz) / len);
 }
 
-/// Shading of an n by n grid box-filtered down to `size` by `size`.
 pub fn relief(gpa: std.mem.Allocator, h: []const f32, n: usize, spacing: f32, size: usize, exaggeration: f32) ![]f32 {
     const out = try gpa.alloc(f32, size * size);
     const Ctx = struct { h: []const f32, n: usize, spacing: f32, size: usize, out: []f32, ex: f32 };

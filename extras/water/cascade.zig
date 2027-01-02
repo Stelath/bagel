@@ -1,0 +1,637 @@
+const std = @import("std");
+const bagel = @import("bagel");
+const gpu = bagel.gpu;
+const Stage = bagel.Stage;
+const View = bagel.View;
+const math = @import("math");
+const Sea = @import("sea.zig").Sea;
+const Liquid = @import("liquid.zig").Liquid;
+const flow = bagel.flow;
+const clouds = bagel.clouds;
+const weave = @import("weave.zig");
+const compute = flow.compute;
+
+pub const Settings = struct {
+    centre: [2]f32,
+    radius: f32,
+    crest: f32,
+    from: f32 = 105,
+    sweep: f32 = 285,
+    bends: [64]f32 = @splat(0),
+    speed: f32,
+    foam: [3]f32 = .{ 0.6, 0.74, 0.76 },
+    clear: [3]f32 = .{ 0.05, 0.22, 0.24 },
+    flow: f32 = 3,
+    parcels: u32 = 0,
+    heads: bool = false,
+
+    pub fn flight(c: Settings, level: f32) !f32 {
+        for (c.centre ++ [_]f32{ c.radius, c.crest, c.from, c.speed, level }) |x| if (!std.math.isFinite(x)) return error.InvalidCascade;
+        for (c.foam ++ c.clear) |x| if (!(x >= 0 and x <= 1)) return error.InvalidCascade;
+        if (c.crest <= level or c.speed <= 0 or !(c.flow > 0) or !(c.sweep > 0 and c.sweep <= 360)) return error.InvalidCascade;
+        const seconds = @sqrt(2 * (c.crest - level) / 9.81);
+        for (c.bends) |out| if (!(c.radius + out > c.speed * seconds)) return error.InvalidCascade;
+        return seconds;
+    }
+
+    pub fn lip(c: Settings, u: f32) f32 {
+        const at = std.math.clamp(u, 0, 1) * 63;
+        const i: usize = @min(62, @as(usize, @intFromFloat(at)));
+        const f = at - @as(f32, @floatFromInt(i));
+        const a, const b, const d, const e = .{ c.bends[i -| 1], c.bends[i], c.bends[i + 1], c.bends[@min(i + 2, 63)] };
+        return c.radius + b + 0.5 * f * (d - a + f * (2 * a - 5 * b + 4 * d - e + f * (3 * (b - d) + e - a)));
+    }
+
+    pub fn shots(c: Settings, level: f32, seconds: f64) struct { [max_stretches * stretch_shots]Shot, u32 } {
+        const size = (c.crest - level) / 54;
+        const quick = @sqrt(size);
+        const water = std.math.cbrt(@min(1, c.flow / (2.6 * size * quick)));
+        const sweep = std.math.degreesToRadians(c.sweep);
+        const many: u32 = @intFromFloat(std.math.clamp(@round(sweep * c.radius / (8 * size)), 1, max_stretches));
+        const lands = c.speed * @sqrt(2 * (c.crest - level) / 9.81);
+        var all: [max_stretches * stretch_shots]Shot = @splat(.{});
+        for (0..many) |i| {
+            const own = all[i * stretch_shots ..][0..stretch_shots];
+            var living: u32 = 0;
+            const now = seconds / (pause_seconds * quick) + chance(@intCast(i), 0, 9);
+            for (0..2) |back| {
+                const turn = @floor(now) - @as(f64, @floatFromInt(back));
+                if (turn < 0) continue;
+                const n: u32 = @intFromFloat(@mod(turn, 1 << 24));
+                const place: u32 = @intCast(i);
+                const begun: f32 = @as(f32, @floatCast(now - turn)) * pause_seconds - chance(place, n, 1) * (pause_seconds - 0.6);
+                for (0..if (chance(place, n, 2) < 0.35) @as(u32, 2) else 1) |more| {
+                    const key = 16 * @as(u32, @intCast(more));
+                    const age = begun - 0.45 * @as(f32, @floatFromInt(more));
+                    if (age <= 0) continue;
+                    const fast = water * (26 + 6.5 * chance(place, n, 3 + key)) * @as(f32, if (more == 0) 1 else 0.92);
+                    const flies = @min(age, water * (0.75 + 0.2 * chance(place, n, 4 + key)));
+                    const since = age - flies;
+                    const thick = 1 - std.math.clamp((since - 0.7) / 1.5, 0, 1);
+                    if (thick == 0) continue;
+                    const stop = 0.2 / quick;
+                    const slows = @exp(-since / stop);
+                    const left = fast - 9.81 * flies;
+                    const away = 2 + 6 * chance(place, n, 5 + key);
+                    const top = flies * (fast - 4.905 * flies) + left * stop * (1 - slows);
+                    const wide = 0.6 + 0.09 * top + 3 * (1 - @exp(-2 * since));
+                    const out = 1 + away * flies + 12 * since + (away - 12) * stop * (1 - slows);
+                    const u = (@as(f32, @floatFromInt(i)) + chance(place, n, 6) + 0.1 * (chance(place, n, 7 + key) - 0.5)) / @as(f32, @floatFromInt(many));
+                    const a = std.math.degreesToRadians(c.from) - sweep * u;
+                    const foot = c.lip(u) - lands;
+                    const head = foot - size * out;
+                    const root = foot - size * (1 + 0.4 * (out - 1));
+                    own[living] = .{
+                        .head = .{ c.centre[0] + head * @cos(a), level + size * @max(top - wide, 0.5 * wide), c.centre[1] + head * @sin(a) },
+                        .wide = size * wide,
+                        .root = .{ c.centre[0] + root * @cos(a), level, c.centre[1] + root * @sin(a) },
+                        .thick = thick,
+                        .whole = @exp(-4 * since),
+                        .since_apart = since,
+                        .seed = 64 * chance(place, n, 8 + key),
+                    };
+                    living += 1;
+                }
+            }
+        }
+        return .{ all, many };
+    }
+
+    fn sight(c: Settings, level: f32, origin: f32, weft: [2]f32, eye: @Vector(3, f32), ray: [3]@Vector(3, f32), turns_by: f32) [2]f32 {
+        const margin_metres = 3.5;
+        const wide = std.math.atan(math.length(ray[0] + ray[1])) + @max(0.2, turns_by);
+        const from = std.math.degreesToRadians(c.from);
+        const sweep = std.math.degreesToRadians(c.sweep);
+        const every: f32 = 48;
+        var range = [2]f32{ weave.extent[0], 0 };
+        var cell: f32 = 0;
+        while (cell <= weave.extent[0]) : (cell += every) {
+            const a = origin - weave.begins(weft, cell) / c.radius;
+            const u = @mod(from - a, std.math.tau) / sweep;
+            const lip_at = c.lip(if (u > 0.5 + std.math.pi / sweep) 0 else u);
+            for (0..12) |k| {
+                const down = (c.crest - level) * @as(f32, @floatFromInt(k)) / 11;
+                const out = lip_at - c.speed * @sqrt(2 * down / 9.81);
+                const way = @Vector(3, f32){ c.centre[0] + out * @cos(a), c.crest - down, c.centre[1] + out * @sin(a) } - eye;
+                const far = math.length(way);
+                if (far > margin_metres and std.math.acos(std.math.clamp(math.dot(way, ray[2]) / far, -1, 1)) > wide + std.math.asin(margin_metres / far)) continue;
+                range = .{ @min(range[0], cell - every), @max(range[1], cell + every) };
+                break;
+            }
+        }
+        return range;
+    }
+
+    fn begins(c: Settings, eye: [2]f32, level: f32, seconds: f32) f32 {
+        const from = std.math.degreesToRadians(c.from);
+        const sweep = std.math.degreesToRadians(c.sweep);
+        const across = @as(f32, @floatFromInt(@import("liquid.zig").extent[0])) * @max(0.16, (c.crest - level) / 96, c.speed * seconds / 34) / c.radius;
+        var along = @mod(from - std.math.atan2(eye[1] - c.centre[1], eye[0] - c.centre[0]), std.math.tau);
+        if (along > (sweep + std.math.tau) / 2) along -= std.math.tau;
+        return from - std.math.clamp(along - 0.18, 0, @max(0, sweep - across));
+    }
+};
+
+test "the cells in sight are those before the eye" {
+    const c: Settings = .{ .centre = .{ 0, 0 }, .crest = 50, .radius = 150, .speed = 4 };
+    const eye = @Vector(3, f32){ 130, 45, 0 };
+    const origin = c.begins(.{ eye[0], eye[2] }, 0, try c.flight(0));
+    const weft = weave.spread(origin * c.radius, 0);
+    const on = c.sight(0, origin, weft, eye, View.init(.{ 16, 9 }, eye, eye - @Vector(3, f32){ 0, 0, 1 }, 1, 0.1).ray, 0);
+    const back = c.sight(0, origin, weft, eye, View.init(.{ 16, 9 }, eye, eye + @Vector(3, f32){ 0, 0, 1 }, 1, 0.1).ray, 0);
+    try std.testing.expect(on[0] > weft[1] and on[1] > on[0]);
+    try std.testing.expect(back[1] < weft[1] and back[1] > back[0]);
+    try std.testing.expectEqual([2]f32{ -48, weave.extent[0] + 48 }, c.sight(0, origin, weft, eye, View.init(.{ 16, 9 }, eye, eye - @Vector(3, f32){ 0, 0, 1 }, 1, 0.1).ray, std.math.pi));
+}
+
+test "a cascade lands inside the rim before opposing jets cross" {
+    const c: Settings = .{ .centre = .{ 0, 0 }, .crest = 19.62, .radius = 10, .speed = 4 };
+    try std.testing.expectApproxEqAbs(@as(f32, 2), try c.flight(0), 0.0001);
+    try std.testing.expectError(error.InvalidCascade, c.flight(20));
+    try std.testing.expectError(error.InvalidCascade, c.flight(-20));
+    try std.testing.expectError(error.InvalidCascade, c.flight(std.math.nan(f32)));
+}
+
+test "a bent lip goes through its steps, smoothly, and a straight one stays a circle" {
+    var c: Settings = .{ .centre = .{ 0, 0 }, .crest = 16, .radius = 50, .speed = 4 };
+    try std.testing.expectEqual(@as(f32, 50), c.lip(0.37));
+    c.bends[10] = 6;
+    c.bends[63] = -3;
+    try std.testing.expectApproxEqAbs(@as(f32, 56), c.lip(10.0 / 63.0), 0.001);
+    try std.testing.expectApproxEqAbs(@as(f32, 47), c.lip(1.2), 0.001);
+    try std.testing.expectApproxEqAbs(c.lip(9.999 / 63.0), c.lip(10.001 / 63.0), 0.01);
+    c.bends[3] = -49;
+    try std.testing.expectError(error.InvalidCascade, c.flight(0));
+}
+
+test "the simulated water starts before the viewer and stays on the rim" {
+    const c: Settings = .{ .centre = .{ 0, 0 }, .crest = 16, .radius = 136, .speed = 4.2, .from = 90, .sweep = 180 };
+    const seconds = try c.flight(-38);
+    const at = struct {
+        fn at(s: Settings, t: f32, degrees: f32) f32 {
+            const a = std.math.degreesToRadians(degrees);
+            return std.math.radiansToDegrees(s.begins(.{ @cos(a), @sin(a) }, -38, t));
+        }
+    }.at;
+    try std.testing.expectApproxEqAbs(@as(f32, 20 + 0.18 * std.math.deg_per_rad), at(c, seconds, 20), 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 90), at(c, seconds, 100), 0.01);
+    try std.testing.expect(at(c, seconds, -100) < 10 and at(c, seconds, -100) > -90);
+}
+
+const max_stretches = 128;
+const stretch_shots = 4;
+const pause_seconds = 3;
+comptime {
+    std.debug.assert(std.math.isPowerOfTwo(stretch_shots));
+}
+
+pub const Shot = extern struct {
+    head: [3]f32 = @splat(0),
+    wide: f32 = 0,
+    root: [3]f32 = @splat(0),
+    thick: f32 = 0,
+    whole: f32 = 0,
+    since_apart: f32 = 0,
+    seed: f32 = 0,
+    _pad: f32 = 0,
+};
+
+const chance = math.hash;
+
+test "what a fall shoots up begins at its foot, rises without a jump, stays below its lip and keeps no beat" {
+    try bagel.expectConstants("cascade.slang", @embedFile("cascade.slang"), .{.{ "STRETCH_SHOTS", stretch_shots }});
+    var c: Settings = .{ .centre = .{ 0, 0 }, .crest = 54, .radius = 130, .speed = 2, .flow = 2.6 };
+    var last = c.shots(0, 100)[0];
+    var births: [8]u32 = @splat(0);
+    for (1..960) |i| {
+        const seconds = 100 + @as(f64, @floatFromInt(i)) / 120;
+        const now, const many = c.shots(0, seconds);
+        try std.testing.expectEqual(@as(u32, 81), many);
+        for (now) |s| if (s.thick > 0) {
+            try std.testing.expect(s.head[1] + s.wide < 40 and s.head[1] > 0 and s.wide > 0.5);
+            const r = std.math.hypot(s.head[0], s.head[2]);
+            try std.testing.expect(r < 130 - c.speed * try c.flight(0) and r > 60);
+            const before = for (last) |l| {
+                if (l.seed == s.seed and l.thick > 0) break l;
+            } else {
+                births[(i * births.len) / 960] += 1;
+                try std.testing.expect(s.head[1] < 2);
+                continue;
+            };
+            try std.testing.expect(@abs(s.head[1] - before.head[1]) < 33.0 / 120.0);
+        };
+        for (last) |l| if (l.thick > 0.05) {
+            try std.testing.expect(for (now) |s| {
+                if (l.seed == s.seed and s.thick > 0) break true;
+            } else false);
+        };
+        last = now;
+    }
+    for (births) |n| try std.testing.expect(n > 12 and n < 60);
+    c.flow = 0.1;
+    var most: f32 = 0;
+    for (0..300) |i| for (c.shots(0, 100 + @as(f64, @floatFromInt(i)) / 30)[0]) |s| {
+        most = @max(most, s.head[1] + s.wide);
+    };
+    try std.testing.expect(most > 1 and most < 10);
+}
+
+pub const Uniform = extern struct {
+    rim: [4]f32,
+    pool: [4]f32,
+    sun: [4]f32,
+    grid: [4]f32,
+    arc: [4]f32,
+    foam: [4]f32,
+    clear: [4]f32,
+    weft: [4]f32,
+    weft_was: [2]f32,
+    shot_stretches: f32,
+    spray_quarter: f32,
+    bends: [64]f32,
+    turn: [4]f32,
+    was: [4][4]f32,
+    lap_weft: [2]f32,
+    lap_ends: f32,
+    lap_lasts: f32,
+    sight_counted: [2]f32,
+    sight_standing: [2]f32,
+    takes: f32,
+    take: f32,
+    cells_age: f32,
+    spray_beside: f32,
+};
+const turns = [8][2]f32{ .{ 0, 0 }, .{ 1, 1 }, .{ 1, 0 }, .{ 0, 1 }, .{ 0, 1 }, .{ 1, 0 }, .{ 1, 1 }, .{ 0, 0 } };
+fn sharers(dt: f32) u32 {
+    return @intFromFloat(std.math.clamp(@round(1 / (30 * dt)), 1, 4));
+}
+
+fn tiles(size: [2]u32, each: u32) u32 {
+    return ((size[0] + each - 1) / each + 7) / 8 * (((size[1] + each - 1) / each + 7) / 8);
+}
+
+test "a step of the parcels is shared by the frames that fit into it" {
+    for ([_]f32{ 0.05, 1.0 / 30.0, 1.0 / 60.0, 1.0 / 120.0, 1.0 / 500.0, 0 }, [_]u32{ 1, 1, 2, 4, 4, 4 }) |dt, n| try std.testing.expectEqual(n, sharers(dt));
+    try std.testing.expectEqual(4 * 3, tiles(.{ 63, 33 }, 2));
+}
+
+const bounces = 25;
+const particles = 65536;
+const cells = 128 * 40 * 128;
+const strip = 1024 * 288;
+const Groups = struct { drops: gpu.BindGroup, air: gpu.BindGroup, bounce: gpu.BindGroup, flow: gpu.BindGroup, grid: gpu.BindGroup, body: gpu.BindGroup, shine: gpu.BindGroup, settle: gpu.BindGroup, dims: gpu.BindGroup, mist: [2]gpu.BindGroup, haze: gpu.BindGroup, view: gpu.BindGroup, spray: gpu.BindGroup };
+
+pub const Cascade = struct {
+    liquid: ?Liquid = null,
+    origin: f32 = 0,
+    weave: ?weave.Weave = null,
+    weft: [2]f32 = undefined,
+    lap_weft: [2]f32 = undefined,
+    sight_counted: [2]f32 = undefined,
+    sight_standing: [2]f32 = undefined,
+    looked: @Vector(3, f32) = undefined,
+    lap_ends: f64 = 0,
+    lap_lasts: f32 = 0,
+    takes: u32 = 1,
+    take: u32 = 0,
+    next_take: u32 = 0,
+    cells_from: f64 = 0,
+    body: gpu.ComputePipeline,
+    shine: gpu.ComputePipeline = undefined,
+    bodies: ?[2]gpu.Texture = null,
+    each: u32 = 2,
+    beside: bool = false,
+    whole: [2]u32 = undefined,
+    kept: ?[2]gpu.Texture = null,
+    settle: gpu.ComputePipeline,
+    haze: gpu.ComputePipeline,
+    count: u32 = 0,
+    spectrum: [2]gpu.Texture,
+    transforms: [2]gpu.ComputePipeline,
+    fft_groups: [2]gpu.BindGroup,
+    uniform: gpu.Buffer,
+    shots: gpu.Buffer,
+    drops: gpu.Buffer,
+    deposits: gpu.Buffer,
+    air: [2]gpu.Texture,
+    projection: flow.Projection,
+    river: [2]gpu.Texture,
+    light: gpu.Texture,
+    glow: [2]gpu.Texture,
+    bounce: gpu.ComputePipeline,
+    clamp: gpu.Sampler,
+    particles_step: gpu.ComputePipeline,
+    air_step: gpu.ComputePipeline,
+    flow_step: gpu.ComputePipeline,
+    grid: gpu.RenderPipeline,
+    dims: gpu.Texture,
+    heaps: gpu.Texture,
+    thicken: gpu.ComputePipeline,
+    mist: gpu.ComputePipeline,
+    view: gpu.RenderPipeline,
+    spray: gpu.RenderPipeline,
+    fog: ?[6]gpu.Texture = null,
+    groups: [2]Groups = undefined,
+    side: u1 = 0,
+    fresh: bool = true,
+    last: f64 = 0,
+
+    pub fn init(d: *gpu.Device, allocator: std.mem.Allocator) !Cascade {
+        const volume: gpu.TextureDesc = .{ .width = 128, .height = 40, .layers = 128, .dimension = .@"3d", .format = .rgba16_float, .usage = .{ .sampled = true, .storage = true } };
+        const film: gpu.TextureDesc = .{ .width = 1024, .height = 288, .format = .rgba16_float, .usage = .{ .sampled = true, .storage = true } };
+        var desc: gpu.RenderPipelineDesc = .{
+            .module = try d.createShaderModule(@embedFile("shaders/cascadegrid")),
+            .vertex_entry = "vs_main",
+            .fragment_entry = "fs_main",
+            .color_format = .rg16_float,
+            .depth = .{ .compare = .greater, .write = true },
+            .cull_mode = .none,
+            .bindings = &.{ .uniform, .uniform, .texture, .sampler, .texture, .sampler, .texture },
+        };
+        const grid = try d.createRenderPipeline(desc);
+        desc.module = try d.createShaderModule(@embedFile("shaders/cascadeview"));
+        desc.color_format = .rgba16_float;
+        desc.depth = .{ .compare = .always, .write = true };
+        desc.bindings = &.{ .uniform, .uniform, .texture, .sampler, .texture, .sampler, .texture, .texture, .texture, .texture, .texture, .texture, .texture, .texture, .texture, .texture, .texture, .uniform, .texture, .sampler };
+        const view = try d.createRenderPipeline(desc);
+        desc.module = try d.createShaderModule(@embedFile("shaders/cascadespray"));
+        desc.depth = null;
+        desc.blend = .over;
+        desc.bindings = &.{ .uniform, .uniform, .storage, .texture, .texture, .sampler, .texture };
+        const uniform = try d.createBuffer(.{ .size = @sizeOf(Uniform), .usage = .{ .uniform = true, .copy_dst = true } });
+        const air = [2]gpu.Texture{ try d.createTexture(volume), try d.createTexture(volume) };
+        const light = try d.createTexture(volume);
+        const heaps = try d.createTexture(.{ .width = clouds.heap_size[0], .height = clouds.heap_size[1], .format = .rgba8_unorm, .usage = .{ .sampled = true, .copy_dst = true } });
+        const texels = try clouds.heaps(allocator);
+        defer allocator.free(texels);
+        d.writeTexture(heaps, 0, 0, texels);
+        var finer = volume;
+        finer.width *= 2;
+        finer.height *= 2;
+        finer.layers *= 2;
+        const modes: gpu.TextureDesc = .{ .width = 128, .height = 128, .format = .rgba16_float, .usage = .{ .sampled = true, .storage = true } };
+        const spectrum = [2]gpu.Texture{ try d.createTexture(modes), try d.createTexture(modes) };
+        const rows = try compute(d, @embedFile("shaders/cascadefft"), &.{ .uniform, .image }, &.{});
+        const columns = try compute(d, @embedFile("shaders/cascadefft_column"), &.{ .uniform, .texture, .image }, &.{});
+        return .{
+            .mist = try compute(d, @embedFile("shaders/cascademist"), &.{ .uniform, .uniform, .texture, .sampler, .texture, .texture, .texture, .texture, .texture, .image, .image, .storage, .texture, .texture }, &.{ .uniform, .texture, .sampler }),
+            .thicken = try compute(d, @embedFile("shaders/cascademist_dims"), &.{ .uniform, .uniform, .texture, .sampler, .texture, .texture, .texture, .texture, .texture, .image, .image, .storage, .image, .texture }, &.{ .uniform, .texture, .sampler }),
+            .body = try compute(d, @embedFile("shaders/cascadevolume"), &.{ .uniform, .uniform, .texture, .sampler, .texture, .sampler, .texture, .texture, .texture, .texture, .image, .image, .texture }, &.{ .uniform, .texture, .sampler }),
+            .settle = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/cascadesettle")), .entry = "cs_main", .workgroup_size = 256, .bindings = &.{ .uniform, .uniform, .texture, .texture, .texture, .sampler, .image, .image } }),
+            .haze = try d.createComputePipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/cascadesettle_haze")), .entry = "cs_main", .workgroup_size = 256, .bindings = &.{ .uniform, .uniform, .texture, .texture, .texture, .sampler, .image, .image } }),
+            .light = light,
+            .dims = try d.createTexture(finer),
+            .heaps = heaps,
+            .glow = .{ try d.createTexture(volume), try d.createTexture(volume) },
+            .bounce = try compute(d, @embedFile("shaders/cascadebounce"), &.{ .uniform, .texture, .texture, .sampler, .image }, &.{}),
+            .spectrum = spectrum,
+            .transforms = .{ rows, columns },
+            .fft_groups = .{ try d.createBindGroup(rows, &.{ .{ .buffer = uniform }, .{ .texture = spectrum[0] } }), try d.createBindGroup(columns, &.{ .{ .buffer = uniform }, .{ .texture = spectrum[0] }, .{ .texture = spectrum[1] } }) },
+            .uniform = uniform,
+            .shots = try d.createBuffer(.{ .size = max_stretches * stretch_shots * @sizeOf(Shot), .usage = .{ .storage = true, .copy_dst = true } }),
+            .projection = try .init(d, uniform, air[1], air[0], cells, .{ @embedFile("shaders/cascadepress_first"), @embedFile("shaders/cascadepress"), @embedFile("shaders/cascadepress_turn"), @embedFile("shaders/cascadepress_last") }),
+            .drops = try d.createBuffer(.{ .size = particles * 32, .usage = .{ .storage = true } }),
+            .deposits = try d.createBuffer(.{ .size = (cells * 5 + 128 * 64) * 4, .usage = .{ .storage = true } }),
+            .air = air,
+            .river = .{ try d.createTexture(film), try d.createTexture(film) },
+            .clamp = try d.createSampler(.{ .address_mode = .clamp_to_edge }),
+            .particles_step = try compute(d, @embedFile("shaders/cascadedrops"), &.{ .uniform, .uniform, .texture, .sampler, .texture, .storage, .storage, .texture }, &.{}),
+            .air_step = try compute(d, @embedFile("shaders/cascadeair"), &.{ .uniform, .texture, .sampler, .texture, .sampler, .storage, .image, .image, .storage }, &.{}),
+            .flow_step = try compute(d, @embedFile("shaders/cascadeflow"), &.{ .uniform, .texture, .sampler, .texture, .sampler, .texture, .storage, .image, .texture }, &.{}),
+            .grid = grid,
+            .view = view,
+            .spray = try d.createRenderPipeline(desc),
+        };
+    }
+
+    pub fn forget(self: *Cascade, d: *gpu.Device) void {
+        if (self.fog) |fog| for (fog) |x| d.destroyTexture(x);
+        self.fog = null;
+        if (self.bodies) |bodies| for (bodies) |t| d.destroyTexture(t);
+        self.bodies = null;
+        if (self.kept) |kept| for (kept) |t| d.destroyTexture(t);
+        self.kept = null;
+    }
+
+    pub fn deinit(self: *Cascade, d: *gpu.Device) void {
+        self.forget(d);
+        if (self.liquid) |*l| l.deinit(d);
+        if (self.weave) |*w| w.deinit(d);
+        for (self.air ++ self.river ++ self.spectrum ++ self.glow ++ .{ self.light, self.dims, self.heaps }) |t| d.destroyTexture(t);
+        for ([_]gpu.Buffer{ self.uniform, self.shots, self.drops, self.deposits, self.projection.buffer }) |b| d.destroyBuffer(b);
+    }
+
+    pub fn advance(self: *Cascade, s: *const Stage, c: Settings, sea: *const Sea, sky: bagel.Tables, scene: gpu.Texture, depth: gpu.Texture, t: Sea.Target) !void {
+        const d = s.device;
+        const frame = s.frame;
+        const eye = s.view.lod.eye;
+        const ray = s.view.ray;
+        const size = s.size;
+        const level = sea.settings.level;
+        const wind = sea.settings.wind();
+        const seconds = s.environment.seconds;
+        const sun = s.environment.sunDirection();
+        const anew = self.fog == null;
+        if (anew) {
+            const half: gpu.TextureDesc = .{ .width = (size[0] + 1) / 2, .height = (size[1] + 1) / 2, .format = .rgba16_float, .usage = .{ .sampled = true, .storage = true, .copy_src = true } };
+            var fog: [6]gpu.Texture = undefined;
+            for (&fog, 0..) |*x, i| {
+                errdefer for (fog[0..i]) |y| d.destroyTexture(y);
+                x.* = try d.createTexture(half);
+            }
+            errdefer for (fog) |x| d.destroyTexture(x);
+            const whole: gpu.TextureDesc = .{ .width = size[0], .height = size[1], .format = .rgba16_float, .usage = .{ .sampled = true, .storage = true } };
+            const body = try d.createTexture(if (c.parcels > 0 or self.weave != null) whole else half);
+            errdefer d.destroyTexture(body);
+            const far = try d.createTexture(if (c.parcels > 0 or self.weave != null) whole else half);
+            errdefer d.destroyTexture(far);
+            var kept: [2]gpu.Texture = undefined;
+            kept[0] = try d.createTexture(whole);
+            errdefer d.destroyTexture(kept[0]);
+            kept[1] = try d.createTexture(whole);
+            errdefer d.destroyTexture(kept[1]);
+            const R = gpu.Resource;
+            const u = R{ .buffer = self.uniform };
+            const v = R{ .buffer = s.uniform };
+            const noise = [_]R{ .{ .texture = sea.speckle }, .{ .sampler = sea.bands_sampler } };
+            if (self.liquid == null) self.liquid = try .init(d, self.uniform, self.river, self.clamp, noise, self.deposits);
+            const liquid = R{ .texture = self.liquid.?.after };
+            if (c.parcels > 0 and self.weave == null) {
+                self.weave = try .init(d, c.parcels, self.uniform, self.clamp, noise);
+                self.body = try compute(d, @embedFile("shaders/cascadevolume_parcels"), &.{ .uniform, .uniform, .texture, .sampler, .texture, .sampler, .texture, .texture, .texture, .texture, .image, .image, .texture, .texture, .texture, .texture, .texture }, &.{ .uniform, .texture, .sampler });
+                self.shine = try compute(d, @embedFile("shaders/cascadevolume_shine"), &.{ .uniform, .uniform, .texture, .sampler, .texture, .sampler, .texture, .texture, .texture, .texture, .image, .image, .texture, .texture, .texture, .image, .image }, &.{ .uniform, .texture, .sampler });
+            }
+            const waves = R{ .texture = self.spectrum[1] };
+            const linear = R{ .sampler = self.clamp };
+            const deposits = R{ .buffer = self.deposits };
+            const drops = R{ .buffer = self.drops };
+            const shots = R{ .buffer = self.shots };
+            const lit = R{ .texture = self.light };
+            const dims = R{ .texture = self.dims };
+            const heaps = R{ .texture = self.heaps };
+            const seen = [_]R{ .{ .texture = depth }, .{ .texture = t.grid } };
+            const fallen = [_]R{ .{ .texture = body }, .{ .texture = far } };
+            const lights = sky.resources();
+            for (&self.groups, 0..) |*g, i| {
+                const old = R{ .texture = self.river[1 - i] };
+                const air = R{ .texture = self.air[0] };
+                const now = R{ .texture = self.air[1] };
+                const field = [_]R{ v, u, .{ .texture = self.river[i] }, linear } ++ noise;
+                const marched = [_]R{ v, u, liquid, linear } ++ noise ++ .{R{ .texture = self.river[i] }} ++ seen ++ .{lit} ++ fallen ++ .{heaps};
+                g.* = .{
+                    .drops = try d.createBindGroup(self.particles_step, &.{ v, u, old, linear, air, drops, deposits, liquid }),
+                    .air = try d.createBindGroup(self.air_step, &([_]R{ u, air, linear } ++ noise ++ .{ deposits, now, lit, shots })),
+                    .bounce = try d.createBindGroup(self.bounce, &.{ u, lit, .{ .texture = self.glow[1 - i] }, linear, .{ .texture = self.glow[i] } }),
+                    .flow = try d.createBindGroup(self.flow_step, &([_]R{ u, old, linear } ++ noise ++ .{ air, deposits, R{ .texture = self.river[i] }, waves })),
+                    .grid = try d.createBindGroup(self.grid, &(field ++ .{waves})),
+                    .shine = if (self.weave) |w| try d.createBindGroup(self.shine, &(marched ++ .{ R{ .texture = w.cloth }, R{ .texture = w.veer }, R{ .texture = w.dims[0] }, R{ .texture = w.dims[1] } } ++ lights)) else undefined,
+                    .body = if (self.weave) |w| try d.createBindGroup(self.body, &(marched ++ .{ R{ .texture = w.cloth }, R{ .texture = w.veer }, R{ .texture = w.dims[0] }, R{ .texture = w.dims[1] } } ++ lights)) else try d.createBindGroup(self.body, &(marched ++ lights)),
+                    .settle = try d.createBindGroup(self.settle, &([_]R{ v, u } ++ fallen ++ .{ R{ .texture = kept[1 - i] }, linear, R{ .texture = kept[i] }, R{ .texture = fog[5] } })),
+                    .haze = try d.createBindGroup(self.haze, &.{ v, u, .{ .texture = fog[0] }, .{ .texture = fog[1] }, .{ .texture = fog[3 - i] }, linear, .{ .texture = fog[2 + i] }, .{ .texture = fog[4] } }),
+                    .dims = try d.createBindGroup(self.thicken, &([_]R{ v, u, lit, linear, R{ .texture = depth } } ++ fallen ++ .{ R{ .texture = self.glow[i] }, air, R{ .texture = fog[0] }, R{ .texture = fog[1] }, shots, dims, heaps } ++ lights)),
+                    .mist = .{
+                        try d.createBindGroup(self.mist, &([_]R{ v, u, lit, linear, R{ .texture = depth } } ++ fallen ++ .{ R{ .texture = self.glow[i] }, air, R{ .texture = fog[0] }, R{ .texture = fog[1] }, shots, dims, heaps } ++ lights)),
+                        try d.createBindGroup(self.mist, &([_]R{ v, u, lit, linear, R{ .texture = depth } } ++ @as([2]R, @splat(.{ .texture = fog[5] })) ++ .{ R{ .texture = self.glow[i] }, air, R{ .texture = fog[0] }, R{ .texture = fog[1] }, shots, dims, heaps } ++ lights)),
+                    },
+                    .view = try d.createBindGroup(self.view, &(field ++ seen ++ .{ R{ .texture = t.moved }, R{ .texture = scene }, R{ .texture = fog[2 + i] }, R{ .texture = kept[i] }, R{ .texture = far }, R{ .texture = fog[4] }, waves, air, lit } ++ lights)),
+                    .spray = try d.createBindGroup(self.spray, &.{ v, u, drops, .{ .texture = t.depth }, lit, linear, .{ .texture = fog[2 + i] } }),
+                };
+            }
+            self.fog = fog;
+            self.bodies = .{ body, far };
+            self.kept = kept;
+            self.whole = size;
+        }
+        const across = std.math.clamp((size[0] + 31) / 32, 32, 128);
+        d.writeBuffer(sea.args, 0, std.mem.asBytes(&[5]u32{ 6 * 16 * 16, across * 10, 0, 0, 0 }));
+        const reset = self.fresh or seconds < self.last or seconds - self.last > 0.25;
+        const dt: f32 = if (reset) 0.05 else @floatCast(std.math.clamp(seconds - self.last, 0, 0.05));
+        const flight = try c.flight(level);
+        if (reset) self.origin = c.begins(.{ eye[0], eye[2] }, level, flight);
+        const from = [2]f32{ eye[0] - c.centre[0], eye[2] - c.centre[1] };
+        const aside = self.origin - std.math.atan2(from[1], from[0]);
+        const weft = weave.spread((aside - std.math.tau * @round(aside / std.math.tau)) * c.radius, (ray[2][0] * from[1] - ray[2][2] * from[0]) / @max(1e-3, std.math.hypot(from[0], from[1])));
+        if (reset) self.weft = weft;
+        self.take = if (reset) 0 else self.next_take;
+        const shared = self.takes > 1;
+        if (self.take == 0) {
+            if (shared and !reset) {
+                self.weft = self.lap_weft;
+                self.sight_standing = self.sight_counted;
+                self.cells_from = self.lap_ends;
+            }
+            self.takes = if (reset or self.weave == null) 1 else sharers(dt);
+            if (reset) self.cells_from = seconds - dt;
+            self.lap_ends = @max(self.cells_from, seconds + @as(f64, dt) * @as(f64, @floatFromInt(self.takes - 1)));
+            self.lap_lasts = @floatCast(@min(self.lap_ends - self.cells_from, 0.05));
+            self.lap_weft = weft;
+            const turned: f32 = if (reset) 0 else std.math.acos(std.math.clamp(math.dot(ray[2], self.looked), -1, 1));
+            self.looked = ray[2];
+            self.sight_counted = c.sight(level, self.origin, weft, eye, ray, 2 * turned);
+        }
+        const take = self.take;
+        const was = self.weft;
+        if (self.takes == 1) {
+            self.weft = self.lap_weft;
+            self.sight_standing = self.sight_counted;
+            self.cells_from = self.lap_ends;
+        }
+        self.next_take = (take + 1) % self.takes;
+        self.beside = shared and self.takes > 1 and !anew and !reset;
+        self.each = if (self.weave == null or self.takes > 1) 2 else 1;
+        var shots, const many = c.shots(level, seconds);
+        for (&shots) |*shot| shot.head[1] += 6 * (c.crest - level) / 54 * (1 - @exp(-shot.since_apart / 1.2));
+        const u: Uniform = .{
+            .rim = c.centre ++ .{ c.radius, c.crest },
+            .pool = .{ level, c.speed, @floatCast(@mod(seconds, 4096)), dt },
+            .sun = .{ sun[0], sun[1], sun[2], if (reset) 1 else 0 },
+            .grid = .{ @floatFromInt(across), flight, @max(1, (c.radius + std.mem.max(f32, &c.bends)) / 58, (c.crest - level + 6) / 36), self.origin },
+            .arc = .{ std.math.degreesToRadians(c.from), std.math.degreesToRadians(c.sweep) } ++ wind,
+            .foam = c.foam ++ .{c.flow},
+            .clear = c.clear ++ .{@as(f32, if (c.heads) 1 else 0)},
+            .weft = .{ self.weft[0], self.weft[1], @floatFromInt(if (self.weave) |w| w.count else 0), @floatFromInt(self.each) },
+            .weft_was = was,
+            .shot_stretches = @floatFromInt(many),
+            .spray_quarter = @floatFromInt(self.count % 4),
+            .bends = c.bends,
+            .turn = (if (self.each == 1) turns[0] else turns[if (self.takes > 1) self.count % 8 else self.count % 4]) ++ s.jitter,
+            .was = if (reset or anew) @splat(@splat(0)) else if (s.last) |last| @bitCast(last) else @splat(@splat(0)),
+            .lap_weft = self.lap_weft,
+            .lap_ends = @floatCast(@mod(self.lap_ends, 4096)),
+            .lap_lasts = self.lap_lasts,
+            .sight_counted = self.sight_counted,
+            .sight_standing = self.sight_standing,
+            .takes = @floatFromInt(self.takes),
+            .take = @floatFromInt(take),
+            .cells_age = @floatCast(std.math.clamp(seconds - self.cells_from, 0, 0.05)),
+            .spray_beside = if (self.beside) 1 else 0,
+        };
+        self.count +%= 1;
+        d.writeBuffer(self.uniform, 0, std.mem.asBytes(&u));
+        d.writeBuffer(self.shots, 0, std.mem.asBytes(&shots));
+        self.last = seconds;
+        self.fresh = false;
+        self.side ^= 1;
+        const g = self.groups[self.side];
+        for (self.transforms, self.fft_groups) |pipeline, group| flow.run(frame, s.passes, "river FFT", pipeline, group, 128);
+        const last = self.takes - 1;
+        if (take == last) self.liquid.?.step(d, s.passes, frame, self.side, reset);
+        if (self.weave) |*w| if (self.takes == 1) w.step(s.passes, frame, if (reset) @intFromFloat(@ceil(1.2 * flight / dt)) else null) else if (take == 0) w.fold(s.passes, frame, shared);
+        if (self.weave != null and take == 0) flow.run(frame, s.passes, "falls shine", self.shine, g.shine, weave.wide_cells / 64);
+        flow.run(frame, s.passes, "falls spray", self.particles_step, g.drops, particles / 64);
+        if (take == @min(1, last)) flow.run(frame, s.passes, "falls impact", self.air_step, g.air, cells / 64);
+        const times: u32 = if (reset) bounces else 1;
+        for (1..times + 1) |i| flow.run(frame, s.passes, "falls glow", self.bounce, self.groups[self.side ^ @as(u1, @truncate(times - i))].bounce, cells / 64);
+        if (take == @min(2, last)) self.projection.draw(frame, s.passes, cells, "falls pressure");
+        flow.run(frame, s.passes, "falls shade", self.thicken, g.dims, 8 * cells / 64 / self.takes);
+        flow.run(frame, s.passes, "falls flow", self.flow_step, g.flow, strip / 64);
+    }
+
+    pub fn draw(self: *const Cascade, s: *const Stage, sea: *const Sea, colour: gpu.Texture, t: Sea.Target) void {
+        const g = self.groups[self.side];
+        const frame = s.frame;
+        s.passes.label("falls grid");
+        var grid = frame.beginRenderPass(.{ .color = .{ .texture = t.moved }, .depth = .{ .texture = t.grid } });
+        grid.setPipeline(self.grid);
+        grid.setBindGroup(g.grid);
+        grid.setIndexBuffer(sea.indices);
+        grid.drawIndexedIndirect(sea.args, 0);
+        grid.end();
+        var pass = frame.beginComputePass();
+        s.passes.label("falling water");
+        const spray_lots = tiles(self.whole, if (self.takes > 1) 4 else 2);
+        if (self.beside) {
+            pass.setPipeline(self.mist);
+            pass.setBindGroup(g.mist[1]);
+            pass.dispatch(spray_lots);
+        }
+        pass.setPipeline(self.body);
+        pass.setBindGroup(g.body);
+        pass.dispatch(tiles(self.whole, self.each));
+        if (self.takes > 1) self.weave.?.share(&pass, self.take, self.takes);
+        pass.end();
+        flow.run(frame, s.passes, "falls settle", self.settle, g.settle, (self.whole[0] * self.whole[1] + 255) / 256);
+        if (!self.beside) flow.run(frame, s.passes, "falls mist", self.mist, g.mist[0], spray_lots);
+        flow.run(frame, s.passes, "falls settle", self.haze, g.haze, ((self.whole[0] + 1) / 2 * ((self.whole[1] + 1) / 2) + 255) / 256);
+        s.passes.label("falls optics");
+        var view = frame.beginRenderPass(.{ .color = .{ .texture = colour }, .depth = .{ .texture = t.depth } });
+        view.setPipeline(self.view);
+        view.setBindGroup(g.view);
+        view.draw(3, 1);
+        view.end();
+        s.passes.label("falls drops");
+        var spray = frame.beginRenderPass(.{ .color = .{ .texture = colour, .load = .load } });
+        spray.setPipeline(self.spray);
+        spray.setBindGroup(g.spray);
+        spray.draw(3 * particles, 1);
+        spray.end();
+    }
+};
+
+test "layouts match slangc's reflection" {
+    inline for (.{ "metal", "spirv", "wgsl" }) |kind| {
+        const reflection = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, @embedFile("reflection/cascadeflow/" ++ kind), .{});
+        defer reflection.deinit();
+        try bagel.expectLayout(Uniform, reflection.value, "b");
+    }
+}

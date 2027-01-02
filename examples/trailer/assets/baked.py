@@ -1,5 +1,3 @@
-"""For Blender: parts with materials whose worn edges, dust in the corners, grain and scratches are baked into one set of pictures and
-written as a model. Shapes as gear.py has them: metres, x to the rider's left, facing -y, z up."""
 import os
 import bmesh
 import bpy
@@ -7,7 +5,6 @@ import numpy as np
 
 unit = lambda v: np.asarray(v, float) / np.linalg.norm(v)
 THINGS, WAYS = [], {}
-# Fine scratches, white on black (decal.py).
 SCRATCH = ''
 
 
@@ -23,9 +20,6 @@ def picture(path):
 
 
 def stuff(name, colour, metal=0.0, rough=0.5, wear=None, worn=0.5, dust=0.25, grain=(900, 0.00004), lumps=(60, 0.0), scratch=0.3, image=None, round=0.0006, speckle=0.0, ink=None, relief=0.0, weave=0.0):
-    """A material: `wear` the (colour, metal, roughness) bared at its edges and in its scratches, `worn` how far; `dust` in its corners and lying on it;
-    `grain` and `lumps` a (size per metre, depth) of relief; `image` laid by the parts' own places in it, raised where it is bright by `relief`, `ink` over that by those in the layer `ink`;
-    `weave` threads to the picture's width."""
     if name in bpy.data.materials: return bpy.data.materials[name]
     m = bpy.data.materials.new(name); m.use_nodes = True; t = m.node_tree; t.nodes.clear(); link = t.links.new
     def node(kind, inputs={}, **props):
@@ -45,7 +39,6 @@ def stuff(name, colour, metal=0.0, rough=0.5, wear=None, worn=0.5, dust=0.25, gr
         return n.outputs[2]
     at = node('TexCoord').outputs['Object']; noise = lambda s, d=4, r=0.6: node('TexNoise', {'Vector': at, 'Scale': s, 'Detail': d, 'Roughness': r}).outputs[0]
     geo = node('NewGeometry'); even = node('Bevel', {'Radius': round}, samples=6).outputs[0]; broad = node('Bevel', {'Radius': 0.0022}, samples=8).outputs[0]
-    # Where the wide rounding leaves the surface's own way there is an edge; outer ones and corners are told apart by what lies about them.
     bend = do('SUBTRACT', 1.0, node('VectorMath', {0: broad, 1: geo.outputs['Normal']}, operation='DOT_PRODUCT').outputs['Value'])
     out = node('AmbientOcclusion', {'Distance': 0.004}, samples=8, inside=True).outputs[1]; near = node('AmbientOcclusion', {'Distance': 0.016}, samples=12).outputs[1]
     blot = noise(45, 6, 0.65); fine = noise(420, 3); edge = do('MULTIPLY', ramp(bend, 0.015, 0.14), ramp(near, 0.55, 0.85)); edge = ramp(do('ADD', edge, do('MULTIPLY', do('SUBTRACT', blot, 0.5), 1.5)), 1.05 - 0.75 * worn, 1.35 - 0.75 * worn)
@@ -56,7 +49,6 @@ def stuff(name, colour, metal=0.0, rough=0.5, wear=None, worn=0.5, dust=0.25, gr
     if wear:
         gone = do('MAXIMUM', edge, do('MULTIPLY', line, 1.0)); base = mix(gone, base, wear[0]); me = do('ADD', metal, do('MULTIPLY', gone, wear[1] - metal)); ro = do('ADD', ro, do('MULTIPLY', gone, wear[2] - rough))
     if speckle: base = mix(do('MULTIPLY', ramp(noise(2600, 2), 0.56, 0.66), speckle), base, (0.25, 0.25, 0.26))
-    # Dust in the corners, and thinly wherever it can lie.
     lies = node('SeparateXYZ', {0: geo.outputs['Normal']}).outputs[2]; soil = do('ADD', do('MULTIPLY', ramp(near, 0.75, 0.25), 1.1), do('MULTIPLY', ramp(lies, 0.2, 1.0), 0.32)); soil = do('MULTIPLY', soil, ramp(do('ADD', blot, do('MULTIPLY', fine, 0.35)), 0.45, 0.85)); soil = do('MINIMUM', do('MULTIPLY', soil, 1.1 * dust), 0.85)
     base = mix(soil, base, (0.27, 0.145, 0.075)); ro = do('ADD', ro, do('MULTIPLY', soil, 0.95 - rough)); me = do('MULTIPLY', me, do('SUBTRACT', 1.0, soil))
     orm = node('CombineXYZ', {0: 0.0, 1: do('MINIMUM', do('MAXIMUM', ro, 0.045), 1.0), 2: me}).outputs[0]
@@ -80,9 +72,6 @@ def block(pieces, outward=True, weld=False, uvs={}):
 
 
 def add(material, pieces, bevel=0.0, subdivide=0, cast=0.0, even=2, thick=0.0, flat=False, art=None, segments=3, angle=0.6, both=False, fewer=0.0, hole=None, weld=False, uvs={}):
-    """(points, faces) pairs as one part. `cast` melts them together on a grid that wide, their inner corners rounded `even` times over; `art(p, n)` is where
-    points lie in the material's picture; `both` adds the mirror image; `hole` is cut out of it; `uvs` gives layers of places, a pair for every
-    corner of every face, that go through all this."""
     o = block(pieces, not thick and not uvs, weld, uvs); cutter = block(hole) if hole else None
     mod = lambda kind, **k: [setattr(q, a, v) for q in [o.modifiers.new(kind, kind)] for a, v in k.items()]
     if cast: mod('REMESH', mode='VOXEL', voxel_size=cast, use_smooth_shade=True); mod('SMOOTH', iterations=even, factor=0.5); mod('DECIMATE', decimate_type='COLLAPSE', ratio=fewer or 0.35)
@@ -106,7 +95,6 @@ def merged():
 
 
 def bake(path, size=4096, margin=5, shot=None):
-    """Everything added so far as one model with its three pictures at `path`, an .npz for `glb.py`."""
     o = merged(); m = o.data; own = m.uv_layers.new(name='own'); m.uv_layers.active = own; print(os.path.basename(path), len(m.loops) // 3, 'corners/3', flush=True)
     bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.mesh.select_all(action='SELECT'); bpy.ops.mesh.quads_convert_to_tris(); bpy.ops.uv.smart_project(angle_limit=1.15, island_margin=1.5 / size, margin_method='ADD', rotate_method='AXIS_ALIGNED'); bpy.ops.object.mode_set(mode='OBJECT'); own = m.uv_layers['own']
     used = np.empty(len(m.loops) * 2, np.float32); own.data.foreach_get('uv', used); used = used.reshape(-1, 2); a, b = used[::3], used[1::3]; c = used[2::3]; print('  filled %.2f' % (0.5 * np.abs((b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0])).sum()), flush=True)

@@ -28,8 +28,11 @@ A field is one number for each texel, so anything that looks at one texel at a t
 | `noise` | Smooth random bumps, mean 0 and spread 1. Unequal sizes make streaks and fibres; `octaves` add finer layers. |
 | `cells` | Irregular pieces, as plates, stones or cracked mud: `inside`, 0 on the border and about 1 in the middle, and a random number and a slope for each. |
 | `tiles` | Bricks, planks, slabs, with each row shifted or not, in herringbone or as hexagons: metres to the `edge`, and the same random number and slope. |
+| `joints` | Rock broken along straight cracks, of which the younger end at the older: metres to the nearest `edge`, how far it is `open`, and how far each block stands `out`. |
 | `weave` | Threads over and under each other: linen, denim, baskets. |
-| `scatter` | Strews leaves, pebbles or scratches: calls a `draw` of yours for every texel under each. |
+| `scatter` | Strews leaves, pebbles or scratches, everywhere or where a field lets them: calls a `draw` of yours for every texel under each. |
+| `patches` | Patches of many sizes with gaps between them, or the larger lying on the smaller: stones in a bed, blots, puddles. Metres `inside`, a random number, and where in it a texel lies. |
+| `Pile` | Lets stones and meshes, such as bent leaves, fall one after another: each looks for a low place, leans, and hides what it lies on. You paint them afterwards, from the point `on` the piece that each texel shows. `Solid` puts the same stone in a mesh, whole and undercut. |
 | `bend` | Pushes a pattern about, so that straight lines wander. |
 | `blur` | A field less its blur is what stands out or lies deep: where edges wear and dirt gathers. |
 | `openness` | How much sky each texel sees, less in cracks: for dirt, moss and darker depths. |
@@ -38,6 +41,7 @@ A field is one number for each texel, so anything that looks at one texel at a t
 | `drip` | Runs a field down the tile, as rust and water do. |
 | `sample` | A field between its texels, for a mesh shaped by a material's height. |
 | `layer` | One material over another by a mask; either can be another file's. |
+| `crust`, `crumbs`, `moss` | Grow lichens, as skins or in crumbs and heaps, or cushions of moss on a surface that is there: rock, bark, roofs, soil. |
 
 `smooth`, `mix`, `lerp`, `ramp` and `shade` are the usual helpers for one texel. A surface can also have `metal` (1 where it is bare metal) and `opacity` (cut out below a half, for leaves and wire).
 
@@ -61,8 +65,10 @@ const bark = bagel.makeMaterial(b, b.path("materials/oak_bark.zig"), 2048);
 
 A tile for the ground is square, and has no finish there. A tool of the game's own can make meshes for materials too, with `material.Mesh`, paint one without seams by the noise of `material.space`, and run a recipe to shape one by its height: `bagel.materialModule`, and [examples/materials/tools/shapes.zig](../examples/materials/tools/shapes.zig).
 
+For machines, `material.machine` ([tools/material/machine.zig](../tools/material/machine.zig)) has the parts: `turned` spins an outline about an axis, its corners truly rounded, and `plate`, `bolt` and `bolts` lay panels, blankets, brackets and rows of screws on a flat side or on what was turned. `lever` is a tapered blade along a curve (brake levers, pedals, cranks), and `curve` gives the points of a hose or a cable for `Mesh.tube`. A thing is a list of such calls, as the spacecraft in [examples/trailer/tools/craft.zig](../examples/trailer/tools/craft.zig).
+
 ## What it does not do
 
-Height shapes a mesh when it is made, not as it is drawn. Nothing in a material moves or changes as the game runs, but for its finish. A material is made in seconds, on one core, when it or the kit has changed.
+Height shapes a mesh when it is made, not as it is drawn; `Surface.shaped` then keeps out of the normal map what the mesh already shows. Nothing in a material moves or changes as the game runs, but for its finish. A material is made in seconds, on one core, when it or the kit has changed.
 
 [examples/materials](../examples/materials/README.md) shows a material in the engine's light, beside a scan if you have one.

@@ -1,11 +1,3 @@
-//! The cloud layer's map, which src/render/sky.zig writes once below the haze in the sky's table texture (air.slang's
-//! CLOUD_ROW): `texels` a side over `tile` metres, with a texel of the tile's far side around it so that linear filtering
-//! wraps. Red is the clouds' shape, tiling fractal gradient noise, warped, remapped so that every value from 0 to 1 is equally
-//! common: `Weather.cloud_cover` is then the share covered, and `Weather.cloudMean` averages over values alone. Green is
-//! finer noise of the same kind, which shaders/sky.slang reads at a smaller scale to wear the clouds' edges.
-//! Blue and alpha hold the slices of a tiling volume of billows for the cloud volume, `billow_slices` cells of
-//! `billow_side` texels and a gutter: alpha is the slice above blue's, so one filtered read interpolates all three axes.
-
 const std = @import("std");
 
 pub const tile = 12000;
@@ -16,7 +8,6 @@ pub const billow_slices = 36;
 const billow_cell = billow_side + 2;
 const billow_columns = 6;
 
-/// `rgba16_float` texels, `side` rows of `side`, the top row first.
 pub fn map(allocator: std.mem.Allocator) ![]f16 {
     const shape = try allocator.alloc(f32, texels * texels);
     defer allocator.free(shape);
@@ -25,8 +16,6 @@ pub fn map(allocator: std.mem.Allocator) ![]f16 {
     for (0..texels) |j| for (0..texels) |i| {
         const x = (@as(f32, @floatFromInt(i)) + 0.5) / texels;
         const y = (@as(f32, @floatFromInt(j)) + 0.5) / texels;
-        // Every size from 2 km down to scraps, as real fields have, gathered loosely into regions. The warp draws the
-        // outlines out into hooks and tongues.
         const u = @mod(x + 0.02 * fbm(x, y, 9, 3, 0.6, 31), 1);
         const v = @mod(y + 0.02 * fbm(x, y, 9, 3, 0.6, 41), 1);
         shape[j * texels + i] = 0.35 * gradientNoise(x * 3, y * 3, 3, 51) + fbm(u, v, 9, 5, 0.65, 1);
@@ -36,17 +25,11 @@ pub fn map(allocator: std.mem.Allocator) ![]f16 {
     try equalize(allocator, detail);
     const out = try allocator.alloc(f16, side * side * 4);
     for (0..side) |j| for (0..side) |i| {
-        // Stored texel i is the tile's i - 1, wrapped.
         const k = (j + texels - 1) % texels * texels + (i + texels - 1) % texels;
         out[(j * side + i) * 4 ..][0..4].* = .{ @floatCast(shape[k]), @floatCast(detail[k]), 0, 0 };
     };
-    const volume = try allocator.alloc(f32, billow_side * billow_side * billow_slices);
+    const volume = try billowVolume(allocator);
     defer allocator.free(volume);
-    for (0..billow_slices) |s| for (0..billow_side) |j| for (0..billow_side) |i| {
-        const at = [3]f32{ (@as(f32, @floatFromInt(i)) + 0.5) / billow_side, (@as(f32, @floatFromInt(j)) + 0.5) / billow_side, @as(f32, @floatFromInt(s)) / billow_slices };
-        volume[(s * billow_side + j) * billow_side + i] = 0.6 * billows(at, 3, 21) + 0.27 * billows(at, 6, 22) + 0.13 * billows(at, 12, 23);
-    };
-    try equalize(allocator, volume);
     for (0..billow_slices) |s| for (0..billow_cell) |j| for (0..billow_cell) |i| {
         const x = 1 + s % billow_columns * billow_cell + i;
         const y = 1 + s / billow_columns * billow_cell + j;
@@ -57,7 +40,32 @@ pub fn map(allocator: std.mem.Allocator) ![]f16 {
     return out;
 }
 
-/// Rounded lobes: 1 at the points of a jittered lattice that repeats every `period` cells, falling away from the nearest.
+fn billowVolume(allocator: std.mem.Allocator) ![]f32 {
+    const volume = try allocator.alloc(f32, billow_side * billow_side * billow_slices);
+    errdefer allocator.free(volume);
+    for (0..billow_slices) |s| for (0..billow_side) |j| for (0..billow_side) |i| {
+        const at = [3]f32{ (@as(f32, @floatFromInt(i)) + 0.5) / billow_side, (@as(f32, @floatFromInt(j)) + 0.5) / billow_side, @as(f32, @floatFromInt(s)) / billow_slices };
+        volume[(s * billow_side + j) * billow_side + i] = 0.6 * billows(at, 3, 21) + 0.27 * billows(at, 6, 22) + 0.13 * billows(at, 12, 23);
+    };
+    try equalize(allocator, volume);
+    return volume;
+}
+
+const heap_cells = [2]u32{ 4, 3 };
+pub const heap_size = [2]u32{ heap_cells[0] * billow_cell, heap_cells[1] * billow_cell };
+
+pub fn heaps(allocator: std.mem.Allocator) ![]u8 {
+    const volume = try billowVolume(allocator);
+    defer allocator.free(volume);
+    const out = try allocator.alloc(u8, heap_size[0] * heap_size[1] * 4);
+    for (0..heap_size[1]) |y| for (0..heap_size[0]) |x| {
+        const first = 3 * (y / billow_cell * heap_cells[0] + x / billow_cell);
+        const texel = (y % billow_cell + billow_side - 1) % billow_side * billow_side + (x % billow_cell + billow_side - 1) % billow_side;
+        for (0..4) |k| out[(y * heap_size[0] + x) * 4 + k] = @intFromFloat(@round(255 * volume[(first + k) % billow_slices * billow_side * billow_side + texel]));
+    };
+    return out;
+}
+
 fn billows(at: [3]f32, period: u32, seed: u32) f32 {
     var cell: [3]u32 = undefined;
     var in: [3]f32 = undefined;
@@ -82,7 +90,6 @@ fn billows(at: [3]f32, period: u32, seed: u32) f32 {
     return 1 - @sqrt(nearest);
 }
 
-/// Octaves of gradient noise from `period` cells across the tile, doubling, each `keep` of the last's amplitude.
 fn fbm(x: f32, y: f32, period: u32, octaves: u32, keep: f32, seed: u32) f32 {
     var sum: f32 = 0;
     var amplitude: f32 = 1;
@@ -95,8 +102,6 @@ fn fbm(x: f32, y: f32, period: u32, octaves: u32, keep: f32, seed: u32) f32 {
     return sum;
 }
 
-/// Perlin's: slopes of hashed directions at the integer lattice, which repeats every `period` cells. About -0.7 to 0.7,
-/// and unlike interpolated values it leaves no blocks along the lattice.
 fn gradientNoise(u: f32, v: f32, period: u32, seed: u32) f32 {
     const iu: u32 = @intFromFloat(@floor(u));
     const iv: u32 = @intFromFloat(@floor(v));
@@ -124,7 +129,6 @@ fn hash(x: u32, y: u32, seed: u32) f32 {
     return @as(f32, @floatFromInt(h >> 8)) / (1 << 24);
 }
 
-/// Replaces each value by its rank's place from 0 to 1, so every value is equally common.
 fn equalize(allocator: std.mem.Allocator, values: []f32) !void {
     const order = try allocator.alloc(u32, values.len);
     defer allocator.free(order);
@@ -140,7 +144,6 @@ fn equalize(allocator: std.mem.Allocator, values: []f32) !void {
 test "the cloud map wraps at its edges and holds every shape value equally often" {
     const m = try map(std.testing.allocator);
     defer std.testing.allocator.free(m);
-    // The gutter repeats the far side: stored column 0 is the tile's last, column side - 1 its first.
     for (0..side) |j| {
         try std.testing.expectEqual(m[(j * side + 0) * 4], m[(j * side + texels) * 4]);
         try std.testing.expectEqual(m[(j * side + side - 1) * 4], m[(j * side + 1) * 4]);
@@ -154,12 +157,23 @@ test "the cloud map wraps at its edges and holds every shape value equally often
     };
     try std.testing.expectApproxEqAbs(0.5, sum / (texels * texels), 1e-3);
     try std.testing.expectApproxEqAbs(0.25, @as(f32, @floatFromInt(below)) / (texels * texels), 1e-3);
-    // The warped shape runs on across the tile's edge: its mean step there is no larger than anywhere else.
     var across: [2]f32 = .{ 0, 0 };
     for (1..side - 1) |j| for ([2]usize{ 0, side / 2 }, &across) |i, *a| {
         a.* += @abs(@as(f32, m[(j * side + i) * 4]) - m[(j * side + i + 1) * 4]);
     };
     try std.testing.expect(across[0] < 1.5 * across[1]);
+}
+
+test "the small table of billows holds the slices of the map" {
+    const m = try map(std.testing.allocator);
+    defer std.testing.allocator.free(m);
+    const small = try heaps(std.testing.allocator);
+    defer std.testing.allocator.free(small);
+    for (0..billow_slices) |s| for ([_]usize{ 0, 7, billow_cell - 1 }) |i| {
+        const here = (i + 1 + s % billow_columns * billow_cell + (1 + s / billow_columns * billow_cell + 5) * side) * 4;
+        const there = (i + s / 3 % heap_cells[0] * billow_cell + (s / 3 / heap_cells[0] * billow_cell + 5) * heap_size[0]) * 4 + s % 3;
+        for (0..2) |k| try std.testing.expectApproxEqAbs(m[here + 2 + k], @as(f32, @floatFromInt(small[there + k])) / 255, 0.003);
+    };
 }
 
 test "a billow slice's gutter wraps and its alpha is the slice above" {

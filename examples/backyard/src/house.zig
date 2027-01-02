@@ -1,32 +1,25 @@
-//! What stands in the garden: the models tools/import.py made of the film's, each where that put it, or without them
-//! the floor plan in plain boxes.
 const std = @import("std");
 const bagel = @import("bagel");
 const math = bagel.math;
+const Window = @import("windows").Window;
 const film = @import("film.zig");
 
 const upright: math.Quat = .{ 0, 0, 0, 1 };
-/// By the importer: for each mesh the length of its name, its name, how many of it there are and their `bagel.Instance`s.
 const placed = @embedFile("placed");
-/// By the importer: how many panes there are, the door's last, each as 16 numbers in the order of `bagel.Pane`, then the map of their dirt.
 const panes = @embedFile("panes");
-var door_pane: struct { i: usize, rest: bagel.Pane } = undefined;
+var door_pane: struct { i: usize, rest: bagel.Glazing } = undefined;
 
 const Part = struct { id: bagel.InstanceId, rest: bagel.Instance };
 var leaf: ?Part = null;
 var levers: [2]?Part = @splat(null);
 var swung = [2]f32{ -1, -1 };
-/// The man as he is in a frame of the film, put out of sight under the ground but about that time. On his feet
-/// he keeps under his own eyes, which stand over him so in `frame`: they would pass through his hips on their way there.
 const Pose = struct { name: []const u8, frame: ?f32 = null, from: f32, to: f32, part: ?Part = null, shown: bool = true };
 var poses = [_]Pose{ .{ .name = "body_18", .from = 0, .to = 2.5 }, .{ .name = "body_603", .frame = 603, .from = 19, .to = 22.2 } };
 
-/// Whether the build found any of the models.
 pub fn present() bool {
     return bagel.mesh_names.len > 0;
 }
 
-/// Height of what is walked on: the floor, the step down to the patio, the lawn.
 pub fn floor(x: f32, z: f32) f32 {
     if (z > 0 and z < 8.2 and x > -4 and x < 5) return 0;
     return if (z > -3.6 and @abs(x) < 8) -0.15 else -0.19;
@@ -43,7 +36,6 @@ pub fn build(app: *bagel.App) !void {
         at += 4;
         const bytes = placed[at..][0 .. count * @sizeOf(bagel.Instance)];
         at += bytes.len;
-        // Placed, but its file was not there when the build was configured.
         for (bagel.mesh_names) |known| {
             if (std.mem.eql(u8, known, name)) break;
         } else continue;
@@ -52,7 +44,7 @@ pub fn build(app: *bagel.App) !void {
         @memcpy(std.mem.sliceAsBytes(instances), bytes);
         const look = Look.of(name);
         const mesh = if (look.voxels) try app.addBakedMesh(name) else try app.addDetailMesh(name, .{ .minimum_px = look.minimum_px });
-        if (look.voxels and !look.far) app.renderer.setSwitch(mesh, -1);
+        if (look.voxels and !look.far) app.renderer.steps.solids.setSwitch(mesh, -1);
         if (look.wind) |w| app.setWind(mesh, w[0], w[1]);
         const part = for (&poses) |*p| {
             if (std.mem.eql(u8, name, p.name)) break &p.part;
@@ -63,26 +55,22 @@ pub fn build(app: *bagel.App) !void {
         part.* = .{ .id = try app.addInstance(mesh, instances[0]), .rest = instances[0] };
     }
     const count = std.mem.readInt(u32, panes[0..4], .little);
-    const list = try app.allocator.alloc(bagel.Pane, count);
+    const list = try app.allocator.alloc(Window, count);
     defer app.allocator.free(list);
     for (list, 0..) |*p, i| {
         var v: [16]f32 = undefined;
         @memcpy(std.mem.asBytes(&v), panes[4 + 64 * i ..][0..64]);
-        p.* = .{ .corner = v[0..3].*, .across = v[3..6].*, .up = v[6..9].*, .sheets = v[9], .map = v[10..14].*, .dirt = v[14], .screen = v[15] };
+        p.* = .{ .glazing = .{ .corner = v[0..3].*, .across = v[3..6].*, .up = v[6..9].*, .sheets = v[9], .screen = v[15] }, .map = v[10..14].*, .dirt = v[14] };
     }
-    try app.drawPanes(list, panes[4 + 64 * count ..]);
-    door_pane = .{ .i = count - 1, .rest = list[count - 1] };
+    try app.extras().windows.add(app, list, panes[4 + 64 * count ..]);
+    door_pane = .{ .i = count - 1, .rest = list[count - 1].glazing };
 }
 
-/// How a model is drawn, by the start of its name.
 const Look = struct {
     prefix: []const u8,
-    /// Whether it dims and colours the bounced light; the renderer has room for 50 such models.
     voxels: bool = false,
-    /// Whether those voxels are also drawn in its place once it is small.
     far: bool = false,
     minimum_px: f32 = 0,
-    /// Of what is solid, then of leaves.
     wind: ?[2]bagel.WindResponse = null,
 
     const still: bagel.WindResponse = .{};
@@ -96,7 +84,6 @@ const Look = struct {
         .{ .prefix = "yard_shed", .voxels = true },
         .{ .prefix = "tree_leaf", .wind = .{ still, .{ .flutter = 0.6 } } },
         .{ .prefix = "tree_", .voxels = true },
-        // Shoots hang from a tree that stands still, so they only stir about where they grow.
         .{ .prefix = "trees_", .minimum_px = 2, .wind = .{ .{ .branch = 0.4 }, .{ .branch = 0.4, .flutter = 0.7 } } },
         .{ .prefix = "lawn_p_", .minimum_px = 4, .wind = .{ still, .{ .bend = 150, .branch = 0.3 } } },
         .{ .prefix = "lawn_trees", .minimum_px = 3 },
@@ -119,7 +106,6 @@ const Look = struct {
     }
 };
 
-/// Shows the man if he is in sight `time` seconds into the film; null for no film.
 pub fn pose(app: *bagel.App, time: ?f32) !void {
     for (&poses) |*p| if (p.part) |part| {
         const shown = if (time) |t| t >= p.from and t < p.to else false;
@@ -136,10 +122,8 @@ pub fn pose(app: *bagel.App, time: ?f32) !void {
     };
 }
 
-/// Turns the door `angle` radians into the room, its lever `press` radians down.
 pub fn swing(app: *bagel.App, angle: f32, press: f32) !void {
     const l = leaf orelse return;
-    // The film's door never quite stands still, and each move has the light about it worked out again.
     if (@abs(swung[0] - angle) < 1e-3 and @abs(swung[1] - press) < 1e-3) return;
     swung = .{ angle, press };
     const turn = math.axisAngle(.{ 0, 1, 0 }, angle);
@@ -150,7 +134,7 @@ pub fn swing(app: *bagel.App, angle: f32, press: f32) !void {
     var pane = door_pane.rest;
     pane.corner = hinge + math.rotate(turn, pane.corner - hinge);
     pane.across = math.rotate(turn, pane.across);
-    app.setPane(door_pane.i, pane);
+    app.extras().windows.move(app, door_pane.i, pane);
     for (levers) |lever| if (lever) |part| {
         now = part.rest;
         now.position = hinge + math.rotate(turn, @as(math.Vec3, part.rest.position) - hinge);
@@ -159,7 +143,6 @@ pub fn swing(app: *bagel.App, angle: f32, press: f32) !void {
     };
 }
 
-/// The turn `b`, then `a`.
 fn quat(a: [4]f32, b: [4]f32) [4]f32 {
     return .{
         a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
@@ -169,20 +152,17 @@ fn quat(a: [4]f32, b: [4]f32) [4]f32 {
     };
 }
 
-/// The floor plan: a room with a door and two windows on a patio, a fenced lawn, a shed and two trees.
 fn boxes(app: *bagel.App) !void {
     const wall = [3]f32{ 0.72, 0.70, 0.66 };
     const wood = [3]f32{ 0.33, 0.20, 0.12 };
     const fence = [3]f32{ 0.30, 0.24, 0.18 };
     const leaves = [3]f32{ 0.08, 0.16, 0.04 };
-    // Each from its least corner to its greatest: x to the right of the door, y up, z into the house.
     for ([_]struct { [3]f32, [3]f32, [3]f32 }{
         .{ .{ -3.6, -0.3, 0 }, .{ 4.4, 0, 5.66 }, wood },
         .{ .{ -4.1, 2.55, -0.5 }, .{ 4.9, 2.8, 6.2 }, wall },
         .{ .{ -3.75, 0, 0 }, .{ -3.6, 2.55, 5.8 }, wall },
         .{ .{ 4.4, 0, 0 }, .{ 4.55, 2.55, 5.8 }, wall },
         .{ .{ -3.6, 0, 5.66 }, .{ 4.4, 2.55, 5.8 }, wall },
-        // The wall to the garden, about the window, the door and the kitchen's window.
         .{ .{ -3.6, 0, 0 }, .{ -3.15, 2.55, 0.16 }, wall },
         .{ .{ -3.15, 0, 0 }, .{ -1.45, 0.62, 0.16 }, wall },
         .{ .{ -3.15, 2.05, 0 }, .{ -1.45, 2.55, 0.16 }, wall },
@@ -192,12 +172,10 @@ fn boxes(app: *bagel.App) !void {
         .{ .{ 2.45, 0, 0 }, .{ 3.65, 1.08, 0.16 }, wall },
         .{ .{ 2.45, 2.05, 0 }, .{ 3.65, 2.55, 0.16 }, wall },
         .{ .{ 3.65, 0, 0 }, .{ 4.4, 2.55, 0.16 }, wall },
-        // Sofa, table, armchair, counter.
         .{ .{ -3.5, 0, 1.6 }, .{ -2.6, 0.75, 3.6 }, .{ 0.4, 0.36, 0.28 } },
         .{ .{ -2.3, 0.36, 2.2 }, .{ -1.8, 0.42, 3.2 }, wood },
         .{ .{ -2.15, 0, 4.2 }, .{ -1.35, 0.43, 4.8 }, .{ 0.2, 0.22, 0.1 } },
         .{ .{ 1.75, 0, 0.16 }, .{ 4.4, 0.91, 0.78 }, wood },
-        // Outside.
         .{ .{ -4, -0.45, -3.6 }, .{ 4, -0.15, 0 }, .{ 0.5, 0.49, 0.46 } },
         .{ .{ -8.05, -0.3, -17 }, .{ -8, 1.63, 0 }, fence },
         .{ .{ 8, -0.3, -17 }, .{ 8.05, 1.63, 0 }, fence },

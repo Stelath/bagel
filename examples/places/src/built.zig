@@ -1,12 +1,7 @@
-//! What is built on the places or lies beyond their island, as plain meshes made at start-up: the beach's platform in the
-//! sea, its tyre tracks, the town and the bridge across the water, and the ridge over the headland's bay. Points are given
-//! as in a photo from the place's camera, from its left and top edges, 0 to 1, and stand where a ray through them ends.
-
 const std = @import("std");
 const bagel = @import("bagel");
 const math = bagel.math;
 
-/// A camera at `eye`, as game.zig's stops have it, level with the sea's far edge at `horizon`.
 pub const Photo = struct {
     eye: math.Vec3,
     yaw: f32,
@@ -19,7 +14,6 @@ pub const Photo = struct {
         return 0.5 + @tan(p.pitch) / (2 * @tan(p.fov / 2));
     }
 
-    /// Metres right of the camera and up from its eye at (x, y) in the photo, a metre ahead of it.
     fn ray(p: Photo, x: f32, y: f32) [2]f32 {
         const t = 2 * @tan(p.fov / 2);
         return .{ (x - 0.5) * t * aspect, (p.horizon() - y) * t };
@@ -31,7 +25,6 @@ pub const Photo = struct {
         return .{ p.eye[0] + ahead * c - right * s, up, p.eye[2] + ahead * s + right * c };
     }
 
-    /// On the plane `ahead` metres off, in the world.
     fn at(p: Photo, x: f32, y: f32, ahead: f32) math.Vec3 {
         const r = p.ray(x, y);
         return p.world(r[0] * ahead, p.eye[1] + r[1] * ahead, ahead);
@@ -48,7 +41,6 @@ const Builder = struct {
         b.indices.deinit(b.a);
     }
 
-    /// A flat face, its corners counter-clockwise from outside.
     fn quad(b: *Builder, p: [4]math.Vec3) !void {
         const n = math.normalize(math.cross(p[2] - p[0], p[3] - p[1]));
         const first: u32 = @intCast(b.vertices.items.len);
@@ -56,7 +48,6 @@ const Builder = struct {
         for ([_]u32{ 0, 1, 2, 0, 2, 3 }) |i| try b.indices.append(b.a, first + i);
     }
 
-    /// A box of half extents `x`, `y` and `z` about `c`.
     fn block(b: *Builder, c: math.Vec3, x: math.Vec3, y: math.Vec3, z: math.Vec3) !void {
         const axes = [_][3]math.Vec3{ .{ x, y, z }, .{ y, z, x }, .{ z, x, y } };
         for (axes) |f| for ([_]f32{ 1, -1 }) |side| {
@@ -66,7 +57,6 @@ const Builder = struct {
         };
     }
 
-    /// A beam from `from` to `to`, `width` across level with the ground and `depth` the other way.
     fn beam(b: *Builder, from: math.Vec3, to: math.Vec3, width: f32, depth: f32) !void {
         const half = (to - from) * splat(0.5);
         const d = math.normalize(half);
@@ -74,7 +64,6 @@ const Builder = struct {
         try b.block((from + to) * splat(0.5), half, side * splat(width / 2), math.cross(d, side) * splat(depth / 2));
     }
 
-    /// Adds it to the scene in one colour, linear.
     fn finish(b: *Builder, app: *bagel.App, colour: [3]f32) !void {
         const mesh = try app.addMesh(.{ .vertices = b.vertices.items, .indices = b.indices.items, .color = colour });
         _ = try app.addInstance(mesh, .{ .position = @splat(0), .scale = 1, .rotation = .{ 0, 0, 0, 1 } });
@@ -87,13 +76,11 @@ fn splat(x: f32) math.Vec3 {
     return @splat(x);
 }
 
-/// Linear between the points of `line`, by their first number.
 fn along(line: []const [2]f32, x: f32) f32 {
     for (line[0 .. line.len - 1], line[1..]) |a, b| if (x <= b[0]) return a[1] + (b[1] - a[1]) * std.math.clamp((x - a[0]) / (b[0] - a[0]), 0, 1);
     return line[line.len - 1][1];
 }
 
-/// Smooth noise of one coordinate, 0 to 1.
 pub fn wobble(x: f32, seed: u32) f32 {
     const f = @floor(x);
     const t = x - f;
@@ -121,24 +108,21 @@ pub fn build(app: *bagel.App, beach: Photo, headland: Photo) !void {
     try ridge(app, &b, headland);
 }
 
-/// Four thick legs in two pairs, braced crosswise, under a cap of heavy beams that the posts' ends stand over.
 fn platform(app: *bagel.App, b: *Builder, p: Photo) !void {
     const right = -43.5;
     const ahead = 180;
     const posts = [_]struct { x: f32, lean: f32, top: f32 }{ .{ .x = -2.0, .lean = 0.28, .top = 5.45 }, .{ .x = -0.42, .lean = 0.02, .top = 5.3 }, .{ .x = 0.38, .lean = 0.14, .top = 5.45 }, .{ .x = 1.92, .lean = -0.06, .top = 5.35 } };
     const at = struct {
         fn at(q: Photo, x: f32, y: f32, z: f32) math.Vec3 {
-            // Square to the eye, but for a little that shows the far legs beside the near ones.
             return q.world(right + x - z * 0.17, y, ahead + z + x * 0.17);
         }
     }.at;
-    var standing: [2 * posts.len + 1]bagel.Post = undefined;
+    var standing: [2 * posts.len + 1]@import("water").Post = undefined;
     for ([_]f32{ -0.8, 0.8 }, 0..) |z, row| {
         for (posts, standing[row * posts.len ..][0..posts.len]) |post, *s| {
             const foot = at(p, post.x, -5, z);
             const top = at(p, post.x + post.lean, post.top - 0.12 * z, z);
             try b.beam(foot, top, 0.36, 0.36);
-            // As it leans where the water is, half way up.
             s.* = .{ .at = .{ (foot[0] + top[0]) / 2, (foot[2] + top[2]) / 2 }, .radius = 0.2 };
         }
         const face = z * 1.32;
@@ -146,11 +130,10 @@ fn platform(app: *bagel.App, b: *Builder, p: Photo) !void {
         for ([_][4]f32{ .{ -1.85, 1.35, -0.1, 4.0 }, .{ -1.8, 3.7, -0.4, 1.2 }, .{ 0.4, 3.9, 1.9, 1.3 }, .{ 0.45, 1.6, 1.85, 4.0 } }) |c| try b.beam(at(p, c[0], c[1], face), at(p, c[2], c[3], face), 0.1, 0.28);
     }
     for (posts) |post| try b.beam(at(p, post.x + post.lean * 0.7, 4.35, -1.25), at(p, post.x + post.lean * 0.7, 4.35, 1.25), 0.3, 0.3);
-    // A broken pile between them, and the ladder's rail.
     try b.beam(at(p, 0.05, -5, 0.2), at(p, 0.05, 2.25, 0.2), 0.42, 0.42);
     const pile = at(p, 0.05, 0, 0.2);
     standing[2 * posts.len] = .{ .at = .{ pile[0], pile[2] }, .radius = 0.23 };
-    try app.setPosts(&standing);
+    try app.extras().water.setPosts(&standing);
     try b.beam(at(p, 2.35, 2.3, -0.6), at(p, 2.35, 5.1, -0.6), 0.05, 0.05);
     try b.finish(app, .{ 0.030, 0.022, 0.016 });
 }
@@ -163,7 +146,6 @@ pub fn spline(c: [4]math.Vec3, t: f32) math.Vec3 {
     return splat(0.5) * (a + splat(t) * (v + splat(t) * (e + splat(t) * f)));
 }
 
-/// Where the ground is first met through (x, y) in the photo.
 pub fn onGround(world: *const bagel.World, p: Photo, x: f32, y: f32) ?math.Vec3 {
     var ahead: f32 = 2;
     while (ahead < 400) : (ahead *= 1.004) {
@@ -173,23 +155,19 @@ pub fn onGround(world: *const bagel.World, p: Photo, x: f32, y: f32) ?math.Vec3 
     return null;
 }
 
-/// A long low shore under trees, with a few blocks, spires and masts.
 fn town(app: *bagel.App, b: *Builder, p: Photo) !void {
     const far = 5200;
-    // The trees' tops along the photo; a hair of them every few pixels.
     const trees = [_][2]f32{ .{ -0.5, 0.5675 }, .{ 0.0, 0.5655 }, .{ 0.02, 0.5625 }, .{ 0.045, 0.5655 }, .{ 0.13, 0.5668 }, .{ 0.30, 0.5670 }, .{ 0.385, 0.5672 }, .{ 0.46, 0.5660 }, .{ 0.50, 0.5650 }, .{ 0.62, 0.5645 }, .{ 0.68, 0.5655 }, .{ 0.75, 0.5665 }, .{ 1.5, 0.5680 } };
     const step = 0.0011;
     var x: f32 = -0.5;
     while (x < 1.5) : (x += step) {
         const crowns = [2]f32{ 0.0030 * rough(x * 260, 3) + 0.0012 * rough(x * 60, 5), 0.0030 * rough((x + step) * 260, 3) + 0.0012 * rough((x + step) * 60, 5) };
-        // Leaning back, for light from above.
         const top = [2]math.Vec3{ p.at(x, along(&trees, x) - crowns[0] + 0.002, far + 60), p.at(x + step, along(&trees, x + step) - crowns[1] + 0.002, far + 60) };
         var foot = [2]math.Vec3{ p.at(x, 0.58, far), p.at(x + step, 0.58, far) };
         for (&foot) |*f| f[1] = -1;
         try b.quad(.{ foot[0], foot[1], top[1], top[0] });
     }
     try b.finish(app, .{ 0.045, 0.050, 0.030 });
-    // From and to, top; the spires and masts are the narrow ones.
     const blocks = [_][3]f32{
         .{ 0.0955, 0.1052, 0.5585 }, .{ 0.0975, 0.1010, 0.5572 }, .{ 0.1215, 0.1310, 0.5632 }, .{ 0.1470, 0.1555, 0.5632 }, .{ 0.1555, 0.1620, 0.5645 },
         .{ 0.2432, 0.2540, 0.5568 }, .{ 0.2445, 0.2470, 0.5560 }, .{ 0.2700, 0.2755, 0.5650 }, .{ 0.3515, 0.3650, 0.5630 }, .{ 0.3540, 0.3625, 0.5612 },
@@ -208,7 +186,6 @@ fn town(app: *bagel.App, b: *Builder, p: Photo) !void {
     try b.finish(app, .{ 0.24, 0.21, 0.18 });
 }
 
-/// Two diamond pylons with fans of cables over a long, gently arched deck on piers.
 fn bridge(app: *bagel.App, b: *Builder, p: Photo) !void {
     const far = 5600;
     const pylons = [_]struct { x: f32, top: f32 }{ .{ .x = 0.5552, .top = 0.5302 }, .{ .x = 0.6032, .top = 0.5282 } };
@@ -220,7 +197,6 @@ fn bridge(app: *bagel.App, b: *Builder, p: Photo) !void {
         const c = p.at(x + 0.004, along(&deck, x + 0.004), far);
         try b.beam(a, c, 24, thick);
     }
-    // Piers, but for the main span.
     x = 0.482;
     while (x < 0.695) : (x += 0.0085) if (x < 0.533 or x > 0.624) {
         const a = p.at(x, along(&deck, x), far);
@@ -240,7 +216,6 @@ fn bridge(app: *bagel.App, b: *Builder, p: Photo) !void {
         try b.beam(top - across * splat(3), top + across * splat(3), 5, 7);
     }
     try b.finish(app, .{ 0.17, 0.16, 0.15 });
-    // The cables, wider than they would be, as thinner ones flicker, and paler to make up for it.
     for (pylons) |y| for (1..9) |k| for ([_]f32{ -1, 1 }) |side| {
         const t = @as(f32, @floatFromInt(k)) / 8;
         const end = y.x + side * t * (if ((side > 0) == (y.x < 0.58)) @as(f32, 0.0235) else 0.0265);
@@ -249,7 +224,6 @@ fn bridge(app: *bagel.App, b: *Builder, p: Photo) !void {
     try b.finish(app, .{ 0.85, 0.80, 0.72 });
 }
 
-/// The wooded ridge across the bay: a long shoulder, then a flat summit with a steep side, falling away to the right.
 fn ridge(app: *bagel.App, b: *Builder, p: Photo) !void {
     const shore = 4000;
     const crest = [_][2]f32{
@@ -266,7 +240,6 @@ fn ridge(app: *bagel.App, b: *Builder, p: Photo) !void {
         for (column, 0..) |*v, j| {
             const t = @as(f32, @floatFromInt(j)) / rows;
             const ahead = shore + 1500 * t + 220 * (rough(x * 14, 31) - 0.5);
-            // Its height at the crest is the photo's; below it a slope that steepens, cut by gullies.
             const top = @max(p.at(x, along(&crest, x) - 0.0012 * rough(x * 420, 21), ahead)[1], 1);
             const gully = 0.16 * (rough(x * 30 + 2 * rough(t * 3, 24), 22) - 0.5) + 0.08 * (rough(x * 110 + 3 * t, 23) - 0.5);
             const rise = std.math.pow(f32, t, 1.25) * (1 - 0.35 * t * (1 - t)) + gully * 4 * t * (1 - t);
@@ -274,7 +247,6 @@ fn ridge(app: *bagel.App, b: *Builder, p: Photo) !void {
             v[1] = if (j == 0) -2 else top * std.math.clamp(rise, 0, 1) + 7 * rough(x * 900 + 77 * t, 25) * (1 - t);
         }
     }
-    // Woods in three greens, clearings near the shore, and bare rock under the summit.
     const colours = [_][3]f32{ .{ 0.058, 0.066, 0.018 }, .{ 0.070, 0.078, 0.021 }, .{ 0.086, 0.092, 0.026 }, .{ 0.115, 0.120, 0.040 }, .{ 0.100, 0.096, 0.040 } };
     for (colours, 0..) |colour, kind| {
         for (0..columns) |i| for (0..rows) |j| {
@@ -288,7 +260,6 @@ fn ridge(app: *bagel.App, b: *Builder, p: Photo) !void {
         };
         try b.finish(app, colour);
     }
-    // Houses along its foot, thickest below the summit's long slope.
     var random_: std.Random.DefaultPrng = .init(5);
     const random = random_.random();
     for (0..90) |_| {

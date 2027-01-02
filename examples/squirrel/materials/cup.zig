@@ -1,5 +1,3 @@
-//! An acorn's cup: dark between its scales, at the bottom of the image, and pale on their crests, at the top.
-
 const material = @import("material");
 
 pub const size = .{ 0.02, 0.02 };

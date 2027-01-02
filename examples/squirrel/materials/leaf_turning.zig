@@ -1,5 +1,3 @@
-//! A leaf in the first cold nights (oak_leaves.zig).
-
 const material = @import("material");
 const leaves = @import("oak_leaves.zig");
 

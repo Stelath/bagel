@@ -1,7 +1,3 @@
-//! WebGPU backend for the browser build. Implements the interface in src/gpu.zig. Every call goes
-//! through the thin JavaScript bridge in `web/bagel.js`, which keeps the WebGPU objects in a
-//! handle table; all decisions are made here.
-
 const std = @import("std");
 const gpu = @import("../../gpu.zig");
 
@@ -18,27 +14,20 @@ const wgpu = struct {
     extern "webgpu" fn createBuffer(device: Handle, size: u32, usage: u32) Handle;
     extern "webgpu" fn writeBuffer(device: Handle, buffer: Handle, offset: u32, data: [*]const u8, len: usize) void;
     extern "webgpu" fn createTexture(device: Handle, width: u32, height: u32, layers: u32, volume: bool, mip_levels: u32, format: [*]const u8, format_len: usize, usage: u32) Handle;
-    /// `dimension` is a GPUTextureViewDimension, such as "2d-array".
+    /// A GPUTextureViewDimension, such as "2d-array".
     extern "webgpu" fn createView(texture: Handle, dimension: [*]const u8, dimension_len: usize) Handle;
-    /// Writes all of mip level `level` of layer `layer`; `data` is that level's tightly packed 4-byte texels.
     extern "webgpu" fn writeTexture(device: Handle, texture: Handle, level: u32, layer: u32, data: [*]const u8, len: usize) void;
-    /// Destroys a texture and drops its handle and its view's.
     extern "webgpu" fn destroyTexture(texture: Handle, view: Handle) void;
-    /// `desc` is a GPUSamplerDescriptor as JSON.
+    /// A GPUSamplerDescriptor as JSON.
     extern "webgpu" fn createSampler(device: Handle, desc: [*]const u8, desc_len: usize) Handle;
     extern "webgpu" fn createShaderModule(device: Handle, code: [*]const u8, code_len: usize) Handle;
-    /// `desc` is a GPURenderPipelineDescriptor as JSON, without its two `module` fields.
+    /// A GPURenderPipelineDescriptor as JSON.
     extern "webgpu" fn createRenderPipeline(device: Handle, module: Handle, desc: [*]const u8, desc_len: usize) Handle;
     extern "webgpu" fn createComputePipeline(device: Handle, module: Handle, entry: [*]const u8, entry_len: usize) Handle;
-    /// `resources` are buffers, texture views and samplers, bound at their index.
     extern "webgpu" fn createBindGroup(device: Handle, pipeline: Handle, resources: [*]const Handle, count: usize) Handle;
-    /// Gives the canvas `width` x `height` pixels if it has another size, then returns its next texture.
     extern "webgpu" fn currentTexture(context: Handle, width: u32, height: u32) Handle;
     extern "webgpu" fn createCommandEncoder(device: Handle) Handle;
-    /// `query_set` 0 leaves the pass untimed; a negative `begin` writes only the pass's end.
     extern "webgpu" fn beginComputePass(encoder: Handle, query_set: Handle, begin: i32, end: i32) Handle;
-    /// Draws into level `level` of layer `layer` of `texture` unless it is 0, and into layer `depth_layer` of the
-    /// texture `depth` unless it is 0.
     extern "webgpu" fn beginRenderPass(encoder: Handle, texture: Handle, level: u32, layer: u32, load: bool, r: f64, g: f64, b: f64, a: f64, depth: Handle, depth_layer: u32, depth_load: bool, clear_depth: f32, query_set: Handle, begin: i32, end: i32) Handle;
     extern "webgpu" fn setPipeline(pass: Handle, pipeline: Handle) void;
     extern "webgpu" fn setBindGroup(pass: Handle, index: u32, group: Handle) void;
@@ -52,18 +41,13 @@ const wgpu = struct {
     extern "webgpu" fn copyBufferToBuffer(encoder: Handle, src: Handle, src_offset: u32, dst: Handle, size: u32) void;
     extern "webgpu" fn resolveQuerySet(encoder: Handle, query_set: Handle, count: u32, dst: Handle) void;
     extern "webgpu" fn copyTextureToBuffer(encoder: Handle, texture: Handle, buffer: Handle, bytes_per_row: u32, width: u32, height: u32) void;
-    /// Finishes `encoder` and submits it.
     extern "webgpu" fn submit(device: Handle, encoder: Handle) void;
-    /// Starts mapping `buffer` for reading.
     extern "webgpu" fn mapRead(buffer: Handle) void;
-    /// If `buffer` is mapped: copies its first `len` bytes to `dst`, unmaps it and returns true.
     extern "webgpu" fn readMapped(buffer: Handle, dst: [*]u8, len: usize) bool;
-    /// Destroys a buffer and drops its handle.
     extern "webgpu" fn destroyBuffer(buffer: Handle) void;
     extern "webgpu" fn release(handle: Handle) void;
 };
 
-// GPUBufferUsage and GPUTextureUsage bits.
 const buffer_map_read = 0x1;
 const buffer_copy_src = 0x4;
 const buffer_copy_dst = 0x8;
@@ -81,15 +65,11 @@ const texture_render_attachment = 0x10;
 
 const max_bindings = 32;
 
-/// texture-to-buffer copies need rows padded to this many bytes.
 const row_alignment = 256;
 
-// shortcut: fixed format instead of navigator.gpu.getPreferredCanvasFormat(), costs a copy where rgba8unorm is preferred; query it when that matters.
 const color_format: gpu.TextureFormat = .bgra8_unorm;
 
 pub const Buffer = Handle;
-/// The texture, the one view of it that shaders use, and what a readback needs.
-/// `serial` tells a new texture from one that is gone and had the same handles.
 pub const Texture = struct { texture: Handle, view: Handle, width: u32, height: u32, format: gpu.TextureFormat, serial: u32 = 0 };
 pub const Sampler = Handle;
 pub const ShaderModule = Handle;
@@ -103,27 +83,18 @@ pub const Device = struct {
     context: Handle,
     width: u32,
     height: u32,
-    /// The buffer being mapped for the pending readback, or 0.
     staging: Handle = 0,
     staging_len: usize = 0,
-    /// Padded bytes per row of a pending texture readback, 0 for a buffer readback.
     staging_row: usize = 0,
-    /// Unpadded bytes per row of a pending texture readback.
     staging_tight: usize = 0,
-    /// Wasm memory the last readback was copied to.
     result: []u8 = &.{},
-    /// Two timestamps, the frame's start and end, resolved to `resolved` and copied to `times`
-    /// for mapping; 0 without the `timestamp-query` feature.
     query_set: Handle = 0,
     resolved: Handle = 0,
     times: Handle = 0,
-    /// `times` is being mapped, so frames go untimed until `gpuTime` reads it.
     timing: bool = false,
-    /// The device has `texture-compression-bc`.
     bc: bool = false,
     textures_made: u32 = 0,
 
-    /// The page has already requested the device; `bagel.js` hands it over.
     pub fn init() !Device {
         const device = wgpu.device();
         if (device == 0) return error.NoWebGpuDevice;
@@ -153,7 +124,6 @@ pub const Device = struct {
         return .{ self.width, self.height };
     }
 
-    /// The canvas takes the size in `beginFrame`, so a frame already begun keeps its texture.
     pub fn resize(self: *Device, width: u32, height: u32) void {
         self.width = width;
         self.height = height;
@@ -223,7 +193,6 @@ pub const Device = struct {
         wgpu.writeTexture(self.device, texture.texture, level, layer, data.ptr, data.len);
     }
 
-    /// As `destroyTexture`.
     pub fn destroyBuffer(self: *Device, buffer: Buffer) void {
         _ = self;
         wgpu.destroyBuffer(buffer);
@@ -235,7 +204,6 @@ pub const Device = struct {
         wgpu.destroyTexture(texture.texture, texture.view);
     }
 
-    // shortcut: the browser keeps it all until the page closes; free it when a web game changes scenes.
     pub fn mark(_: *Device) usize {
         return 0;
     }
@@ -263,7 +231,7 @@ pub const Device = struct {
         return wgpu.createSampler(self.device, text.ptr, text.len);
     }
 
-    /// `code` is WGSL. Compile errors arrive asynchronously as WebGPU errors, which the page records.
+    /// Compile errors arrive asynchronously as WebGPU errors.
     pub fn createShaderModule(self: *Device, code: []const u8) !ShaderModule {
         return wgpu.createShaderModule(self.device, code.ptr, code.len);
     }
@@ -297,7 +265,6 @@ pub const Device = struct {
                 .alpha = .{ .operation = "max", .srcFactor = "one", .dstFactor = "one" },
             },
         } };
-        // Bindings come from the shader through the "auto" layout, so `desc.bindings` is not needed here.
         const json = .{
             .layout = "auto",
             .vertex = .{ .entryPoint = desc.vertex_entry, .buffers = buffers[0..buffer_count] },
@@ -319,7 +286,6 @@ pub const Device = struct {
         return wgpu.createComputePipeline(self.device, desc.module, desc.entry.ptr, desc.entry.len);
     }
 
-    /// Uses the layout WebGPU derived from the pipeline's shader.
     pub fn createBindGroup(self: *Device, pipeline: anytype, resources: []const gpu.Resource) !BindGroup {
         var handles: [max_bindings]Handle = undefined;
         if (resources.len > handles.len) return error.TooManyBindings;
@@ -327,7 +293,7 @@ pub const Device = struct {
             .buffer => |b| b,
             .texture => |t| t.view,
             .sampler => |s| s,
-            .rays => unreachable, // no scene of them can be made
+            .rays => unreachable,
         };
         return wgpu.createBindGroup(self.device, pipeline, &handles, resources.len);
     }
@@ -352,18 +318,17 @@ pub const Device = struct {
         wgpu.destroyBuffer(self.staging);
         self.staging = 0;
         if (self.staging_row == 0) return self.result[0..self.staging_len];
-        // Strip the row padding in place; each tight row starts at or before its padded source.
         const row = self.staging_tight;
         const height = self.staging_len / self.staging_row;
         for (0..height) |y| std.mem.copyForwards(u8, self.result[y * row ..][0..row], self.result[y * self.staging_row ..][0..row]);
         return self.result[0 .. row * height];
     }
 
-    /// shortcut: passes are not timed one by one; give each pass its own timestamp writes when a browser breakdown
-    /// is wanted.
     pub fn timePasses(self: *Device, on: bool) void {
         _ = .{ self, on };
     }
+
+    pub const pass_lag = 0;
 
     pub fn passTimes(self: *Device) ?[]const f64 {
         _ = self;
@@ -382,11 +347,9 @@ pub const Frame = struct {
     device: *Device,
     encoder: Handle,
     texture: Handle,
-    /// The size of `texture`, which a `resize` during the frame does not change.
     width: u32,
     height: u32,
     read: union(enum) { none, pixels, texture: Texture, buffer: struct { buffer: Buffer, offset: u32, size: u32 } } = .none,
-    /// The device's query set if this frame is timed, else 0.
     query_set: Handle,
     passes: u32 = 0,
 
@@ -405,7 +368,6 @@ pub const Frame = struct {
         return .{ .pass = wgpu.beginRenderPass(self.encoder, texture, color.level, color.layer, color.load == .load, c[0], c[1], c[2], c[3], depth, d.layer, d.load == .load, d.clear, self.query_set, self.beginIndex(), 1) };
     }
 
-    /// The first pass writes the frame's start to query 0; every pass writes its end to query 1, so the last one wins.
     fn beginIndex(self: *Frame) i32 {
         self.passes += 1;
         return if (self.passes == 1) 0 else -1;
@@ -426,7 +388,6 @@ pub const Frame = struct {
     pub fn present(self: *Frame) void {
         const d = self.device;
         if (self.read != .none) {
-            // A request replaces a pending one; destroying its buffer cancels the mapping.
             if (d.staging != 0) wgpu.destroyBuffer(d.staging);
             switch (self.read) {
                 .none => unreachable,

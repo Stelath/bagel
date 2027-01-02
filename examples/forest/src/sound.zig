@@ -1,12 +1,9 @@
-//! What the forest sounds like: the engine's open air (src/audio/nature.zig) told of this world's plants, ground and
-//! streams, and the keys for its volume.
 const std = @import("std");
 const bagel = @import("bagel");
-const nature = bagel.nature;
+const nature = @import("nature");
+const Footsteps = @import("footsteps").Footsteps;
 const lerp = std.math.lerp;
 
-/// The brook in the gravel gully under the flowering bank (`gully` in tools/world/overlook.zig), too small for the
-/// world's stream lines: x and z, downstream.
 const brook = blk: {
     const heading = 290;
     const polar = [_][2]f32{ .{ 306, 15 }, .{ 285, 16 }, .{ 265, 17 }, .{ 248, 19 }, .{ 232, 24 }, .{ 222, 33 }, .{ 217, 47 }, .{ 214, 70 }, .{ 212, 104 } };
@@ -18,15 +15,18 @@ const brook = blk: {
     break :blk out;
 };
 
-var forest: nature.Nature = undefined;
+var scene: bagel.audio.Scene = undefined;
+var land: nature.Land = undefined;
+var elements: nature.Elements = undefined;
+var life: nature.Life = undefined;
+var footsteps: Footsteps = undefined;
 
-/// Reads what the sound needs of the world, which then owns it. `reference` for the world with the two clip places.
 pub fn init(app: *bagel.App, w: *bagel.World, reference: bool) !void {
     const m = app.audio orelse return;
     const a = w.arena.allocator();
     const side: usize = w.index.texels;
-    var maps: nature.Maps = .{ .side = side, .spacing = w.index.map_spacing };
-    inline for (.{ .{ "grass", "ground_meadow" }, .{ "litter", "ground_litter" }, .{ "gravel", "ground_pebbles" }, .{ "rock", "ground_rock" }, .{ "shrubs", "density_shrub" }, .{ "flowers", "density_flowers" } }) |n| @field(maps, n[0]) = try w.readMap(a, n[1]);
+    footsteps = .{ .grid = w.index.grid(), .wet = wet };
+    inline for (.{ .{ "grass", "ground_meadow" }, .{ "litter", "ground_litter" }, .{ "gravel", "ground_pebbles" }, .{ "rock", "ground_rock" }, .{ "shrubs", "density_shrub" }, .{ "flowers", "density_flowers" } }) |n| @field(footsteps, n[0]) = try w.readMap(a, n[1]);
     const shape = try w.readMap(app.allocator, "canopy_shape");
     defer app.allocator.free(shape);
     if (shape.len != 16 * side * side) return error.UnexpectedCanopy;
@@ -40,9 +40,6 @@ pub fn init(app: *bagel.App, w: *bagel.World, reference: bool) !void {
         top.* = shape[8 * (i % side) + 16 * side * (i / side)];
         share.* = @intCast(@as(u32, share.*) * 255 / @max(@as(u32, share.*) + broad, 1));
     }
-    maps.cover = cover;
-    maps.conifer = conifer;
-    maps.crowns = crowns;
 
     var runs = try nature.streams(a, w.stream);
     var pools: std.ArrayList(bagel.math.Vec3) = .empty;
@@ -54,18 +51,23 @@ pub fn init(app: *bagel.App, w: *bagel.World, reference: bool) !void {
             const t = (@as(f32, @floatFromInt(i)) + 0.5) / @as(f32, @floatFromInt(parts));
             const x = lerp(p[0], q[0], t);
             const z = lerp(p[1], q[1], t);
-            // Steep and stony all the way down.
             try runs.append(a, .{ .at = .{ x, w.ground.height(x, z), z }, .strength = 7 * length / @as(f32, @floatFromInt(parts)), .riffle = 0.8 });
         }
     };
-    forest = try .init(a, m, .{ .ground = w.ground, .maps = maps, .runs = runs.items, .pools = pools.items });
+    scene = .init(m, w.ground);
+    land = .{ .grid = footsteps.grid, .grass = footsteps.grass, .flowers = footsteps.flowers, .cover = cover, .conifer = conifer, .crowns = crowns, .runs = runs.items };
+    elements = try .init(a, &land);
+    life = .{ .land = &land, .pools = pools.items };
 }
 
-/// Once a frame, after the camera has moved.
+fn wet(s: *const bagel.audio.Scene) bagel.audio.Wet {
+    return land.wetness(s);
+}
+
 pub fn update(app: *bagel.App, walking: bool, dt: f32) void {
     const m = app.audio orelse return;
     if (app.input.pressed(.m)) m.muted.store(!m.muted.raw, .monotonic);
     const turn = 0.5 * dt * @as(f32, if (app.input.held(.up)) 1 else if (app.input.held(.down)) -1 else 0);
     if (turn != 0) m.volume.store(std.math.clamp(m.volume.raw + turn, 0, 1), .monotonic);
-    forest.update(m, app.camera.position, app.camera.target, app.environment, walking, dt);
+    scene.update(app.camera.position, app.camera.target, app.conditions(), walking, dt, .{ &elements, &footsteps, &life });
 }

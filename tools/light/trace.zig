@@ -1,7 +1,3 @@
-//! A path tracer on the processor over baked meshes, for the light a game bakes: what comes to a place from one way, after
-//! any number of bounces. The same scene gives the same light on every machine. Surfaces are matt, in the colour of their
-//! textures; leaves and cloth pass light on as the renderer's do.
-
 const std = @import("std");
 const baked = @import("baked");
 const light = @import("light");
@@ -31,10 +27,8 @@ pub const Box = struct {
     }
 };
 
-/// Boxes in boxes, four at a time.
 const Tree = struct {
     nodes: []const Node,
-    /// The things in each leaf: from and how many, in `order`.
     leaves: []const [2]u32,
     order: []const u32,
 
@@ -92,7 +86,6 @@ const Tree = struct {
             return at;
         }
 
-        /// Where the things of `p`, sorted, are best cut in two: least surface times things (Wald 2007).
         fn split(b: *Builder, p: Part) u32 {
             const bins = 16;
             var middles: Box = .{};
@@ -127,7 +120,7 @@ const Tree = struct {
                     if (cost < best.cost) best = .{ .cost = cost, .axis = axis, .bin = k };
                 }
             }
-            if (best.cost == std.math.inf(f32)) return p.from + (p.to - p.from) / 2; // all in one place
+            if (best.cost == std.math.inf(f32)) return p.from + (p.to - p.from) / 2;
             var from = p.from;
             var to = p.to;
             while (from < to) {
@@ -155,7 +148,6 @@ const Tree = struct {
         return .{ .nodes = b.nodes.items, .leaves = b.leaves.items, .order = order };
     }
 
-    /// Asks `ctx.leaf(index, &far)` of every leaf the ray meets before `far`, near ones first, until it says to stop.
     fn walk(t: Tree, o: V, d: V, far: *f32, ctx: anytype) void {
         const inverse = splat(1) / @select(f32, @abs(d) < splat(1e-18), splat(1e-18), d);
         var stack: [128]struct { u32, f32 } = undefined;
@@ -182,7 +174,6 @@ const Tree = struct {
             const met: [4]bool = from <= to * @as(F4, @splat(1.0000004));
             const base = n;
             for (0..4) |i| if (met[i] and node.child[i] != none) {
-                // The nearest last, so that it is next.
                 var k = n;
                 while (k > base and stack[k - 1][1] < starts[i]) : (k -= 1) stack[k] = stack[k - 1];
                 stack[k] = .{ node.child[i], starts[i] };
@@ -192,7 +183,6 @@ const Tree = struct {
     }
 };
 
-/// Four triangles: a corner and the two edges from it.
 const Pack = struct { a: [3]F4, u: [3]F4, v: [3]F4, face: [4]u32 };
 const Face = struct { skin: u32, uv: [3][2]f32 };
 
@@ -212,9 +202,7 @@ const Skin = struct {
     colour: V,
     alpha: f32,
     cutoff: f32,
-    /// Both faces are there.
     open: bool,
-    /// Of what it sends back, what it sends back and what it passes on.
     back: f32,
     through: V,
     glow: V,
@@ -241,21 +229,17 @@ const linear: [256]f32 = blk: {
     break :blk t;
 };
 
-/// One mesh, as fine as one error allows.
 const Shape = struct { tree: Tree, packs: []const Pack, faces: []const Face, box: Box };
 
 const Placed = struct {
     shape: *const Shape,
-    /// The mesh's own skins.
     skins: []const Skin,
     position: V,
-    /// Rows that bring the world to the mesh.
     rows: [3]V,
 
     fn into(p: Placed, v: V) V {
         return .{ dot(p.rows[0], v), dot(p.rows[1], v), dot(p.rows[2], v) };
     }
-    /// Unit normal `n` of the mesh in the world.
     fn turned(p: Placed, n: V) V {
         return unit(p.rows[0] * splat(n[0]) + p.rows[1] * splat(n[1]) + p.rows[2] * splat(n[2]));
     }
@@ -270,8 +254,6 @@ pub const World = struct {
     box: Box,
     triangles: u64,
 
-    /// `meshes` by `scene.meshes`; each instance about as fine as `error_at` metres allow where it stands: `near` within
-    /// `about` and more the further off.
     pub fn init(gpa: std.mem.Allocator, io: std.Io, scene: light.Scene, meshes: []const baked.Mesh, about: Box, near: f32) !World {
         const skins = try gpa.alloc([]const Skin, meshes.len);
         for (skins, meshes) |*s, m| s.* = try skinsOf(gpa, m, scene.leaf);
@@ -283,7 +265,6 @@ pub const World = struct {
             const middle = @as(V, it.position) + rotate(it.rotation, .{ b[0], b[1], b[2] }) * splat(it.scale);
             const d = @max(splat(0), @max(about.lo - middle, middle - about.hi));
             const off = @max(0, @sqrt(dot(d, d)) - b[3] * it.scale);
-            // A step finer or coarser is another shape: by powers of two, to share them.
             const step: i32 = @intFromFloat(@floor(@log2((near + 0.004 * off) / it.scale)));
             const got = try shapes.getOrPut(gpa, .{ @intCast(mesh), step });
             if (!got.found_existing) got.value_ptr.* = try gpa.create(Shape);
@@ -328,7 +309,6 @@ pub const World = struct {
         return .{ .scene = scene, .top = try .build(gpa, boxes.items, 1), .placed = placed.items, .box = all, .triangles = triangles };
     }
 
-    /// Asks `ctx.triangle(a, b, c)` of every triangle in the world.
     pub fn triangles3(w: *const World, which: usize, ctx: anytype) void {
         const p = w.placed[which];
         const size2 = 1 / dot(p.rows[0], p.rows[0]);
@@ -369,7 +349,6 @@ pub const World = struct {
                 d: V,
                 hit: *Hit,
 
-                /// Möller and Trumbore 1997, four at once.
                 fn leaf(s: *const @This(), index: u32, far: *f32) bool {
                     const k = &s.p.shape.packs[index];
                     const d = wide(s.d);
@@ -417,9 +396,6 @@ pub const World = struct {
 
     pub const Seen = struct { light: V, inside: bool = false };
 
-    /// The radiance that comes to `from` along `way`, but for the sun's own; `inside` if the back of something solid is what
-    /// it sees.
-    /// With `known`, all but the last leg of a path is taken from that.
     pub fn seen(w: *const World, from: V, way: V, random: *Random, known: ?*const light.Light) Seen {
         var o = from;
         var d = way;
@@ -442,7 +418,6 @@ pub const World = struct {
             const colour = skin.albedo(between(face.uv, hit.uv));
             const back = colour * splat(skin.back);
             const through = colour * skin.through;
-            // Off the surface, by more the farther from the middle of the world the numbers are.
             const off = splat(1e-4 + 2e-6 * @reduce(.Max, @abs(at)));
             sum += kept * (w.direct(at, n, off) * back + if (@reduce(.Max, through) > 0) w.direct(at, -n, off) * through else splat(0));
             if (known) |l| if (l.on(at, n)) |front| {
@@ -453,7 +428,6 @@ pub const World = struct {
             const on = number(random) >= share;
             kept *= if (on) through / splat(1 - share) else back / splat(@max(share, 1e-9));
             if (on) n = -n;
-            // What carries little light goes on seldom, and then for the rest of its kind.
             const most = @min(4 * greatest(kept), 1);
             if (number(random) >= most) return .{ .light = sum };
             kept /= splat(most);
@@ -463,7 +437,6 @@ pub const World = struct {
         return .{ .light = sum };
     }
 
-    /// The sun's and the lamps' irradiance over pi, on a face at `at` turned to `n`.
     fn direct(w: *const World, at: V, n: V, off: V) V {
         const s = &w.scene;
         const o = at + n * off;
@@ -471,7 +444,6 @@ pub const World = struct {
         const cos = dot(n, s.lit.sun);
         if (cos > 0 and !w.blocked(o, s.lit.sun, std.math.inf(f32))) sum += @as(V, s.sun) * splat(cos);
         for (s.lamps) |l| {
-            // As shaders/lamps.slang has it.
             const way = @as(V, l.position) - o;
             const d2 = dot(way, way);
             const share = d2 / (l.reach * l.reach);
@@ -499,17 +471,14 @@ pub const World = struct {
     }
 };
 
-/// Light through a dozen of the palest surfaces is all but gone.
 const most_bounces = 12;
 
 pub const Random = std.Random.SplitMix64;
 
-/// The next number, from 0 up to 1.
 pub fn number(r: *Random) f32 {
     return @as(f32, @floatFromInt(r.next() >> 40)) / (1 << 24);
 }
 
-/// Runs `f` with `args` on all cores but two, which are left for the rest of the machine.
 pub fn each(gpa: std.mem.Allocator, _: std.Io, comptime f: anytype, args: anytype) !void {
     const threads = try gpa.alloc(std.Thread, (std.Thread.getCpuCount() catch 1) -| 3);
     defer gpa.free(threads);
@@ -537,7 +506,6 @@ fn skinsOf(gpa: std.mem.Allocator, m: baked.Mesh, leaf: [3]f32) ![]const Skin {
     return skins;
 }
 
-/// Texture `t` at 256 texels a side or fewer: what bounces does not show more.
 fn imageOf(gpa: std.mem.Allocator, m: baked.Mesh, t: u32) !Image {
     const x = m.textures[t];
     var level: u32 = 0;
@@ -549,25 +517,29 @@ fn imageOf(gpa: std.mem.Allocator, m: baked.Mesh, t: u32) !Image {
     return .{ .size = size, .texels = texels };
 }
 
-/// The clusters of `m` that stand for all of it with an error of `most` in mesh units.
 fn shapeOf(gpa: std.mem.Allocator, m: baked.Mesh, most: f32) !Shape {
     var faces: std.ArrayList(Face) = .empty;
     var corners: std.ArrayList([3]V) = .empty;
     defer corners.deinit(gpa);
     var all: Box = .{};
-    for (m.clusters) |c| {
-        if (c.parent_error <= most or c.self_error > most) continue;
-        for (0..c.triangleCount()) |t| {
-            var at: [3]V = undefined;
-            var face: Face = .{ .skin = c.material(), .uv = undefined };
-            for (&at, &face.uv, 0..) |*p, *uv, k| {
-                const v = m.vertices[m.indices[c.index_offset + t * 3 + k]];
-                p.* = v.position;
-                uv.* = .{ v.u, v.v };
-                all.add(p.*);
+    for (0..m.places.len + 1) |n| {
+        const place: ?baked.Place = if (n == 0) null else m.places[n - 1];
+        const shape = if (place) |p| m.part(p.part) else m;
+        const off = if (place) |p| most / p.scale else most;
+        for (shape.clusters) |c| {
+            if (c.parent_error <= off or c.self_error > off) continue;
+            for (0..c.triangleCount()) |t| {
+                var at: [3]V = undefined;
+                var face: Face = .{ .skin = c.material(), .uv = undefined };
+                for (&at, &face.uv, 0..) |*p, *uv, k| {
+                    const v = shape.vertices[shape.indices[c.index_offset + t * 3 + k]];
+                    p.* = if (place) |to| to.point(v.position) else v.position;
+                    uv.* = .{ v.u, v.v };
+                    all.add(p.*);
+                }
+                try faces.append(gpa, face);
+                try corners.append(gpa, at);
             }
-            try faces.append(gpa, face);
-            try corners.append(gpa, at);
         }
     }
     if (faces.items.len == 0) return .{ .tree = undefined, .packs = &.{}, .faces = &.{}, .box = .{} };
@@ -614,7 +586,6 @@ fn dot4(a: [3]F4, b: [3]F4) F4 {
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
 
-/// A way about `n`, likelier the nearer to it, as a matt surface sends light.
 fn matt(n: V, a: f32, b: f32) V {
     const z = 1 - 2 * a;
     const r = @sqrt(@max(0, 1 - z * z));

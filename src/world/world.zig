@@ -1,102 +1,45 @@
-//! A baked world at run time: its index, the ground height on the CPU, its stream lines, and its placement
-//! regions loaded and released around the camera.
-//!
-//! Loaded instances live in stable slots of one flat array, sized when the world opens, so a GPU
-//! instance buffer can mirror it: each `update` reports the slots that changed, and nothing else moves.
-//! A slot holds one region's instances grouped by kind; a kind is an index into `index.kinds`.
-//! On desktop, region files are read and checked on one worker thread and `update` never waits on the
-//! disk; in the browser they are embedded, and `update` checks and copies them itself.
-
 const std = @import("std");
 const builtin = @import("builtin");
 const format = @import("world_format");
-const math = @import("../math/math.zig");
-const shared = @import("../render/shared.zig");
+const math = @import("math");
 
-/// Regions stay loaded until they lie this many metres beyond the radius, so a camera sitting on a
-/// border neither loads nor releases every frame. Far more than a camera moves in one frame (fast
-/// flight, 150 m/s, is 2.5 m a frame at 60 Hz).
 pub const hysteresis: f32 = 32;
 
-/// The upload budget: at most this many regions are being read or wait to be shown at once, so at most
-/// this many become visible in one `update`, and the browser checks and copies at most this many in one.
-/// Measured on the 8 km world (Apple M1 Pro, ReleaseFast): the worker reads, checks and copies a region
-/// in 0.18 ms at the median from disk (worst 1.8 ms) and 0.02 ms from the OS cache; copying the densest
-/// region (4,883 instances, 156 KB) takes 2.5 us; an `update` that shows regions costs the main thread
-/// 0.9 us at the median (worst 12 us). So four regions, 625 KB, is a small slice of a frame to upload,
-/// a fresh view's 20 to 40 regions are all shown within ten frames, and fast flight (150 m/s at
-/// 512 m radius) brings in one new region about every 20 frames at 60 Hz.
 pub const regions_per_update = 4;
 
-/// Slots are a whole number of this many instances, so each starts on a 2 KB boundary, which meets
-/// any GPU's alignment for storage buffer offsets.
+/// A 2 KB boundary meets any GPU's alignment for storage buffer offsets.
 const slot_granule = 64;
 
-comptime {
-    // The renderer uploads `instances` as they are, so the stored layout is the GPU's.
-    std.debug.assert(@sizeOf(format.Instance) == @sizeOf(shared.Instance));
-    for (.{ "position", "scale", "rotation" }) |f| std.debug.assert(@offsetOf(format.Instance, f) == @offsetOf(shared.Instance, f));
-}
-
-/// Where a world's files come from.
 pub const Source = union(enum) {
-    /// A world folder, which the World closes in `deinit`. Regions are read on a worker thread.
     folder: std.Io.Dir,
-    /// The files already in memory, as the browser build embeds them; they must outlive the World.
     memory: Memory,
 };
 
 pub const Memory = struct {
     index: []const u8,
     height: []const u8,
-    /// Region (x, z) is `regions[z * region_side + x]`.
     regions: []const []const u8,
-    /// Map i of the index is `maps[i]`.
     maps: []const []const u8,
     stream: []const u8,
 };
 
-/// One slot whose contents changed in an `update`.
 pub const Change = struct {
     slot: u32,
-    /// The region now in the slot, z * region_side + x; null when the slot was released.
     region: ?u32,
-    /// Kind k of the slot's instances is `instances[starts[k]..starts[k + 1]]`; there are kind count + 1
-    /// entries, and every range is empty for a released slot.
     starts: []const u32,
 };
 
-/// Opened with `open`, told the camera with `update` every frame.
-///
-/// What the renderer does with each frame's changes, so a GPU buffer of `instances.len` instances and a
-/// table of per-slot, per-kind ranges mirror the world:
-///
-/// ```zig
-/// for (try world.update(app.camera.position)) |c| {
-///     const first = c.starts[0];
-///     const end = c.starts[c.starts.len - 1];
-///     queue.writeBuffer(instance_buffer, first * @sizeOf(bagel.Instance), std.mem.sliceAsBytes(world.instances[first..end]));
-///     for (0..c.starts.len - 1) |k| ranges[c.slot][k] = .{ c.starts[k], c.starts[k + 1] - c.starts[k] };
-/// }
-/// ```
 pub const World = struct {
     index: format.Index,
-    /// The ground height on the CPU, `ground.height(x, z)`.
     ground: format.Ground,
-    /// The stream's lines with their water's level and reach, as `stream.bin` holds them (`format.Stream`),
-    /// for a renderer to build the water from.
     stream: []const format.StreamLine,
-    /// Regions nearer than this to the camera, in metres on the ground plane, are loaded.
+    levels: format.StreamLevels,
     radius: f32,
-    /// Slot ranges in the shared array. A few especially dense regions can have
-    /// their own reserved slots after the general pool. No relocation during IO.
     offsets: []const u32,
     dedicated: []const u32,
-    /// Maximum slot capacity, used to size upload scratch.
-    instances: []shared.Instance,
+    instances: []format.Instance,
     slot_capacity: u32,
     slot_count: u32,
-    // The rest is the World's own.
     arena: std.heap.ArenaAllocator,
     io: std.Io,
     slots: Slots,
@@ -106,18 +49,14 @@ pub const World = struct {
     dirty: []bool,
     changes: []Change,
     candidates: []Candidate,
-    /// A released slot's `Change.starts`.
     empty: []const u32,
     memory: ?Memory,
     worker: ?*Worker,
 
     const none = std.math.maxInt(u32);
-    /// Loading: the worker owns the slot's memory. Ready: read, not yet reported. Shown: reported.
     const State = enum(u8) { free, loading, ready, shown };
     const Candidate = struct { region: u32, d2: f32 };
 
-    /// Reads the index and the height map, then keeps the regions within `radius` metres of where
-    /// `update` is told the camera is. A failure logs which file and why.
     pub fn open(gpa: std.mem.Allocator, io: std.Io, source: Source, radius: f32) !World {
         std.debug.assert(radius > 0);
         errdefer if (source == .folder) source.folder.close(io);
@@ -127,6 +66,7 @@ pub const World = struct {
         const a = w.arena.allocator();
         w.io = io;
         w.radius = radius;
+        w.levels = .empty;
         w.memory = null;
         w.worker = null;
         switch (source) {
@@ -152,18 +92,15 @@ pub const World = struct {
 
         const side: usize = w.index.region_side;
         const kinds: usize = w.index.kinds.count;
-        // Regions nearer than radius + hysteresis meet a disc that wide, so they lie in a square of
-        // this many regions a side; up to `regions_per_update` more may still be in flight.
         const box: usize = @intFromFloat(@min(@as(f32, @floatFromInt(side)), @ceil(2 * (radius + hysteresis) / w.index.region_size) + 1));
         w.slot_count = @intCast(@min(side * side, box * box + regions_per_update));
         if (w.index.densest > std.math.maxInt(u32) - slot_granule) return error.WorldTooLarge;
         w.slot_capacity = std.mem.alignForward(u32, @max(w.index.densest, 1), slot_granule);
-        // The two large arrays come from `gpa`, not the arena, which would round them up by half.
         const layout = try planSlots(a, w.index.region_counts, w.slot_count, w.slot_capacity);
         w.offsets = layout.offsets;
         w.dedicated = layout.dedicated;
         w.slot_count = @intCast(layout.offsets.len - 1);
-        w.instances = try gpa.alloc(shared.Instance, layout.offsets[w.slot_count]);
+        w.instances = try gpa.alloc(format.Instance, layout.offsets[w.slot_count]);
         errdefer gpa.free(w.instances);
         w.slots = .{ .instances = w.instances, .starts_all = try a.alloc(u32, w.slot_count * (kinds + 1)), .offsets = w.offsets, .counts = w.index.region_counts, .kinds = @intCast(kinds), .side = @intCast(side) };
         w.state = try a.alloc(State, w.slot_count);
@@ -185,7 +122,6 @@ pub const World = struct {
                     .io = io,
                     .dir = source.folder,
                     .slots = w.slots,
-                    // One byte more than the densest region's file, so a larger one shows.
                     .buffer = try a.alloc(u8, @intCast(format.regionFileSize(kinds, w.index.densest) + 1)),
                 };
                 wk.thread = try std.Thread.spawn(.{}, Worker.run, .{wk});
@@ -195,7 +131,6 @@ pub const World = struct {
         return w;
     }
 
-    /// Whether the bake placed any instances of this kind in the world.
     pub fn populated(w: *const World, name: []const u8) bool {
         for (0..w.index.kinds.count) |i| {
             if (std.mem.eql(u8, w.index.kinds.get(i), name)) return w.index.kind_totals[i] != 0;
@@ -214,14 +149,11 @@ pub const World = struct {
         };
         const gpa = w.arena.child_allocator;
         gpa.free(w.instances);
+        w.levels.deinit(gpa);
         w.ground.deinit(gpa);
         w.arena.deinit();
     }
 
-    /// Releases regions beyond the radius plus `hysteresis`, shows regions read since the last call,
-    /// and asks for the nearest missing ones within the radius, at most `regions_per_update` at a time.
-    /// Returns the slots that changed, each once, valid until the next call. Never allocates, and
-    /// never waits for the disk.
     pub fn update(w: *World, camera: math.Vec3) ![]const Change {
         const px = camera[0];
         const pz = camera[2];
@@ -258,7 +190,6 @@ pub const World = struct {
 
         const wanted = w.nearestMissing(px, pz, regions_per_update - pending);
         for (wanted) |c| {
-            // There is one: shown regions lie within the reach and at most `regions_per_update` more are pending.
             const common = w.slot_count - w.dedicated.len;
             const slot = if (std.mem.indexOfScalar(u32, w.dedicated, c.region)) |idx| common + idx else std.mem.indexOfScalar(State, w.state[0..common], .free).?;
             std.debug.assert(w.state[slot] == .free);
@@ -294,8 +225,6 @@ pub const World = struct {
         return w.changes[0..n];
     }
 
-    /// Map `name` of the index (`<name>.r8`, see `format.readMap`), copied into memory the caller frees.
-    /// Read from the disk on the calling thread, so meant for setting up. A failure logs which file and why.
     pub fn readMap(w: *World, gpa: std.mem.Allocator, name: []const u8) ![]u8 {
         var buffer: [256 + 3]u8 = undefined;
         const file = std.fmt.bufPrint(&buffer, "{s}.r8", .{name}) catch return logged(name, error.NameTooLong);
@@ -308,8 +237,6 @@ pub const World = struct {
         return bytes;
     }
 
-    /// Blocks until the worker has read every region asked for so far, so the next `update` shows them.
-    /// For tests and loading screens.
     pub fn wait(w: *World) void {
         const wk = w.worker orelse return;
         wk.mutex.lockUncancelable(w.io);
@@ -323,7 +250,6 @@ pub const World = struct {
         w.slot_region[slot] = none;
     }
 
-    /// Squared distance on the ground plane from (px, pz) to the region's square.
     fn distance2(w: *const World, region: u32, px: f32, pz: f32) f32 {
         const size = w.index.region_size;
         const x0 = @as(f32, @floatFromInt(region % w.slots.side)) * size - w.index.size / 2;
@@ -333,13 +259,11 @@ pub const World = struct {
         return dx * dx + dz * dz;
     }
 
-    /// Up to `most` regions within the radius and in no slot, nearest first.
     fn nearestMissing(w: *World, px: f32, pz: f32, most: usize) []const Candidate {
         if (most == 0) return &.{};
         const half = w.index.size / 2;
         const last: f32 = @floatFromInt(w.slots.side - 1);
         const size = w.index.region_size;
-        // The regions under the square around the disc; clamped, so a camera beyond the world finds none.
         const x0: u32 = @intFromFloat(std.math.clamp(@floor((px - w.radius + half) / size), 0, last));
         const x1: u32 = @intFromFloat(std.math.clamp(@floor((px + w.radius + half) / size), 0, last));
         const z0: u32 = @intFromFloat(std.math.clamp(@floor((pz - w.radius + half) / size), 0, last));
@@ -352,7 +276,6 @@ pub const World = struct {
             w.candidates[n] = .{ .region = region, .d2 = d2 };
             n += 1;
         };
-        // Stable, so equally near regions go in region order.
         std.sort.insertion(Candidate, w.candidates[0..n], {}, struct {
             fn less(_: void, a: Candidate, b: Candidate) bool {
                 return a.d2 < b.d2;
@@ -386,10 +309,8 @@ fn regionPath(buffer: *[64]u8, region: u32, side: u32) []const u8 {
     return std.fmt.bufPrint(buffer, "regions/" ++ format.region_file, .{ region / side, region % side }) catch unreachable;
 }
 
-/// Where the slots are, shared by the main thread and the worker; each writes only slots it owns.
 const Slots = struct {
-    instances: []shared.Instance,
-    /// Kind count + 1 entries per slot.
+    instances: []format.Instance,
     starts_all: []u32,
     offsets: []const u32,
     counts: []align(1) const u32,
@@ -400,7 +321,6 @@ const Slots = struct {
         return s.starts_all[slot * (s.kinds + 1) ..][0 .. s.kinds + 1];
     }
 
-    /// Checks a region file against the index and copies its instances and kind ranges into `slot`.
     fn fill(s: Slots, region: u32, slot: u32, bytes: []const u8) !void {
         const r = try format.readRegion(bytes);
         if (r.x != region % s.side or r.z != region / s.side or r.counts.len != s.kinds or r.instances.len > s.offsets[slot + 1] - s.offsets[slot] or (s.counts.len != 0 and s.counts[region] != r.instances.len)) return error.RegionDoesNotMatchIndex;
@@ -423,12 +343,10 @@ const Worker = struct {
     thread: std.Thread = undefined,
     mutex: std.Io.Mutex = .init,
     cond: std.Io.Condition = .init,
-    // Guarded by `mutex`.
     queue: [regions_per_update]Request = undefined,
     queued: usize = 0,
     done: [regions_per_update]Done = undefined,
     done_count: usize = 0,
-    /// Requests not yet in `done`.
     outstanding: usize = 0,
     quit: bool = false,
 
@@ -454,16 +372,13 @@ const Worker = struct {
     fn load(wk: *Worker, r: Request) !void {
         var buffer: [64]u8 = undefined;
         const bytes = try wk.dir.readFile(wk.io, regionPath(&buffer, r.region, wk.slots.side), wk.buffer);
-        if (bytes.len == wk.buffer.len) return error.RegionDoesNotMatchIndex; // larger than the densest region
+        if (bytes.len == wk.buffer.len) return error.RegionDoesNotMatchIndex;
         try wk.slots.fill(r.region, r.slot, bytes);
     }
 };
 
-// Tests ------------------------------------------------------------------------------------------
-
 const testing = std.testing;
 
-/// A made-up world: 4 km a side in 16 by 16 regions of three kinds, some empty, one dense.
 const TestWorld = struct {
     index: []u8,
     height: []u8,
@@ -530,19 +445,13 @@ const TestWorld = struct {
 };
 
 const test_radius = 600;
-/// Regions within the radius lie in a square this many a side.
 const test_box = (2 * test_radius + 255) / 256 + 1;
-/// Updates a region within the radius may wait to be shown: all of a fresh view, `regions_per_update`
-/// at a time, plus one update for the worker's reads to come back.
 const max_wait = (test_box * test_box + regions_per_update - 1) / regions_per_update + 1;
 
-/// What a renderer would hold, built only from the reported changes, checked against the World and
-/// the region files after every update.
 const Mirror = struct {
     world: *World,
     files: TestWorld,
     slots: []?u32,
-    /// The update in which each region came within the radius without being shown, or null.
     since: []?usize,
     updates: usize = 0,
     held: usize,
@@ -554,7 +463,7 @@ const Mirror = struct {
         if (settle) m.world.wait();
         var seen: [64]bool = @splat(false);
         for (changes) |c| {
-            try testing.expect(!seen[c.slot]); // no slot reported twice
+            try testing.expect(!seen[c.slot]);
             seen[c.slot] = true;
             m.slots[c.slot] = c.region;
             try testing.expectEqual(@as(usize, m.world.index.kinds.count + 1), c.starts.len);
@@ -567,13 +476,11 @@ const Mirror = struct {
         var loaded: usize = 0;
         for (m.slots, 0..) |region, slot| if (region) |r| {
             loaded += 1;
-            // Only what was reported is shown, nothing beyond the reach stays, and no region is in two slots.
             try testing.expectEqual(World.State.shown, m.world.state[slot]);
             try testing.expect(m.world.distance2(r, camera[0], camera[2]) < reach * reach);
             try testing.expectEqual(@as(u32, @intCast(slot)), m.world.region_slot[r]);
         } else try testing.expect(m.world.state[slot] != .shown);
         try testing.expect(loaded <= m.world.slot_count);
-        // Every region within the radius is shown within `max_wait` updates.
         for (m.since, 0..) |*s, r| {
             const within = m.world.distance2(@intCast(r), camera[0], camera[2]) < test_radius * test_radius;
             const shown = m.world.region_slot[r] != World.none and m.world.state[m.world.region_slot[r]] == .shown;
@@ -584,14 +491,12 @@ const Mirror = struct {
                 if (settle) try testing.expect(m.updates - since < max_wait);
             } else s.* = null;
         }
-        // `update` never allocates.
         try testing.expectEqual(m.held, m.counting.allocated_bytes);
         if (m.updates % 97 == 0) try m.contents();
         m.updates += 1;
         return changes.len;
     }
 
-    /// The instances in the slots are what the region files hold.
     fn contents(m: *Mirror) !void {
         for (m.slots, 0..) |region, slot| if (region) |r| {
             const file = try format.readRegion(m.files.regions[r]);
@@ -609,7 +514,6 @@ const Mirror = struct {
         }
     }
 
-    /// Far outside the world everything is released, and every slot is free again.
     fn leave(m: *Mirror) !void {
         for (0..3) |_| _ = try m.step(.{ 1e5, 0, 1e5 }, true);
         for (m.slots) |s| try testing.expectEqual(null, s);
@@ -621,11 +525,8 @@ fn openMirror(a: std.mem.Allocator, counting: *testing.FailingAllocator, source:
     const w = try a.create(World);
     w.* = try World.open(counting.allocator(), testing.io, source, test_radius);
     errdefer w.deinit();
-    // The slots, the height map as floats, the index and stream files and a region file's buffer, plus 64 KB of
-    // bookkeeping.
     const bound = @as(usize, w.slot_count) * w.slot_capacity * 32 + 64 * 64 * 4 + files.index.len + files.stream.len + format.regionFileSize(3, TestWorld.densest) + 65536;
     try testing.expect(counting.allocated_bytes <= bound);
-    // The stream's lines as the file holds them.
     try testing.expectEqual(@as(usize, 2), w.stream.len);
     try testing.expectEqual(@as(f32, 4), w.stream[0].source_reach);
     try testing.expectEqual(@as(f32, 1.2), w.stream[0].points[1].level);
@@ -650,12 +551,10 @@ test "streaming on a scripted flight, from a folder on a worker thread and from 
         const source: Source = if (from_folder) .{ .folder = try tmp.dir.openDir(testing.io, ".", .{}) } else .{ .memory = files.memory() };
         var m = try openMirror(a, &counting, source, files);
         defer m.world.deinit();
-        // In from outside one corner, across the world, along the border at x = 0, a jump, and back.
         try m.fly(.{ -3000, 50, -3000 }, .{ 3000, 50, 3000 }, 5, true);
         try m.fly(.{ 0, 50, 2500 }, .{ 0, 50, -2500 }, 5, true);
         try m.fly(.{ 1500, 50, -1500 }, .{ -1500, 50, 1500 }, 20, true);
         try m.contents();
-        // Sitting on a border and on a corner of four regions, wobbling a metre: once loaded, nothing changes.
         for ([_]math.Vec3{ .{ 0, 0, 100 }, .{ 256, 0, -512 } }) |p| {
             for (0..max_wait + 1) |_| _ = try m.step(p, true);
             var changes: usize = 0;
@@ -676,7 +575,6 @@ test "streaming while the worker races the camera" {
     var counting: testing.FailingAllocator = .init(testing.allocator, .{});
     var m = try openMirror(a, &counting, .{ .folder = try tmp.dir.openDir(testing.io, ".", .{}) }, files);
     defer m.world.deinit();
-    // Never waiting for the worker: fast flight with a jump every 50 updates.
     var prng: std.Random.DefaultPrng = .init(5);
     const random = prng.random();
     var p: math.Vec3 = .{ 0, 0, 0 };
@@ -690,7 +588,6 @@ test "streaming while the worker races the camera" {
         p += heading;
         _ = try m.step(p, false);
     }
-    // Then, standing still and letting the reads finish, the view fills as in the scripted flight.
     @memset(m.since, null);
     for (0..max_wait + 1) |_| _ = try m.step(p, true);
     try m.contents();
@@ -699,8 +596,6 @@ test "streaming while the worker races the camera" {
 
 const SlotPlan = struct { offsets: []u32, dedicated: []u32 };
 
-/// Try reserving the k largest regions individually. The rest still have a full
-/// pool for the camera footprint plus pending reads. Never exceed the old size.
 fn planSlots(a: std.mem.Allocator, counts: []align(1) const u32, limit: u32, maximum: u32) !SlotPlan {
     const Ranking = struct {
         fn larger(c: []align(1) const u32, i: u32, j: u32) bool {

@@ -1,13 +1,5 @@
-//! Blue-noise points whose spacing may differ from point to point. Candidates fall as a Poisson
-//! process; each gets a radius from the caller and a random priority, and is kept unless a kept
-//! candidate of higher priority lies closer than their two radii added. That is dart throwing in a
-//! random order (random sequential adsorption), so no grid or visiting order shows in the points: an
-//! earlier version threw darts cell by cell in nine fixed phases (Wei 2008) and its first phase,
-//! never in conflict, laid a jittered lattice that later darts filled around, which read as rows.
-//! Candidates are decided in rounds, each once every higher-priority candidate it conflicts with is
-//! decided; that gives the points one dart at a time would, on any number of threads (Blelloch,
-//! Fineman and Shun 2012, "Greedy sequential maximal independent set and matching are parallel on
-//! average"). Every random value is a hash of the seed and the candidate's cell.
+//! Random sequential adsorption, decided in rounds (Blelloch, Fineman and Shun 2012, "Greedy sequential maximal independent
+//! set and matching are parallel on average").
 
 const std = @import("std");
 const noise = @import("noise.zig");
@@ -19,12 +11,9 @@ pub const Layer = struct {
     origin: f32,
     cell: f32,
     cols: usize,
-    /// Candidates of cell `c` (row by row) are `starts[c]..starts[c + 1]`.
     starts: []u32,
-    /// World coordinates; x = `empty` when the candidate was not kept.
     points: [][2]f32,
     radius: []f32,
-    /// Each candidate's own random value, for the caller's other choices about it.
     hash: []u32,
 
     pub fn deinit(l: Layer, gpa: std.mem.Allocator) void {
@@ -34,7 +23,6 @@ pub const Layer = struct {
         gpa.free(l.hash);
     }
 
-    /// True when no kept point of this layer lies closer than `distance` to (x, z).
     pub fn clear(l: Layer, x: f32, z: f32, distance: f32) bool {
         const reach: i32 = @intFromFloat(@ceil(distance / l.cell));
         const cx: i32 = @intFromFloat((x - l.origin) / l.cell);
@@ -61,14 +49,10 @@ const undecided = 0;
 const kept = 1;
 const dropped = 2;
 
-/// Fills the square from `origin` to `origin + size` on both axes with `density` candidates a square
-/// metre. `radius(context, hash, x, z)` is a candidate's radius, or 0 where none may stand; two kept
-/// points lie at least their radii added apart, and no radius may exceed half of `cell`.
 pub fn sample(gpa: std.mem.Allocator, origin: f32, size: f32, cell: f32, density: f32, seed: u32, context: anytype, comptime radius: fn (@TypeOf(context), u32, f32, f32) f32) !Layer {
     const cols: usize = @intFromFloat(@ceil(size / cell));
     const starts = try gpa.alloc(u32, cols * cols + 1);
     errdefer gpa.free(starts);
-    // P(no candidate in a cell), by a series of +, * and / so it is the same everywhere.
     const mean: f64 = density * cell * cell;
     var e: f64 = 1;
     var term: f64 = 1;
@@ -89,10 +73,8 @@ pub fn sample(gpa: std.mem.Allocator, origin: f32, size: f32, cell: f32, density
         starts: []u32,
         layer: ?Layer = null,
 
-        /// Visits the candidates of cell (cx, cz) that may stand, in a fixed order.
         fn each(f: @This(), cx: usize, cz: usize, out: anytype) void {
             const c = cz * f.cols + cx;
-            // A Poisson count by inversion; capped far beyond any real draw.
             const u: f64 = noise.unit(noise.hash3(@intCast(c), 0x9E37, f.seed));
             var n: u32 = 0;
             var p = f.p0;
@@ -160,7 +142,6 @@ pub fn sample(gpa: std.mem.Allocator, origin: f32, size: f32, cell: f32, density
     f.layer = layer;
     pool.forRows(cols, f, Fill.fill);
 
-    // Rounds read one state array and write the next, so a round's result does not depend on order.
     var state = try gpa.alloc(u8, total);
     defer gpa.free(state);
     var next = try gpa.alloc(u8, total);
@@ -190,7 +171,6 @@ pub fn sample(gpa: std.mem.Allocator, origin: f32, size: f32, cell: f32, density
                         const q = l.points[j];
                         const reach = l.radius[i] + l.radius[j];
                         if ((q[0] - p[0]) * (q[0] - p[0]) + (q[1] - p[1]) * (q[1] - p[1]) >= reach * reach) continue;
-                        // A kept neighbour in reach always came first, so this one is out.
                         if (r.state[j] == kept) {
                             r.next[i] = dropped;
                             wait = true;
@@ -230,6 +210,5 @@ test sample {
             try std.testing.expect(d >= (l.radius[i] + r) * (l.radius[i] + r));
         };
     };
-    // Radii of 1 to 2 m and 15 darts a disc: near jamming, which covers a little over half the ground.
     try std.testing.expect(cover > 0.45 and cover < 0.56);
 }

@@ -1,33 +1,16 @@
-//! The self-test's checks of the sun's shadows (src/render/shadow.zig), after the ground's, on a world of its own
-//! so they hold for any game: flat ground with one hill, and one-sided 2 m square walls standing on it, each
-//! facing the noon sun, from eye height looking away from it.
-//!
-//! (s1) Counts: walls in each cascade's band, clear of its edges, and walls behind the camera whose shadows
-//! cannot reach its view: each cascade keeps exactly its own band's walls, as the finer bands' lie inside the
-//! finer cascade and those behind are culled. (s2) Cache: with the camera still, no cascade is redrawn after the
-//! first frame; walking sideways and turning, at most one a frame, and some. (s3) Acne and peter-panning, each
-//! pixel window's light with shadows against without: the lit face of the nearest wall and the ground before it
-//! keep at least `min_lit` of their light; the ground behind it, from 0.1 m off its foot, keeps at most
-//! `max_shadowed`, and past its shadow at least `min_lit` again. (s4) At 07:00 the hill shadows the ground behind
-//! it from the sun, and its lit slope and the ground before it keep their light, by the same bounds. (s5) The
-//! resolve and the forward reference keep to WebGPU's 16 sampled textures and 8 storage buffers a stage. (s6) With soft
-//! and near shadows on (`Settings.soft`, `Settings.contact`), the probes of (s3) keep to its bounds. (s7) The nearest wall
-//! moved a step a frame: once it has been left out of what is kept, nothing that stands still is drawn again, and the
-//! picture is to the bit the one with every cascade drawn afresh. (s8) On cards that trace rays, with the light found by them
-//! and the sun's shadows near the eye with it, the probes of (s3) keep to its bounds.
-
 const std = @import("std");
-const baked = @import("baked");
 const gpu = @import("../gpu.zig");
-const math = @import("../math/math.zig");
+const math = @import("math");
 const format = @import("world_format");
-const render = @import("renderer.zig");
+const render = @import("realistic.zig");
+const Solids = @import("solids.zig").Solids;
+const lighting = @import("lighting.zig");
+const shadowmaps = @import("shadowmaps.zig");
+const View = @import("view.zig").View;
 const shadow = @import("shadow.zig");
 const shared = @import("shared.zig");
-const terrain = @import("terrain.zig");
-const sky = @import("sky.zig");
 const selftest = @import("selftest.zig");
-const ground_test = @import("groundtest.zig");
+const testing = @import("testing.zig");
 const Environment = @import("environment.zig").Environment;
 
 const side = 512;
@@ -35,15 +18,11 @@ const spacing = 2;
 const samples = side / spacing + 1;
 const height_scale = 1.0 / 512.0;
 const height_offset = -16;
-/// The hill: its height and spread, metres, `hill_away` from the origin across the noon sun.
 const hill_height = 40;
 const hill_spread = 20;
 const hill_away = 150;
-/// Ground probes this far from the hill's top along the 07:00 sun, and one on its lit slope.
 const hill_probe = 45;
 const slope_probe = 20;
-/// Walls in each cascade's band, metres ahead of the camera, and how many, `band_spread` apart across the view;
-/// the nearest is the one the light is probed on.
 const bands = [_]struct { ahead: f32, walls: u32, spread: f32 }{
     .{ .ahead = 6, .walls = 1, .spread = 0 },
     .{ .ahead = 25, .walls = 3, .spread = 4 },
@@ -54,20 +33,15 @@ const behind = 150;
 const behind_walls = 4;
 const wall_side = 2;
 const eye_height = 1.7;
-/// Of the light without shadows.
 const min_lit = 0.98;
 const max_shadowed = 0.5;
-/// The walk of (s2): metres sideways and degrees of turn a frame.
 const walk_frames = 30;
 const walk_step = 0.5;
 const turn_step = 1.5;
-/// The nearest wall's way in (s7): metres sideways a frame. The first `move_settles` frames may redraw what stands still.
 const move_frames = 16;
 const move_step = 0.05;
 const move_settles = 8;
-/// Frames the light rays find is left to settle for (s8).
 const rays_settle = 24;
-/// Pixels a side of each probe's window.
 const window = 5;
 
 const Step = enum { counts, acne, acne_off, walk, contact, contact_off, hill, hill_off, fine_lit, fine_dark, moved, moved_afresh, rays_lit, rays_lit_off, rays_dark, rays_dark_off, done };
@@ -81,26 +55,22 @@ pub const ShadowTest = struct {
     index: usize = 0,
     pending: bool = false,
     failed: bool = false,
-    stats: [shadow.cascade_count]shadow.Stats = undefined,
-    /// Cascades redrawn after the first frame with the camera still; the most a walking frame redrew, and in all.
+    stats: [shadowmaps.cascade_count]shadow.Stats = undefined,
     still_redraws: u32 = 0,
     walk_most: u32 = 0,
     walk_redraws: u32 = 0,
-    /// Cascades redrawn while the wall of (s7) moved, after its first frames, and the picture it left.
     move_redraws: u32 = 0,
     moved: []u8 = &.{},
-    /// The probes' light with shadows, of the step before the one without.
     lit: [3]f32 = undefined,
-    /// Without, of (s3)'s two views.
     open: [2][3]f32 = undefined,
-    /// (s8)'s shares of the light: of what the sun reaches, and of the ground behind the wall.
     by_rays: [2][3]f32 = undefined,
 
-    pub fn init(allocator: std.mem.Allocator, device: *gpu.Device) !ShadowTest {
+    pub fn init(allocator: std.mem.Allocator, device: *gpu.Device) !?ShadowTest {
+        if (!testing.has_ground) return null;
         var r = try render.Renderer.init(device);
         errdefer r.deinit(allocator);
-        r.taa.on = false; // the probes read pixels drawn at their centres
-        r.gi.enabled = false;
+        r.steps.smoothing.on = false;
+        r.steps.bounce.settings.enabled = false;
         const words = try allocator.alloc(u16, samples * samples);
         defer allocator.free(words);
         for (0..samples) |k| for (0..samples) |i| {
@@ -128,19 +98,14 @@ pub const ShadowTest = struct {
             .kinds = .of(&.{}),
             .kind_totals = &.{},
         };
-        const set = try ground_test.Set.init(allocator, .{ .colour = .{ 0.2, 0.2, 0.2 }, .pattern = 0 });
-        defer set.deinit(allocator);
-        const weights = try allocator.alloc(u8, @as(usize, index.texels) * index.texels);
-        defer allocator.free(weights);
-        @memset(weights, 255);
-        r.terrain = try .init(device, allocator, index, ground, &.{.{ .set = set.mesh(), .weights = weights }}, 64, sky.bindings, r.sky.resources());
+        try testing.layGround(&r.extras, device, allocator, r.steps.solids.view_buffer, index, ground, .{ 0.2, 0.2, 0.2 });
 
         const wall: selftest.GridMesh(1) = .init(wall_side, .{ .metallic_factor = 0, .roughness_factor = 1 });
-        const id = try r.addBakedMesh(allocator, wall.mesh());
+        const id = try r.steps.solids.addBakedMesh(allocator, wall.mesh());
         const s = horizontal(noon);
         const across = math.cross(.{ 0, 1, 0 }, s);
         const facing_sun = math.axisAngle(.{ 0, 1, 0 }, std.math.atan2(s[0], s[2]));
-        var walls: std.ArrayList(render.Instance) = .empty;
+        var walls: std.ArrayList(shared.Instance) = .empty;
         defer walls.deinit(allocator);
         for (bands) |b| for (0..b.walls) |j| {
             const off = (@as(f32, @floatFromInt(j)) - @as(f32, @floatFromInt(b.walls - 1)) / 2) * b.spread;
@@ -162,7 +127,6 @@ pub const ShadowTest = struct {
     const noon: Environment = .{};
     const morning: Environment = .{ .time_of_day = 7 };
 
-    /// One frame. Null while checks remain, then whether all passed.
     pub fn frame(self: *ShadowTest) !?bool {
         const d = self.device;
         var f = try d.beginFrame() orelse return null;
@@ -173,35 +137,33 @@ pub const ShadowTest = struct {
         };
         if (self.step == .done) return !self.failed;
         const r = &self.renderer;
-        // The counts' frames, and the first of the light's, keep the camera still.
         const still = self.step == .counts or self.step == .acne or self.step == .acne_off;
         if (self.pending and still) {
             try r.render(self.allocator, &f, self.view(), noon);
-            self.still_redraws += r.cascades.redrawn;
+            self.still_redraws += r.steps.shadows.redrawn;
             return null;
         }
         if (self.pending) return null;
-        r.shadows.enabled = !(self.step == .acne_off or self.step == .contact_off or self.step == .hill_off or self.step == .rays_lit_off or self.step == .rays_dark_off);
-        // Each frame of the light draws every cascade for its own camera.
-        r.shadows.cache = @backingInt(self.step) < @backingInt(Step.contact) or self.step == .moved;
-        r.shadows.soft = self.step == .fine_lit or self.step == .fine_dark;
-        r.gi.enabled = @backingInt(self.step) >= @backingInt(Step.rays_lit);
-        r.shadows.contact = r.shadows.soft or r.gi.enabled;
+        r.steps.shadows.settings.enabled = !(self.step == .acne_off or self.step == .contact_off or self.step == .hill_off or self.step == .rays_lit_off or self.step == .rays_dark_off);
+        r.steps.shadows.settings.cache = @backingInt(self.step) < @backingInt(Step.contact) or self.step == .moved;
+        r.steps.shadows.settings.soft = self.step == .fine_lit or self.step == .fine_dark;
+        r.steps.bounce.settings.enabled = @backingInt(self.step) >= @backingInt(Step.rays_lit);
+        r.steps.shadows.settings.contact = r.steps.shadows.settings.soft or r.steps.bounce.settings.enabled;
         if (self.step == .moved) {
-            var wall = r.baked_instances.items[0];
+            var wall = r.steps.solids.baked_instances.items[0];
             wall.position = @as(math.Vec3, wall.position) + math.cross(.{ 0, 1, 0 }, horizontal(noon)) * splat(move_step);
             r.moveInstance(0, wall);
         }
         try r.render(self.allocator, &f, self.view(), if (self.step == .hill or self.step == .hill_off) morning else noon);
         switch (self.step) {
             .counts => {
-                if (self.index > 0) self.still_redraws += r.cascades.redrawn;
-                f.readBuffer(r.cascades.counts[self.index], 0, @sizeOf(shared.Counts));
+                if (self.index > 0) self.still_redraws += r.steps.shadows.redrawn;
+                f.readBuffer(r.steps.shadows.counts[self.index], 0, @sizeOf(shared.Counts));
                 self.pending = true;
             },
             .walk => {
-                self.walk_most = @max(self.walk_most, r.cascades.redrawn);
-                self.walk_redraws += r.cascades.redrawn;
+                self.walk_most = @max(self.walk_most, r.steps.shadows.redrawn);
+                self.walk_redraws += r.steps.shadows.redrawn;
                 self.index += 1;
                 if (self.index == walk_frames) {
                     self.report(self.walk_most <= 1 and self.walk_redraws > 0, "shadows (s2): walking {d} m sideways and turning {d} degrees over {d} frames, at most {d} cascade redrawn a frame (at most 1 allowed), {d} in all (some wanted)", .{ walk_step * walk_frames, turn_step * walk_frames, walk_frames, self.walk_most, self.walk_redraws });
@@ -210,27 +172,27 @@ pub const ShadowTest = struct {
             },
             .moved => {
                 self.index += 1;
-                if (self.index > move_settles) self.move_redraws += r.cascades.redrawn;
+                if (self.index > move_settles) self.move_redraws += r.steps.shadows.redrawn;
                 if (self.index < move_frames) return null;
-                f.readTexture(r.targets.?.scene);
+                f.readTexture(r.steps.solids.targets.?.scene);
                 self.pending = true;
             },
             .rays_lit, .rays_lit_off, .rays_dark, .rays_dark_off => {
                 self.index += 1;
                 if (self.index < rays_settle) return null;
-                f.readTexture(r.targets.?.scene);
+                f.readTexture(r.steps.solids.targets.?.scene);
                 self.pending = true;
             },
             else => {
-                if (self.step == .acne_off) self.still_redraws += r.cascades.redrawn;
-                f.readTexture(r.targets.?.scene);
+                if (self.step == .acne_off) self.still_redraws += r.steps.shadows.redrawn;
+                f.readTexture(r.steps.solids.targets.?.scene);
                 self.pending = true;
             },
         }
         return null;
     }
 
-    fn view(self: *const ShadowTest) render.View {
+    fn view(self: *const ShadowTest) View {
         const size = self.device.size();
         const s = horizontal(noon);
         const across = math.cross(.{ 0, 1, 0 }, s);
@@ -241,7 +203,6 @@ pub const ShadowTest = struct {
                 const eye = at(s, 0, across, -i * walk_step, eye_height);
                 return .init(size, eye, eye + math.rotate(turn, -s), std.math.pi / 3.0, 0.1);
             },
-            // From past the nearest wall's shadow, looking back at its foot: its face is culled from behind.
             .contact, .contact_off, .fine_dark, .moved, .moved_afresh, .rays_dark, .rays_dark_off => return .init(size, at(s, -bands[0].ahead - 6, across, 0.3, eye_height), at(s, -bands[0].ahead - 0.5, across, 0, 0), std.math.pi / 3.0, 0.1),
             .hill, .hill_off => {
                 const m = horizontal(morning);
@@ -255,15 +216,12 @@ pub const ShadowTest = struct {
         }
     }
 
-    /// The points each light step probes, on screen in `view`.
     fn probes(self: *const ShadowTest) [3]math.Vec3 {
         const s = horizontal(noon);
         const across = math.cross(.{ 0, 1, 0 }, s);
         const wall = -bands[0].ahead;
         return switch (self.step) {
-            // The wall's lit face, a hand off its middle, and the ground before it.
             .acne, .acne_off, .fine_lit, .rays_lit, .rays_lit_off => .{ at(s, wall + 0.01, across, 0, wall_side / 2), at(s, wall + 2, across, 0, 0), at(s, wall + 1, across, 0.5, 0) },
-            // Off its foot, mid-shadow, and past it.
             .contact, .contact_off, .fine_dark, .rays_dark, .rays_dark_off => .{ at(s, wall - 0.1, across, 0, 0), at(s, wall - 0.4, across, 0, 0), at(s, wall - 2, across, 0, 0) },
             else => {
                 const m = horizontal(morning);
@@ -281,7 +239,7 @@ pub const ShadowTest = struct {
             .counts => {
                 self.stats[self.index] = .of(std.mem.bytesToValue(shared.Counts, bytes));
                 self.index += 1;
-                if (self.index < shadow.cascade_count) return;
+                if (self.index < shadowmaps.cascade_count) return;
                 var right = true;
                 var overflow = false;
                 for (self.stats, bands) |st, b| {
@@ -366,12 +324,11 @@ pub const ShadowTest = struct {
         }
     }
 
-    /// Each probe's mean luminance over its window, in the scene's light before exposure.
     fn light(self: *const ShadowTest, bytes: []const u8) [3]f32 {
         const size = self.device.size();
         var out: [3]f32 = @splat(0);
         for (&out, self.probes()) |*o, p| {
-            const c = ground_test.project(self.view(), size, p) orelse continue;
+            const c = testing.project(self.view(), size, p) orelse continue;
             for (0..window) |dy| for (0..window) |dx| {
                 const i = (c[1] + dy - window / 2) * size[0] + c[0] + dx - window / 2;
                 const h = std.mem.bytesAsSlice(f16, bytes[i * 8 ..][0..8]);
@@ -382,7 +339,7 @@ pub const ShadowTest = struct {
     }
 
     fn checkBindings(self: *ShadowTest) void {
-        for ([_][]const gpu.Binding{ &(render.Renderer.resolve_bindings ++ sky.bindings), &(render.Renderer.reference_bindings ++ sky.bindings) }, [_][]const u8{ "resolve", "forward reference" }) |list, name| {
+        for ([_][]const gpu.Binding{ &(Solids.resolve_bindings ++ lighting.bindings), &(Solids.reference_bindings ++ lighting.bindings) }, [_][]const u8{ "resolve", "forward reference" }) |list, name| {
             var textures: usize = 0;
             var storage: usize = 0;
             for (list) |b| switch (b) {
@@ -412,13 +369,11 @@ fn hillTop() math.Vec3 {
     return math.cross(.{ 0, 1, 0 }, s) * splat(hill_away) + math.Vec3{ 0, hill_height, 0 };
 }
 
-/// The sun's direction across the ground, unit.
 fn horizontal(e: Environment) math.Vec3 {
     const l = e.sunDirection();
     return math.normalize(.{ l[0], 0, l[2] });
 }
 
-/// `toward` metres along `s`, `off` along `across`, `up` high.
 fn at(s: math.Vec3, toward: f32, across: math.Vec3, off: f32, up: f32) math.Vec3 {
     return s * splat(toward) + across * splat(off) + math.Vec3{ 0, up, 0 };
 }

@@ -1,6 +1,3 @@
-//! `look <file.png>`: a quick picture of the material, shaded without the engine, to judge a change by in a second or
-//! two: on the left two tiles one over the other, where a repeat shows, and on the right a quarter of one from near.
-
 const std = @import("std");
 const material = @import("material");
 const recipe = @import("recipe");
@@ -30,7 +27,6 @@ pub fn main(init: std.process.Init) !void {
     for (0..side) |y| for (0..side) |x| {
         const half = side / 2;
         var sum: material.Color = @splat(0);
-        // Two texels to a pixel each way on the left, and two pixels to a texel on the right.
         if (x < half) {
             for (0..4) |k| sum += lit[(y * 2 + k / 2) % side * side + x * 2 + k % 2] / @as(material.Color, @splat(4));
         } else sum = lit[y / 2 * side + (x - half) / 2 + side / 4];

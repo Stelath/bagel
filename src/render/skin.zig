@@ -1,7 +1,5 @@
-//! Light under skin (shaders/skin.slang), for games with the package `people`: two passes over the scene right after the
-//! resolve, which draw nothing where there is no skin.
-
 const gpu = @import("../gpu.zig");
+const Solids = @import("solids.zig").Solids;
 
 const bindings = [_]gpu.Binding{ .uniform, .texture, .texture, .texture, .storage, .storage, .storage, .storage, .storage, .storage, .texture, .texture, .texture, .texture, .sampler };
 
@@ -9,7 +7,6 @@ pub const Skin = struct {
     light: gpu.RenderPipeline,
     spread: gpu.RenderPipeline,
 
-    /// At one size of the scene; `light` is as large as it.
     pub const Target = struct { light: gpu.Texture, take: gpu.BindGroup, give: gpu.BindGroup };
 
     pub fn init(d: *gpu.Device) !Skin {
@@ -27,13 +24,26 @@ pub const Skin = struct {
         return .{ .light = light, .spread = try d.createRenderPipeline(desc) };
     }
 
-    /// `rest` is what both passes read of the picture's geometry, from its depth on.
-    pub fn target(s: Skin, d: *gpu.Device, light: gpu.Texture, view: gpu.Buffer, scene: gpu.Texture, rest: *const [bindings.len - 2]gpu.Resource) !Target {
-        const first = [_]gpu.Resource{.{ .buffer = view }};
+    pub fn shows(solids: *const Solids) bool {
+        for (solids.baked.items) |mesh| for (mesh.materials) |m| if (@reduce(.Max, @as(@Vector(3, f32), m.finish.skin)) > 0) return true;
+        return false;
+    }
+
+    pub fn target(s: Skin, light: gpu.Texture, solids: *const Solids) !Target {
+        const d = solids.device;
+        const st = solids.stream.?;
+        const t = solids.targets.?;
+        const all = solids.materialResources(st);
+        const first = [_]gpu.Resource{.{ .buffer = solids.view_buffer }};
+        const rest = [bindings.len - 2]gpu.Resource{
+            .{ .texture = t.depth },   .{ .texture = t.ids },      .{ .buffer = st.instances }, .{ .buffer = st.clusters }, .{ .buffer = st.draws },
+            .{ .buffer = st.indices }, .{ .buffer = st.vertices }, .{ .buffer = st.materials }, all[0],                     all[1],
+            all[2],                    all[3],                     all[all.len - 1],
+        };
         return .{
             .light = light,
-            .take = try d.createBindGroup(s.light, &(first ++ [_]gpu.Resource{.{ .texture = scene }} ++ rest.*)),
-            .give = try d.createBindGroup(s.spread, &(first ++ [_]gpu.Resource{.{ .texture = light }} ++ rest.*)),
+            .take = try d.createBindGroup(s.light, &(first ++ [_]gpu.Resource{.{ .texture = t.scene }} ++ rest)),
+            .give = try d.createBindGroup(s.spread, &(first ++ [_]gpu.Resource{.{ .texture = light }} ++ rest)),
         };
     }
 

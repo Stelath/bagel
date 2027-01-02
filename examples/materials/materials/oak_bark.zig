@@ -1,6 +1,3 @@
-//! The bark of an old oak: ridges that part and meet again, broken across into plates and those into flakes, dark and
-//! damp in the furrows, weathered grey on the crests, with a film of algae and crusts of lichen.
-
 const material = @import("material");
 const smooth = material.smooth;
 const mix = material.mix;
@@ -10,7 +7,6 @@ pub const size = .{ 1, 2 };
 pub const finish: material.Finish = .{ .vary = 1.3, .specular = 0.5 };
 
 pub fn make(m: material.Maker) !material.Surface {
-    // Nothing on a tree is straight: these push every other pattern about.
     const sway = try m.noise(.{ .size = .{ 0.16, 0.34 }, .seed = 1, .octaves = 3 });
     const jitter = try m.noise(.{ .size = .{ 0.02, 0.03 }, .seed = 2, .octaves = 3 });
     const drop = try m.noise(.{ .size = .{ 0.05, 0.12 }, .seed = 3, .octaves = 3 });
@@ -34,7 +30,6 @@ pub fn make(m: material.Maker) !material.Surface {
     for (height, crest, furrows, breaks, plates.inside, plates.id, plates.tilt, flakes.inside, flakes.id, flakes.tilt, fibres, grain, jitter) |*h, *c, f, b, pe, pi, pt, fe, fi, ft, fib, g, j| {
         c.* = smooth(-1.0, 0.1, f + 0.15 * j + 0.1 * g);
         const crack = 1 - smooth(0.0, 0.2, pe + 0.03 * j + 0.03 * g);
-        // Cracks straight across a ridge, where the trunk grew longer than its bark.
         const split = 1 - smooth(0.0, 0.16, @abs(b) + 0.03 * g);
         const chip = 1 - smooth(0.0, 0.25, fe + 0.05 * g);
         const plate = 0.003 * pi + 0.0022 * pt - 0.004 * crack - 0.003 * split * smooth(0.3, 0.8, pi);
@@ -49,10 +44,9 @@ pub fn make(m: material.Maker) !material.Surface {
     const patches = try m.noise(.{ .size = .{ 0.25, 0.4 }, .seed = 9, .octaves = 4 });
     const spots = try m.noise(.{ .size = .{ 0.03, 0.045 }, .seed = 10, .octaves = 5, .gain = 0.6 });
     for (color, roughness, height, near, wide, crest, plates.id, flakes.id, fibres, grain, patches, spots) |*c, *r, h, n, w, top, pi, fi, fib, g, p, s| {
-        const lie = smooth(-0.008, 0.007, h - w); // 0 deep in a furrow, 1 on a crest
+        const lie = smooth(-0.008, 0.007, h - w);
         var bark = mix(.{ 0.030, 0.019, 0.011 }, .{ 0.108, 0.073, 0.036 }, smooth(0, 0.55, lie));
         bark = mix(bark, .{ 0.158, 0.122, 0.078 }, smooth(0.5, 1, lie));
-        // Each plate has weathered in its own way: some red where the outer layer fell, some grey.
         bark = mix(bark, bark * material.Color{ 1.35, 0.95, 0.7 }, smooth(0.6, 1, fi) * 0.6);
         bark = mix(bark, .{ 0.130, 0.124, 0.098 }, smooth(0.6, 1, pi) * 0.6 * top);
         bark = shade(bark, 1 + 0.09 * fib + 0.17 * g + 0.3 * (fi - 0.5) + 110 * @max(@min(h - n, 0.0012), -0.003));

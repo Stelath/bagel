@@ -1,5 +1,4 @@
-# Writes the PNG fixtures of tools/bake/png.zig's tests: `python3 make.py .` in this folder.
-# The pixel formulas are mirrored in the Zig test. sips_rgba8.png is `sips -s format png rgba8.png`.
+# sips_rgba8.png is `sips -s format png rgba8.png`.
 import struct, sys, zlib, os
 out = sys.argv[1]
 W = H = 5
@@ -52,7 +51,6 @@ for ctype, cname in [(0, "grey"), (4, "grey_alpha"), (2, "rgb"), (6, "rgba")]:
             rows.append(r)
         png(f"{cname}{depth}.png", ctype, depth, rows, n * depth // 8)
 
-# Palette, 4 bits per index with rows padded to a byte, and 8 bits; tRNS shorter than the palette.
 plte = b"".join(bytes([i * 16, 255 - i * 16, i * 7]) for i in range(16))
 trns = bytes(i * 17 for i in range(8))
 for depth in (4, 8):
@@ -66,7 +64,6 @@ for depth in (4, 8):
             rows.append(bytes((idx[i] << 4) | idx[i + 1] for i in range(0, len(idx), 2)))
     png(f"palette{depth}.png", 3, depth, rows, 1, chunk(b"PLTE", plte) + chunk(b"tRNS", trns))
 
-# Adam7-interlaced RGB, each pass filtered with filter 0.
 passes = [(0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4), (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2)]
 data = b""
 for x0, y0, dx, dy in passes:

@@ -1,6 +1,3 @@
-"""blender -b --factory-startup -P gear.py -- BODY_FOLDER OUT_FOLDER [name...]: people in winter clothes and what they hold,
-each part an .npz of points, normals, triangles, rest points (for the weave) and material names that dress.py makes into
-models. Metres, x to the wearer's left, facing -y, z up, on their feet at 0."""
 import os
 import sys
 import bmesh
@@ -26,7 +23,6 @@ def mesh(name, points, faces):
 
 
 def cut(group, keep):
-    """The faces of `group` whose points all pass `keep`, with points renumbered, and which those are."""
     faces = [f for f in B.groups[group] if all(keep(i) for i in f)]; used = sorted({i for f in faces for i in f}); new = {i: k for k, i in enumerate(used)}
     return used, [[new[i] for i in f] for f in faces]
 
@@ -51,7 +47,6 @@ MOVE, SETTLE = 48, 40
 
 
 def moving(name, group, keep, pose, ease, levels):
-    """The body's points under `keep`, `ease(i)` outside them, going from rest into `pose`, as an object with shape keys."""
     used, faces = cut(group, keep); o = None
     for k in range(KEYS + 1):
         p = B.posed(pose, k / KEYS)[used]; p = p + normals(p, faces) * np.array([ease(i) for i in used])[:, None]
@@ -64,7 +59,6 @@ def moving(name, group, keep, pose, ease, levels):
 
 
 def keyed(o, k, points):
-    """Has `o` at `points` when it is `k` of KEYS on its way."""
     key = o.shape_key_add(name=f'k{k}'); key.data.foreach_set('co', np.asarray(points).ravel())
     for j in range(1, KEYS + 1):
         key.value = 1.0 if j == k else 0.0; key.keyframe_insert('value', frame=1 + j * MOVE / KEYS)
@@ -72,7 +66,6 @@ def keyed(o, k, points):
 
 
 def straight():
-    """Shape keys go in straight lines from one to the next."""
     for action in bpy.data.actions:
         for layer in getattr(action, 'layers', []):
             for strip in layer.strips:
@@ -88,8 +81,6 @@ def collider(pose):
 
 
 def garment(name, keep, pose, ease, pins, stiff, puff, levels=2, bend=0.6, mass=0.25, trims=()):
-    """Cloth over the body, thrown into folds by moving into `pose`; `pins(p)` is how much of point `p` goes with the body; cut off beyond
-    each of `trims`, a point at rest and the way that falls away."""
     clear(); collider(pose)
     o = moving(name, 'helper-tights', keep, pose, ease, levels)
     b = bmesh.new(); b.from_mesh(o.data)
@@ -98,7 +89,6 @@ def garment(name, keep, pose, ease, pins, stiff, puff, levels=2, bend=0.6, mass=
 
 
 def draped(o, pins, stiff, puff, levels, bend, mass, thickness=0.005, shrink=0.0, frames=None):
-    """The cloth `o` as it falls when its keys have run."""
     scene = bpy.context.scene; rest = np.array([v.co[:] for v in o.data.vertices])
     group = o.vertex_groups.new(name='pin'); held = 0
     for i, p in enumerate(rest):
@@ -117,14 +107,12 @@ def draped(o, pins, stiff, puff, levels, bend, mass, thickness=0.005, shrink=0.0
     thick = o.modifiers.new('t', 'SOLIDIFY'); thick.thickness = thickness; thick.offset = 0
     soft = o.modifiers.new('s', 'SUBSURF'); soft.levels = soft.render_levels = 3 - levels
     p, n, t = evaluated(o)
-    # Where each point was at rest, for the weave: the same modifiers on the cloth as it was cut.
     o.modifiers.remove(o.modifiers['cloth']); scene.frame_set(1); r = evaluated(o)[0]
     print(o.name, len(t), 'triangles', p.min(0).round(2), p.max(0).round(2), flush=True)
     return dict(points=p, normals=n, triangles=t, rest=r)
 
 
 def remeshed(points, faces, thicker, voxel, rounds=3):
-    """A closed, evened-out shell `thicker` outside a piece of body: a glove, a boot's liner."""
     clear(); points = np.asarray(points); o = mesh('r', points + normals(points, faces) * thicker, faces)
     b = bmesh.new(); b.from_mesh(o.data); bmesh.ops.holes_fill(b, edges=[e for e in b.edges if e.is_boundary], sides=0); b.to_mesh(o.data); b.free()
     r = o.modifiers.new('r', 'REMESH'); r.mode = 'VOXEL'; r.voxel_size = voxel; r.use_smooth_shade = True
@@ -134,7 +122,6 @@ def remeshed(points, faces, thicker, voxel, rounds=3):
 
 
 def turned(profile, steps=48):
-    """A lathe about z of (radius, height) pairs."""
     a = np.linspace(0, 2 * np.pi, steps + 1)[:-1]; q = np.array(profile)
     p = np.stack([np.outer(q[:, 0], np.cos(a)), np.outer(q[:, 0], np.sin(a)), np.repeat(q[:, 1:2], steps, 1)], -1).reshape(-1, 3)
     f = [(k * steps + i, k * steps + (i + 1) % steps, (k + 1) * steps + (i + 1) % steps, (k + 1) * steps + i) for k in range(len(q) - 1) for i in range(steps)]
@@ -142,7 +129,6 @@ def turned(profile, steps=48):
 
 
 def solid(pieces, bevel=0.0, smooth=True, subdivide=0):
-    """(points, faces) pairs as one part, their edges rounded."""
     clear(); ps, fs, n = [], [], 0
     for p, f in pieces: ps.append(np.asarray(p, float)); fs += [[i + n for i in q] for q in f]; n += len(p)
     o = mesh('solid', np.concatenate(ps), fs)
@@ -151,7 +137,6 @@ def solid(pieces, bevel=0.0, smooth=True, subdivide=0):
     if subdivide: s = o.modifiers.new('s', 'SUBSURF'); s.levels = subdivide
     w = o.modifiers.new('w', 'WEIGHTED_NORMAL'); w.keep_sharp = True
     m = o.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh(); m.calc_loop_triangles()
-    # Corner by corner: a hard edge has a normal for each side.
     p = np.empty(len(m.vertices) * 3); m.vertices.foreach_get('co', p); p = p.reshape(-1, 3)
     loops = np.empty(len(m.loops), np.int32); m.loops.foreach_get('vertex_index', loops); cn = np.array([c.vector[:] for c in m.corner_normals])
     t = np.empty(len(m.loop_triangles) * 3, np.int32); m.loop_triangles.foreach_get('loops', t)
@@ -164,7 +149,6 @@ def box(centre, size, turn=np.eye(3)):
 
 
 def pipe(path, radius, steps=16):
-    """A tube along `path`."""
     path = np.array(path, float); radius = np.broadcast_to(radius, len(path)); ps, side = [], None
     for i, p in enumerate(path):
         w = path[min(i + 1, len(path) - 1)] - path[max(i - 1, 0)]; w /= np.linalg.norm(w)
@@ -181,7 +165,6 @@ def save(name, **parts):
     np.savez_compressed(f'{OUT}/{name}.npz', **flat); print('saved', name, flush=True)
 
 
-# --- The people.
 def limbs(i): return BONE[i].split('.')[0]
 
 
@@ -202,7 +185,6 @@ CLIMBING = {
 
 
 def clothed(name, pose):
-    """In winter clothes."""
     for side in 'LR': pose = B.fist(side, pose, 62)
     z = B.points[:, 2]
     trousers = garment('trousers', lambda i: limbs(i).startswith(LEGS) and z[i] > 0.12 and z[i] < 1.02, pose,
@@ -215,13 +197,11 @@ def clothed(name, pose):
         glove = remeshed(posed[used], faces, 0.0075, 0.0035); parts[f'glove_{side}'] = glove
         used, faces = cut('body', lambda i: BONE[i].endswith('.' + side) and (BONE[i].startswith(('foot', 'toe')) or BONE[i].startswith('lowerleg') and z[i] < 0.32))
         parts[f'boot_{side}'] = remeshed(posed[used], faces, 0.024, 0.007, 8)
-    # A helmet and goggles, over a covered face.
     used, faces = cut('body', lambda i: BONE[i] == '' or limbs(i) in ('head', 'neck03', 'neck02', 'neck01') or limbs(i).startswith(('jaw', 'oris', 'levator', 'risorius', 'temporalis', 'orbicularis', 'oculi', 'special', 'eye', 'tongue')))
     parts['mask'] = remeshed(posed[used], faces, 0.006, 0.006, 6)
     f = B.frames(pose)['head']; centre = f[:, :3] @ np.array([0, -0.022, 1.575]) + f[:, 3]; spin = f[:, :3]
     u = np.linspace(0, 2 * np.pi, 97)[:-1]; v = np.linspace(0.0, 1.0, 40); shell = []
     for q in v:
-        # From the crown down to a rim that is high over the brow and low behind.
         rim = 1.62 + 0.42 * np.cos(u) ** 1 * -1 * -1; b = q * rim
         d = np.stack([np.sin(b) * np.sin(u), np.sin(b) * np.cos(u), np.cos(b)], -1); shell.append(d * np.array([0.112, 0.134, 0.125]) * (1 + 0.025 * np.exp(-((b - 0.75) / 0.12) ** 2)[:, None] * (np.abs(np.sin(u)) < 0.6)[:, None]))
     shell = np.concatenate(shell); k = len(u); faces = [(a * k + i, (a + 1) * k + i, (a + 1) * k + (i + 1) % k, a * k + (i + 1) % k) for a in range(len(v) - 1) for i in range(k)]
@@ -239,7 +219,7 @@ def clothed(name, pose):
 def ski():
     long, waist = 1.86, 0.104; s = np.linspace(0, 1, 121); rows = []
     for q in s:
-        y = 0.80 - long * q  # tail at +y, tip ahead at -y
+        y = 0.80 - long * q
         half = 0.5 * (waist + 0.034 * (2 * q - 1) ** 2 * (1.15 if q > 0.5 else 0.8))
         end = min(q / 0.045, 1) if q < 0.5 else min((1 - q) / 0.085, 1); half *= np.sqrt(max(1 - (1 - end) ** 2, 0.0004))
         lift = 0.085 * max((q - 0.80) / 0.2, 0) ** 2.1 + 0.03 * max((0.10 - q) / 0.10, 0) ** 2 + 0.004 * np.sin(np.pi * np.clip((q - 0.1) / 0.7, 0, 1))
@@ -258,7 +238,6 @@ def ski():
 
 
 def pole():
-    """Its grip at the origin, its tip down -z."""
     shaft = solid([pipe([(0, 0, -0.03), (0, 0, -0.70), (0, 0, -1.06)], [0.0082, 0.0082, 0.0062], 24)])
     grip = solid([turned([(0.0, 0.075), (0.012, 0.074), (0.019, 0.066), (0.020, 0.055), (0.0150, 0.040), (0.0165, 0.025), (0.0150, 0.012), (0.0168, -0.004), (0.0152, -0.018), (0.0165, -0.032), (0.0150, -0.046), (0.0170, -0.058), (0.0125, -0.075), (0.0085, -0.085)], 28)], subdivide=1)
     basket = solid([turned([(0.007, -0.995), (0.012, -1.0), (0.045, -1.006), (0.048, -1.010), (0.045, -1.013), (0.012, -1.010), (0.007, -1.03)], 36), turned([(0.0062, -1.03), (0.0055, -1.06), (0.0015, -1.085), (0, -1.086)], 16)])
@@ -267,21 +246,17 @@ def pole():
 
 
 def loft(rows):
-    """A skin through rows of as many points each."""
     n, k = len(rows), len(rows[0])
     return np.concatenate([np.asarray(r, float) for r in rows]), [(a * k + i, a * k + i + 1, (a + 1) * k + i + 1, (a + 1) * k + i) for a in range(n - 1) for i in range(k - 1)]
 
 
 def blade(path, high, thick, steps=14):
-    """A flat lever along `path`, `high` and `thick` at each point of it."""
     path = np.array(path, float); w = np.gradient(path, axis=0); w /= np.linalg.norm(w, axis=1, keepdims=True); up = np.array([0, 0, 1.0]) - w * w[:, 2:]; up /= np.linalg.norm(up, axis=1, keepdims=True); side = np.cross(w, up); a = np.linspace(0, 2 * np.pi, steps + 1)[:-1]
     p = path[:, None] + 0.5 * (np.array(high)[:, None, None] * up[:, None] * np.cos(a)[:, None] + np.array(thick)[:, None, None] * side[:, None] * np.sin(a)[:, None]); n = len(path)
     return p.reshape(-1, 3), [(k * steps + i, k * steps + (i + 1) % steps, (k + 1) * steps + (i + 1) % steps, (k + 1) * steps + i) for k in range(n - 1) for i in range(steps)] + [tuple(range(steps))[::-1], tuple(range((n - 1) * steps, n * steps))]
 
 
 def cockpit(bar, grip, lever, thick):
-    """What the hands of a bike work: levers, the clamps and pots they turn in, and ribbed grips from `grip[0]` to `grip[1]` along `bar`;
-    `lever` where it is held, where it ends and how far ahead of the bar it lies."""
     out = {}; at = lambda x, y=0.0, z=0.0: bar(x) + np.array([0, y, z]); sides = (1, -1); a, b, far = lever; k = thick / 0.0175
     t = np.linspace(0, 1, 15); run = lambda s: [at(s * (a + (b - a) * q), -far * (0.72 + 0.34 * np.sin(np.pi * min(q * 1.25, 1)) - 0.10 * q), -0.003 - 0.004 * q) for q in t]
     out['levers'] = solid([blade(run(s), k * (0.0165 - 0.0045 * t + 0.0060 * np.exp(-((t - 0.965) / 0.03) ** 2)), k * (0.0085 - 0.002 * t + 0.0085 * np.exp(-((t - 0.965) / 0.03) ** 2))) for s in sides], subdivide=1)
@@ -294,7 +269,6 @@ def cockpit(bar, grip, lever, thick):
 
 
 def pack():
-    """A climber's sack, its back at y = 0 and its middle at 0."""
     def bag(centre, size, sag=0.0):
         u = np.linspace(0, 2 * np.pi, 49)[:-1]; v = np.linspace(0, np.pi, 25); e = 0.45; power = lambda q: np.sign(q) * np.abs(q) ** e
         p = np.array([[power(np.sin(b)) * power(np.cos(a)) * size[0] / 2, power(np.sin(b)) * power(np.sin(a)) * size[1] / 2 * (1 + sag * np.cos(b)), -power(np.cos(b)) * size[2] / 2] for b in v for a in u]) + centre
@@ -305,8 +279,6 @@ def pack():
 
 
 def sledge():
-    """A snow machine for two, its bars over the origin, its nose towards -y, the snow at 0."""
-    # Half widths, heights of the top and of the lower edge, and how square it is, from the bars to the nose.
     spine = [(0.10, 0.17, 0.93, 0.62, 2.2), (-0.05, 0.25, 0.92, 0.50, 2.4), (-0.25, 0.31, 0.86, 0.40, 2.8), (-0.50, 0.335, 0.78, 0.34, 3.0), (-0.75, 0.31, 0.69, 0.30, 2.8), (-0.95, 0.25, 0.60, 0.29, 2.5), (-1.10, 0.17, 0.51, 0.30, 2.2), (-1.18, 0.06, 0.43, 0.33, 2.0)]
     y = np.linspace(0, len(spine) - 1, 60); a = np.stack([np.interp(y, range(len(spine)), [q[i] for q in spine]) for i in range(5)], 1)
     k = np.ones(7) / 7; a = np.stack([np.convolve(np.pad(a[:, i], 3, mode='edge'), k, 'valid') for i in range(5)], 1)
@@ -336,8 +308,31 @@ def sledge():
     save('sledge', **parts)
 
 
+def tow():
+    a = np.linspace(0, 2 * np.pi, 361); u = np.linspace(0, 2 * np.pi, 57); r = np.random.default_rng(3)
+    waves = sum(w * np.cos(k * a[:, None] + r.uniform(0, 6.3)) for k, w in zip((23, 37, 51, 64, 83, 97), r.uniform(0.6, 1.2, 6)))
+    def skin(out, u, a, waves):
+        inner = np.exp(-((u - np.pi) / 1.0) ** 2); high = 0.115 + out + 0.0016 * waves * (0.15 + 1.6 * inner) - 0.006 * np.exp(-((u - 2.2) / 0.06) ** 2)
+        round_ = np.stack([np.cos(a), -np.sin(a)], -1); nose = np.maximum(np.sin(a), 0) ** 3
+        c = round_ * [0.42, 0.50] + [0, -0.68]; d = np.cos(u) * high
+        return np.stack([c[:, 0] + round_[:, 0] * d, c[:, 1] + round_[:, 1] * d, 0.118 + np.sin(u) * high * 0.96 + 0.07 * nose], -1)
+    rows = lambda out, us, aa: loft([skin(out, v, aa, np.interp(aa, a, waves[:, 0])) for v in us])
+    band = lambda m: rows(0.003, np.linspace(-0.5, 3.0, 40), np.linspace(m - 0.055, m + 0.055, 9))
+    parts = dict(cover=solid([rows(0, u[::-1], a)]), trim=solid([band(m) for m in (0.35, 1.05, np.pi / 2 + 0.35, np.pi - 0.35, np.pi + 0.6, -0.6)] + [rows(0.004, np.linspace(-0.75, -0.25, 9), a)]))
+    t = np.linspace(0, 2 * np.pi, 73); parts['floor'] = solid([loft([np.stack([0.415 * q * np.cos(t), -0.68 - 0.50 * q * np.sin(t), np.full(73, 0.085 + 0.05 * q ** 4)], -1) for q in np.linspace(0.02, 1, 12)])])
+    save('tow_tube', **parts); parts = {}
+    left, right = np.array([0.13, -0.015, 0.036]), np.array([-0.13, 0.015, -0.036]); way = (left - right) / np.linalg.norm(left - right); mid = (left + right) / 2; end = lambda x: mid + way * x
+    ahead = np.array([0.0, -1.0, -0.06]); ring = mid + 0.16 * ahead + [0.01, 0, 0.0]
+    parts['bar'] = solid([pipe([end(-0.235), end(0.235)], 0.0135, 24)]); parts['tape'] = solid([pipe([end(-0.05), end(0.03)], 0.0146, 24)])
+    parts['ends'] = solid([pipe([end(x * 0.205), end(x * 0.235), end(x * 0.25) + 0.012 * ahead, end(x * 0.255) + 0.035 * ahead], (0.0165, 0.017, 0.015, 0.009), 16) for x in (-1, 1)])
+    knot = lambda c, size: pipe([c + [size * np.cos(q) * (1 + 0.3 * np.cos(3 * q)), size * 0.7 * np.sin(3 * q), size * np.sin(q)] for q in np.linspace(0, 6.3, 40)], 0.0028, 8)
+    far = ring + 0.35 * ahead
+    parts['cords'] = solid([pipe([end(x * 0.253) + 0.032 * ahead, end(x * 0.12) + 0.10 * ahead, ring], 0.0026, 8) for x in (-1, 1)] + [knot(ring, 0.010), knot(ring + 0.07 * ahead, 0.012), knot(far, 0.011)]
+        + [pipe([ring + [q * 0.004, 0, 0], ring + 0.10 * ahead + [q * 0.007, 0, 0], ring + 0.20 * ahead], 0.0026, 8) for q in (-1, 1)] + [pipe([ring + 0.18 * ahead, far], 0.0062, 12), pipe([ring, ring + [0.03, 0.02, -0.05], ring + [0.045, 0.05, -0.12]], 0.0024, 8)])
+    save('tow_bar', **parts)
+
+
 def sheet(rows, thick=0.004, subdivide=2, folds=0.0):
-    """A moulded plate through rows of points, `thick` metres."""
     clear(); p, f = loft(rows); o = mesh('sheet', p, f)
     for q in o.data.polygons: q.use_smooth = True
     s = o.modifiers.new('s', 'SUBSURF'); s.levels = subdivide; t = o.modifiers.new('t', 'SOLIDIFY'); t.thickness = thick; t.offset = 0; b = o.modifiers.new('b', 'BEVEL'); b.width = thick * 0.3; b.segments = 2; b.angle_limit = 0.8
@@ -346,7 +341,6 @@ def sheet(rows, thick=0.004, subdivide=2, folds=0.0):
 
 
 def both(d):
-    """A part and its mirror image across x = 0."""
     flip = np.array([-1, 1, 1]); return joined([d, dict(points=d['points'] * flip, normals=d['normals'] * flip, triangles=d['triangles'][:, ::-1], rest=d['rest'] * flip)])
 
 
@@ -356,7 +350,6 @@ def joined(ds):
 
 
 def wheel(name, radius, width, rim, knobs, spokes, disc, hub):
-    """A wheel about x at the origin: `knobs` gives a row's place across the tread (-1 to 1), its count, and a knob's size along, across and up."""
     lathe = lambda profile, steps=120: (lambda q: (q[0][:, [2, 0, 1]], q[1]))(turned(profile, steps)); wide = width / 2
     a = np.linspace(-2.45, 2.45, 25); tall = (radius - rim) * 0.5; tyre = [(rim + tall + tall * np.cos(q), wide * np.sin(q)) for q in a]
     blocks = []
@@ -392,17 +385,13 @@ def cycle_bar(x): return np.array([x, -0.04 + 0.05 * max(abs(x) - 0.06, 0) / 0.3
 
 
 def grip_at(bike):
-    """The middle of a bike's left grip and the way it runs outwards, in the bike's frame."""
     bar, top = dict(moto=(moto_bar, (0, -0.353, 1.006)), cycle=(cycle_bar, (0, -0.372, 0.95)))[bike]; return bar(0.345) + top, bar(0.40) - bar(0.30)
 
 
 def moto():
-    """A motocross bike over the origin on the ground, nose towards -y: the parts that turn with its bars apart (moto_steer), from the
-    top of its steering, and its wheels about their axles (moto_front, moto_rear)."""
     knob = lambda n, l, s, u: [(0, n, l, s, u), (0.42, n, l, s * 0.8, u), (-0.42, n, l, s * 0.8, u), (0.80, n, l, s * 0.7, u), (-0.80, n, l, s * 0.7, u)]
     wheel('moto_front', 0.335, 0.082, 0.272, knob(36, 0.024, 0.017, 0.013), 36, 0.13, (0.032, 0.045)); wheel('moto_rear', 0.325, 0.116, 0.245, knob(30, 0.026, 0.026, 0.016), 36, 0.115, (0.055, 0.05))
     p = {}
-    # Plastics: tank and seat in one line, wings beside the tank, panels, and the tail.
     row = lambda y, half, top, low, n=9: [(half * np.sin(q), y, low + (top - low) * max(np.cos(q), 0) ** 0.6) for q in np.linspace(-np.pi / 2, np.pi / 2, n)]
     p['seat'] = solid([loft([row(y, w, t, l)[::-1] for y, w, t, l in ((-0.26, 0.055, 0.985, 0.93), (-0.18, 0.075, 0.975, 0.90), (0.0, 0.085, 0.955, 0.88), (0.18, 0.105, 0.945, 0.86), (0.36, 0.115, 0.955, 0.86), (0.54, 0.095, 0.975, 0.89), (0.62, 0.06, 0.965, 0.91))])], subdivide=2)
     p['tank'] = solid([loft([row(y, w, t, l)[::-1] for y, w, t, l in ((-0.36, 0.07, 0.99, 0.84), (-0.30, 0.10, 1.005, 0.80), (-0.20, 0.115, 0.985, 0.78), (-0.08, 0.10, 0.955, 0.78), (0.04, 0.085, 0.92, 0.80))]), pipe([(0, -0.24, 0.98), (0, -0.24, 1.025)], 0.030, 24)], subdivide=1)
@@ -411,12 +400,10 @@ def moto():
     p['wings'] = both(wing); p['panels'] = both(side)
     across = [(-1, -0.045), (-0.94, -0.015), (-0.75, 0.0), (-0.52, 0.006), (-0.47, 0.001), (-0.36, 0.001), (-0.31, 0.011), (0, 0.014), (0.31, 0.011), (0.36, 0.001), (0.47, 0.001), (0.52, 0.006), (0.75, 0.0), (0.94, -0.015), (1, -0.045)]
     p['tail'] = sheet([[(w * u, y, z + up) for u, up in across] for y, z, w in ((0.44, 0.935, 0.11), (0.60, 0.945, 0.115), (0.78, 0.965, 0.10), (0.94, 0.995, 0.085), (1.05, 1.03, 0.06))])
-    # Frame, swing arm, pegs.
     p['frame'] = solid([q for s in (1, -1) for q in (pipe([(0.035 * s, -0.37, 0.93), (0.115 * s, -0.20, 0.80), (0.125 * s, 0.0, 0.66), (0.115 * s, 0.14, 0.50), (0.10 * s, 0.14, 0.36)], [0.03, 0.034, 0.03, 0.03, 0.022], 12), pipe([(0.03 * s, -0.37, 0.86), (0.05 * s, -0.27, 0.52), (0.09 * s, -0.20, 0.28), (0.10 * s, 0.14, 0.27), (0.10 * s, 0.16, 0.40)], 0.016, 12),
         pipe([(0.07 * s, 0.05, 0.80), (0.08 * s, 0.40, 0.86), (0.06 * s, 0.66, 0.90)], 0.012, 10), pipe([(0.10 * s, 0.14, 0.45), (0.08 * s, 0.45, 0.83)], 0.011, 10))] + [pipe([(0, -0.385, 0.82), (0, -0.355, 1.0)], 0.036, 20)])
     p['arm'] = solid([q for s in (1, -1) for q in (loft([[(x * s, y, z)[:3] for x, z in ((a - w, c - h), (a + w, c - h), (a + w, c + h), (a - w, c + h), (a - w, c - h))][::s] for y, a, c, w, h in ((0.12, 0.085, 0.42, 0.018, 0.045), (0.35, 0.095, 0.39, 0.016, 0.040), (0.60, 0.098, 0.35, 0.014, 0.032), (0.80, 0.098, 0.33, 0.014, 0.028))]), box((0.098 * s, 0.76, 0.33), (0.034, 0.10, 0.07)))] + [box((0, 0.24, 0.42), (0.17, 0.09, 0.06))], bevel=0.004)
     p['pegs'] = solid([q for s in (1, -1) for q in ([box((0.21 * s, 0.10, 0.375), (0.10, 0.052, 0.012)), pipe([(0.12 * s, 0.10, 0.36), (0.16 * s, 0.10, 0.37)], 0.012, 10)] + [box((0.21 * s + dx, 0.10 + dy, 0.386), (0.006, 0.006, 0.014)) for dx in np.linspace(-0.042, 0.042, 6) for dy in (-0.023, 0.023)])] + [pipe([(-0.13, 0.05, 0.36), (-0.15, -0.10, 0.34), (-0.17, -0.12, 0.345)], 0.007, 8), pipe([(0.13, 0.05, 0.37), (0.145, -0.09, 0.36), (0.17, -0.10, 0.365)], 0.007, 8)])
-    # The engine: cases with round covers, a finned barrel, hoses, radiators.
     turn_x = lambda q, at: (q[0][:, [2, 0, 1]] + at, q[1])
     p['cases'] = solid([box((0, -0.02, 0.38), (0.20, 0.34, 0.20)), box((0, 0.06, 0.48), (0.16, 0.18, 0.12))], bevel=0.03, subdivide=1)
     p['covers'] = solid([turn_x(turned([(0.0, 0.040), (0.075, 0.040), (0.085, 0.032), (0.09, 0.0), (0.0, 0.0)], 40), (0.10, -0.07, 0.38)), turn_x(turned([(0.0, -0.045), (0.085, -0.045), (0.098, -0.035), (0.10, 0.0), (0.0, 0.0)], 40), (-0.10, 0.0, 0.38))] + [turn_x(turned([(0, 0.006), (0.006, 0.006), (0.0075, 0), (0, 0)], 6), (0.10 + 0.034, -0.07 + 0.078 * np.cos(a), 0.38 + 0.078 * np.sin(a))) for a in np.linspace(0, 2 * np.pi, 9)[:-1]])
@@ -432,12 +419,10 @@ def moto():
     p['header'] = solid([pipe(round_([(-0.02, -0.19, 0.70), (-0.05, -0.27, 0.66), (-0.12, -0.28, 0.56), (-0.155, -0.18, 0.52), (-0.15, 0.0, 0.58), (-0.14, 0.18, 0.66), (-0.145, 0.32, 0.72)]), 0.021, 18)])
     way = np.array([0, 0.94, 0.33]); a, b = np.array([-0.15, 0.30, 0.71]), np.array([-0.15, 0.80, 0.885]); p['silencer'] = solid([pipe([a, a + 0.05 * (b - a), a + 0.9 * (b - a), b], [0.026, 0.052, 0.052, 0.034], 28), pipe([b, b + 0.03 * way], 0.016, 16)])
     p['spring'] = solid([coil((0, 0.20, 0.52), (0, 0.10, 0.82), 0.033, 0.0062, 8)]); p['shock'] = solid([pipe([(0, 0.21, 0.45), (0, 0.09, 0.86)], 0.017, 16), pipe([(0, 0.10, 0.82), (0, 0.08, 0.88)], 0.030, 16), pipe([(0.06, 0.11, 0.80), (0.06, 0.16, 0.66)], 0.022, 16)])
-    # A chain of links over its two sprockets, on the left.
     c, r = np.array([[0.02, 0.38], [0.74, 0.325]]), (0.030, 0.10); run = np.concatenate([[c[1] + r[1] * np.array([np.sin(q), np.cos(q)]) for q in np.linspace(0, np.pi, 30)], [c[0] + r[0] * np.array([np.sin(q), np.cos(q)]) for q in np.linspace(np.pi, 2 * np.pi, 10)]]); run = np.concatenate([run, run[:1]])
     d = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(run, axis=0), axis=1))]); at = np.arange(0, d[-1], 0.0159); y, z = np.interp(at, d, run[:, 0]), np.interp(at, d, run[:, 1]); g = np.arctan2(np.roll(z, -1) - z, np.roll(y, -1) - y)
     p['chain'] = solid([box((0.062 + (0.004 if k % 2 else 0.007) * s, yy, zz), (0.0018, 0.019, 0.011), np.array([[1, 0, 0], [0, np.cos(q), -np.sin(q)], [0, np.sin(q), np.cos(q)]])) for k, (yy, zz, q) in enumerate(zip(y, z, g)) for s in (1, -1)] + [turn_x(turned([(0.05, -0.002), (0.098, -0.002), (0.098, 0.002), (0.05, 0.002), (0.05, -0.002)], 48), (0.062, 0.74, 0.325))])
     save('moto', **p)
-    # From the top of the steering at 0, straight ahead: the fork leans back 27 degrees; its axle is 0.38 on and 0.665 below.
     s_, c_ = np.sin(np.radians(27)), np.cos(np.radians(27)); down = np.array([0, -s_, -c_]); fwd = np.array([0, -c_, s_]); q = {}
     leg = [np.array([0.097 * s, 0, 0]) + 0.045 * fwd for s in (1, -1)]
     q['tubes'] = solid([pipe([l + e * down for e in (-0.055, -0.052, 0.03, 0.031, 0.15, 0.151, 0.44, 0.441, 0.462, 0.463, 0.50)], [0.0265, 0.0285, 0.0285, 0.0275, 0.0275, 0.0285, 0.0285, 0.031, 0.031, 0.029, 0.029], 28) for l in leg] + [pipe([l + e * down for e in (-0.066, -0.055)], [0.018, 0.019], 6) for l in leg]); q['legs'] = solid([pipe([l + 0.44 * down, l + 0.755 * down], 0.0245, 24) for l in leg])
@@ -450,7 +435,6 @@ def moto():
     q |= cockpit(bar, (0.286, 0.410), (0.258, 0.420, 0.060), 0.0175); q['pad'] = solid([box((0, -0.004, 0.170), (0.215, 0.062, 0.062))], bevel=0.021, subdivide=1)
     q['cables'] = solid([pipe(round_(pts), 0.0042, 8) for pts in ([(-0.26, 0.0, 0.18), (-0.20, -0.10, 0.20), (-0.06, -0.15, 0.10), (0.03, -0.05, -0.10), (0.05, 0.10, -0.20)], [(-0.27, 0.01, 0.185), (-0.24, -0.14, 0.18), (-0.13, -0.16, 0.0), (-0.11, -0.13, -0.3), (-0.10, -0.30, -0.62)], [(0.26, 0.0, 0.18), (0.18, -0.11, 0.19), (0.05, -0.13, 0.05), (-0.04, 0.02, -0.15), (-0.05, 0.12, -0.25)])])
     q['plate'] = sheet([[(-w, -0.105 - 0.02 * v, 0.12 - 0.26 * v), (-w * 0.6, -0.135 - 0.02 * v, 0.125 - 0.265 * v), (0, -0.15 - 0.02 * v, 0.13 - 0.27 * v), (w * 0.6, -0.135 - 0.02 * v, 0.125 - 0.265 * v), (w, -0.105 - 0.02 * v, 0.12 - 0.26 * v)] for v, w in ((0, 0.085), (0.33, 0.115), (0.7, 0.10), (1, 0.07))])
-    # A raised middle between two pressed lines, and edges turned down.
     across = [(-1, -0.036), (-0.93, -0.012), (-0.72, 0.0), (-0.50, 0.007), (-0.46, 0.002), (-0.38, 0.002), (-0.33, 0.015), (0, 0.021), (0.33, 0.015), (0.38, 0.002), (0.46, 0.002), (0.50, 0.007), (0.72, 0.0), (0.93, -0.012), (1, -0.036)]
     q['fender'] = sheet([[(w * u, y - 0.015 * u * u * (y < -0.7), z + up) for u, up in across] for y, z, w in ((0.02, -0.235, 0.075), (-0.16, -0.205, 0.095), (-0.36, -0.20, 0.10), (-0.56, -0.225, 0.092), (-0.72, -0.275, 0.07), (-0.80, -0.31, 0.045))])
     save('moto_steer', **q)
@@ -460,7 +444,6 @@ def smooth(t): t = np.clip(t, 0, 1); return t * t * (3 - 2 * t)
 
 
 def cycle():
-    """A mountain bike the same way: cycle, cycle_steer, cycle_wheel."""
     wheel('cycle_wheel', 0.372, 0.062, 0.302, [(0, 58, 0.016, 0.010, 0.0045), (0.3, 58, 0.013, 0.008, 0.0045), (-0.3, 58, 0.013, 0.008, 0.0045), (0.62, 58, 0.016, 0.009, 0.005), (-0.62, 58, 0.016, 0.009, 0.005)], 28, 0.09, (0.024, 0.045))
     p = {}; head, low, crank, seat = np.array([0, -0.375, 0.93]), np.array([0, -0.40, 0.83]), np.array([0, 0.06, 0.34]), np.array([0, 0.27, 0.86])
     p['frame'] = solid([pipe([head, head * 0.5 + [0, 0.02, 0.41], [0, 0.20, 0.72]], [0.026, 0.024, 0.022], 20), pipe([low, (low + crank) / 2 + [0, -0.015, -0.01], crank], [0.030, 0.034, 0.030], 20), pipe([crank, [0, 0.21, 0.73]], 0.021, 18), pipe([head + [0, -0.004, 0.012], low + [0, 0.004, -0.012]], 0.031, 22), pipe([[-0.045, 0.06, 0.34], [0.045, 0.06, 0.34]], 0.026, 18)]
@@ -482,12 +465,10 @@ def cycle():
 
 
 def road_bar(t):
-    """The left half of a drop bar at `t`, 0 in the middle to 1 at its end, from the stem's clamp."""
     p = np.array([(0, 0, 0), (0.15, 0, 0), (0.185, -0.012, 0), (0.203, -0.045, -0.004), (0.208, -0.080, -0.026), (0.210, -0.090, -0.066), (0.212, -0.066, -0.108), (0.214, -0.010, -0.124), (0.215, 0.045, -0.126)]); d = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]); return np.array([np.interp(t * d[-1], d, p[:, k]) for k in range(3)])
 
 
 def road():
-    """A road bike the same way: road_bike, road_bike_steer, road_bike_wheel; its steering's top at 0.93 m, its bar 9 cm ahead of that."""
     wheel('road_bike_wheel', 0.345, 0.036, 0.306, [(a, 110, 0.006, 0.0035, 0.0014) for a in (-0.75, -0.45, 0.45, 0.75)], 24, 0.08, (0.022, 0.040))
     p = {}; head, low, crank, seat = np.array([0, -0.374, 0.885]), np.array([0, -0.412, 0.765]), np.array([0, 0.0, 0.27]), np.array([0, 0.155, 0.76]); end = np.array([0.064, 0.42, 0.345])
     p['frame'] = solid([pipe([head, (head + seat) / 2 + [0, 0, -0.004], seat], [0.021, 0.018, 0.016], 20), pipe([low, (low + crank) / 2, crank], [0.027, 0.029, 0.027], 22), pipe([crank, seat, seat + [0, 0.012, 0.05]], [0.022, 0.017, 0.017], 18), pipe([head + [0, -0.008, 0.024], low + [0, 0.008, -0.024]], [0.024, 0.029], 24), pipe([[-0.042, 0, 0.27], [0.042, 0, 0.27]], 0.024, 18)]
@@ -506,6 +487,6 @@ def road():
     u = np.linspace(0, 1, 30)[:, None]; line = lambda a, b, c, d: (1 - u) ** 3 * a + 3 * (1 - u) ** 2 * u * b + 3 * (1 - u) * u ** 2 * c + u ** 3 * d; A = np.array; q['cables'] = solid([pipe(line(A([s * 0.05, -0.10, 0.0]), A([s * 0.05, -0.16, -0.06]), A([s * 0.03, -0.12, -0.14]), A([0.02 * s, -0.04, -0.17])), 0.0025, 8) for s in (1, -1)]); save('road_bike_steer', **q)
 
 
-JOBS = dict(road=road, pack=pack, sledge=sledge, skier=lambda: clothed('skier', SKIING), climber=lambda: clothed('climber', CLIMBING), ski=ski, pole=pole, moto=moto, cycle=cycle)
+JOBS = dict(road=road, pack=pack, sledge=sledge, tow=tow, skier=lambda: clothed('skier', SKIING), climber=lambda: clothed('climber', CLIMBING), ski=ski, pole=pole, moto=moto, cycle=cycle)
 if __name__ == '__main__':
     for job in ONLY or JOBS: JOBS[job]()

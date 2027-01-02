@@ -3,32 +3,22 @@ const bagel = @import("bagel");
 const stand_in_ground = @import("tools/ground.zig");
 
 pub fn build(b: *std.Build) void {
-    // The stand-in meshes, generated on the build machine. A fixed mode: their bytes differ between Debug and release.
-    const stand_ins = b.createModule(.{ .root_source_file = b.path("tools/stand_ins.zig"), .target = b.graph.host, .optimize = .ReleaseFast });
-    const generated = b.addRunArtifact(b.addExecutable(.{ .name = "stand-ins", .root_module = stand_ins })).addOutputDirectoryArg("stand-ins");
-    const tests = b.step("test", "Run the world tool's and the stand-in generator's tests");
-    tests.dependOn(&b.addRunArtifact(b.addTest(.{
-        .name = "stand-ins-test",
-        .root_module = b.createModule(.{ .root_source_file = b.path("tools/stand_ins.zig"), .target = b.graph.host }),
-    })).step);
-    // The stand-in ground sets, generated likewise (tools/ground.zig).
+    const tests = b.step("test", "Run the world tool's and the stand-in grounds' tests");
     const ground = b.createModule(.{ .root_source_file = b.path("tools/ground.zig"), .target = b.graph.host, .optimize = .ReleaseFast });
     const ground_images = b.addRunArtifact(b.addExecutable(.{ .name = "ground", .root_module = ground })).addOutputDirectoryArg("ground");
     tests.dependOn(&b.addRunArtifact(b.addTest(.{
         .name = "ground-test",
         .root_module = b.createModule(.{ .root_source_file = b.path("tools/ground.zig"), .target = b.graph.host, .optimize = .ReleaseFast }),
     })).step);
-    // The tree first: the self-test draws the game's first mesh. Foliage at 2 pixels of error: under temporal
-    // anti-aliasing the canopy keeps its brightness and detail and draws a quarter fewer triangles (docs/plan.md).
     const stand_in_meshes = [_]bagel.MeshSource{
-        .{ .name = "tree", .source = generated.path(b, "tree.gltf"), .foliage_error = 2 },
-        .{ .name = "conifer", .source = generated.path(b, "conifer.gltf"), .foliage_error = 2 },
-        .{ .name = "shrub", .source = generated.path(b, "shrub.gltf"), .foliage_error = 2 },
-        .{ .name = "rock", .source = generated.path(b, "rock.gltf") },
+        standIn(b, "tree", "plants/tree.zig", 1, null, 0.95),
+        standIn(b, "conifer", "plants/conifer.zig", 1, 160_000, 2),
+        standIn(b, "shrub", "plants/shrub.zig", 1, 25_000, 2),
+        standIn(b, "rock", "../plants/plants/boulder.zig", 1, 25_000, 2),
     };
     const assets = b.option([]const u8, "assets", "A folder of downloaded models that replace the stand-in meshes (see README.md)");
     const reference = b.option(bool, "reference", "Build the 1 km² summer reference site with the local scans") orelse false;
-    const base = if (assets) |root| localMeshes(b, root, generated, reference) else &stand_in_meshes;
+    const base = if (assets) |root| localMeshes(b, root, &stand_in_meshes, reference) else &stand_in_meshes;
     const beech = if (reference) foliagePath(b, assets orelse @panic("-Dreference requires -Dassets"), "beech") else "converted/summer/beech.glb";
     const mixed = if (assets) |root| have(b, root, beech) else false;
     if (reference and !mixed) @panic("-Dreference requires -Dassets and the summer and reference conversions. See README.md.");
@@ -36,16 +26,26 @@ pub fn build(b: *std.Build) void {
         .{ .id = "dandelion_01", .node = "dandelion_01_a_LOD0", .budget = 2000 },
         .{ .id = "shrub_02", .node = "shrub_02_b", .budget = 5400 },
     };
-    // Broad-leaved low plants, grown by tools/grow_undergrowth.py.
     const undergrowth = [_][]const u8{ "burdock", "thicket", "strapleaf", "mugwort", "cushion", "elder" };
-    // The meadow's flowers and seed heads, modelled by tools/meadow_plants.py.
     const meadow = [_][]const u8{ "meadow_foxtail", "meadow_bloom", "meadow_lily", "meadow_buttercup", "meadow_panicle" };
-    const count = base.len + 2 + @as(usize, @intFromBool(mixed)) + @as(usize, if (reference) 24 else 0);
+    const count = base.len + 2 + @as(usize, if (assets == null) 8 else @intFromBool(mixed)) + @as(usize, if (reference) 24 else 0);
     const all = b.allocator.alloc(bagel.MeshSource, count + extra.len + undergrowth.len + 1 + meadow.len) catch @panic("OOM");
     var meshes = all[0..count];
     @memcpy(meshes[0..base.len], base);
-    meshes[base.len] = .{ .name = "fern", .source = generated.path(b, "shrub.gltf") };
-    meshes[base.len + 1] = .{ .name = "stump", .source = generated.path(b, "rock.gltf") };
+    if (assets == null) meshes[1].max_texture_size = 1024;
+    meshes[base.len] = standIn(b, "fern", "../plants/plants/fern.zig", 1, 25_000, 2);
+    meshes[base.len + 1] = stand_in_meshes[3];
+    meshes[base.len + 1].name = "stump";
+    if (assets == null) for ([_][]const u8{ "tall_tree", "tall_tree_light", "tall_tree_dark" }, base.len + 2.., 1..) |name, i, seed| {
+        meshes[i] = standIn(b, name, b.fmt("plants/{s}.zig", .{name}), seed, null, 0.95);
+    };
+    if (assets == null) for ([_][]const u8{ "tree_2", "tree_3", "tree_4" }, [_][]const u8{ "young_tree", "oak", "tree" }, base.len + 5.., 2..) |name, recipe, i, seed| {
+        meshes[i] = standIn(b, name, b.fmt("plants/{s}.zig", .{recipe}), seed, null, 0.95);
+    };
+    if (assets == null) for ([_][]const u8{ "litter", "sticks" }, base.len + 8..) |name, i| {
+        meshes[i] = standIn(b, name, b.fmt("../plants/plants/{s}.zig", .{name}), 1, null, 2);
+        meshes[i].voxel_side = 32;
+    };
     if (assets) |root| {
         if (mixed) meshes[base.len + 2] = .{ .name = "beech", .source = need(b, root, beech), .wood_error = 3, .foliage_error = 2, .max_texture_size = 2048 };
         const fern = "polyhaven/models/fern_02/fern_02_2k.gltf";
@@ -138,7 +138,6 @@ pub fn build(b: *std.Build) void {
         meshes[11] = .{ .name = "field_beech", .source = need(b, root, foliagePath(b, root, "field_beech")), .wood_error = 2, .foliage_error = 1.25, .max_texture_size = 2048 };
         for ([_][]const u8{ "alder", "dome_tree", "layered_tree", "airy_tree", "bush_tree" }, 26..) |name, i| {
             const made = b.fmt("converted/foliage/{s}.glb", .{name});
-            // The script grows the others from nothing, but the alder needs a scan: without it the field beech stands in.
             const found = have(b, root, made);
             if (!found and i != 26) std.debug.panic("-Dreference: {s} has no {s}. tools/convert_reference.sh makes it.", .{ root, made });
             meshes[i] = .{ .name = name, .source = need(b, root, if (found) made else foliagePath(b, root, "field_beech")), .wood_error = 2, .foliage_error = 1.25, .max_texture_size = 2048 };
@@ -146,22 +145,19 @@ pub fn build(b: *std.Build) void {
         meshes[12] = .{ .name = "log", .source = need(b, root, "fab/mossy_tree_log_rdkeg_gltf_high/Mossy_Tree_Log_rdkeg_High.gltf"), .max_texture_size = 2048, .triangle_budget = 60000 };
         meshes[13] = .{ .name = "outcrop", .source = need(b, root, "fab/mossy_rock_formation_plfhy_gltf_high/Mossy_Rock_Formation_plFhY_High.gltf"), .max_texture_size = 2048, .triangle_budget = 85000 };
     }
-    // Baked here, since the world bake reads the trees' and shrubs' voxel forms for the canopy.
     const blobs = bagel.bakeMeshes(b, meshes);
-    const world = worldBake(b, tests, blobs.desktop, reference);
+    const world = worldBake(b, tests, blobs.desktop, reference, assets == null);
     const desktop_world = world.generate(b, world.size)[1];
-    // The browser holds its whole world in memory.
     var browser = world;
     browser.trees = null;
     browser.reference = false;
     const web_world = browser.generate(b, 2048)[1];
-    // Milestone 13's check 2 over both worlds' stream and heights.
     const water_check = b.addRunArtifact(world.water_check);
     water_check.addDirectoryArg(desktop_world);
     water_check.addDirectoryArg(web_world);
     tests.dependOn(&water_check.step);
     const upscalers = b.option(bool, "upscalers", "DLSS, FSR and MetalFX in place of the engine's anti-aliasing, where they run (see README.md)") orelse false;
-    const frames = b.option(bool, "frames", "DLSS Frame Generation: a picture between every two drawn ones, where it runs") orelse false;
+    const frames = b.option(bool, "frames", "DLSS Frame Generation or MetalFX's interpolation: a picture between every two drawn ones, where one runs") orelse false;
     bagel.addGame(b, .{
         .name = "forest",
         .root = b.path("src/game.zig"),
@@ -171,20 +167,26 @@ pub fn build(b: *std.Build) void {
         .world = desktop_world,
         .web_world = web_world,
         .use = std.mem.concat(b.allocator, bagel.Package, &.{
+            &.{ bagel.nature, bagel.footsteps, bagel.ground, bagel.water },
             if (upscalers) &.{ @import("dlss").upscaler, @import("fsr").upscaler, @import("metalfx").upscaler } else &.{},
-            if (frames) &.{@import("dlss").frames} else &.{},
+            if (frames) &.{ @import("dlss").frames, @import("fsr").frames, @import("metalfx").frames } else &.{},
         }) catch @panic("OOM"),
-        .clashes = .{ .rebuild = .first },
+        .clashes = .{ .rebuild = .first, .between = .first },
     });
 }
 
-/// The meshes of `-Dassets`: downloads from a folder on this machine in place of the stand-ins, under the same
-/// names, so the game is the same. For each kind the best the folder holds, said in the build output: a tree or
-/// shrub converted by tools/convert_trees.sh (`converted/<kind>.glb`; the build never runs Blender), else the Poly
-/// Haven model; a Megascans boulder, else Poly Haven's. The bake reads them into the build cache; nothing of them
-/// enters the repo. Every file is looked for first, so a missing or wrong folder stops the build saying what it
-/// expected under the folder.
-fn localMeshes(b: *std.Build, root: []const u8, generated: std.Build.LazyPath, reference: bool) []const bagel.MeshSource {
+fn standIn(b: *std.Build, name: []const u8, recipe: []const u8, seed: u64, triangles: ?u32, foliage_error: f32) bagel.MeshSource {
+    var mesh = bagel.makePlant(b, name, b.path(recipe), .{ .seed = seed });
+    mesh.foliage_error = foliage_error;
+    mesh.wood_error = 3;
+    mesh.max_texture_size = if (foliage_error < 1) 1024 else 512;
+    mesh.triangle_budget = triangles;
+    if (foliage_error < 1) mesh.voxel_side = 128;
+    return mesh;
+}
+
+/// Trees and shrubs from Poly Haven, boulders from Megascans.
+fn localMeshes(b: *std.Build, root: []const u8, stand_ins: []const bagel.MeshSource, reference: bool) []const bagel.MeshSource {
     const mask = bagel.MeshSource.AlphaMask;
     var meshes: std.ArrayList(bagel.MeshSource) = .empty;
     const kinds = [_]struct { name: []const u8, converted: []const u8 }{
@@ -195,23 +197,20 @@ fn localMeshes(b: *std.Build, root: []const u8, generated: std.Build.LazyPath, r
     for (kinds) |k| {
         if (have(b, root, k.converted)) {
             std.debug.print("-Dassets: {s} from {s}\n", .{ k.name, k.converted });
-            // Give subpixel twigs a larger error than leaves: a scanned oak's twigs are under a pixel across and several long from 30 m
-            // out, so at 1 they were three quarters of a forest view's triangles, 26 for each pixel they won.
             meshes.append(b.allocator, .{ .name = k.name, .source = need(b, root, k.converted), .wood_error = 3, .foliage_error = 2, .max_texture_size = 2048 }) catch @panic("OOM");
             continue;
         }
         std.debug.print("-Dassets: no {s} (made by tools/convert_trees.sh), so the {s} is as before\n", .{ k.converted, k.name });
         meshes.append(b.allocator, if (std.mem.eql(u8, k.name, "tree")) tree: {
-            // The generated broadleaf with bark_brown_02's colour as its bark: its glTF reads bark.png from beside it.
             // The Poly Haven broadleaf trees are a third of the height a forest needs.
-            const dir = b.addWriteFiles();
-            for ([_][]const u8{ "tree.gltf", "tree.bin", "leaf.png" }) |f| _ = dir.addCopyFile(generated.path(b, f), f);
-            _ = dir.addCopyFile(need(b, root, "polyhaven/textures/bark_brown_02/bark_brown_02_diff_2k.png"), "bark.png");
-            break :tree .{ .name = k.name, .source = dir.getDirectory().path(b, "tree.gltf") };
+            const bark = b.addWriteFiles();
+            inline for (.{ "color", "normal", "roughness" }, .{ "diff", "nor_gl", "arm" }) |as, map|
+                _ = bark.addCopyFile(need(b, root, "polyhaven/textures/bark_brown_02/bark_brown_02_" ++ map ++ "_2k.png"), as ++ ".png");
+            var tree = stand_ins[0];
+            tree.materials = b.allocator.dupe(bagel.MeshSource.MaterialUse, &.{.{ .material = "bark", .textures = .{ .folder = bark.getDirectory() } }}) catch @panic("OOM");
+            tree.max_texture_size = 2048;
+            break :tree tree;
         } else if (std.mem.eql(u8, k.name, "conifer"))
-            // Variant a, 19 m; c cannot bake (its trunk has no texture coordinates). 4.2 million triangles are
-            // simplified to 1 million, keeping 76% of the leaf area; 2 million keep 91% at 1.8 times the size and
-            // look the same from 30 m out.
             .{
                 .name = k.name,
                 .source = need(b, root, "polyhaven/models/fir_tree_01/fir_tree_01_2k.gltf"),
@@ -227,7 +226,6 @@ fn localMeshes(b: *std.Build, root: []const u8, generated: std.Build.LazyPath, r
                 .alpha_masks = b.allocator.dupe(mask, &.{.{ .material = "shrub_02", .image = need(b, root, "polyhaven/models/shrub_02/textures/shrub_02_alpha_2k.png") }}) catch @panic("OOM"),
             }) catch @panic("OOM");
     }
-    // About 2 m across and 1.3 m high, like the stand-in; its 4096 textures are kept.
     const boulder = "fab/mossy_forest_boulder_wfstcdnaw_gltf_high/Mossy_Forest_Boulder_wfstcdnaw_High.gltf";
     if (have(b, root, boulder)) {
         std.debug.print("-Dassets: rock from {s}\n", .{boulder});
@@ -239,7 +237,6 @@ fn localMeshes(b: *std.Build, root: []const u8, generated: std.Build.LazyPath, r
     return meshes.items;
 }
 
-/// The stand-in ground sets, one per layer of tools/ground.zig, under the names src/game.zig gives the layers.
 fn standInGround(b: *std.Build, images: std.Build.LazyPath) []const bagel.GroundSource {
     const sets = b.allocator.alloc(bagel.GroundSource, stand_in_ground.layers.len) catch @panic("OOM");
     for (sets, stand_in_ground.layers) |*set, l| set.* = .{
@@ -249,26 +246,20 @@ fn standInGround(b: *std.Build, images: std.Build.LazyPath) []const bagel.Ground
         .normal = images.path(b, b.fmt("{s}_normal.png", .{l.name})),
         .roughness = images.path(b, b.fmt("{s}_roughness.png", .{l.name})),
         .height = images.path(b, b.fmt("{s}_height.png", .{l.name})),
-        // Their own mean already; this is what -Dassets scales its surfaces to.
         .mean = l.mean,
     };
+    sets[0] = bagel.makeMaterial(b, b.path("../materials/materials/litter_floor.zig"), 2048).ground(b, "litter");
+    sets[0].mean = stand_in_ground.layers[0].mean;
     return sets;
 }
 
-/// The ground sets of `-Dassets`: Megascans surfaces, each as `fab/<folder>_4k/<Name>_4K_<map>.jpg`, under the
-/// stand-ins' names, and the stand-in where the folder has no such surface. Their sizes are the scans' own; their
-/// textures are baked at 2048, a texel a millimetre or so, and scaled to the stand-ins' mean colours, so the hills
-/// keep their colours from afar.
+/// Megascans surfaces, each as `fab/<folder>_4k/<Name>_4K_<map>.jpg`.
 fn localGround(b: *std.Build, root: []const u8, images: std.Build.LazyPath, reference: bool) []const bagel.GroundSource {
     const scans = [_]struct { name: []const u8, folder: []const u8, file: []const u8, size: f32 }{
-        // Brown needles and roots over grey slabs: the floor under the trees.
         .{ .name = "litter", .folder = "rocky_forest_floor_vl0gbbwo", .file = "Rocky_Forest_Floor_vl0gbbwo", .size = 2.5 },
-        // Grass, weeds and soil: the open ground.
         .{ .name = "meadow", .folder = "forest_floor_sfjmafua", .file = "Forest_Floor_sfjmafua", .size = 2 },
         .{ .name = "moss", .folder = "mossy_forest_floor_vfylbge", .file = "Mossy_Forest_Floor_vfylbge", .size = 1 },
-        // Broken rock: crags and scree.
         .{ .name = "rock", .folder = "river_bank_rocks_tcnjehgs", .file = "River_Bank_Rocks_tcnjehgs", .size = 2 },
-        // Rounded stones: the stream's bed and banks.
         .{ .name = "pebbles", .folder = "pebble_ground_uk1medslw", .file = "Pebble_Ground_uk1medslw", .size = 2 },
     };
     const sets = b.allocator.dupe(bagel.GroundSource, standInGround(b, images)) catch @panic("OOM");
@@ -298,7 +289,6 @@ fn localGround(b: *std.Build, root: []const u8, images: std.Build.LazyPath, refe
     if (reference) {
         const materials = [_]struct { id: []const u8, mean: [3]f32 }{
             .{ .id = "forest_leaves_03", .mean = .{ 0.085, 0.059, 0.032 } },
-            // The ground under the blades, as dark as the self-shadowed sward over it, so gaps and the far meadow match.
             .{ .id = "leafy_grass", .mean = .{ 0.056, 0.110, 0.0085 } },
         };
         for (materials, sets[0..materials.len]) |material, *set| {
@@ -317,7 +307,6 @@ fn localGround(b: *std.Build, root: []const u8, images: std.Build.LazyPath, refe
     return sets;
 }
 
-// Keep manually installed scans first. dl3d stores models and textures by provider and ID.
 fn findAsset(b: *std.Build, root: []const u8, file: []const u8) ?[]const u8 {
     const direct = b.pathJoin(&.{ root, file });
     const cwd = std.Io.Dir.cwd();
@@ -335,7 +324,6 @@ fn findAsset(b: *std.Build, root: []const u8, file: []const u8) ?[]const u8 {
     return direct;
 }
 
-// Prefer masked crowns while allowing earlier local conversions to keep working.
 fn foliagePath(b: *std.Build, root: []const u8, comptime species: []const u8) []const u8 {
     const file = "converted/foliage/" ++ species ++ ".glb";
     if (have(b, root, file)) return file;
@@ -346,7 +334,6 @@ fn have(b: *std.Build, root: []const u8, file: []const u8) bool {
     return findAsset(b, root, file) != null;
 }
 
-/// `file` under the -Dassets folder, or the build stops naming what the folder must hold.
 fn need(b: *std.Build, root: []const u8, file: []const u8) std.Build.LazyPath {
     const path = findAsset(b, root, file) orelse {
         std.log.err(
@@ -359,18 +346,12 @@ fn need(b: *std.Build, root: []const u8, file: []const u8) std.Build.LazyPath {
     return .{ .cwd_relative = path };
 }
 
-/// The world bake (tools/world), which writes its files with the engine's own writers. `zig build world`
-/// generates a world into the build cache with `-Dworld-seed` and `-Dworld-size`, rerun only when the
-/// tool or its options change; the game gets the 8 km world on desktop and the 2 km one in the browser,
-/// both of that seed, with canopy maps from the voxel forms of `blobs`, the meshes' in `stand_in_meshes`'s order.
-/// `zig build test` runs the tool's tests in Debug and ReleaseFast and `water_check` over the game's worlds, and
-/// `zig build world-pictures -- <folder> [--seed N] [--size metres]` draws trial pictures.
-fn worldBake(b: *std.Build, tests: *std.Build.Step, blobs: []const std.Build.LazyPath, reference: bool) WorldBake {
+fn worldBake(b: *std.Build, tests: *std.Build.Step, blobs: []const std.Build.LazyPath, reference: bool, stand_ins: bool) WorldBake {
     const seed = b.option(u32, "world-seed", "Seed of the generated world (default 1)") orelse 1;
     const size = b.option(u32, "world-size", "Desktop world side in metres (default 8192)") orelse 8192;
     const format = bagel.worldFormatModule(b);
     const imports: []const std.Build.Module.Import = &.{ .{ .name = "world_format", .module = format }, .{ .name = "baked", .module = bagel.bakedFormatModule(b) } };
-    const bake: WorldBake = .{ .reference = reference, .size = size, .trees = b.option(u32, "trees", "Exact desktop tree count, subject to spacing"), .seed = seed, .blobs = blobs, .tool = b.addExecutable(.{ .name = "world", .root_module = b.createModule(.{
+    const bake: WorldBake = .{ .reference = reference, .stand_ins = stand_ins, .size = size, .trees = b.option(u32, "trees", "Exact desktop tree count, subject to spacing"), .seed = seed, .blobs = blobs, .tool = b.addExecutable(.{ .name = "world", .root_module = b.createModule(.{
         .root_source_file = b.path("tools/world/main.zig"),
         .target = b.graph.host,
         .optimize = .ReleaseFast,
@@ -405,27 +386,25 @@ fn worldBake(b: *std.Build, tests: *std.Build.Step, blobs: []const std.Build.Laz
 
 const WorldBake = struct {
     reference: bool,
+    stand_ins: bool,
     size: u32,
     trees: ?u32,
     seed: u32,
-    /// Empty while meshoptimizer is being fetched.
     blobs: []const std.Build.LazyPath,
     tool: *std.Build.Step.Compile,
-    /// tools/world/watercheck.zig, run on world folders.
     water_check: *std.Build.Step.Compile,
 
-    /// The world's kinds in its canopy, each with its mesh's index in `blobs`: not shrubs and rocks, which instances
-    /// beyond the hand-over draw at under a pixel, so in the canopy would cover meadows as forest.
-    const canopy_kinds = [_]struct { []const u8, usize }{ .{ "broadleaf", 0 }, .{ "conifer", 1 }, .{ "beech", 6 }, .{ "birch", 7 }, .{ "pasture_oak", 8 }, .{ "field_beech", 11 }, .{ "alder", 26 }, .{ "dome_tree", 27 }, .{ "layered_tree", 28 }, .{ "airy_tree", 29 }, .{ "bush_tree", 30 } };
+    const Canopy = struct { []const u8, usize };
+    const canopy_kinds = [_]Canopy{ .{ "broadleaf", 0 }, .{ "conifer", 1 }, .{ "beech", 6 }, .{ "birch", 7 }, .{ "pasture_oak", 8 }, .{ "field_beech", 11 }, .{ "alder", 26 }, .{ "dome_tree", 27 }, .{ "layered_tree", 28 }, .{ "airy_tree", 29 }, .{ "bush_tree", 30 } };
+    const stand_in_canopy_kinds = [_]Canopy{ .{ "broadleaf", 0 }, .{ "conifer", 1 }, .{ "tall_tree", 6 }, .{ "tall_tree_light", 7 }, .{ "tall_tree_dark", 8 }, .{ "broadleaf_2", 9 }, .{ "broadleaf_3", 10 }, .{ "broadleaf_4", 11 } };
 
-    /// Generates a world `size` metres a side; returns the step and the folder.
     fn generate(w: WorldBake, b: *std.Build, size: u32) struct { *std.Build.Step.Run, std.Build.LazyPath } {
         const run = b.addRunArtifact(w.tool);
         const dir = run.addOutputDirectoryArg("world");
         run.addArgs(&.{ "--seed", b.fmt("{d}", .{w.seed}), "--size", b.fmt("{d}", .{size}) });
         if (w.reference) run.addArgs(&.{ "--reference", "1" });
         if (w.trees) |trees| run.addArgs(&.{ "--trees", b.fmt("{d}", .{trees}) });
-        for (canopy_kinds) |k| {
+        for (if (w.stand_ins) &stand_in_canopy_kinds else @as([]const Canopy, &canopy_kinds)) |k| {
             if (k[1] >= w.blobs.len) continue;
             run.addArg("--voxels");
             run.addPrefixedFileArg(b.fmt("{s}=", .{k[0]}), w.blobs[k[1]]);

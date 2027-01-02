@@ -1,16 +1,3 @@
-"""Makes the models of the backyard scene from the files the film's scene is published in, one .blend for each part of it:
-
-    blender --background --factory-startup --disable-autoexec --python import.py -- <scene>/publish <assets>/converted/backyard PART
-    python3 import.py <core folder> <assets>/converted/backyard
-
-The first writes the .glb files of PART (SHELL, DOOR, YARD ...) and `PART.placed`, where each of them stands, or for PART
-GLASS `panes.bin`, the panes of the windows and the door (src/house.zig); the second
-`film.bin`, the film's camera (`Moment` in src/film.zig), and joins the .placed files to `placed.bin` (src/house.zig).
-
-Blender's materials are worked out by its renderer into three textures over a new unwrapping of each model: colour,
-roughness and metal, and normals. What bends or gives light is left out, as the engine has no such material.
-The film has z up and y out of the house; here y is up and -z out of the house: (x, z, -y)."""
-
 import json
 import math
 import os
@@ -26,14 +13,6 @@ try:
 except ImportError:
     bpy = None
 
-# Of each part, in order, the objects a pattern matches and no pattern before it did (None: left out), the model they
-# become, how that is unwrapped, and its textures' side: 4096, 2048, 512 or 128, the four sizes the renderer keeps apart.
-#   smart    Blender's own unwrapping
-#   plan     from above
-#   front    a house's outside walls, each from straight before it: most of the texture for the one at the garden, which
-#            is seen close by and has stains a few millimetres high along its boards
-#   cells    every loose piece laid flat by itself: leaves, blades, chips
-# "*" for a model of each object, stood where that stands; objects that share a mesh share the model.
 GROUPS = {
     "SHELL": [
         ("glow|panes|screens", None),
@@ -127,21 +106,16 @@ GROUPS = {
         ("@HORIZON_tree_", "*", "cells", 512),
     ],
 }
-# The engine bends no skeleton, so the man is made as he is in these frames, the only ones he is long in sight in: his
-# lap in the chair and his feet on the lawn. Each group's name gets the frame's number.
 POSES = {"BODY": (18, 603)}
-# Cloth that light comes through, which is no leaf; and strands laid as a picture on what they stand on, seen from above.
 CLOTH = {"live_cloth", "cook_cloth"}
 STRANDS = {"live_rug": "LIVING_rug_pile"}
-MARGIN = 2  # texels about a piece of a model in its texture
+MARGIN = 2
 
 
 def film(core, out):
-    """Every frame of the film as the 15 numbers of `Moment`."""
     read = lambda name: json.load(open(os.path.join(core, name + ".json")))
     camera, eye, door = read("camera")["data"], read("eye"), read("door")["data"]
-    # Stops the film's finish adds as he goes out, measured from the film itself, and as he comes back in (post/adapt.py's
-    # RETURN), which eye.json is too old to have.
+    # The film's post/adapt.py has it as RETURN, which eye.json is too old to have.
     adapted = ((276, 0), (286, .15), (291, .24), (301, .41), (311, .50), (321, .68), (331, .84), (346, .93), (356, 1.10), (376, 1.15),
                (391, .85), (401, .70), (421, .54), (521, .50), (541, .45), (561, .15), (581, 0), (1497, 0), (1505, .10), (1511, .30), (1521, .67), (1531, .92), (1546, .93), (1561, .90), (1576, .80), (1591, .70), (1606, .60),
                (1621, .50), (1651, .36), (1681, .25), (1711, .18), (1741, .16), (1771, .14), (1800, .12))
@@ -149,7 +123,6 @@ def film(core, out):
     with open(os.path.join(out, "film.bin"), "wb") as f:
         for i, c in enumerate(camera):
             x, y, z, w, i_, j, k, across, focus = c[:9]
-            # The camera looks down its own -z, with its y up.
             back = (2 * (i_ * k + w * j), 2 * (j * k - w * i_), 1 - 2 * (i_ * i_ + j * j))
             up = (2 * (i_ * j - w * k), 1 - 2 * (i_ * i_ + k * k), 2 * (j * k + w * i_))
             tall = 2 * math.atan(math.tan(math.radians(across) / 2) * 9 / 16)
@@ -167,9 +140,6 @@ BLACK = (0.0, 0.0, 0.0, 1.0)
 
 
 def closure(tree, socket, want, needs):
-    """What `want` ("base", "alpha", "rough" or "metal"; "front" and "back" for the parts of "base" that a surface sends back
-    and lets through) is of the surface that reaches `socket` in `tree`: a socket of the tree, a number or colour, or None
-    for what has none, as glass. Groups gain an output for it; `needs` collects what a group must be given."""
     if not socket.is_linked:
         return None
     link = socket.links[0]
@@ -239,7 +209,6 @@ def closure(tree, socket, want, needs):
 
 
 def opaque(tree, socket, outside=None):
-    """Whether nothing is seen through the surface that reaches `socket`; `outside` is the group node `tree` is in, and what that is in."""
     if not socket.is_linked:
         return True
     node, name = socket.links[0].from_node, socket.links[0].from_node.bl_idname
@@ -258,7 +227,6 @@ def opaque(tree, socket, outside=None):
 
 
 def through(tree, socket, outside=None):
-    """The share of light that goes through the surface that reaches `socket` and out of its far side, None for a hole."""
     if not socket.is_linked:
         return 0
     node, name = socket.links[0].from_node, socket.links[0].from_node.bl_idname
@@ -291,8 +259,6 @@ def put(tree, value, to):
 
 
 class Paint:
-    """A material made ready to be painted into textures."""
-
     def __init__(self, material):
         tree = self.tree = material.node_tree
         self.out = next(n for n in tree.nodes if n.bl_idname == "ShaderNodeOutputMaterial" and n.is_active_output)
@@ -303,7 +269,6 @@ class Paint:
         if not self.holed:
             self.found["alpha"] = 1.0
         self.drawn = self.found["base"] is not None
-        # Wool with a little light in it is no leaf.
         self.leafy = (through(tree, surface) or 0) > 0.1
         self.found["front"] = closure(tree, surface, "front", []) if self.leafy else BLACK
         self.found["back"] = closure(tree, surface, "back", []) if self.leafy else BLACK
@@ -336,7 +301,6 @@ def trees(tree):
 
 
 def pieces(mesh):
-    """The number of the loose piece each vertex belongs to, from 0 without gaps."""
     ends = np.empty(len(mesh.edges) * 2, np.int32)
     mesh.edges.foreach_get("vertices", ends)
     a, b = ends[::2], ends[1::2]
@@ -346,7 +310,6 @@ def pieces(mesh):
         new = own.copy()
         np.minimum.at(new, a, low)
         np.minimum.at(new, b, low)
-        # What the lowest neighbour already knows.
         new = new[new]
         if (new == own).all():
             return np.unique(own, return_inverse=True)[1]
@@ -354,7 +317,6 @@ def pieces(mesh):
 
 
 def shelves(w, h, side):
-    """Lower left corners of rectangles of `w` by `h` texels set side by side in rows, or None if `side` is too small."""
     at = np.zeros((len(w), 2))
     x = y = row = 0
     for i in np.argsort(-h, kind="stable"):
@@ -368,7 +330,6 @@ def shelves(w, h, side):
 
 
 def cells(mesh, side):
-    """Lays every loose piece flat on the plane it is nearest to, all at one scale, as large as `side` texels hold."""
     points = np.empty(len(mesh.vertices) * 3, np.float32)
     mesh.vertices.foreach_get("co", points)
     points = points.reshape(-1, 3).astype(np.float64)
@@ -395,7 +356,6 @@ def cells(mesh, side):
         else:
             few, best = scale, (at, scale)
     if best is None:
-        # More pieces than there is room for: a texel for each, without a margin.
         wide = int(np.ceil(np.sqrt(n)))
         assert wide <= side, "more pieces than texels"
         at = (np.stack([np.arange(n) % wide, np.arange(n) // wide], 1) + 0.5) * (side // wide)
@@ -405,14 +365,12 @@ def cells(mesh, side):
 
 
 def lay(o, how, side):
-    """Gives an object the UV layer "own", with a place in the texture for every part of it."""
     mesh = o.data
     mesh.uv_layers.active = mesh.uv_layers.new(name="own", do_init=False)
     if how == "smart":
         bpy.ops.object.mode_set(mode="EDIT")
         bpy.ops.mesh.select_all(action="SELECT")
         bpy.ops.uv.smart_project(angle_limit=math.radians(66), margin_method="ADD", island_margin=MARGIN / side, area_weight=0, correct_aspect=False)
-        # Again, by their outlines: long boards and frames leave most of the texture empty as boxes.
         bpy.ops.uv.select_all(action="SELECT")
         bpy.ops.uv.pack_islands(udim_source="ACTIVE_UDIM", rotate=True, scale=True, margin_method="ADD", margin=MARGIN / side, shape_method="CONCAVE")
         bpy.ops.object.mode_set(mode="OBJECT")
@@ -432,7 +390,6 @@ def lay(o, how, side):
     if how != "front":
         mesh.uv_layers["own"].data.foreach_set("uv", at[corner].astype(np.float32).ravel())
         return
-    # Which wall each face is of: 0 the garden's, then the two sides and the one at the back, in strips above it.
     first, count = (np.empty(len(mesh.polygons), np.int32) for _ in range(2))
     mesh.polygons.foreach_get("loop_start", first)
     mesh.polygons.foreach_get("loop_total", count)
@@ -451,7 +408,6 @@ def lay(o, how, side):
 
 
 def remember(o, random):
-    """Keeps for each point of an object what its material may ask of the object, which is lost once it is one of many."""
     mesh = o.data
     points = np.empty(len(mesh.vertices) * 3, np.float32)
     mesh.vertices.foreach_get("co", points)
@@ -468,9 +424,7 @@ def remember(o, random):
 
 
 def recall(tree):
-    """Has a material ask its points instead."""
     for n in list(tree.nodes):
-        # Where a picture lies on a shape that names no layer for it: joined shapes disagree on which layer that is.
         ends = [l.to_socket for l in n.outputs["UV"].links] if n.bl_idname == "ShaderNodeTexCoord" or n.bl_idname == "ShaderNodeUVMap" and not n.uv_map else []
         if n.bl_idname == "ShaderNodeTexImage" and not n.inputs["Vector"].is_linked:
             ends = [n.inputs["Vector"]]
@@ -489,7 +443,6 @@ def recall(tree):
 
 
 def single(objects):
-    """One object of all of them."""
     bpy.ops.object.select_all(action="DESELECT")
     for o in objects:
         o.select_set(True)
@@ -500,8 +453,6 @@ def single(objects):
 
 
 def strands(name, whole, side, images):
-    """Paints the curves `name` over the pictures of `whole`, laid out from above: of those over a texel the highest, darker the
-    deeper it lies between the rest."""
     data = bpy.data.objects[name].data
     n = len(data.curves)
     get = lambda at, what, wide: np.array([0], np.float32) if at is None else (lambda v: (at.data.foreach_get(what, v), v.reshape(-1, wide))[1])(np.empty(len(at.data) * wide, np.float32))
@@ -532,7 +483,6 @@ def strands(name, whole, side, images):
             z = spine[own, 2] + np.sqrt(thick[own] ** 2 - off[own])
             order = np.argsort(z, kind="stable")
             own, z, spot = own[order], z[order], (c[own, 1] * side + c[own, 0])[order]
-            # The last written to a texel is its highest.
             top, by = np.full(side * side, -1.0), np.zeros(side * side, np.int64)
             top[spot], by[spot] = z, own
             above = top > height
@@ -548,11 +498,9 @@ def strands(name, whole, side, images):
 
     deep = np.mean([(blurred(h, r) - h) / (r * texel.mean()) for r in (3, 8)], 0)
     open_ = np.clip(0.56 - 0.8 * deep, 0.08, 1)
-    # Light that gets out of the pile has met several yarns, each of which takes more of its colour's opposite.
     deeper = tint**1.7
     deeper *= 1.1 * (tint**1.2).mean(0) / deeper.mean(0)
     colour = deeper[who[source]].reshape(side, side, 3) * (shade[source].reshape(side, side) * open_)[..., None]
-    # Where the pile is worn or trodden apart the yarns about it go on, dark.
     near = blurred(covered.astype(np.float64), 24)[..., None]
     colour = np.where(covered[..., None], colour, 0.4 * np.stack([blurred(colour[..., k] * covered, 24) for k in range(3)], -1) / np.maximum(near, 1e-3))
     soft = blurred(h, 1)
@@ -569,9 +517,7 @@ def strands(name, whole, side, images):
 
 
 def gaps(whole, side, base):
-    """Darkens the colour under each board, where a gap too fine for the engine's shadows keeps the light out."""
     mesh, scene = whole.data, bpy.context.scene
-    # The wall at the garden is modelled inside out, and would look for what covers it in the house.
     away = np.empty(len(mesh.polygons) * 3, np.float32)
     mesh.polygons.foreach_get("normal", away)
     away = away.reshape(-1, 3)[:, 1] < -0.5
@@ -597,27 +543,21 @@ def gaps(whole, side, base):
     base.pixels.foreach_get(colour)
     image.pixels.foreach_get(open_)
     print("GAPS", np.percentile(open_[::4], (1, 5, 20, 50)))
-    # sRGB: a power of what it stands for.
     colour.reshape(-1, 4)[:, :3] *= (open_[::4] ** (1 / 2.2))[:, None]
     base.pixels.foreach_set(colour)
     bpy.data.images.remove(image)
 
 
 def cloth(m):
-    """Half of what it sends is on the side the light comes from, half on the other."""
-    m.pop("alphaMode", None)  # with an alpha test it would be a leaf
+    m.pop("alphaMode", None)
     m.setdefault("extensions", {})["KHR_materials_diffuse_transmission"] = {"diffuseTransmissionFactor": 0.5}
 
 
 def leaf(passed):
-    """What a thin thing reflects is its picture; `passed` is what goes through against that, on average, for each colour, or
-    None for what has holes only: then the picture is all it sends, and the engine's 0.62 of that goes through."""
-
     def change(m):
         if not m["name"].endswith("_thin"):
             return
         most = 0 if passed is None else float(passed.max())
-        # The extension takes what goes through off the picture's own; the importer's factor puts it back.
         m["pbrMetallicRoughness"]["baseColorFactor"] = [1 + most if most else 1 / 1.62] * 3 + [1]
         if most:
             m.setdefault("extensions", {})["KHR_materials_diffuse_transmission"] = {"diffuseTransmissionFactor": most / (1 + most), "diffuseTransmissionColorFactor": [float(x) / most for x in passed]}
@@ -626,7 +566,6 @@ def leaf(passed):
 
 
 def passes(name, paints):
-    """What the leaves among `paints` let through against what they reflect, red, green and blue, or None without any."""
     if not any(p.leafy for p in paints):
         return None
     sums = []
@@ -643,7 +582,6 @@ def passes(name, paints):
 
 
 def rewrite(path, change):
-    """Calls `change` with each material of a .glb and keeps what it makes of them."""
     raw = open(path, "rb").read()
     size = struct.unpack_from("<I", raw, 12)[0]
     doc = json.loads(raw[20 : 20 + size])
@@ -660,7 +598,6 @@ def rewrite(path, change):
 
 
 def bake(name, objects, how, side, out, stand):
-    """Writes `name`.glb of `objects`, which are ours to change; `stand` is where its own origin is."""
     started = time.time()
     for k, o in enumerate(objects):
         remember(o, (k * 0.618034) % 1)
@@ -676,7 +613,6 @@ def bake(name, objects, how, side, out, stand):
         image = bpy.data.images.new("%s_%s" % (name, what), side, side, alpha=False)
         image.colorspace_settings.name = "sRGB" if what == "base" else "Non-Color"
         for p in paints.values():
-            # Of a leaf the picture is what it reflects; cloth sends the whole of its colour, half to each side.
             p.show("front" if what == "base" and p.leafy and name not in CLOTH else what, image)
         bpy.ops.object.bake(type="NORMAL" if what == "normal" else "EMIT", margin=4, use_clear=True, target="IMAGE_TEXTURES", uv_layer="own")
         images[what] = image
@@ -693,7 +629,6 @@ def bake(name, objects, how, side, out, stand):
         images["base"] = bpy.data.images.new(name + "_colour", side, side, alpha=True)
         images["base"].alpha_mode = "CHANNEL_PACKED"
         images["base"].pixels.foreach_set(colour)
-    # Two materials at most: what is solid, and what is thin and lets light through or has holes.
     made = {}
     for s in whole.material_slots:
         p = paints.get(s.material.name) if s.material else None
@@ -726,7 +661,6 @@ PAINTS = {}
 
 
 def drop(o, slots):
-    """Deletes the faces of the material slots `slots`."""
     import bmesh
 
     b = bmesh.new()
@@ -751,7 +685,6 @@ def plain(name, kind, images):
         pictures[what].image = images[what]
     link(pictures["base"].outputs["Color"], main.inputs["Base Color"])
     if kind == "thin":
-        # Cut out at a half, which is how the engine knows what light comes through.
         cut = n.new("ShaderNodeMath")
         cut.operation = "GREATER_THAN"
         cut.inputs[1].default_value = 0.5
@@ -768,14 +701,12 @@ def plain(name, kind, images):
 
 
 def record(m):
-    """`bagel.Instance` for the matrix `m`: position, scale and rotation in the engine's axes."""
     p, q, s = m.decompose()
     return struct.pack("<8f", p.x, p.z, -p.y, (abs(s.x) + abs(s.y) + abs(s.z)) / 3, q.x, q.z, -q.y, q.w)
 
 
 def part(folder, out, name, only=None):
     path = os.path.join(out, name + ".placed")
-    # With only some of them made again the rest stand where they did.
     text = open(path, "rb").read() if only and os.path.exists(path) else b""
     for pose in POSES.get(name, (None,)):
         text = joined(text, made(folder, out, name, only, pose))
@@ -783,7 +714,6 @@ def part(folder, out, name, only=None):
 
 
 def joined(old, new):
-    """The records of `old`, but for models that `new` has some for, and those of `new`."""
     def records(text):
         found, at = {}, 0
         while at < len(text):
@@ -797,14 +727,12 @@ def joined(old, new):
 
 
 def made(folder, out, name, only, pose):
-    """Makes the models of a part as it is in the film's frame `pose`, and returns where they stand."""
     PAINTS.clear()
     bpy.ops.wm.open_mainfile(filepath=os.path.join(folder, name + ".blend"), load_ui=False, use_scripts=False)
     os.makedirs(out, exist_ok=True)
     scene = bpy.context.scene
     scene.frame_set(1 + (pose or 0))
     depsgraph = bpy.context.evaluated_depsgraph_get()
-    # What is drawn: the objects of each shape, and where it stands. What an empty stands about as a whole is one shape.
     sources, stands = {}, {}
     for i in depsgraph.object_instances:
         o = i.object.original
@@ -832,7 +760,6 @@ def made(folder, out, name, only, pose):
             print("LEFT", tag)
             continue
         alone = rule[1] == "*"
-        # By the part's name first: the same fallen leaves lie in several parts.
         to = re.sub(r"\W+", "_", name + "_" + key.strip("@").removeprefix(name + "_")).lower() if alone else rule[1]
         if pose is not None:
             to += "_%d" % pose
@@ -851,7 +778,6 @@ def made(folder, out, name, only, pose):
             for attribute, value in given.get(o.name, {}).items():
                 if attribute not in mesh.attributes:
                     mesh.attributes.new(attribute, "FLOAT_VECTOR", "POINT").data.foreach_set("vector", np.tile(np.float32(value), len(mesh.vertices)))
-            # A shape of its own is painted at the first place it stands, or as a whole about the origin.
             for k, m in enumerate([local] if whole else at[:1] if alone else at):
                 copy = bpy.data.objects.new("work", mesh.copy() if k else mesh)
                 copy.matrix_world = m
@@ -861,14 +787,12 @@ def made(folder, out, name, only, pose):
     asked = set()
     for m in bpy.data.materials:
         for t in set(trees(m.node_tree)) if m.node_tree else ():
-            # Not by name: every material's tree has the same.
             if t.as_pointer() not in asked:
                 asked.add(t.as_pointer())
                 recall(t)
             for n in t.nodes:
                 if n.bl_idname == "ShaderNodeAttribute" and n.attribute_type == "INSTANCER":
                     n.attribute_type = "GEOMETRY"
-    # Nothing else is in the scene while they are painted.
     for c in list(scene.collection.children):
         scene.collection.children.unlink(c)
     for o in list(scene.collection.objects):
@@ -895,12 +819,10 @@ def made(folder, out, name, only, pose):
     return text
 
 
-# What turns, by the empty it turns about.
 PIVOTS = {"door_leaf": "DOOR_PIVOT_leaf", "door_lever_in": "DOOR_PIVOT_lever_in", "door_lever_out": "DOOR_PIVOT_lever_out"}
 
 
 def means(depsgraph):
-    """For each scattered object the mean of the vectors and numbers its instances are given, by their name."""
     found = {}
     for o in list(depsgraph.objects):
         if o.type != "MESH" or not any(m.type == "NODES" for m in o.original.modifiers):
@@ -926,19 +848,17 @@ def means(depsgraph):
     return found
 
 
-DUST = (0.66, 0.635, 0.56)  # between what the film's dirt sends back and lets through, linear
-SMUDGED = 0.25  # the cover the map's alpha of 1 stands for
-WOVEN = 0.27  # of light that comes straight on, what an insect screen stops
+DUST = (0.66, 0.635, 0.56)
+SMUDGED = 0.25
+WOVEN = 0.27
 
 
 def glass(folder, out):
-    """The panes, each both its sheets in one: `bagel.Pane`s and the map of their dirt, a square of RGBA."""
     side = 1024
     atlas = np.zeros((side, side), np.float32)
     panes = []
 
     def sheet(image, uv, wide, tall, weigh):
-        """What of the light dirt stops across a sheet whose corners have `uv`, by the film's own rule `weigh`."""
         w, h = image.size
         texels = np.array(image.pixels[:], np.float32).reshape(h, w, 4)
         x = (np.linspace(uv[0], uv[2], wide * 4) * w).astype(int).clip(0, w - 1)
@@ -962,7 +882,6 @@ def glass(folder, out):
     screens = [(at[own == k].min(0), at[own == k].max(0)) for k in range(own.max() + 1)]
     o = bpy.data.objects["SHELL_panes"]
     uv = o.data.uv_layers.active.data
-    # A sheet to every loose piece; the two of a pane follow each other.
     found = []
     sheets = {}
     for v, t, piece in zip(o.data.loops, uv, pieces(o.data)[[v.vertex_index for v in o.data.loops]]):
@@ -979,7 +898,6 @@ def glass(folder, out):
         add(*pair[0], sum(a[1] for a, _ in pair) / 2, (size[0] * (i // 2 % 2), size[1] * (i // 4)), size, covers)
     bpy.ops.wm.open_mainfile(filepath=os.path.join(folder, "DOOR.blend"), load_ui=False)
     bpy.context.view_layer.update()
-    # The door's comes last: the game turns it.
     leaf = [bpy.data.objects["DOOR_glass_" + n] for n in ("in", "out")]
     ends = [[o.matrix_world @ v.co for v in o.data.vertices] for o in leaf]
     covers = [sheet(picture(o.active_material), (0, 0, 1, 1), 360, side, lambda t, k=k: k * t[..., 0] ** 1.35 + 0.002) for o, k in zip(leaf, (0.30, 0.26))]

@@ -1,10 +1,4 @@
-// The resolve: one full-screen pass that shades every pixel of the visibility buffer once. It finds the
-// pixel's triangle from its id, recomputes the barycentric coordinates and their screen derivatives from the
-// triangle's projected corners (Burns and Hunt 2013, "The Visibility Buffer: A Cache-Friendly Approach to
-// Deferred Shading"; as in The Forge's visibility buffer), interpolates, reads the material with explicit
-// gradients and lights the pixel. Voxel splats are shaded from their record (`shadeVoxel`), found from their id
-// through the far list. Pixels with no id get the sky; the terrain's are left to its forward draw. Built again with
-// WIND, which moves the triangle as the visibility pass did and lights it where it stands without wind (`wind_rest`).
+// Burns and Hunt 2013, "The Visibility Buffer: A Cache-Friendly Approach to Deferred Shading".
 import shared;
 import lighting;
 import shading;
@@ -20,33 +14,23 @@ StructuredBuffer<Pair> draws;
 StructuredBuffer<uint> indices;
 StructuredBuffer<Vertex> vertices;
 StructuredBuffer<Material> materials;
-StructuredBuffer<uint> far_list; // shaders/far.slang's
-StructuredBuffer<uint4> voxels; // see FAR_RECORDS
-// Each kind's arrays by size class: base colours (sRGB), normal maps, metallic-roughness.
+StructuredBuffer<uint> far_list;
+StructuredBuffer<uint4> voxels;
 Texture2DArray<float4> b0, b1, b2, b3;
 Texture2DArray<float4> n0, n1, n2, n3;
 Texture2DArray<float4> r0, r1, r2, r3;
 SamplerState material_sampler;
 
-/// The splat numbered `splat` in the order of the far list's splat starts: the last voxel draw starting at or before
-/// it, then its instance and record there.
 float3 voxel(uint splat) {
-    uint base = far_list[2 * FAR_SLOTS + FAR_SLOTS] <= splat ? FAR_SLOTS : 0;
-    // Most scenes have <= 8 voxel levels (16 slots per pass); narrow the search window before bisecting.
-    uint lo = base;
-    uint hi = far_list[2 * FAR_SLOTS + base + 16] > splat ? base + 15 : base + FAR_SLOTS - 1;
-    while (lo < hi) {
-        uint mid = (lo + hi + 1) >> 1;
-        if (far_list[2 * FAR_SLOTS + mid] <= splat) lo = mid;
-        else hi = mid - 1;
-    }
-    FarLevel l = farLevel(voxels, (lo % FAR_SLOTS) / 2);
-    uint local = splat - far_list[2 * FAR_SLOTS + lo];
-    uint index = far_list[FAR_HEADER + far_list[lo] + local / l.count];
+    Splat s = splatOf(far_list, voxels, splat);
+    FarLevel l = s.level;
+    uint index = s.instance, record = s.record;
     Instance inst = instances[index];
-    uint record = l.first + local % l.count;
-    float3 world = voxelCentre(l, inst, voxels[view.far_positions + record / 4][record % 4]);
-    // By instance and record, not by splat: culling renumbers the splats.
+    uint at = voxels[view.far_positions + record / 4][record % 4];
+    float3 world = voxelCentre(l, inst, at);
+#ifdef WIND
+    world = voxelIn(windThen(world), instances, index, l, inst, at);
+#endif
     return shadeVoxel(voxels[FAR_RECORDS + record], record + index * 7919u, inst.rotation, world, view.eye.xyz, float4(inst.position, inst.scale));
 }
 
@@ -59,8 +43,8 @@ float4 vs_main(uint vid : SV_VertexID) : SV_Position {
 Shaded fs_main(float4 position : SV_Position) : SV_Target {
     uint id = ids.Load(int3(int2(position.xy), 0));
     if (id == NO_ID) return shaded(skyBehind(viewRay(view, position.xy)));
-    if (id == TERRAIN_ID || id == CANOPY_ID || isGrass(id)) discard; // their own passes shade them
-    if (id >= VOXEL_BASE) return shaded(voxel(id - VOXEL_BASE));
+    if (id == TERRAIN_ID || id == CANOPY_ID || isGrass(id)) discard;
+    if (id >= VOXEL_BASE) return shaded(voxel(splatIn(id)));
     Pair p = draws[id >> 7];
     Cluster cl = clusters[p.cluster & CLUSTER_MASK];
     Instance inst = instances[p.instance];
@@ -71,17 +55,17 @@ Shaded fs_main(float4 position : SV_Position) : SV_Target {
     float4 c[3];
 #ifdef WIND
     float3 rest[3];
-    bool moves = any(m.wind > 0) && windStrength(view.wind, inst.position) > 0;
+    bool moves = any(m.wind > 0) && view.wind.field.y > 0;
     WindAt a = (WindAt)0;
     WindJoint joint = (WindJoint)0;
+    Feet feet = feetOf(cl, vertices[indices[first]].joints);
     if (moves) {
-        a = windAt(view.wind, inst.position);
-        // Its first corner's leaf for all three: only a reduced triangle joins two, and those are drawn far off.
-        joint = windJoint(view.wind, a, m.wind, inst.rotation, inst.scale, vertices[indices[first]].pivot);
+        a = windStood(view.wind, instances, p.instance, m.wind.x);
+        joint = windJoint(view.wind, instances, a, m.wind, inst.rotation, inst.scale, feet);
     }
 #endif
     for (int k = 0; k < 3; k++) {
-        v[k] = vertices[indices[first + k]];
+        v[k] = standing(cl, vertices[indices[first + k]]);
         w[k] = (inst.position - view.eye.xyz) + rotate(inst.rotation, v[k].position) * inst.scale;
 #ifdef WIND
         rest[k] = w[k];
@@ -91,7 +75,6 @@ Shaded fs_main(float4 position : SV_Position) : SV_Target {
     }
     float2 ndc = float2(position.x / view.size.x * 2 - 1, 1 - position.y / view.size.y * 2);
     Barycentrics b = barycentrics(c[0], c[1], c[2], ndc, view.size);
-    // Differentiate triangle-local edges to keep distant world translations out of the tangent basis.
     float3 e1 = w[1]-w[0], e2 = w[2]-w[0];
     float3 local = w[0] + b.at.y*e1 + b.at.z*e2;
     float3 world = view.eye.xyz + local;
@@ -103,13 +86,18 @@ Shaded fs_main(float4 position : SV_Position) : SV_Target {
     float2 uv_dx = b.dx.x * uv[0] + b.dx.y * uv[1] + b.dx.z * uv[2];
     float2 uv_dy = b.dy.x * uv[0] + b.dy.y * uv[1] + b.dy.z * uv[2];
     float3 normal = rotate(inst.rotation, b.at.x * v[0].normal + b.at.y * v[1].normal + b.at.z * v[2].normal);
-    // Counter-clockwise faces are front faces; seen from behind, the face's normal points away from the eye.
     bool back = dot(cross(w[1] - w[0], w[2] - w[0]), -local) < 0;
 #ifdef WIND
     wind_rest = view.eye.xyz + (rest[0] + b.at.y*(rest[1]-rest[0]) + b.at.z*(rest[2]-rest[0]));
+    wind_stood = wind_rest;
     wind_rested = true;
-    shadows_sway = !moves;
     if (moves) {
+        Wind then = windThen(wind_rest);
+        if (all(then.drift == view.wind.drift) && all(then.field == view.wind.field)) wind_stood = world;
+        else if (then.field.y > 0) {
+            WindAt was = windStood(then, instances, p.instance, m.wind.x);
+            wind_stood += windOffsetAt(then, was, m.wind, windJoint(then, instances, was, m.wind, inst.rotation, inst.scale, feet), wind_rest - inst.position);
+        }
         float3 before = cross(rest[1]-rest[0], rest[2]-rest[0]);
         float3 after = cross(w[1]-w[0], w[2]-w[0]);
         if (min(dot(before,before), dot(after,after)) > 1e-14) {
@@ -119,16 +107,18 @@ Shaded fs_main(float4 position : SV_Position) : SV_Target {
     }
 #endif
     Surface s = surfaceOf(m, place, world, normal, back, uv_at, uv_dx, uv_dy, p_dx, p_dy, b0, b1, b2, b3, n0, n1, n2, n3, r0, r1, r2, r3, material_sampler);
+    float4 hairs = b.at.x * hairsOf(v[0]) + b.at.y * hairsOf(v[1]) + b.at.z * hairsOf(v[2]);
+    SurfacePart.among(float4(rotate(inst.rotation, hairs.xyz), hairs.w));
+    SurfacePart.strained(s, b.at.x * drawnOut(v[0]) + b.at.y * drawnOut(v[1]) + b.at.z * drawnOut(v[2]));
     float3 n01 = v[1].normal - v[0].normal;
     float3 n02 = v[2].normal - v[0].normal;
     s.bend = length(b.dx.y * n01 + b.dx.z * n02) + length(b.dy.y * n01 + b.dy.z * n02);
     if (s.foliage) {
         s.base_color *= leafTint(inst.position);
-        // Scans of small plants carry the pale sheen of the light they were taken in.
         if (m.wind.z == 0 && sky.ground_albedo.w > 0) s.base_color *= float3(0.50, 0.66, 0.34);
-        // Retain close leaf normals, then share a broad lobe within each spray.
         if (m.wind.z > 0 && sky.sun_direction.w > 0) {
-            float3 joint = rotate(inst.rotation,branchRoot(v[0].pivot.w)) * inst.scale;
+            Feet feet = feetOf(cl, v[0].joints);
+            float3 joint = rotate(inst.rotation, feet.twig.w > 0 ? feet.twig.xyz : feet.bough.w > 0 ? feet.bough.xyz : feet.leaf) * inst.scale;
             float3 outward = local - (inst.position - view.eye.xyz) - joint;
             outward *= rsqrt(max(dot(outward,outward),0.04));
             if (dot(s.normal,outward)<0) outward = -outward;

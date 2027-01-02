@@ -1,11 +1,10 @@
-"""Writes meshes of numpy arrays as binary glTF; glb.py IN.npz OUT.glb those that baked.py has made."""
 import json, struct, sys
 import cv2
 import numpy as np
 
 
 def png(image, level=3):
-    """An RGB or grey image of bytes as a file's: PNG, and JPEG for a large picture, which takes a fifth of the room."""
+    n, m = image.shape[:2]; assert n == m and n & (n - 1) == 0, f'{m}x{n}: the engine takes squares with a side that is a power of two only'
     image = image[..., ::-1] if image.ndim == 3 else image
     large = [cv2.IMWRITE_JPEG_QUALITY, 96, cv2.IMWRITE_JPEG_SAMPLING_FACTOR, cv2.IMWRITE_JPEG_SAMPLING_FACTOR_444]
     ok, data = cv2.imencode('.jpg', image, large) if image.ndim == 3 and len(image) >= 2048 else cv2.imencode('.png', image, [cv2.IMWRITE_PNG_COMPRESSION, level])
@@ -14,14 +13,11 @@ def png(image, level=3):
 
 
 def srgb(x):
-    """Linear 0 to 1 as sRGB bytes."""
     x = np.clip(x, 0, 1)
     return (np.where(x < 0.0031308, 12.92 * x, 1.055 * np.power(x, 1 / 2.4) - 0.055) * 255 + 0.5).astype(np.uint8)
 
 
 def write(path, parts):
-    """`parts` is a list of (position, normal, uv, index, material); a material is a dict of color, normal and rough
-    (PNG bytes) and factor, roughness and metallic."""
     views, accessors, images, textures, materials, primitives, blob = [], [], [], [], [], [], bytearray()
 
     def view(data, target=None):
@@ -48,7 +44,7 @@ def write(path, parts):
             if 'color' in m: pbr['baseColorTexture'] = texture(m['color'])
             if 'rough' in m: pbr['metallicRoughnessTexture'] = texture(m['rough'])
             made[id(m)] = len(materials)
-            materials.append({'pbrMetallicRoughness': pbr, **({'normalTexture': texture(m['normal'])} if 'normal' in m else {})})
+            materials.append({**({'name': m['name']} if 'name' in m else {}), 'pbrMetallicRoughness': pbr, **({'normalTexture': texture(m['normal'])} if 'normal' in m else {})})
         primitives.append({'attributes': {
             'POSITION': accessor(p.astype('<f4'), 'VEC3', 5126, 34962, True),
             'NORMAL': accessor(n.astype('<f4'), 'VEC3', 5126, 34962),

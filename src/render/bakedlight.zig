@@ -1,17 +1,14 @@
-//! Light a game baked when it was built (`Game.baked_light` in build.zig; tools/light bakes it, light.zig says what is in the
-//! file), in place of the live indirect light (gi.zig) for as long as the sun stands where it did: past half a degree the
-//! live light comes in, and by three it is all there is. What moves takes the light of the points about it and does not shade
-//! them. The sun, the lamps, their shadows, the sky, fog and glass stay live.
-
 const std = @import("std");
 const light = @import("light");
 const gpu = @import("../gpu.zig");
-const math = @import("../math/math.zig");
+const math = @import("math");
 const shared = @import("shared.zig");
-const render = @import("renderer.zig");
+const Stage = @import("stage.zig").Stage;
+const Solids = @import("solids.zig").Solids;
+const Lighting = @import("lighting.zig").Lighting;
+const sky_layer = @import("sky.zig");
 const Environment = @import("environment.zig").Environment;
 
-/// Mirrored by `BakedLight` in shaders/bakedlight.slang.
 pub const Uniform = extern struct {
     levels: [light.max_levels]light.Level = @splat(.{ .origin = @splat(0), .spacing = 1, .dims = @splat(0), .first = 0 }),
     count: u32,
@@ -27,7 +24,6 @@ pub const BakedLight = struct {
     cells: gpu.Buffer,
     points: gpu.Buffer,
     alone: gpu.RenderPipeline,
-    /// Over the live light, by its alpha.
     over: gpu.RenderPipeline,
     group: ?struct { depth: gpu.Texture, instances: gpu.Buffer, group: gpu.BindGroup } = null,
 
@@ -57,7 +53,6 @@ pub const BakedLight = struct {
         return b;
     }
 
-    /// Settles and returns how much of the frame's light is the baked one under `e` and `clouds` (`Sky.clouds`).
     pub fn weigh(b: *BakedLight, d: *gpu.Device, e: Environment, clouds: [2]f32) f32 {
         const share = shareOf(b.lit, e.sunDirection(), clouds, e.sky_light);
         if (share != b.levels.share) {
@@ -67,13 +62,12 @@ pub const BakedLight = struct {
         return share;
     }
 
-    /// Draws its share of the light into the gathered light's texture, over the live one at less than all of it.
-    pub fn draw(b: *BakedLight, r: *render.Renderer, pass: *gpu.RenderPass) !void {
-        const t = r.targets.?;
-        const s = r.stream.?;
-        if (b.group == null or !std.meta.eql(b.group.?.depth, t.depth) or !std.meta.eql(b.group.?.instances, s.instances)) b.group = .{ .depth = t.depth, .instances = s.instances, .group = try r.device.createBindGroup(b.alone, &.{
-            .{ .buffer = r.view_buffer }, .{ .buffer = r.sky.gi.uniform }, .{ .buffer = b.uniform },   .{ .texture = t.depth }, .{ .texture = t.ids },
-            .{ .buffer = s.draws },       .{ .buffer = s.clusters },       .{ .buffer = s.materials }, .{ .buffer = b.cells },  .{ .buffer = b.points },
+    pub fn draw(b: *BakedLight, stage: *const Stage, solids: *const Solids, by: Lighting, pass: *gpu.RenderPass) !void {
+        const t = solids.targets.?;
+        const s = solids.stream.?;
+        if (b.group == null or !std.meta.eql(b.group.?.depth, t.depth) or !std.meta.eql(b.group.?.instances, s.instances)) b.group = .{ .depth = t.depth, .instances = s.instances, .group = try stage.device.createBindGroup(b.alone, &.{
+            .{ .buffer = stage.uniform }, .{ .buffer = by.bounced.uniform }, .{ .buffer = b.uniform },   .{ .texture = t.depth }, .{ .texture = t.ids },
+            .{ .buffer = s.draws },       .{ .buffer = s.clusters },         .{ .buffer = s.materials }, .{ .buffer = b.cells },  .{ .buffer = b.points },
         }) };
         pass.setPipeline(if (b.levels.share == 1) b.alone else b.over);
         pass.setBindGroup(b.group.?.group);
@@ -82,7 +76,6 @@ pub const BakedLight = struct {
 };
 
 fn shareOf(lit: light.Lit, sun: math.Vec3, clouds: [2]f32, sky_light: f32) f32 {
-    // By the chord, which tells small angles exactly.
     const off = math.length(sun - @as(math.Vec3, lit.sun)) * std.math.deg_per_rad;
     const least = @min(lit.sky_light, sky_light) / @max(lit.sky_light, sky_light, 1e-3);
     const cloud = @max(@abs(clouds[0] - lit.clouds[0]), @abs(clouds[1] - lit.clouds[1]) / @max(lit.clouds[1], 1));
@@ -94,34 +87,31 @@ fn fade(from: f32, to: f32, x: f32) f32 {
     return t * t * (3 - 2 * t);
 }
 
-/// Writes the scene the baker reads: what stands still, the sun, the sky and the lamps, as the last frame had them.
-/// shortcut: baked meshes only; add the ground of `App.drawWorld` and plain meshes when a game with them bakes.
-pub fn writeScene(allocator: std.mem.Allocator, io: std.Io, r: *const render.Renderer, e: Environment, sky: []const [4]f16, path: []const u8) !void {
+pub fn writeScene(allocator: std.mem.Allocator, io: std.Io, solids: *const Solids, e: Environment, clouds: [2]f32, sky: []const [4]f16, path: []const u8) !void {
     var instances: std.ArrayList(light.Instance) = .empty;
     defer instances.deinit(allocator);
     var meshes: std.ArrayList(u32) = .empty;
     defer meshes.deinit(allocator);
-    for (r.baked_instances.items, r.instance_meshes.items) |i, mesh| if (mesh & shared.moves == 0 and i.scale > 0) {
+    for (solids.baked_instances.items, solids.instance_meshes.items) |i, mesh| if (mesh & shared.moves == 0 and i.scale > 0) {
         try instances.append(allocator, .{ .position = i.position, .scale = i.scale, .rotation = i.rotation });
         try meshes.append(allocator, mesh);
     };
     var names: std.ArrayList(u8) = .empty;
     defer names.deinit(allocator);
-    for (r.detail.items) |d| {
+    for (solids.detail.items) |d| {
         try names.appendSlice(allocator, d.name);
         try names.append(allocator, 0);
     }
-    const unit: math.Vec3 = @splat(1.0 / @as(f32, render.light_unit));
+    const unit: math.Vec3 = @splat(1.0 / @as(f32, shared.light_unit));
     const lamps = try allocator.alloc(light.Lamp, e.lamps.len);
     defer allocator.free(lamps);
     for (lamps, e.lamps) |*to, l| to.* = .{ .position = l.position, .radius = l.radius, .light = l.light * unit, .reach = l.reach, .facing = if (l.facing) |f| math.normalize(f) else @splat(0), .spread = if (l.facing != null) @cos(l.spread) else -2 };
     var texels: [light.sky_size[0] * light.sky_size[1]][3]f32 = undefined;
     for (&texels, sky[0..texels.len]) |*to, s| to.* = .{ s[0], s[1], s[2] };
     const sun = sky[texels.len];
-    // `leafTint` in shaders/lighting.slang, on average.
     const tint = std.math.lerp(@as(math.Vec3, @splat(1)), math.Vec3{ 0.64, 0.67, 0.52 }, @as(math.Vec3, @splat(std.math.clamp(e.foliage_variation, 0, 1))));
     const scene: light.Scene = .{
-        .lit = .{ .sun = e.sunDirection(), .clouds = r.sky.clouds, .sky_light = e.sky_light },
+        .lit = .{ .sun = e.sunDirection(), .clouds = clouds, .sky_light = e.sky_light },
         .sun = .{ sun[0], sun[1], sun[2] },
         .leaf = tint,
         .sky = &texels,
@@ -138,11 +128,9 @@ pub fn writeScene(allocator: std.mem.Allocator, io: std.Io, r: *const render.Ren
     try writer.interface.flush();
 }
 
-/// Draws what `writeScene` takes as `sky` into the texture it returns: the sky's light by `light.skyWay`, and the sun's.
-pub fn drawSky(d: *gpu.Device, r: *const render.Renderer, frame: *gpu.Frame) !gpu.Texture {
-    const own = @import("sky.zig").own_bindings;
+pub fn drawSky(d: *gpu.Device, sky: *const sky_layer.Sky, frame: *gpu.Frame) !gpu.Texture {
     const count = light.sky_size[0] * light.sky_size[1] + 1;
-    const pipeline = try d.createRenderPipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/skyprobe_light")), .vertex_entry = "vs_main", .fragment_entry = "fs_main", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &([_]gpu.Binding{ .storage, .texture } ++ own) });
+    const pipeline = try d.createRenderPipeline(.{ .module = try d.createShaderModule(@embedFile("shaders/skyprobe_light")), .vertex_entry = "vs_main", .fragment_entry = "fs_main", .color_format = .rgba16_float, .cull_mode = .none, .bindings = &([_]gpu.Binding{ .storage, .texture } ++ sky_layer.bindings) });
     var asked: [count]shared.Probe = undefined;
     for (asked[0 .. count - 1], 0..) |*p, i| {
         const way = light.skyWay(i);
@@ -154,7 +142,7 @@ pub fn drawSky(d: *gpu.Device, r: *const render.Renderer, frame: *gpu.Frame) !gp
     const target = try d.createTexture(.{ .width = count, .height = 1, .format = .rgba16_float, .usage = .{ .render_target = true, .copy_src = true } });
     var pass = frame.beginRenderPass(.{ .color = .{ .texture = target } });
     pass.setPipeline(pipeline);
-    pass.setBindGroup(try d.createBindGroup(pipeline, &([_]gpu.Resource{ .{ .buffer = probes }, .{ .texture = r.sky.transmittance } } ++ r.sky.resources()[0..own.len].*)));
+    pass.setBindGroup(try d.createBindGroup(pipeline, &([_]gpu.Resource{ .{ .buffer = probes }, .{ .texture = sky.transmittance } } ++ sky.resources())));
     pass.draw(3, 1);
     pass.end();
     return target;
@@ -177,4 +165,8 @@ test "baked light gives way as the sun moves" {
 
 test "shaders repeat these constants" {
     try shared.expectMirrored("bakedlight.slang", .{ .{ "BAKED_LEVELS", light.max_levels }, .{ "BAKED_SIDE", light.side } });
+}
+
+test "layouts match slangc's reflection" {
+    try shared.expectLayouts("bakedlight", .{.{ Uniform, "baked" }});
 }

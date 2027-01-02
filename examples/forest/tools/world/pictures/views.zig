@@ -1,5 +1,3 @@
-//! Trial pictures of a generated world, written as PPM.
-
 const std = @import("std");
 const image = @import("image.zig");
 const Image = image.Image;
@@ -11,16 +9,13 @@ const World = @import("../world.zig").World;
 const render = @import("render.zig");
 const terrain = @import("../terrain.zig");
 
-/// What the pictures read, gathered from a World.
 const Input = struct {
     ground: Ground,
-    /// Drainage area in square metres on the map grid.
     area: []const f32,
     stream: stream.Stream,
     water: stream.Index,
     m: usize,
     maps: []const []u8,
-    /// The same density maps as placement reads them, in world coordinates.
     density: placement.Maps,
     placed: placement.Placed,
     size: f32,
@@ -34,7 +29,6 @@ pub fn all(gpa: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, w: World) !void 
     const in: Input = .{ .ground = w.ground, .area = w.area, .stream = w.stream, .water = w.water, .m = w.m, .maps = &w.maps, .density = w.densityMaps(), .placed = w.placed, .size = w.size, .seed = w.seed };
     side = @min(1024, w.m);
     const g = in.ground;
-    // Before erosion: the uplift noise stretched over the final height range, plus the small noise.
     const initial = try gpa.alloc(f32, g.n * g.n);
     defer gpa.free(initial);
     @memset(initial, 0);
@@ -63,7 +57,6 @@ pub fn all(gpa: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, w: World) !void 
         try img.write(io, dir, name);
     }
 
-    // Slope: green under 10 degrees, yellow by 25, red beyond 35.
     for (0..side) |y| for (0..side) |x| {
         var sum: f32 = 0;
         for (0..f) |dz| for (0..f) |dx| {
@@ -75,7 +68,6 @@ pub fn all(gpa: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, w: World) !void 
     };
     try img.write(io, dir, "slope.ppm");
 
-    // Flow: largest drainage area in each pixel, on a log scale, the stream in red.
     const fm = in.m / side;
     for (0..side) |y| for (0..side) |x| {
         var most: f32 = 1;
@@ -88,7 +80,6 @@ pub fn all(gpa: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, w: World) !void 
     drawStream(img, in.stream, in.size, .{ 1, 0.1, 0.1 });
     try img.write(io, dir, "flow.ppm");
 
-    // Moisture: brown dry to blue wet.
     try mapImage(&img, in.m, in.maps[density.kinds.len], after, &.{ .{ 0.6, 0.45, 0.25 }, .{ 0.55, 0.7, 0.35 }, .{ 0.15, 0.45, 0.85 } });
     try img.write(io, dir, "moisture.ppm");
 
@@ -144,7 +135,6 @@ fn drawStream(img: Image, s: stream.Stream, size: f32, c: [3]f32) void {
 
 const kind_colours = [_][3]f32{ .{ 0.2, 0.65, 0.1 }, .{ 0.05, 0.25, 0.45 }, .{ 0.75, 0.7, 0.35 }, .{ 0.75, 0.2, 0.15 } };
 
-/// Every instance as one pixel at 4 m a pixel over the shaded relief, trees drawn last.
 fn placementImage(gpa: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, in: Input, lo: f32, hi: f32) !void {
     const big: usize = @min(2048, in.ground.n);
     const g = in.ground;
@@ -171,8 +161,6 @@ fn placementImage(gpa: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, in: Input
     try img.write(io, dir, "placement.ppm");
 }
 
-/// 500 m by 500 m at half a metre a pixel, around the point of the main stream with the most even
-/// mix of forest and meadow, every instance drawn as a disc of roughly its crown.
 fn cropImage(gpa: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, in: Input) !void {
     const extent: f32 = 500;
     const res = 1000;
@@ -221,7 +209,6 @@ fn cropImage(gpa: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, in: Input) !vo
         c = image.mixColour(c, .{ 0.9, 0.8, 0.15 }, flowers * 0.8);
         img.set(x, y, image.scale(c, 0.35 + 0.8 * sh));
     };
-    // The water, from the stream's points.
     for (in.stream.lines) |line| for (line) |p| {
         disc(img, x0, z0, mpp, p.x, p.z, p.half_width, .{ 0.15, 0.35, 0.8 });
     };
@@ -249,7 +236,6 @@ fn disc(img: Image, x0: f32, z0: f32, mpp: f32, x: f32, z: f32, r: f32, c: [3]f3
             const dy = y + 0.5 - cz;
             const d2 = dx * dx + dy * dy;
             if (d2 > rp * rp) continue;
-            // Lit from the north-west so crowns read as rounded.
             const lit = 0.75 + 0.35 * (-(dx + dy) / (rp * 1.41));
             img.set(@intFromFloat(xx), @intFromFloat(y), image.scale(c, lit));
         }

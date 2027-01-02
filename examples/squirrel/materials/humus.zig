@@ -1,5 +1,3 @@
-//! Bare forest soil: dark lumps of rotted leaves with torn scraps of last year's among them.
-
 const material = @import("material");
 const smooth = material.smooth;
 const mix = material.mix;

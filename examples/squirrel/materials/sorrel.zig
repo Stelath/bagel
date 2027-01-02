@@ -1,5 +1,3 @@
-//! Wood sorrel's three hearts.
-
 const material = @import("material");
 const herb = @import("herb.zig");
 

@@ -1,15 +1,8 @@
-//! `watercheck <world folder>...`: milestone 13's check 2 (docs/plan.md) over each baked world's `stream.bin` and
-//! carved heights, read as the engine reads them. Prints how deep, wide and steep the water is, and fails, naming
-//! where, when a section is shallower than 0.25 m at its centre, a ribbon edge stands over ground more than 1 cm
-//! under the water, the ground beyond a ribbon's end lies more than 1 cm under the water, or a level rises
-//! downstream. `zig build test` runs it on the game's worlds.
-
 const std = @import("std");
 const format = @import("world_format");
 
 const min_depth = 0.25;
 const tolerance = 0.01;
-/// How far past a ribbon's end the ground is looked at, in metres; the reach's cap.
 const beyond = 9;
 
 pub fn main(init: std.process.Init) !u8 {
@@ -57,7 +50,6 @@ const Fail = struct {
     }
 };
 
-/// Prints the distributions and each check's failures; true when none fails.
 pub fn check(a: std.mem.Allocator, out: *std.Io.Writer, g: format.Ground, size: f32, s: format.Stream) !bool {
     var depth: std.ArrayList(f32) = .empty;
     var reach: std.ArrayList(f32) = .empty;
@@ -66,7 +58,6 @@ pub fn check(a: std.mem.Allocator, out: *std.Io.Writer, g: format.Ground, size: 
     var floating: Fail = .{ .what = "ribbon edges over ground more than 1 cm under the water" };
     var ends: Fail = .{ .what = "ribbon ends with ground beyond them more than 1 cm under the water" };
     var rising: Fail = .{ .what = "levels rising downstream, or a mouth off the level it joins" };
-    // Not a check: a dry hollow behind a bank, beyond a ribbon's side but within the cap from the centre.
     var behind: Fail = .{ .what = "(not checked) sides with ground under the water behind the bank" };
     var lines = s.lines();
     const trunk = (lines.next() orelse return error.NoStream).points;
@@ -101,7 +92,6 @@ pub fn check(a: std.mem.Allocator, out: *std.Io.Writer, g: format.Ground, size: 
             }
             rising.of += 1;
         }
-        // Upstream of the source: across the first section's width, from the ribbon's end out to `beyond`.
         const first = points[0];
         const c = format.across(points, 0);
         const up: [2]f32 = .{ -c[1], c[0] };
@@ -113,7 +103,6 @@ pub fn check(a: std.mem.Allocator, out: *std.Io.Writer, g: format.Ground, size: 
         }
         ends.of += 1;
         if (worst > tolerance) ends.add(worst, first.x, first.z);
-        // The main stream's mouth on the world's edge; a tributary's at the level of the main stream beside it.
         const mouth = points[points.len - 1];
         ends.of += 1;
         if (points.ptr == trunk.ptr) {

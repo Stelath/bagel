@@ -1,11 +1,3 @@
-//! The world bake: from a seed and a size, a height map, density maps, a stream and placed
-//! instances, and then the files the engine reads, laid out and written as src/world/format.zig
-//! defines them; `index.bin` lists the rest.
-//!
-//! The result depends only on the seed and the size: not on the build mode or the thread count.
-//! Only +, -, *, /, sqrt, floor and round reach the outputs, random values are hashes of the seed
-//! and a position or index, parallel loops write disjoint rows, and sums are taken row by row in order.
-
 const std = @import("std");
 const terrain = @import("terrain.zig");
 const erosion = @import("erosion.zig");
@@ -23,15 +15,9 @@ const format = @import("world_format");
 
 pub const spacing: f32 = 2.0;
 pub const region_size: f32 = 256;
-/// Density maps: one texel per two height samples.
 const map_factor = 2;
-/// Erosion runs on cells this many samples wide.
 const coarse_factor = 8;
-/// Erosion runs over this many extra cells on every side, so the steep fall to its fixed border lies
-/// outside the world.
 const coarse_margin = 32;
-/// Erosion starts from this height plus the uplift map times the relief. The border keeps that
-/// height as the base level, so the world's edge is not one even low rim.
 const base_height = 100;
 const start_relief = 60;
 
@@ -39,10 +25,8 @@ pub const Params = struct {
     reference: bool = false,
     seed: u32 = 1,
     trees: ?u32 = null,
-    /// Side of the world in metres: a multiple of 256 from 512 up.
     size: f32 = placement.full_size,
     targets: density.Targets = .{},
-    /// Each kind's voxel form, for the canopy maps (canopy.zig); none without any.
     forms: [placement.kind_count]?canopy.Form = @splat(null),
 };
 
@@ -66,15 +50,12 @@ pub const World = struct {
     ground: Ground,
     stream: stream.Stream,
     water: stream.Index,
-    /// The density maps in `map_names` order, then moisture, then the ground layers' weights; m by m.
     maps: [map_names.len][]u8,
     m: usize,
-    /// Drainage area in square metres on the map grid, for pictures.
     area: []f32,
     calibration: density.Calibration,
     placed: placement.Placed,
     grid: regions.Grid,
-    /// Null when no kind has a voxel form.
     canopy: ?canopy.Maps,
     seconds: [stages.len]f64,
 
@@ -90,7 +71,6 @@ pub const World = struct {
         if (w.canopy) |c| c.deinit(gpa);
     }
 
-    /// The density maps as placement reads them, in world coordinates.
     pub fn densityMaps(w: World) placement.Maps {
         var maps: [density.kinds.len][]const u8 = undefined;
         for (&maps, w.maps[0..density.kinds.len]) |*d, src| d.* = src;
@@ -121,10 +101,8 @@ pub fn generate(gpa: std.mem.Allocator, io: std.Io, p: Params) !World {
         }
     };
 
-    // 1. Erosion on coarse cells: uplift from noise against water, from a low start.
     const m_coarse = n / coarse_factor + 2 * coarse_margin;
     const coarse_spacing = spacing * coarse_factor;
-    // Coarse cell centres sit between fine samples; see terrain.addUpsampled.
     const coarse_offset = 0.5 - 0.5 / @as(f32, coarse_factor) - coarse_margin;
     const eroded = try gpa.alloc(f32, m_coarse * m_coarse);
     defer gpa.free(eroded);
@@ -132,8 +110,6 @@ pub fn generate(gpa: std.mem.Allocator, io: std.Io, p: Params) !World {
         const uplift = try gpa.alloc(f32, m_coarse * m_coarse);
         defer gpa.free(uplift);
         @memset(uplift, 0);
-        // A smaller world gets smaller hills, so it still holds several of them and a valley network:
-        // the noise is read at stretched coordinates.
         const feature = @sqrt(placement.full_size / p.size);
         terrain.field(uplift, m_coarse, coarse_spacing * feature, coarse_offset, seed, terrain.uplift);
         const hardness = try gpa.alloc(f32, m_coarse * m_coarse);
@@ -145,7 +121,6 @@ pub fn generate(gpa: std.mem.Allocator, io: std.Io, p: Params) !World {
     }
     Lap.lap(&out, io, &clock, 0);
 
-    // 2. The eroded shape on the 2 m grid, with small noise and rock the coarse grid cannot hold.
     const m = n / map_factor;
     const area_m = try gpa.alloc(f32, m * m);
     errdefer gpa.free(area_m);
@@ -154,7 +129,6 @@ pub fn generate(gpa: std.mem.Allocator, io: std.Io, p: Params) !World {
     const valley_m = try gpa.alloc(f32, m * m);
     defer gpa.free(valley_m);
     var s: stream.Stream = undefined;
-    // The full-resolution arrays live in this block only, so they are gone before placement.
     {
         const h = try gpa.alloc(f32, n * n);
         defer gpa.free(h);
@@ -166,7 +140,6 @@ pub fn generate(gpa: std.mem.Allocator, io: std.Io, p: Params) !World {
         terrain.crags(h, filled, n, spacing, seed);
         Lap.lap(&out, io, &clock, 1);
 
-        // 3. Water flow, then flat floors in the larger valleys.
         const water_params: stream.Params = .{};
         {
             const order = try gpa.alloc(u32, n * n);
@@ -204,10 +177,8 @@ pub fn generate(gpa: std.mem.Allocator, io: std.Io, p: Params) !World {
             };
             Lap.lap(&out, io, &clock, 2);
 
-            // 4. The stream, carved in.
             s = try stream.extract(gpa, h, n, spacing, rcv, area, water_params);
         }
-        // The banks blend back to the terrain as it was before carving; `filled` is free to hold that copy.
         if (p.reference) {
             const site = @import("reserve.zig");
             stream.edgeDistance(filled, n, spacing, s, 420, 421);
@@ -227,7 +198,6 @@ pub fn generate(gpa: std.mem.Allocator, io: std.Io, p: Params) !World {
         }
         @memcpy(filled, h);
         stream.carve(h, filled, n, spacing, s, water_params);
-        // The water is levelled on the heights as the map stores them, so it holds on the ground the engine reads.
         for (h) |*v| v.* = ground_.stored(v.*);
         stream.water(h, n, spacing, -p.size / 2, s, water_params);
         out.samples = try gpa.alloc(u16, n * n);
@@ -242,7 +212,6 @@ pub fn generate(gpa: std.mem.Allocator, io: std.Io, p: Params) !World {
     errdefer out.water.deinit(gpa);
     Lap.lap(&out, io, &clock, 3);
 
-    // 5. Moisture and density maps.
     out.m = m;
     out.area = area_m;
     {
@@ -256,17 +225,14 @@ pub fn generate(gpa: std.mem.Allocator, io: std.Io, p: Params) !World {
 
     Lap.lap(&out, io, &clock, 4);
 
-    // 6. Placement.
-    out.placed = try placement.place(gpa, .{ .size = p.size, .seed = seed, .ground = out.ground, .water = out.water, .maps = out.densityMaps(), .trees = out.requested_trees, .reference = p.reference, .mixed = p.forms[@backingInt(placement.Kind.beech)] != null });
+    out.placed = try placement.place(gpa, .{ .size = p.size, .seed = seed, .ground = out.ground, .water = out.water, .maps = out.densityMaps(), .trees = out.requested_trees, .reference = p.reference, .mixed = p.forms[@backingInt(placement.Kind.beech)] != null, .tall = p.forms[@backingInt(placement.Kind.tall_tree)] != null });
     errdefer out.placed.deinit(gpa);
     Lap.lap(&out, io, &clock, 5);
 
-    // 7. Regions.
     out.grid = try regions.group(gpa, out.placed, p.size, out.regionSide());
     errdefer out.grid.deinit(gpa);
     Lap.lap(&out, io, &clock, 6);
 
-    // 8. The canopy, from the placement and the kinds' voxel forms.
     out.canopy = null;
     for (p.forms) |f| if (f != null) {
         out.canopy = try canopy.build(gpa, out.placed, out.ground, p.forms, m, spacing * map_factor, -p.size / 2);
@@ -276,14 +242,11 @@ pub fn generate(gpa: std.mem.Allocator, io: std.Io, p: Params) !World {
     return out;
 }
 
-/// Bytes written per output, and one SHA-256 over every file's name, length and bytes in the order
-/// written.
 pub const Written = struct {
     digest: [32]u8,
     index: usize,
     height: usize,
     maps: [map_names.len]usize,
-    /// Both canopy maps', 0 without them.
     canopy: usize,
     stream: usize,
     regions: usize,

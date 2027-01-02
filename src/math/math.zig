@@ -1,16 +1,13 @@
-//! Vectors, quaternions, 4x4 matrices and frustum planes. Right-handed, Y up, metres.
-//!
-//! Matrices are column-major: `Mat4[c]` is column c, and a point transforms as `M * p`. Uploaded
-//! as 16 floats in that order, Slang's `mul(m, p)` on a `float4x4` computes the same `M * p`
-//! (settled by the self-test's image check, which fails if the order is wrong).
+//! Uploaded as they are, Slang's `mul(m, p)` on a `float4x4` computes `M * p`.
 
 const std = @import("std");
 
 pub const Vec3 = @Vector(3, f32);
 pub const Vec4 = @Vector(4, f32);
-/// xyz, then w. Unit length when used as a rotation.
 pub const Quat = @Vector(4, f32);
 pub const Mat4 = [4]Vec4;
+
+pub const gravity = 9.81;
 
 pub fn dot(a: Vec3, b: Vec3) f32 {
     return @reduce(.Add, a * b);
@@ -32,13 +29,16 @@ pub fn xyz(v: Vec4) Vec3 {
     return .{ v[0], v[1], v[2] };
 }
 
-/// Rotates `v` by the unit quaternion `q`; the same formula as `rotate` in shaders/shared.slang.
+pub fn product(a: Quat, b: Quat) Quat {
+    const v = xyz(a) * @as(Vec3, @splat(b[3])) + xyz(b) * @as(Vec3, @splat(a[3])) + cross(xyz(a), xyz(b));
+    return .{ v[0], v[1], v[2], a[3] * b[3] - dot(xyz(a), xyz(b)) };
+}
+
 pub fn rotate(q: Quat, v: Vec3) Vec3 {
     const u = xyz(q);
     return v + @as(Vec3, @splat(2)) * cross(u, cross(u, v) + @as(Vec3, @splat(q[3])) * v);
 }
 
-/// Rotation of `angle` radians about the unit vector `axis`.
 pub fn axisAngle(axis: Vec3, angle: f32) Quat {
     const s = @sin(angle / 2);
     return .{ axis[0] * s, axis[1] * s, axis[2] * s, @cos(angle / 2) };
@@ -56,7 +56,6 @@ pub fn row(m: Mat4, comptime i: usize) Vec4 {
     return .{ m[0][i], m[1][i], m[2][i], m[3][i] };
 }
 
-/// View matrix for a camera at `eye` looking at `target`; the camera looks down its -Z.
 pub fn lookAt(eye: Vec3, target: Vec3, up: Vec3) Mat4 {
     const f = normalize(target - eye);
     const s = normalize(cross(f, up));
@@ -69,7 +68,6 @@ pub fn lookAt(eye: Vec3, target: Vec3, up: Vec3) Mat4 {
     };
 }
 
-/// Infinite reversed-Z perspective: depth 1 at `near`, falling to 0 at infinity. `fov_y` in radians.
 pub fn perspective(fov_y: f32, aspect: f32, near: f32) Mat4 {
     const f = 1 / @tan(fov_y / 2);
     return .{
@@ -80,9 +78,6 @@ pub fn perspective(fov_y: f32, aspect: f32, near: f32) Mat4 {
     };
 }
 
-/// The six planes of the clip volume -w <= x, y <= w, 0 <= z <= w of `view_proj`, in world space:
-/// left, right, bottom, top, near, far. A point p is inside a plane when dot(xyz, p) + w >= 0.
-/// Normals are unit length, except the far plane of an infinite projection, which is (0, 0, 0, w > 0) and keeps everything.
 pub fn frustumPlanes(view_proj: Mat4) [6]Vec4 {
     const r0 = row(view_proj, 0);
     const r1 = row(view_proj, 1);
@@ -94,6 +89,16 @@ pub fn frustumPlanes(view_proj: Mat4) [6]Vec4 {
         if (len > 0) p.* /= @as(Vec4, @splat(len));
     }
     return planes;
+}
+
+pub fn hash(x: u32, y: u32, salt: u32) f32 {
+    var h = x *% 0x8da6b343 ^ y *% 0xd8163841 ^ salt *% 0xcb1ab31f;
+    h ^= h >> 16;
+    h *%= 0x7feb352d;
+    h ^= h >> 15;
+    h *%= 0x846ca68b;
+    h ^= h >> 16;
+    return @as(f32, @floatFromInt(h >> 8)) / 16777216;
 }
 
 const expectApprox = std.testing.expectApproxEqAbs;
@@ -143,6 +148,5 @@ test "frustum planes" {
         for (planes) |pl| out = out or dot(xyz(pl), p) + pl[3] < 0;
         try std.testing.expect(out);
     }
-    // 90 degree field of view: the right plane's distance from (2, 0, -1) is (2 - 1) / sqrt(2).
     try expectApprox(@as(f32, -1.0 / @sqrt(2.0)), dot(xyz(planes[1]), .{ 2, 0, -1 }) + planes[1][3], 1e-6);
 }

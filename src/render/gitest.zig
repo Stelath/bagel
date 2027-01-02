@@ -1,31 +1,14 @@
-//! The self-test's checks of the indirect light (src/render/gi.zig), after the anti-aliasing's, on a world of its
-//! own: the game's first baked mesh, one tree, on flat ground, seen from `eye`.
-//!
-//! (i1) White furnace: a uniform radiance standing for the sky, every albedo 1 and no sun: every gathered texel's
-//! irradiance is pi times the radiance, or twice that for foliage, which gathers both sides, within `furnace_tolerance`.
-//! (i2) Open ground: at noon, on the ground more than 30 m from the tree, the cones' irradiance is the sky table's
-//! (as cones from high above find it) within `open_tolerance`. (i3) Reference: under a uniform sky with no sun and the
-//! albedos as they are, at `reference_points` points, half on the ground under the crown and half in its air, the
-//! cones' irradiance (64 of them) against a CPU path tracer's over the mesh's finest triangles with their alpha test,
-//! the ground, the sky and one bounce: the mean ratio within `reference_mean`, no point on the ground off by more than
-//! `reference_most`.
-//! (i4) Noise: at noon, 2 cones a side with the history after `settle` still frames against 64: root-mean-square
-//! difference over the gathered texels within `max_noise` of their mean. (i5) Stability: with the camera still, the
-//! mean difference between two frames with the indirect light within `max_flicker` times that without. (i6) Builds:
-//! with the camera still, no level built; walking, at most one a frame, and some. (i7) Rays: where the device traces them,
-//! the light they find in place of the cones on the ground under the crown, at those of (i3)'s points in sight, against the
-//! same path tracer's: the mean ratio within `reference_mean`.
-
 const std = @import("std");
 const baked = @import("baked");
 const gpu = @import("../gpu.zig");
-const math = @import("../math/math.zig");
+const math = @import("math");
 const format = @import("world_format");
-const render = @import("renderer.zig");
-const shared = @import("shared.zig");
+const render = @import("realistic.zig");
+const Bounced = @import("lighting.zig").Bounced;
+const View = @import("view.zig").View;
 const sky = @import("sky.zig");
 const gi = @import("gi.zig");
-const ground_test = @import("groundtest.zig");
+const testing = @import("testing.zig");
 const Environment = @import("environment.zig").Environment;
 
 const side = 512;
@@ -38,34 +21,25 @@ const target: math.Vec3 = .{ 0, 5, 0 };
 const furnace: math.Vec3 = .{ 0.5, 0.5, 0.5 };
 const furnace_tolerance = 0.05;
 const open_tolerance = 0.05;
-/// Of the ground probes of (i2): metres from the tree.
 const open_near = 35;
 const open_far = 60;
 const open_points = 16;
 const reference_points = 50;
-/// Of (i3): a point in the crown is refused when more than half of `clump_rays` rays from it meet a surface within
-/// `clump_reach` metres: inside a clump of leaves, whose sky the cones, starting past the point's own cell, never
-/// see. The line counts them.
 const clump_rays = 64;
 const clump_reach = 0.5;
-/// Of (i3): the share of the mesh's voxel form's height below which it is trunk.
 const crown_base = 0.4;
-/// Cosine-weighted rays a side the path tracer casts at each point.
 const reference_rays = 512;
 const reference_mean = .{ 0.8, 1.25 };
 const reference_most = 2;
 const probe_count = 64;
-/// Frames the noise and stability checks let the history settle; frames a check waits for the clipmap's second sweep.
 const settle = 40;
 const sweep_frames = gi.level_count + 2;
 const max_noise = 0.1;
 const max_flicker = 1.5;
 const still_frames = 30;
 const walk_frames = 120;
-/// Metres a frame: 3 m/s at 60 frames a second.
 const walk_step = 0.05;
 
-/// Points of (i7) that must be in sight.
 const least_seen = 8;
 
 const Step = enum { furnace, open, reference, noise_two, noise_many, flicker_on, flicker_off, still, walk, rays, done };
@@ -76,29 +50,26 @@ pub const GiTest = struct {
     renderer: render.Renderer,
     ground: format.Ground,
     probe: struct { pipeline: gpu.ComputePipeline, group: gpu.BindGroup, points: gpu.Buffer, results: gpu.Buffer },
-    /// Per probe: the point, then the normal with w 1 for both sides.
     points: [probe_count][2][4]f32 = @splat(@splat(@splat(0))),
-    /// (i3)'s points, as `points` holds them, and the path tracer's irradiance at each, luminance.
     reference: [reference_points][2][4]f32 = undefined,
     expected: [reference_points]f32 = @splat(0),
     step: Step = .furnace,
     index: usize = 0,
     pending: bool = false,
     failed: bool = false,
-    /// (i4): the gathered texels with 2 cones; (i5): the first frame and the mean difference with the light on.
     texels: []f16 = &.{},
     first: []u8 = &.{},
     flicker_on: f64 = 0,
-    /// (i3)'s points refused as inside a clump.
     clumped: u32 = 0,
     builds: u32 = 0,
     most: u32 = 0,
 
-    pub fn init(allocator: std.mem.Allocator, device: *gpu.Device, mesh: baked.Mesh) !GiTest {
+    pub fn init(allocator: std.mem.Allocator, device: *gpu.Device, mesh: baked.Mesh) !?GiTest {
+        if (!testing.has_ground) return null;
         var r = try render.Renderer.init(device);
         errdefer r.deinit(allocator);
-        r.taa.on = false;
-        r.gi.rays = 0; // up to (i7)
+        r.steps.smoothing.on = false;
+        r.steps.bounce.settings.rays = 0;
         const words = try allocator.alloc(u16, samples * samples);
         defer allocator.free(words);
         @memset(words, @intFromFloat(-height_offset / height_scale));
@@ -122,20 +93,15 @@ pub const GiTest = struct {
             .kinds = .of(&.{}),
             .kind_totals = &.{},
         };
-        const set = try ground_test.Set.init(allocator, .{ .colour = .{ 0.3, 0.3, 0.3 }, .pattern = 0 });
-        defer set.deinit(allocator);
-        const weights = try allocator.alloc(u8, @as(usize, index.texels) * index.texels);
-        defer allocator.free(weights);
-        @memset(weights, 255);
-        r.terrain = try .init(device, allocator, index, ground, &.{.{ .set = set.mesh(), .weights = weights }}, 64, sky.bindings, r.sky.resources());
-        const id = try r.addBakedMesh(allocator, mesh);
+        try testing.layGround(&r.extras, device, allocator, r.steps.solids.view_buffer, index, ground, .{ 0.3, 0.3, 0.3 });
+        const id = try r.steps.solids.addBakedMesh(allocator, mesh);
         try r.addInstances(allocator, id, &.{.{ .position = .{ 0, 0, 0 }, .scale = 1, .rotation = .{ 0, 0, 0, 1 } }});
 
         const pipeline = try device.createComputePipeline(.{
             .module = try device.createShaderModule(@embedFile("shaders/giprobe")),
             .entry = "cs_main",
             .workgroup_size = 64,
-            .bindings = &([_]gpu.Binding{ .uniform, .storage, .storage, .storage } ++ sky.own_bindings),
+            .bindings = &([_]gpu.Binding{ .uniform, .storage, .storage, .storage } ++ sky.bindings),
         });
         const points = try device.createBuffer(.{ .size = probe_count * 32, .usage = .{ .storage = true, .copy_dst = true } });
         const results = try device.createBuffer(.{ .size = probe_count * 16, .usage = .{ .storage = true, .copy_src = true } });
@@ -146,7 +112,7 @@ pub const GiTest = struct {
             .ground = ground,
             .probe = .{
                 .pipeline = pipeline,
-                .group = try device.createBindGroup(pipeline, &([_]gpu.Resource{ .{ .buffer = r.sky.gi.uniform }, .{ .buffer = r.clipmap.grid }, .{ .buffer = points }, .{ .buffer = results } } ++ r.sky.resources()[0..sky.own_bindings.len].*)),
+                .group = try device.createBindGroup(pipeline, &([_]gpu.Resource{ .{ .buffer = r.steps.bounce.light.uniform }, .{ .buffer = r.steps.bounce.grid }, .{ .buffer = points }, .{ .buffer = results } } ++ r.steps.sky.resources())),
                 .points = points,
                 .results = results,
             },
@@ -162,7 +128,6 @@ pub const GiTest = struct {
         self.ground.deinit(self.allocator);
     }
 
-    /// One frame. Null while checks remain, then whether all passed.
     pub fn frame(self: *GiTest) !?bool {
         const d = self.device;
         var f = try d.beginFrame() orelse return null;
@@ -174,43 +139,40 @@ pub const GiTest = struct {
         if (self.step == .done) return !self.failed;
         if (self.pending) return null;
         const r = &self.renderer;
-        const c = &r.clipmap;
+        const c = &r.steps.bounce;
         if (self.index == 0) switch (self.step) {
             .furnace, .open, .reference, .noise_two, .rays => {
-                if (self.step == .rays) r.gi.rays = 2;
+                if (self.step == .rays) r.steps.bounce.settings.rays = 2;
                 c.furnace = switch (self.step) {
                     .furnace => .{ .radiance = furnace, .albedo = false },
                     .reference, .rays => .{ .radiance = @splat(1), .albedo = true },
                     else => null,
                 };
                 c.cones = if (self.step == .open or self.step == .reference) 64 else 2;
-                // Check the directional reconstruction against known isotropic radiance.
-                r.gi.irradiance_volume = self.step == .furnace;
-                r.taa.on = self.step == .noise_two;
-                // Built anew for the light it stands in.
+                r.steps.bounce.settings.irradiance_volume = self.step == .furnace;
+                r.steps.smoothing.on = self.step == .noise_two;
                 c.built = @splat(null);
                 c.resweep = true;
                 self.writePoints();
             },
             .noise_many => {
                 c.cones = 64;
-                r.taa.cut();
+                r.steps.smoothing.cut();
             },
             .flicker_on, .flicker_off => {
                 c.cones = 2;
-                r.gi.enabled = self.step == .flicker_on;
-                r.taa.cut();
+                r.steps.bounce.settings.enabled = self.step == .flicker_on;
+                r.steps.smoothing.cut();
             },
             .still, .walk, .done => {},
         };
-        // Indoors for a frame and out again: each has passes of its own.
-        if (self.step == .rays) r.gi.rooms = self.index == 1;
+        if (self.step == .rays) r.steps.bounce.settings.rooms = self.index == 1;
         const e: Environment = .{};
         try r.render(self.allocator, &f, self.view(), e);
         self.index += 1;
         switch (self.step) {
             .furnace => {
-                f.readTexture(r.sky.gi.texture);
+                f.readTexture(r.steps.bounce.light.texture);
                 self.pending = true;
             },
             .open, .reference => if (self.index == sweep_frames) {
@@ -223,7 +185,7 @@ pub const GiTest = struct {
                 self.pending = true;
             },
             .noise_two, .noise_many, .rays => if (self.index == settle) {
-                f.readTexture(r.sky.gi.texture);
+                f.readTexture(r.steps.bounce.light.texture);
                 self.pending = true;
             },
             .flicker_on, .flicker_off => if (self.index >= settle) {
@@ -256,13 +218,12 @@ pub const GiTest = struct {
         self.index = 0;
     }
 
-    fn view(self: *const GiTest) render.View {
+    fn view(self: *const GiTest) View {
         const walked: f32 = if (self.step == .walk) @as(f32, @floatFromInt(self.index)) * walk_step else 0;
         const move: math.Vec3 = .{ walked, 0, 0 };
         return .init(self.device.size(), eye + move, target + move, std.math.pi / 3.0, 0.1);
     }
 
-    /// The probes of (i2), then a probe from high above, or those of (i3).
     fn writePoints(self: *GiTest) void {
         if (self.step == .open) {
             for (self.points[0..open_points], 0..) |*p, k| {
@@ -284,7 +245,7 @@ pub const GiTest = struct {
                 var off: f32 = 0;
                 var counted: usize = 0;
                 for (0..size[1]) |y| for (0..size[0]) |x| {
-                    const t = texels[(y * gi.light_size[0] + x) * 4 ..][0..4];
+                    const t = texels[(y * Bounced.size[0] + x) * 4 ..][0..4];
                     if (@as(f32, t[3]) >= 60000) continue;
                     const ratio = @as(f32, t[1]) / (std.math.pi * furnace[1]);
                     off = @max(off, @min(@abs(ratio - 1), @abs(ratio - 2) / 2));
@@ -316,8 +277,6 @@ pub const GiTest = struct {
                     most[crown] = @max(most[crown], ratio, 1 / ratio);
                 }
                 const mean: f32 = @floatCast(@exp(log_sum / reference_points));
-                // The crown's points are not bound one by one: the plan's check asks it, but metre cells hold no
-                // clump smaller than themselves, and points beside one see a few times less sky than their cell.
                 self.report(mean >= reference_mean[0] and mean <= reference_mean[1] and most[0] <= reference_most, "indirect light (i3): against a path tracer under a uniform sky, at {d} points under and in the crown, the cones' irradiance {d:.3} times the reference (geometric mean; {d} to {d} allowed), the ground's {d:.3}, at most {d:.2} times off ({d} allowed), the crown's {d:.3}, at most {d:.2} times off (not bound), {d} points in the crown refused as inside a clump of leaves", .{ reference_points, mean, reference_mean[0], reference_mean[1], @exp(means[0]), most[0], reference_most, @exp(means[1]), most[1], self.clumped });
                 self.next();
             },
@@ -333,7 +292,7 @@ pub const GiTest = struct {
                 var squares: f64 = 0;
                 var counted: usize = 0;
                 for (0..size[1]) |y| for (0..size[0]) |x| {
-                    const i = (y * gi.light_size[0] + x) * 4;
+                    const i = (y * Bounced.size[0] + x) * 4;
                     if (@as(f32, many[i + 3]) >= 60000) continue;
                     const a = luminance(.{ self.texels[i], self.texels[i + 1], self.texels[i + 2], 0 });
                     const b = luminance(.{ many[i], many[i + 1], many[i + 2], 0 });
@@ -343,7 +302,7 @@ pub const GiTest = struct {
                 };
                 const n: f64 = @floatFromInt(@max(counted, 1));
                 const share = @sqrt(squares / n) / @max(sum / n, 1e-9);
-                self.report(counted > 0 and share <= max_noise, "indirect light (i4): after {d} still frames, 2 cones a side with the history {d:.1}% (root mean square) from 64 over {d} texels ({d}% allowed)", .{ settle, share * 100, counted, max_noise * 100 });
+                self.report(counted > 0 and share <= max_noise, "indirect light (i4): after {d} still frames, 2 cones a side, at least 4 on leaves, with the history {d:.1}% (root mean square) from 64 over {d} texels ({d}% allowed)", .{ settle, share * 100, counted, max_noise * 100 });
                 self.next();
             },
             .flicker_on, .flicker_off => {
@@ -360,22 +319,20 @@ pub const GiTest = struct {
                     self.flicker_on = mean;
                 } else {
                     self.report(self.flicker_on <= max_flicker * @max(mean, 1e-3), "indirect light (i5): with the camera still, frames differ by {d:.3} of 255 on the mean with the indirect light, {d:.3} without ({d} times allowed)", .{ self.flicker_on, mean, max_flicker });
-                    // The levels' checks walk on from here, with the light on.
-                    self.renderer.gi.enabled = true;
+                    self.renderer.steps.bounce.settings.enabled = true;
                 }
                 self.next();
             },
             .rays => {
                 const texels = std.mem.bytesAsSlice(f16, bytes);
                 const size = self.device.size();
-                const factor = self.renderer.clipmap.laid(self.renderer.gi, size);
+                const factor = self.renderer.steps.bounce.laid(size);
                 var log_sum: f64 = 0;
                 var seen: usize = 0;
                 for (self.reference[0 .. reference_points / 2], self.expected[0 .. reference_points / 2]) |p, want| {
                     const at: math.Vec3 = .{ p[0][0], p[0][1], p[0][2] };
-                    const px = ground_test.project(self.view(), size, at) orelse continue;
-                    const t = texels[(px[1] / factor * gi.light_size[0] + px[0] / factor) * 4 ..][0..4];
-                    // Behind the trunk or a leaf.
+                    const px = testing.project(self.view(), size, at) orelse continue;
+                    const t = texels[(px[1] / factor * Bounced.size[0] + px[0] / factor) * 4 ..][0..4];
                     if (@abs(@as(f32, t[3]) / math.length(at - eye) - 1) > 0.01) continue;
                     log_sum += @log(luminance(.{ t[0], t[1], t[2], 0 }) / @max(want, 1e-6));
                     seen += 1;
@@ -390,7 +347,7 @@ pub const GiTest = struct {
 
     fn texelSize(self: *const GiTest) [2]u32 {
         const s = self.device.size();
-        const factor = self.renderer.clipmap.laid(self.renderer.gi, s);
+        const factor = self.renderer.steps.bounce.laid(s);
         return .{ std.math.divCeil(u32, s[0], factor) catch unreachable, std.math.divCeil(u32, s[1], factor) catch unreachable };
     }
 
@@ -399,12 +356,6 @@ pub const GiTest = struct {
         if (!pass) self.failed = true;
     }
 
-    /// (i3)'s points, and the path tracer's irradiance at each: rays from the point, cosine-distributed about its
-    /// normal, that end in the sky, at radiance 1, or on a leaf, the bark or the ground, which pass on what one more
-    /// ray finds of the sky, by their albedo (twice it for leaves, which pass on light from behind as `shade` lights
-    /// them). Half the points are on the ground under the crown, facing up; half in the crown's air, in voxels its
-    /// leaves fill, facing anywhere, out of the clumps (`clump_reach`). Not on the leaves: a leaf's own cluster hides most of its sky within a few
-    /// centimetres, which no cell of a metre can hold.
     fn trace(self: *GiTest, mesh: baked.Mesh) !void {
         var scene = try Tracer.init(self.allocator, mesh);
         defer scene.deinit(self.allocator);
@@ -413,18 +364,17 @@ pub const GiTest = struct {
         const crown = scene.crown();
         const filled = try crownVoxels(self.allocator, mesh);
         defer self.allocator.free(filled);
-        const l = mesh.voxel_levels[0];
+        const l = crownLevel(mesh);
         for (&self.reference, &self.expected, 0..) |*p, *want, k| {
             var at: math.Vec3 = undefined;
             var n: math.Vec3 = .{ 0, 1, 0 };
             if (k < reference_points / 2) {
-                // Off the trunk.
                 const a = random.float(f32) * std.math.tau;
                 const rad = 0.5 + random.float(f32) * (0.6 * crown - 0.5);
                 at = .{ rad * @cos(a), 0, rad * @sin(a) };
             } else {
                 while (true) {
-                    // u32, not usize: the same points in the browser, whose usize is 32 bits.
+                    // wasm's usize is 32 bits.
                     const v = filled[random.uintLessThan(u32, @intCast(filled.len))];
                     at = @as(math.Vec3, l.origin) + (v + math.Vec3{ random.float(f32), random.float(f32), random.float(f32) }) * @as(math.Vec3, @splat(l.voxel_size));
                     var near: u32 = 0;
@@ -443,7 +393,6 @@ pub const GiTest = struct {
     }
 };
 
-/// A uniformly distributed unit direction.
 fn sphere(random: std.Random) math.Vec3 {
     while (true) {
         const v: math.Vec3 = .{ random.float(f32) * 2 - 1, random.float(f32) * 2 - 1, random.float(f32) * 2 - 1 };
@@ -452,9 +401,13 @@ fn sphere(random: std.Random) math.Vec3 {
     }
 }
 
-/// The finest voxels of the mesh's crown: those at least `crown_base` of its height up, as voxel coordinates.
+fn crownLevel(mesh: baked.Mesh) baked.VoxelLevel {
+    for (mesh.voxel_levels) |l| if (@reduce(.Max, @as(@Vector(3, u32), l.dims)) <= 16) return l;
+    unreachable;
+}
+
 fn crownVoxels(allocator: std.mem.Allocator, mesh: baked.Mesh) ![]math.Vec3 {
-    const l = mesh.voxel_levels[0];
+    const l = crownLevel(mesh);
     var out: std.ArrayList(math.Vec3) = .empty;
     errdefer out.deinit(allocator);
     const bd = l.brickDims();
@@ -473,38 +426,24 @@ fn luminance(c: [4]f32) f32 {
     return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
 }
 
-/// A bounding volume hierarchy over a baked mesh's finest triangles, at the origin unturned, on ground at height 0.
 const Tracer = struct {
     triangles: []Triangle,
     nodes: std.ArrayList(Node) = .empty,
-    /// Per material: its base colour, level 0, 4 bytes a texel, sRGB; empty without one.
     textures: [][]u8,
     sizes: [][2]u32,
     materials: []align(1) const baked.Material,
     ground_albedo: f32 = (Environment{}).ground_albedo[0],
 
     const Triangle = struct { p: [3]math.Vec3, uv: [3][2]f32, material: u32 };
-    /// A leaf when `count` > 0: triangles `first` to `first + count`; else its children are the next node and `first`.
     const Node = struct { lo: math.Vec3, hi: math.Vec3, first: u32, count: u32 };
-    /// A triangle while the nodes are built: three times its centroid.
     const Key = struct { centre: [3]f32, triangle: u32 };
     const Hit = struct { t: f32, normal: math.Vec3, albedo: math.Vec3, leaf: bool };
 
     fn init(allocator: std.mem.Allocator, mesh: baked.Mesh) !Tracer {
         var list: std.ArrayList(Triangle) = .empty;
         errdefer list.deinit(allocator);
-        for (mesh.clusters) |c| {
-            if (c.self_error != 0) continue;
-            for (0..c.triangleCount()) |t| {
-                var tri: Triangle = .{ .p = undefined, .uv = undefined, .material = c.material() };
-                for (0..3) |k| {
-                    const v = mesh.vertices[mesh.indices[c.index_offset + t * 3 + k]];
-                    tri.p[k] = v.position;
-                    tri.uv[k] = .{ v.u, v.v };
-                }
-                try list.append(allocator, tri);
-            }
-        }
+        try gather(allocator, &list, mesh, null);
+        for (mesh.places) |place| try gather(allocator, &list, mesh.part(place.part), place);
         var t: Tracer = .{ .triangles = try list.toOwnedSlice(allocator), .textures = try allocator.alloc([]u8, mesh.materials.len), .sizes = try allocator.alloc([2]u32, mesh.materials.len), .materials = mesh.materials };
         for (t.textures, t.sizes, mesh.materials) |*tex, *size, m| {
             tex.* = &.{};
@@ -515,7 +454,6 @@ const Tracer = struct {
             const data = mesh.textureLevel(m.base_color_texture, 0);
             if (r.format.compressed()) baked.decodeLevel(r.format, data, r.width, r.height, tex.*) else @memcpy(tex.*, data);
         }
-        // Sorted by key, a tenth of a triangle's size, and the triangles put in that order once at the end.
         const keys = try allocator.alloc(Key, t.triangles.len);
         defer allocator.free(keys);
         for (keys, t.triangles, 0..) |*k, tri, i| k.* = .{ .centre = tri.p[0] + tri.p[1] + tri.p[2], .triangle = @intCast(i) };
@@ -525,6 +463,21 @@ const Tracer = struct {
         allocator.free(t.triangles);
         t.triangles = sorted;
         return t;
+    }
+
+    fn gather(allocator: std.mem.Allocator, list: *std.ArrayList(Triangle), mesh: baked.Mesh, place: ?baked.Place) !void {
+        for (mesh.clusters) |c| {
+            if (c.self_error != 0) continue;
+            for (0..c.triangleCount()) |t| {
+                var tri: Triangle = .{ .p = undefined, .uv = undefined, .material = c.material() };
+                for (0..3) |k| {
+                    const v = mesh.vertices[mesh.indices[c.index_offset + t * 3 + k]];
+                    tri.p[k] = if (place) |at| at.point(v.position) else v.position;
+                    tri.uv[k] = .{ v.u, v.v };
+                }
+                try list.append(allocator, tri);
+            }
+        }
     }
 
     fn deinit(t: *Tracer, allocator: std.mem.Allocator) void {
@@ -560,7 +513,6 @@ const Tracer = struct {
         try t.build(allocator, keys, mid, end);
     }
 
-    /// The nearest surface along unit `d` from `o` that the alpha test keeps, the ground included.
     fn hit(t: *const Tracer, o: math.Vec3, d: math.Vec3) ?Hit {
         var best: ?Hit = if (d[1] < 0 and o[1] > 0) .{ .t = -o[1] / d[1], .normal = .{ 0, 1, 0 }, .albedo = @splat(t.ground_albedo), .leaf = false } else null;
         const inv = @as(math.Vec3, @splat(1)) / d;
@@ -619,7 +571,6 @@ const Tracer = struct {
         return .{ .t = dist, .normal = math.normalize(math.cross(e1, e2)), .albedo = .{ colour[0], colour[1], colour[2] }, .leaf = m.two_sided != 0 and m.alpha_cutoff != 0 };
     }
 
-    /// The crown's radius: the triangles' widest reach from the vertical axis.
     fn crown(t: *const Tracer) f32 {
         var r: f32 = 0;
         for (t.triangles) |tri| for (tri.p) |p| {
@@ -628,7 +579,6 @@ const Tracer = struct {
         return r;
     }
 
-    /// Irradiance on the side of `p` that unit `n` faces, from `reference_rays` rays.
     fn irradiance(t: *const Tracer, p: math.Vec3, n: math.Vec3, random: std.Random) math.Vec3 {
         var sum: math.Vec3 = @splat(0);
         const o = p + n * @as(math.Vec3, @splat(1e-3));
@@ -638,7 +588,6 @@ const Tracer = struct {
                 sum += @splat(1);
                 continue;
             };
-            // One bounce: a leaf lit from either side, the bark and the ground from the side the ray came from.
             const facing = if (math.dot(h.normal, d) > 0) -h.normal else h.normal;
             const lit = if (h.leaf and random.boolean()) -facing else facing;
             const q = o + d * @as(math.Vec3, @splat(h.t)) + lit * @as(math.Vec3, @splat(1e-3));
@@ -648,7 +597,6 @@ const Tracer = struct {
     }
 };
 
-/// A cosine-distributed unit direction about unit `n`.
 pub fn cosine(n: math.Vec3, random: std.Random) math.Vec3 {
     const u = random.float(f32);
     const phi = random.float(f32) * std.math.tau;

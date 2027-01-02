@@ -1,0 +1,12 @@
+import heightfield;
+
+ConstantBuffer<Terrain> terrain;
+[format("r16ui")] Texture2D<uint> heights;
+StructuredBuffer<float2> points;
+RWStructuredBuffer<float> results;
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void cs_main(uint3 id : SV_DispatchThreadID) {
+    results[id.x] = heightAt(heights, terrain, points[id.x]);
+}

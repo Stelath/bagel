@@ -1,10 +1,8 @@
-"""dress.py GEAR_FOLDER OUT_FOLDER: the parts gear.py made as models, in the outfits below: NAME.glb. Whole people stand on
-the origin and face -z; what the wearer sees of itself (NAME_legs, NAME_left, NAME_right) is seen from the origin, his eye."""
 import sys
 import cv2
 import numpy as np
 import glb
-from sculpt import surface, text
+from sculpt import text
 
 GEAR, OUT = sys.argv[1:3]
 load = lambda name: (lambda f: {p: {k.split('.')[1]: f[k] for k in f.files if k.startswith(p + '.')} for p in {k.split('.')[0] for k in f.files}})(np.load(f'{GEAR}/{name}.npz'))
@@ -12,14 +10,12 @@ smooth = lambda a, b, x: (lambda t: t * t * (3 - 2 * t))(np.clip((x - a) / (b - 
 
 
 def relief(h, steep):
-    """The normal map of tiling heights `h`."""
     gx = (np.roll(h, -1, 1) - np.roll(h, 1, 1)) * steep; gy = (np.roll(h, -1, 0) - np.roll(h, 1, 0)) * steep
     n = np.stack([-gx, gy, np.ones_like(h)], -1); n /= np.linalg.norm(n, axis=-1, keepdims=True)
     return glb.png((n * 127.5 + 128).astype(np.uint8))
 
 
 def lumps(n, sizes, seed):
-    """Tiling noise with features `sizes` texels wide."""
     rng = np.random.default_rng(seed); out = np.zeros((n, n), np.float32)
     for s, a in sizes:
         q = cv2.GaussianBlur(np.tile(rng.normal(size=(n, n)).astype(np.float32), (3, 3)), (0, 0), s)[n:2 * n, n:2 * n]; out += a * q / q.std()
@@ -27,7 +23,6 @@ def lumps(n, sizes, seed):
 
 
 y, x = np.mgrid[0:1024, 0:1024] / 1024
-# Six centimetres of ripstop: a fine plain weave, a stronger thread every 5 mm; its wrinkles are lumps.
 weave = 0.5 * np.sin(2 * np.pi * 96 * x) * np.sign(np.sin(2 * np.pi * 48 * y)) + 0.5 * np.sin(2 * np.pi * 96 * y) * np.sign(np.sin(2 * np.pi * 48 * x))
 rip = np.exp(-((np.mod(12 * x, 1) - 0.5) / 0.09) ** 2) + np.exp(-((np.mod(12 * y, 1) - 0.5) / 0.09) ** 2)
 CLOTH = relief((0.10 * weave + 0.35 * rip + lumps(1024, [(40, 0.3), (14, 0.10)], 1)).astype(np.float32), 0.8)
@@ -42,7 +37,6 @@ def made(colour, kind='cloth', rough=0.8, metal=0.0):
 
 
 def part(d, material, tile=0.06, keep=None, move=lambda p: p, spin=lambda n: n, side=None):
-    """One part as glb.write takes it, its texture laid on by the side each triangle faced at rest, or by axis `side`."""
     t = d['triangles']
     if keep is not None: t = t[keep(d['rest'][t].mean(1))]
     r = d['rest'][t]; axis = np.abs(np.cross(r[:, 1] - r[:, 0], r[:, 2] - r[:, 0])).argmax(1); axis = axis if side is None else np.full_like(axis, side)
@@ -60,7 +54,6 @@ glass = made((0.012, 0.010, 0.016), 'hard', 0.06)
 
 
 def poles(gear, side):
-    """Where a pole is held in the fist of `side`."""
     j = gear['joints']['points']; k = 'LR'.index(side); index, little, wrist = j[4 + k], j[6 + k], j[2 + k]
     along = (little - index) / np.linalg.norm(little - index); arm = (index + little) / 2 - wrist; arm -= along * (arm @ along); arm /= np.linalg.norm(arm)
     palm = np.cross(along, arm); mid = gear[f'glove_{side}']['points'].mean(0) - (index + little) / 2
@@ -82,14 +75,12 @@ def person(gear, trousers, jacket, gloves, helmet):
 
 
 def sack(gear, bag, lid):
-    """A pack on his back, as far as his jacket goes."""
     p, back = gear['jacket']['points'], load('pack'); p = p[np.abs(p[:, 0]) < 0.12]; up, low = (p[np.abs(p[:, 2] - z) < 0.02][:, 1].max() for z in (1.30, 1.00)); lean = np.arctan2(low - up, 0.30); c, s = np.cos(lean), np.sin(lean)
     m = np.array([[1, 0, 0], [0, c, -s], [0, s, c]]); at = np.array([0, (up + low) / 2 - 0.01, 1.15]); go = dict(move=lambda q: q @ m.T + at, spin=lambda n: n @ m.T)
     return [part(back['bag'], bag, **go), part(back['lid'], lid, **go), part(back['straps'], black, **go), part(back['mat'], made((0.02, 0.035, 0.05)), **go)]
 
 
 def wearer(name, gear, trousers, jacket, gloves, shaft):
-    """What a camera on the front of his helmet sees of him, and the rest of him for his shadow: all but his arms, and each arm."""
     j = gear['joints']['points']; eye = j[8] + 0.165 * j[9] + [0, 0, 0.05]; off = dict(move=lambda p: p - eye)
     seen = lambda parts: [(p + (np.float32([-1, 1, 1]) * -eye[[0, 2, 1]]), n, uv, i, m) for p, n, uv, i, m in parts]
     glb.write(f'{OUT}/{name}_legs.glb', [part(gear['trousers'], trousers, **off), part(gear['jacket'], jacket, keep=lambda r: np.abs(r[:, 0]) <= 0.21, **off), part(gear['helmet'], black, **off)] + ([] if shaft else [part(gear['mask'], black, **off)]) + [part(gear[f'boot_{s}'], rubber, **off) for s in 'LR'])
@@ -100,7 +91,6 @@ def wearer(name, gear, trousers, jacket, gloves, shaft):
 
 
 def hand(name, gear, jacket, gloves):
-    """His right arm by itself, its fist around the x axis at 0 and its forearm down -y."""
     at, along = poles(gear, 'R'); j = gear['joints']['points']; arm = (j[5] + j[7]) / 2 - j[3]; arm -= along * (arm @ along); arm /= np.linalg.norm(arm)
     turn = lambda p: np.stack([-p[..., 0], p[..., 2], p[..., 1]], -1); m = np.stack([turn(along), turn(arm), np.cross(turn(along), turn(arm))]).astype(np.float32); o = turn(at)
     own = [part(gear['jacket'], jacket, keep=lambda r: r[:, 0] < -0.21), part(gear['glove_R'], gloves)]
@@ -113,10 +103,8 @@ def ski(name, top, base):
 
 
 def livery(base, dark, bright, number, words):
-    """The sides of a bike's plastics as seen from its left, 2.4 m wide from y = -1.2 and 1.2 m high, and below that the same from its right."""
     n = 4096; k = n / 2.4; image = np.zeros((n, n, 3), np.float32) + np.float32(base)
     for i in (0, 1):
-        # From the left the nose is at the left; from the right at the right.
         X = lambda y: (1.2 + y) * k if i == 0 else (1.2 - y) * k
         half = image[i * n // 2:(i + 1) * n // 2]; P = lambda pts: np.int32([[X(y), (1.2 - z) * k] for y, z in pts])
         cv2.fillPoly(half, [P([(-0.52, 0.66), (-0.30, 0.74), (0.02, 0.98), (-0.12, 0.98), (-0.52, 0.80)])], dark, cv2.LINE_AA); cv2.fillPoly(half, [P([(-0.52, 0.80), (-0.12, 0.98), (-0.18, 0.99), (-0.52, 0.845)])], bright, cv2.LINE_AA)
@@ -128,7 +116,6 @@ def livery(base, dark, bright, number, words):
 
 
 def board(base, dark, bright, number, words):
-    """The number plate ahead of the bars, 0.28 m square."""
     n = 1024; k = n / 0.28; image = np.zeros((n, n, 3), np.float32) + np.float32((0.62, 0.62, 0.60)); cv2.fillPoly(image, [np.int32([[0, 0], [n, 0], [n, 0.24 * n], [0.5 * n, 0.33 * n], [0, 0.24 * n]])], base, cv2.LINE_AA); cv2.fillPoly(image, [np.int32([[0, n], [n, n], [n, 0.80 * n], [0.5 * n, 0.90 * n], [0, 0.80 * n]])], bright, cv2.LINE_AA)
     text(image, words, (n * 0.31, n * 0.19), 0.026 * k, (0.7, 0.7, 0.68), 0.2); text(image, number, (n * 0.25, n * 0.74), 0.095 * k, dark, 0.1); return {'color': glb.png(glb.srgb(worn_paint(image))), 'rough': glb.png(np.full((64, 64, 3), (0, 80, 0), np.uint8))}
 
@@ -138,14 +125,12 @@ def fronted(d, material):
 
 
 def worn_paint(image, seed=5):
-    """`image` with scratches that show the plastic paler, and the lot's dust where it gathers."""
     n = len(image); r = np.random.default_rng(seed); marks = np.zeros((n, n), np.uint8)
     for _ in range(420): a = r.uniform(0, n, 2); b = a + r.normal(size=2) * n * [0.022, 0.009]; cv2.line(marks, tuple(int(q) for q in a), tuple(int(q) for q in b), int(r.uniform(40, 210)), 1 if r.uniform() < 0.8 else 2, cv2.LINE_AA)
     marks = marks[..., None] / 255.0; image = image * (1 - 0.4 * marks) + 0.4 * marks * 0.40; dust = np.clip(0.05 + 0.12 * cv2.resize(SCUFF, (n, n)), 0, 0.35)[..., None]; return image * (1 - dust) + dust * np.float32((0.24, 0.13, 0.065))
 
 
 def sided(d, material):
-    """A part with a livery on it."""
     p, n, _, t, _ = part(d, material); right = d['normals'][:, 0] < 0; y, z = d['points'][:, 1], d['points'][:, 2]
     return turned_(d['points']), turned_(d['normals']), np.stack([np.where(right, 1.2 - y, 1.2 + y) / 2.4, (np.where(right, 1.2, 0) + 1.2 - z) / 2.4], 1), d['triangles'], material
 
@@ -182,7 +167,7 @@ if __name__ == '__main__':
     road_bicycle('road_bike', (0.45, 0.010, 0.012))
     ski('ski_blue', made((0.05, 0.13, 0.42), 'hard', 0.28), made(BLACK, 'hard', 0.4))
     ski('ski_dark', made((0.016, 0.017, 0.02), 'hard', 0.3), made((0.4, 0.4, 0.38), 'hard', 0.4))
-    ski('ski_wood', surface(f'{OUT}/../textures', 'walnut_veneer', tint=(0.62, 0.42, 0.32), gamma=1.5, rough=0.6), made(BLACK, 'hard', 0.4))
+    ski('ski_wood', {'name': 'walnut'}, made(BLACK, 'hard', 0.4))
     skier = load('skier')
     pine, sage, olive, teal = made((0.012, 0.040, 0.026)), made((0.36, 0.44, 0.25)), made((0.035, 0.036, 0.018)), made((0.012, 0.21, 0.25))
     alloy = made((0.5, 0.5, 0.52), 'hard', 0.35, 1.0)
@@ -192,6 +177,9 @@ if __name__ == '__main__':
     wearer('teal', skier, black, teal, hide, alloy)
     glb.write(f'{OUT}/skier.glb', person(skier, black, teal, hide, made((0.02, 0.02, 0.022), 'hard', 0.3)) + pole_parts(skier, 'L', alloy, rubber, 0.35) + pole_parts(skier, 'R', alloy, rubber, 0.35))
     glb.write(f'{OUT}/mate.glb', person(skier, black, made((0.42, 0.012, 0.008)), hide, made((0.22, 0.23, 0.25), 'hard', 0.3)))
+    m = load('tow_tube'); wet = made((0.30, 0.004, 0.012), rough=0.42)
+    glb.write(f'{OUT}/tow_tube.glb', [part(m['cover'], wet), part(m['trim'], made((0.016, 0.016, 0.018), rough=0.55)), part(m['floor'], made((0.05, 0.046, 0.04), rough=0.8))])
+    m = load('tow_bar'); glb.write(f'{OUT}/tow_bar.glb', [part(m['bar'], made((0.012, 0.012, 0.013), 'hide', 0.45), 0.1), part(m['tape'], made((0.42, 0.40, 0.38), rough=0.7), 0.05), part(m['ends'], rubber), part(m['cords'], made((0.05, 0.055, 0.075), rough=0.7), 0.02)])
     m = load('sledge'); lacquer = made(BLACK, 'hard', 0.18); lamp = made((0.6, 0.6, 0.62), 'hard', 0.1, 0.6)
     glb.write(f'{OUT}/sledge.glb', [part(m['hood'], lacquer, 0.5), part(m['panel'], made((0.52, 0.10, 0.008), 'hard', 0.22), 0.5), part(m['vents'], rubber), part(m['screen'], glass, 0.5), part(m['lamps'], lamp), part(m['bar'], dark_metal), part(m['grips'], rubber), part(m['skis'], made((0.02, 0.10, 0.09), 'hard', 0.35), 0.3), part(m['arms'], steel, 0.3), part(m['seat'], hide)])
     climber = load('climber'); red, ochre = made((0.36, 0.018, 0.016)), made((0.42, 0.13, 0.012))

@@ -1,16 +1,11 @@
-//! Desktop window, events and timing, on SDL3.
-
 const std = @import("std");
 pub const sdl = @import("sdl");
 const Input = @import("input.zig").Input;
 
 pub const Window = struct {
-    /// Null without a window.
     handle: ?*sdl.SDL_Window,
 
-    /// `size` is in window coordinates (points on macOS), not pixels. With a null `size` no window is made and
-    /// SDL runs its offscreen video driver, so nothing reaches the screen or the window system and `pump`
-    /// sees no events; for an offscreen `gpu.Device`.
+    /// Points on macOS, not pixels.
     pub fn open(title: []const u8, size: ?[2]u32) !Window {
         var title_z: [256]u8 = undefined;
         const title_c = try std.fmt.bufPrintSentinel(&title_z, "{s}", .{title}, 0);
@@ -32,7 +27,6 @@ pub const Window = struct {
         sdl.SDL_Quit();
     }
 
-    /// Starts a frame of `input` and handles pending events into it. Returns false once the user closed the window or quit.
     pub fn pump(self: *Window, input: *Input) bool {
         _ = self;
         input.nextFrame();
@@ -55,7 +49,6 @@ pub const Window = struct {
         return open_;
     }
 
-    /// Size of the drawable area in pixels (larger than the window size on high-density screens).
     pub fn pixelSize(self: *const Window) [2]u32 {
         var w: c_int = 0;
         var h: c_int = 0;
@@ -64,12 +57,10 @@ pub const Window = struct {
     }
 };
 
-/// Monotonic time in nanoseconds.
 pub fn now() u64 {
     return sdl.SDL_GetTicksNS();
 }
 
-/// Returns at once if `time` of `now` has passed.
 pub fn sleepUntil(time: u64) void {
     sdl.SDL_DelayPrecise(time -| now());
 }

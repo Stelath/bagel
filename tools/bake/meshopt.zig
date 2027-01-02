@@ -1,6 +1,5 @@
-//! The bake tool's only contact with meshoptimizer: the parts of its demo/clusterlod.h that the bake
-//! uses, declared by hand because that header is C++ only. The comptime check below holds the layouts
-//! to the sizeof and offsetof the C++ compiler gave for v1.3.
+//! The parts of meshoptimizer v1.3's demo/clusterlod.h that the bake uses, declared by hand because that header is C++
+//! only.
 
 const std = @import("std");
 
@@ -49,12 +48,10 @@ pub const Mesh = extern struct {
 pub const Bounds = extern struct {
     center: [3]f32,
     radius: f32,
-    /// FLT_MAX for a group that is never replaced.
     @"error": f32,
 };
 
 pub const Cluster = extern struct {
-    /// The group this cluster was simplified from, or -1 for original geometry.
     refined: c_int,
     bounds: Bounds,
     indices: [*]const u32,
@@ -67,15 +64,14 @@ pub const Group = extern struct {
     simplified: Bounds,
 };
 
-/// Called once per group, in order; the returned id is what later clusters carry in `refined`.
 pub const Output = *const fn (context: ?*anyopaque, group: Group, clusters: [*]const Cluster, cluster_count: usize) callconv(.c) c_int;
 
 pub extern fn clodDefaultConfig(max_triangles: usize) Config;
 pub extern fn clodBuild(config: Config, mesh: Mesh, context: ?*anyopaque, output: Output) void;
-/// Ours, in clusterlod.cpp: clodBuild for a mesh whose texture must stay in place as it simplifies.
 pub extern fn clodBuildTextured(config: Config, mesh: Mesh, context: ?*anyopaque, output: Output) void;
-/// Ours, in clusterlod.cpp: one simplification of the whole mesh as clodBuild simplifies a group.
-pub extern fn clodSimplify(config: Config, mesh: Mesh, target_index_count: usize, destination: [*]u32, @"error": *f32) usize;
+pub extern fn clodBuildFoliage(config: Config, mesh: Mesh, context: ?*anyopaque, output: Output) void;
+pub extern fn clodBuildSolidFoliage(config: Config, mesh: Mesh, context: ?*anyopaque, output: Output) void;
+pub extern fn clodSimplify(config: Config, mesh: Mesh, target_index_count: usize, thin: bool, destination: [*]u32, @"error": *f32) usize;
 
 /// meshopt_SimplifyVertex_Lock, for `Mesh.vertex_lock`: the simplifier never moves the vertex.
 pub const vertex_lock = 1;

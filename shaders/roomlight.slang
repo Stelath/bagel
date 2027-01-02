@@ -1,8 +1,3 @@
-// Lights the faces of the cells about the eye (shaders/rooms.slang), some each frame in turn: rays from a face find what
-// the faces they meet send back, so each round adds a bounce; past the boxes they go on as cones through the indirect
-// light's clipmap to the sky. Faces look the same ways at the same turn but for a shift by their place in a square of nine,
-// which the average with those about it (shaders/roomsmooth.slang) puts together. A face that has counted all its samples
-// rests until something changes.
 import shared;
 import cones;
 import sky;
@@ -30,7 +25,6 @@ struct Kept : IRooms {
     }
 };
 
-/// Half-width over distance of the cones past the box.
 static const float FAR_TANGENT = 0.15;
 
 [shader("compute")]
@@ -44,7 +38,6 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     uint count = min(f.count, params.most);
     bool fresh = count < newUntil(params, f);
     if (count >= ROOM_SAMPLES || (!fresh && waits(params, at, n, turn))) return;
-    // At a cold start every face is new, and lit every frame instead.
     uint rays = fresh && params.threads < n ? max(params.rays, 4 * ROOM_RAYS) : params.rays;
     uint side = f.cell >> 20 & 7;
     float3 normal = sideNormal(side);
@@ -58,11 +51,9 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
     Cells far;
     float2 spot = 0.05 + 0.9 * r2(turn);
     for (uint k = 0; k < 2; k++) {
-        // On the lit side of what stands across it.
         uint c = crossed(f.cell, k);
         if (c != 0) spot[k] = (c & 4) != 0 ? lerp(min(crossedAt(c) + 0.15, 0.95), 1, spot[k]) : max(crossedAt(c) - 0.15, 0.05) * spot[k];
     }
-    // Nine neighbours look nine sets of ways, which the average of them puts together.
     float2 tile = float2(uint2(cell[ways.x], cell[ways.y]) % 3);
     float2 turned = tile / 3 + tile.yx / 9;
     float3 from = roomWorld(params.level, float3(cell) + 0.5 + 0.51 * normal + (spot.x - 0.5) * t + (spot.y - 0.5) * b);
@@ -90,7 +81,6 @@ void cs_main(uint3 id : SV_DispatchThreadID) {
         seen = ray.kept;
         if (seen > 0.01) seen *= march(far, gi_params, from + l * ray.t, l, FAR_TANGENT, 0.5, 0).kept;
     }
-    // Later samples count for more, as they hold more bounces.
     float more = float(rays) / ROOM_RAYS;
     float w = min(1, 3 * more / (count + 3 * more));
     Measured own = unpackMeasured(measured[at]);

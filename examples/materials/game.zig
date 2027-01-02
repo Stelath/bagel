@@ -1,11 +1,8 @@
-//! Shows one material in the engine's own light: on a trunk, a ball and an upright panel. Keys 1 to 5, or `--view 0`
-//! to `4`, pick what the camera looks at, the last of them glass; the arrows go round it and nearer; Q and E move the sun.
 const std = @import("std");
 const bagel = @import("bagel");
 const options = @import("options");
 const beside = options.beside;
 
-/// Where to stand: what to look at, metres from it, and radians round it and up.
 const View = struct { at: bagel.math.Vec3, away: f32, turn: f32 = 0, up: f32 = 0.12, hour: f32 = 13.9 };
 const views = [_]View{
     .{ .at = .{ 0, 1.3, 0 }, .away = 6 },
@@ -13,6 +10,7 @@ const views = [_]View{
     .{ .at = .{ -1.7, 0.5, 0 }, .away = 1.7 },
     .{ .at = .{ 2.2, 1.2, 0 }, .away = 1.3, .turn = 0.3 },
     .{ .at = .{ 0, 0.5, 2.2 }, .away = 2.6, .up = 0.16 },
+    .{ .at = .{ -7, 0.15, 0 }, .away = 2.1, .up = 0.85 },
 };
 
 var view = views[0];
@@ -28,19 +26,30 @@ pub fn init(app: *bagel.App) !void {
         .color = @splat(0.18),
     };
     try put(app, try app.addMesh(floor), .{ 0, 0, 0 });
-    // With another material to compare with, its trunk stands right of ours, where the panel was.
     for ([_][]const u8{ "trunk", "ball", "panel" }, [_]f32{ 0, -1.7, if (beside) 4 else 2.2 }) |name, x| {
-        const mesh = try app.addBakedMesh(name);
-        try put(app, mesh, .{ x, 0, 0 });
+        try put(app, try raised(app, name), .{ x, 0, 0 });
     }
-    // Before the trunk, out of the way of the other views: a ball, three panes in a row and a frosted one.
-    _ = try app.addBakedGlass("smooth_ball", .{ .thickness = 1, .round = true, .colour = @splat(0.97) }, &.{at(.{ -0.75, 0, 2.2 }, 0.55)});
-    _ = try app.addGlass(pane, .{ .colour = .{ 0.55, 0.85, 0.7 } }, &.{ at(.{ 0.25, 0.4, 1.9 }, 1), at(.{ 0.4, 0.4, 2.1 }, 1), at(.{ 0.55, 0.4, 2.3 }, 1) });
-    _ = try app.addGlass(pane, .{ .roughness = 0.45 }, &.{at(.{ 1.15, 0.4, 2.3 }, 1)});
+    try put(app, try raised(app, "ground"), .{ -7, 0.15, 0 });
+    if (beside) try put(app, try raised(app, "beside_ground"), .{ -7, 0.15, 20 });
+    const glass = &app.extras().glass;
+    _ = try glass.addBaked(app, "smooth_ball", .{ .thickness = 1, .round = true, .colour = @splat(0.97) }, &.{at(.{ -0.75, 0, 2.2 }, 0.55)});
+    _ = try glass.add(app, pane, .{ .colour = .{ 0.55, 0.85, 0.7 } }, &.{ at(.{ 0.25, 0.4, 1.9 }, 1), at(.{ 0.4, 0.4, 2.1 }, 1), at(.{ 0.55, 0.4, 2.3 }, 1) });
+    _ = try glass.add(app, pane, .{ .roughness = 0.45 }, &.{at(.{ 1.15, 0.4, 2.3 }, 1)});
     if (beside) try put(app, try app.addBakedMesh("beside"), .{ 1.5, 0, 0 });
+    app.setEffects(.{ .soft_shadows = true, .contact_shadows = true, .ray_detail = 0.0004 });
     app.environment.latitude = 50;
     app.environment.exposure_compensation = 1.5;
     app.camera.fov_y = 0.75;
+}
+
+fn raised(app: *bagel.App, name: []const u8) !bagel.MeshId {
+    const mesh = try app.addBakedMesh(name);
+    for (app.renderer.steps.solids.baked.items[app.renderer.steps.solids.meshes.items[mesh].baked].materials, 0..) |m, i| {
+        var still = m.finish;
+        still.vary = 0;
+        try app.setFinish(mesh, @intCast(i), still);
+    }
+    return mesh;
 }
 
 fn put(app: *bagel.App, mesh: bagel.MeshId, place: bagel.math.Vec3) !void {
@@ -52,7 +61,6 @@ fn at(place: bagel.math.Vec3, scale: f32) bagel.Instance {
 }
 
 const pane: bagel.Mesh = .{ .indices = bagel.shapes.box.indices, .vertices = &pane_vertices };
-/// The unit box, half a metre by four fifths by eight millimetres.
 const pane_vertices = vertices: {
     var v = bagel.shapes.box.vertices[0..24].*;
     for (&v) |*p| p.position = @as(bagel.math.Vec3, p.position) * bagel.math.Vec3{ 0.5, 0.8, 0.008 };
@@ -66,7 +74,7 @@ pub fn update(app: *bagel.App, dt: f32) !void {
         view = views[v];
     };
     const keys = &app.input;
-    for ([_]bagel.Key{ .@"1", .@"2", .@"3", .@"4", .@"5" }, views) |key, v| if (keys.held(key)) {
+    for ([_]bagel.Key{ .@"1", .@"2", .@"3", .@"4", .@"5", .@"6" }, views) |key, v| if (keys.held(key)) {
         view = v;
     };
     if (keys.held(.left)) view.turn -= dt;

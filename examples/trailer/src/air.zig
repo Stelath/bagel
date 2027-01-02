@@ -1,7 +1,8 @@
-//! Shots in the air, above it, and in what flies there.
 const std = @import("std");
 const bagel = @import("bagel");
+const math = bagel.math;
 const kit = @import("kit.zig");
+const shots = @import("shots.zig");
 const stage = @import("stage.zig");
 const snow = @import("snow.zig");
 const Stage = stage.Stage;
@@ -10,9 +11,9 @@ const Colour = stage.Colour;
 const smooth = stage.smooth;
 const turned = stage.turned;
 const splat = stage.splat;
+const place = stage.place;
 const rad = std.math.rad_per_deg;
 
-/// No air: a black sky, and the sun as it is.
 pub fn airless(s: *Stage) void {
     const a = &s.environment.atmosphere;
     a.rayleigh_scattering = splat(0);
@@ -22,26 +23,66 @@ pub fn airless(s: *Stage) void {
     s.environment.ground_albedo = splat(0);
 }
 
-pub fn gildedClouds(s: *Stage) !void {
-    s.sun(2, 5, .{ .cloud_cover = 0.5, .cloud_depth = 3, .cloud_height = 1500, .cirrus = 0.8, .fog_density = 0.0009, .fog_base = -40, .fog_falloff = 60, .fog_tint = .{ 1.6, 1, 0.55 } });
-    s.environment.grade.white = .{ 1.25, 0.95, 0.55 };
-    s.turns = &.{};
-    s.keys = &.{ .{ .at = .{ 0, 60, 0 }, .pitch = -9 }, .{ .frame = 62, .at = .{ 8, 60, -40 }, .pitch = -9, .yaw = 2 } };
-    try snow.clouds(s, -30, 2600);
-    s.sea = .{ .level = -100, .wind_speed = 4, .swell = 0 };
-    var land = s.shape();
-    try land.ground(0, -1300, 3600, 200, struct {
-        fn at(x: f32, z: f32) f32 {
-            return -160 + 290 * smooth(120, 700, @abs(x + 20)) * (0.4 + 0.4 * stage.ridges(x / 420, z / 420)) * smooth(-300, -900, z) * smooth(2700, 1500, -z);
+const Bay = struct {
+    var filled: u32 = 0;
+
+    fn near(x: f32, z: f32, a: [2]f32, b: [2]f32) [2]f32 {
+        const way = [2]f32{ b[0] - a[0], b[1] - a[1] };
+        const along = std.math.clamp(((x - a[0]) * way[0] + (z - a[1]) * way[1]) / (way[0] * way[0] + way[1] * way[1]), 0, 1);
+        return .{ std.math.hypot(x - a[0] - along * way[0], z - a[1] - along * way[1]), along };
+    }
+
+    fn ridge(x: f32, z: f32, a: [2]f32, b: [2]f32, tall: [2]f32, wide: f32) f32 {
+        const at = near(x, z, a, b);
+        return std.math.lerp(tall[0], tall[1], at[1]) * @exp(-std.math.pow(f32, at[0] / wide, 1.6));
+    }
+
+    fn land(x: f32, z: f32) f32 {
+        const rough = stage.hills(x / 16 + 3, z / 16);
+        const left = @max(ridge(x, z, .{ -95, -46 }, .{ -30, -62 }, .{ 13.5, 11.5 }, 13), ridge(x, z, .{ -26, -57 }, .{ -12, -55 }, .{ 12.5, 10 }, 6.5));
+        const right = @max(ridge(x, z, .{ 8, -66 }, .{ 90, -62 }, .{ 5, 17 }, 15), ridge(x, z, .{ 48, -122 }, .{ 130, -118 }, .{ 25, 35 }, 24));
+        const isles = 2.4 * smooth(0.55, 0.9, stage.noise(x / 11, z / 5)) * smooth(-150, -190, z);
+        const tall = @max(@max(left, right), isles);
+        return -1.5 + tall * (0.92 + 0.22 * rough) + 0.2 * stage.hills(x / 3, z / 3) * smooth(0, 4, tall);
+    }
+
+    fn move(s: *Stage, _: f32) !void {
+        if (s.app.extras().plume.cloud == null) {
+            try s.app.extras().plume.draw(s.app, .{ .cells = .{ 256, 40, 256 }, .cell = 0.4, .from = .{ -51.2, 0, -92 }, .ground = 0, .torn = 0.9, .thins = 0, .sinks = 0, .colour = .{ 0.99999, 0.99999, 0.99999 } });
+            filled = 0;
         }
-    }.at);
-    _ = try s.add(.{ 0.04, 0.03, 0.025 }, land);
+        if (filled < 20) for (0..16) |n| {
+            const k: i32 = @intCast(filled * 16 + n);
+            const x = 46 * stage.hash(k, 3);
+            const z = -18 + 24 * stage.hash(k, 5);
+            const edge = -30 - 7 * stage.noise(x / 8, 3) - 0.10 * x;
+            if (z < edge and stage.hash(k, 13) > -0.6) continue;
+            const big = 0.5 + 0.5 * stage.hash(k, 7);
+            const round = 1.6 + 3.4 * big * big;
+            const top = 5.2 + 7.5 * smooth(-4, -34, x) + 1.8 * stage.noise(x / 9, z / 9);
+            s.app.extras().plume.throw(.{ .at = .{ x, @max(round * 0.6, top - round - 3.0 * (0.5 + 0.5 * stage.hash(k, 15))), z }, .along = .{ round * 0.9, 0.3 * stage.hash(k, 17), 0.5 * stage.hash(k, 19) }, .round = round, .velocity = .{ 1.6 * stage.hash(k, 9), 0.7, 1.2 * stage.hash(k, 11) }, .turmoil = 3.5, .thick = (0.5 + 1.1 * (0.5 + 0.5 * stage.hash(k, 21))) * @as(f32, if (z < edge) 0.35 else 1), .uneven = 0.7 });
+        };
+        filled += 1;
+    }
+};
+
+pub fn gildedClouds(s: *Stage) !void {
+    s.sun(-0.5, 5.4, .{ .cloud_cover = 0.62, .cloud_depth = 5, .cloud_height = 1500, .cirrus = 0.7, .fog_density = 0.0016, .fog_base = 0, .fog_falloff = 14, .fog_tint = .{ 1.5, 1, 0.6 } });
+    s.environment.grade.white = .{ 1.3, 0.93, 0.42 };
+    s.environment.grade.power = @splat(1.5);
+    s.environment.grade.saturation = 1.2;
+    s.environment.lens.glare = 0.3;
+    s.turns = &.{};
+    s.keys = &.{ .{ .at = .{ 0, 15, 0 }, .pitch = -18.5 }, .{ .frame = 62, .at = .{ 1.6, 15, -2.6 }, .pitch = -18.5, .yaw = 4 } };
+    s.sea = .{ .level = 0, .wind_speed = 1.2, .swell = 0 };
+    var land = s.shape();
+    try land.ground(0, -110, 300, 620, Bay.land);
+    _ = try s.add(.{ 0.028, 0.026, 0.018 }, land);
+    s.move = Bay.move;
 }
 
 const earth_radius = 6371;
-/// The Earth 400 km below, a unit a kilometre, its nearest limb where the first picture has `limb`, and it all lying
-/// towards `over` from there (right and up in the picture).
-fn earth(s: *Stage, limb: [2]f32, over: V) !void {
+pub fn earth(s: *Stage, limb: [2]f32, over: V) !void {
     const to_limb = s.seen(0, limb[0], limb[1], 1) - s.eye(0).at;
     const way = bagel.math.rotate(s.eye(0).turn, over);
     const across = bagel.math.normalize(way - to_limb * splat(bagel.math.dot(way, to_limb)));
@@ -50,7 +91,6 @@ fn earth(s: *Stage, limb: [2]f32, over: V) !void {
     const centre = (to_limb * splat(@cos(dip)) + across * splat(@sin(dip))) * splat(far);
     const Shell = struct {
         fn at(c: [3]V, u: f32, v: f32) V {
-            // A cap about the point below the eye, finest there.
             const a = std.math.tau * u;
             const b = 0.36 * v * (0.3 + 0.7 * v);
             const up = bagel.math.normalize(-c[0]);
@@ -70,85 +110,103 @@ fn earth(s: *Stage, limb: [2]f32, over: V) !void {
     _ = try s.add(.{ 0.75, 0.76, 0.78 }, white);
 }
 
+fn about(spin: V, t: f32) math.Quat {
+    return math.axisAngle(math.normalize(spin), math.length(spin) * t / shots.rate);
+}
+
 pub fn orbit(s: *Stage) !void {
-    airless(s);
-    // Head down, so that the Earth is under it and the sun over both.
-    s.keys = &.{.{ .roll = 180 }};
-    s.sun(60, 30, .clear);
-    s.environment.exposure = 14.9;
-    try earth(s, .{ 0.25, 0.84 }, .{ 0.5, 0.87, 0 });
-    var hull = s.shape();
-    try hull.ball(.{ -1.75, 0.05, -0.8 }, .{ 0.42, 0.62, 0.5 });
-    try s.hold(.{ 0.01, 0.01, 0.012 }, hull);
-}
-
-/// A capsule and what it parts from: white ring and tank to the left, dark cone to the right.
-fn craft(s: *Stage, near: f32) !void {
-    const Turned = struct {
-        fn at(c: [4]f32, u: f32, v: f32) V {
-            const a = std.math.tau * u;
-            const r = std.math.lerp(c[2], c[3], v);
-            return .{ std.math.lerp(c[0], c[1], v), r * @cos(a), r * @sin(a) };
-        }
+    s.turns = &.{};
+    s.keys = &.{.{ .pitch = -24.33, .roll = 156.5 }};
+    s.sun(19.2, -0.5, .clear);
+    s.environment.exposure = 13.61;
+    const air = &s.environment.atmosphere;
+    air.* = .measured;
+    air.mie_scattering = 7e-5;
+    air.mie_absorption = 1.4e-6;
+    air.mie_scale_height = 1_000;
+    air.mie_anisotropy = 0.75;
+    air.high_haze = 6e-7;
+    s.environment.tone_curve = .aces;
+    s.environment.grade = .{ .white = .{ 0.959, 1, 1.166 }, .mix = .{ .{ 1.3, -0.2, -0.1 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } }, .slope = splat(1.084), .offset = .{ 0, 0.012, 0.004 }, .power = splat(0.666), .saturation = 0.8 };
+    s.environment.lens.glare = 0;
+    s.environment.lens.vignette = 0.35;
+    s.environment.lens.softness = 3;
+    s.environment.lens.corner_softness = 3;
+    s.environment.ground_albedo = .{ 0.2, 0.24, 0.3 };
+    s.environment.planet = .{
+        .altitude = 165_000,
+        .turn = .{ 0.51307, -0.03559, -0.37396, -0.77178 },
+        .weather = .{ .cloud_cover = 0.72, .cloud_height = 700, .cloud_thickness = 2800, .cloud_depth = 92, .cirrus = 0, .wind_speed = 5.5 },
+        .stillness = 2.6,
     };
-    var white = s.shape();
-    try white.sheet(96, 1, [4]f32{ -9, -2.1, 2.5, 2.5 }, Turned.at);
-    try white.sheet(96, 1, [4]f32{ -2.0, -0.1, 2.58, 2.58 }, Turned.at);
-    try white.sheet(96, 1, [4]f32{ -2.1, -2.0, 2.45, 2.58 }, Turned.at);
-    try white.sheet(96, 1, [4]f32{ -0.1, -0.08, 2.58, 2.2 }, Turned.at);
-    for (0..24) |i| {
-        const a = std.math.tau * @as(f32, @floatFromInt(i)) / 24;
-        try white.box(.{ -3.5, 2.54 * @cos(a), 2.54 * @sin(a) }, .{ 2.4, 0.03, 0.06 }, stage.no_turn);
-    }
-    s.movers[0] = try s.add(.{ 0.72, 0.72, 0.7 }, white);
-    var cone = s.shape();
-    try cone.sheet(96, 1, [4]f32{ 0.5, 2.9, 2.5, 0.95 }, Turned.at);
-    try cone.sheet(96, 1, [4]f32{ 0.3, 0.5, 2.35, 2.5 }, Turned.at);
-    try cone.sheet(48, 1, [4]f32{ 2.9, 3.4, 0.95, 0.75 }, Turned.at);
-    try cone.sheet(48, 1, [4]f32{ 3.4, 3.41, 0.75, 0.0 }, Turned.at);
-    s.movers[1] = try s.add(.{ 0.03, 0.04, 0.065 }, cone);
-    var base = s.shape();
-    try base.sheet(96, 12, {}, struct {
-        fn at(_: void, u: f32, v: f32) V {
-            const a = std.math.tau * u;
-            const r = 2.36 * v;
-            return .{ 0.0 + 0.32 * v * v, r * @cos(a), r * @sin(a) };
-        }
-    }.at);
-    s.movers[2] = try s.add(.{ 0.3, 0.29, 0.28 }, base);
-    s.movers[3] = @intFromFloat(near);
-}
-
-pub fn capsuleJoint(s: *Stage) !void {
-    airless(s);
-    s.sun(60, 12, .clear);
-    s.keys = &.{.{ .at = .{ 0.9, 0.4, 7.0 }, .yaw = 4, .roll = 38, .pitch = -2 }};
-    try craft(s, 0);
-}
-
-pub fn capsuleParting(s: *Stage) !void {
-    airless(s);
-    s.sun(-120, 34, .clear);
-    s.environment.exposure = 14.6;
-    s.keys = &.{.{ .at = .{ 0.4, 0.2, 7.4 }, .yaw = -8 }};
-    try earth(s, .{ 0.8, 0.8 }, .{ -0.25, -0.95, 0 });
-    try craft(s, 0);
+    const seen = try s.a.alloc([4]f32, 300);
+    for (seen, 0..) |*turn, i| turn.* = about(.{ 0.000492, 0.002729, 0.000969 }, @floatFromInt(i));
+    s.turns = seen;
     s.move = struct {
+        var from: math.Quat = undefined;
         fn move(st: *Stage, t: f32) !void {
-            const out = smooth(0, 60, t) * 0.75 + 0.35;
-            for (st.movers[1..3]) |part| try st.put(part, .{ .position = .{ out, 0, 0 }, .scale = 1, .rotation = turned(-9 * smooth(0, 60, t), 0, 0) });
+            const turn = &st.environment.planet.?.turn;
+            if (t <= 0) from = turn.* else turn.* = math.product(from, about(math.rotate(st.eye(0).turn, .{ -0.000789, 0.00065, 0.000642 }), t));
         }
     }.move;
+    try porthole(s);
 }
 
-/// Fields and woods far below at `level`, metres, and the haze over them.
+fn porthole(s: *Stage) !void {
+    const Edge = struct {
+        const far = 2;
+        fn at(st: *const Stage, x: f32, y: f32, deep: f32) V {
+            const t = @tan(st.shot.fov * rad / 2);
+            return V{ (2 * x - 16.0 / 9.0) * t, (1 - 2 * y) * t, -1 } * splat(far + deep);
+        }
+        fn outline(y: f32) f32 {
+            const off = (y - 0.488) / 0.319;
+            return @max(0.195 - 0.103 * off * off, @min(0.0435 + 0.28 * y, 0.0945 - 0.246 * (y - 0.805)));
+        }
+        fn open(y: f32) f32 {
+            const off = (y - 0.505) / 0.077;
+            return @max(0, 1 - off * off);
+        }
+        fn left(y: f32) f32 {
+            return 0.135 + 0.0022 * @min(1, open(y) * 8) * @abs(@sin(y * 480));
+        }
+        fn wall(st: *const Stage, u: f32, v: f32) V {
+            const y = 1.1 - 1.2 * v;
+            const round = std.math.clamp((u - 0.9) * 10, 0, 1);
+            return at(st, std.math.lerp(@min(outline(y), @max(left(y), 0.135 + 0.0195 * open(y))), outline(y), 1 - (1 - u) * (1 - u)), y, 0.02 * (1 - @sqrt(1 - round * round)));
+        }
+        fn inner(st: *const Stage, u: f32, v: f32) V {
+            const y = 1.1 - 1.2 * v;
+            return at(st, std.math.lerp(-0.1, @min(outline(y), left(y)), u), y, 0);
+        }
+    };
+    var hull = s.shape();
+    try hull.sheet(24, 1200, @as(*const Stage, s), Edge.wall);
+    try hull.sheet(1, 1200, @as(*const Stage, s), Edge.inner);
+    try s.hold(.{ 0.01, 0.012, 0.01 }, hull);
+    const panel = try s.glowing(.box, 1, .{ 1250, 1050, 1080 }, 2);
+    for ([_]f32{ 0.467, 0.543 }, panel..) |y, part| {
+        s.parts.items[part].with = .camera;
+        s.parts.items[part].from = .{ .position = Edge.at(s, 0.13, y, 0.1), .scale = 0.1, .rotation = turned(0, 0, 0) };
+    }
+    const specks = 40;
+    const first = try s.glowing(.box, 0, splat(4000), specks);
+    for (first..first + specks, 0..) |part, i| {
+        const n: f32 = @floatFromInt(i);
+        const x = 0.06 + 0.95 * @mod(n * 0.618, 1);
+        const edge = 0.63 + 0.44 * @max(0, x - 0.19);
+        const size = @mod(n * 0.317, 1);
+        s.parts.items[part].with = .camera;
+        s.parts.items[part].from = .{ .position = Edge.at(s, x, edge + (1.02 - edge) * @mod(n * 0.7549 + 0.31, 1), -1), .scale = 0.0002 + 0.0006 * size * size, .rotation = turned(n * 40, n * 70, 0) };
+    }
+}
+
 fn country(s: *Stage, comptime level: f32, reach: f32) !void {
     const Fields = struct {
         fn at(x: f32, z: f32) f32 {
             return level + 60 * stage.hills(x / 2600, z / 2600);
         }
         fn green(x: f32, z: f32) f32 {
-            // Patchwork: a field stands a little proud or not.
             const i: i32 = @intFromFloat(@floor((x + 0.4 * z) / 330));
             const k: i32 = @intFromFloat(@floor((z - 0.3 * x) / 240));
             return at(x, z) + 9 * stage.hash(i, k);
@@ -176,7 +234,6 @@ pub fn palmIsland(s: *Stage) !void {
     s.sea = .{ .level = level, .wind_speed = 5, .swell = 0, .medium = .{ .absorption = .{ 0.44, 0.11, 0.035 }, .scattering = .{ 0.012, 0.025, 0.05 } } };
     var sand = s.shape();
     const m = V{ -1900, level + 6, -3300 };
-    // A trunk, fronds to both sides, and a broken ring round them.
     try sand.box(m + V{ 300, 0, 700 }, .{ 260, 12, 3400 }, turned(-14, 0, 0));
     for (0..8) |i| for ([_]f32{ -1, 1 }) |side| {
         const a = @as(f32, @floatFromInt(i));
@@ -204,7 +261,6 @@ pub fn palmIsland(s: *Stage) !void {
 
 pub fn paraglider(s: *Stage) !void {
     s.sun(-40, 14, .{ .cloud_cover = 0.2, .cloud_depth = 5, .cloud_height = 7000 });
-    // The eye rides on a line before him; the world turns about both.
     s.keys = &.{.{ .roll = 84, .pitch = 8, .at = .{ 0, 40, 0 } }};
     try snow.clouds(s, -160, 5000);
     const man = try kit.person(s, .{ .top = kit.black, .legs = .{ 0.4, 0.27, 0.13 } }, .seated);
@@ -240,7 +296,6 @@ pub fn rockSpire(s: *Stage) !void {
     var blade = s.shape();
     try blade.sheet(60, 80, {}, struct {
         fn at(_: void, u: f32, v: f32) V {
-            // A fin of rock that runs out ahead to a point.
             const z = 1.5 - 7.5 * v;
             const half = 0.95 * smooth(1.05, 0.2, v) + 0.03;
             const a = std.math.pi * u;
@@ -277,7 +332,6 @@ pub fn rockSpire(s: *Stage) !void {
     try kit.arms(s, .{ 0.12, 0.03, 0.3 }, .{ 0.42, 0.12, 0.07 }, .{ .{ -0.12, -0.55, -0.55 }, .{ 0.14, -0.5, -0.62 } });
 }
 
-/// A tight cockpit looking back at who sits in it.
 fn cockpit(s: *Stage, suit: Colour) !void {
     var hoop = s.shape();
     try hoop.ring(.{ 0, 0.28, -0.75 }, .{ 0, 0.1, 1 }, 0.72, 0.075);
@@ -321,7 +375,6 @@ pub fn highCockpit(s: *Stage) !void {
     _ = try s.add(.{ 0.7, 0.7, 0.68 }, bird);
 }
 
-/// Where the sky is dark overhead and bright at a bent horizon, over cloud.
 fn high(s: *Stage) void {
     s.sun(-150, 12, .clear);
     s.environment.atmosphere.rayleigh_scattering = .{ 0.8e-6, 1.9e-6, 4.6e-6 };
@@ -329,20 +382,24 @@ fn high(s: *Stage) void {
 }
 
 pub fn overShoulder(s: *Stage) !void {
-    high(s);
-    s.sun(4, 24, .clear);
-    s.environment.exposure = 15;
-    s.keys = &.{.{ .pitch = 4 }};
-    var frame = s.shape();
-    try frame.tube(&.{ .{ -1.2, -0.25, -0.9 }, .{ -0.3, 0.42, -0.9 }, .{ 1.2, 0.85, -0.6 } }, &.{0.045});
-    try frame.ring(.{ -0.62, -0.42, -1.1 }, .{ 0.2, 0.1, 1 }, 0.36, 0.05);
-    try frame.box(.{ -0.6, -0.85, -0.9 }, .{ 1.6, 0.3, 0.6 }, stage.no_turn);
-    try frame.box(.{ 0.95, -0.2, -0.6 }, .{ 0.1, 0.7, 0.4 }, turned(0, 0, 8));
-    _ = try s.add(kit.black, frame);
-    var helmet = s.shape();
-    try helmet.ball(.{ 0.3, -0.42, -0.78 }, .{ 0.27, 0.3, 0.27 });
-    _ = try s.add(.{ 0.35, 0.36, 0.38 }, helmet);
-    try snow.clouds(s, -6000, 90000);
+    s.sun(42.5, 45.5, .clear);
+    s.environment.atmosphere = .{ .rayleigh_scattering = .{ 1.29e-6, 3.02e-6, 7.38e-6 }, .mie_scattering = 0.15e-6, .mie_absorption = 0.05e-6, .mie_scale_height = 4000, .ozone_center = 13_000, .eclipse = .{ 90_000, 58_000, 21_000 } };
+    s.environment.ground_albedo = @splat(0.6);
+    s.environment.exposure = 7;
+    s.environment.grade.white = .{ 1.06, 0.9, 0.66 };
+    s.environment.grade.offset = .{ 0.03, 0.028, 0.02 };
+    s.turns = &.{};
+    s.keys = &.{.{ .pitch = 29.73, .roll = -9.87 }};
+    s.environment.sky_light = 0.4;
+    s.lamps = try s.a.dupe(bagel.Lamp, &.{.{ .position = bagel.math.rotate(s.eye(0).turn, .{ -0.6, -0.2, 0.35 }), .light = .{ 72, 77, 92 }, .radius = 0.15, .reach = 3, .highlight = 0.4 }});
+    if (!try s.use("cockpit", .camera, place.still)) return;
+    _ = try s.use("cockpit_deck", .ground, place.still);
+    const lights = try s.model("cockpit_lights") orelse return;
+    const shine = [_]V{ splat(1.5e5), .{ 500, 560, 640 }, .{ 0, 12, 170 }, .{ 70, 75, 85 }, .{ 2, 6, 70 }, .{ 12, 180, 60 }, .{ 260, 12, 9 }, .{ 3, 40, 18 }, .{ 5, 12, 64 } };
+    for (shine, 0..) |light, i| try s.app.setFinish(lights, @intCast(i), .{ .glow = light });
+    const part = try s.addAt(lights, place.still);
+    s.parts.items[part].with = .camera;
+    s.parts.items[part].from = place.still;
 }
 
 pub fn yellowPlane(s: *Stage) !void {
@@ -368,7 +425,6 @@ pub fn yellowPlane(s: *Stage) !void {
     _ = try s.add(.{ 0.14, 0.14, 0.14 }, strip);
 }
 
-/// The nose, wings and canopy of a small plane, seen from just before the windscreen, looking back.
 fn plane(s: *Stage, paint: Colour) !void {
     var skin = s.shape();
     try skin.sheet(40, 30, {}, struct {
@@ -418,7 +474,6 @@ fn balloon(it: *stage.Shape, centre: V, r: f32) !void {
         fn at(c: struct { V, f32 }, u: f32, v: f32) V {
             const b = std.math.pi * std.math.clamp(v, 0, 1);
             const a = -std.math.tau * u;
-            // Round above, drawn in to its mouth below, bulging between its ribs.
             const wide = @sin(b) * (0.75 + 0.25 * smooth(0, 0.6, v)) * (1 + 0.02 * @abs(@sin(12 * a)));
             return c[0] + V{ wide * @cos(a), -@cos(b) * 1.08, wide * @sin(a) } * splat(c[1]);
         }
@@ -442,7 +497,6 @@ pub fn balloonLeap(s: *Stage) !void {
         fn move(st: *Stage, t: f32) !void {
             const e = st.eye(t);
             try st.put(st.movers[0], .{ .position = V{ 6, 1232 + 0.25 * t, -46 }, .scale = 1, .rotation = stage.no_turn });
-            // First his sleeves on the strap, then all of him below the eye.
             const later = t > 48;
             try st.put(st.movers[1], .{ .position = e.at, .scale = if (later) 0 else 1, .rotation = e.turn });
             for (st.movers[2..6]) |part| try st.put(part, .{ .position = e.at + bagel.math.rotate(e.turn, V{ 0.1, -1.55, -0.95 }), .scale = if (later) 1 else 0, .rotation = stage.times(e.turn, turned(0, 10, 0)) });
@@ -468,7 +522,6 @@ pub fn skyDisc(s: *Stage) !void {
     }.move;
 }
 
-/// Quilted cloth: the top of a balloon the eye stands over, its middle at `centre`.
 fn dome(s: *Stage, centre: V, r: f32, colours: []const Colour) !void {
     for (colours, 0..) |colour, k| {
         var gores = s.shape();
@@ -509,7 +562,6 @@ fn goal(s: *Stage, at: V, yaw: f32) !void {
 pub fn balloonGoal(s: *Stage) !void {
     s.sun(150, 20, .{ .cirrus = 0.2, .fog_density = 0.00025, .fog_base = -900, .fog_falloff = 200 });
     s.turns = &.{};
-    // From behind the net back and away over the next balloon's crown.
     s.keys = &.{ .{ .at = .{ 0, 2.6, 4.6 }, .pitch = -8 }, .{ .frame = 12, .at = .{ 0, 2.7, 5 }, .pitch = -8 }, .{ .frame = 26, .at = .{ 0, 8, 21 }, .pitch = -14 }, .{ .frame = 67, .at = .{ 4, 13, 58 }, .pitch = -14 } };
     try country(s, -900, 24000);
     try dome(s, .{ 0, -16, 0 }, 16, &dark_cloth);

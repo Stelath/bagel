@@ -4,7 +4,6 @@ const bagel = @import("bagel");
 pub fn build(b: *std.Build) void {
     const kit = bagel.materialModule(b);
     const layout = b.createModule(.{ .root_source_file = b.path("src/layout.zig"), .target = b.graph.host });
-    // Every texture is a recipe, two of them the materials example's.
     const shared = "../materials/materials/";
     const recipes = [_]struct { []const u8, []const u8, u32 }{
         .{ "bark", shared ++ "oak_bark.zig", 2048 },
@@ -51,7 +50,6 @@ pub fn build(b: *std.Build) void {
         },
     }) });
     const files = b.addRunArtifact(shapes).addOutputDirectoryArg("shapes");
-    // Each mesh of the tool's, by what its name starts with, and which of the materials above it may wear.
     const on_trees = [_][]const u8{ "bark", "leaf_green", "leaf_deep_green", "leaf_turning", "leaf_yellow" };
     const shown = [_]struct { []const u8, []const []const u8 }{
         .{ "home", &.{ "bark", "crown" } },
@@ -105,7 +103,6 @@ pub fn build(b: *std.Build) void {
     };
     var meshes: std.ArrayList(bagel.MeshSource) = .empty;
     for (shown) |s| add(b, &meshes, files, &uses, s[0], s[1]);
-    // The table in materials/oak_leaves.zig, as src/layout.zig hands it out.
     const ages = [_][]const u8{ "leaf_green", "leaf_deep_green", "leaf_turning", "leaf_yellow", "leaf_orange", "leaf_brown", "leaf_dark", "leaf_tan" };
     for (@import("src/layout.zig").fallen, 0..) |age, i| add(b, &meshes, files, &uses, b.fmt("fallen_{d}", .{i}), ages[age..][0..1]);
     for (0..3) |i| add(b, &meshes, files, &uses, b.fmt("carpet_{d}", .{i}), ages[2..]);
@@ -115,7 +112,6 @@ pub fn build(b: *std.Build) void {
     for ([_][]const u8{ "src/layout.zig", "src/squirrel.zig", "src/paws.zig" }) |file| tests.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path(file), .target = b.graph.host }) })).step);
 }
 
-/// The tool's mesh `name`, in those of `uses` that `worn` names.
 fn add(b: *std.Build, meshes: *std.ArrayList(bagel.MeshSource), files: std.Build.LazyPath, uses: []const bagel.MeshSource.MaterialUse, name: []const u8, worn: []const []const u8) void {
     var on: std.ArrayList(bagel.MeshSource.MaterialUse) = .empty;
     for (worn) |material| for (uses) |use| {
@@ -124,7 +120,6 @@ fn add(b: *std.Build, meshes: *std.ArrayList(bagel.MeshSource), files: std.Build
     meshes.append(b.allocator, .{ .name = name, .source = files.path(b, b.fmt("{s}.gltf", .{name})), .materials = on.items }) catch @panic("OOM");
 }
 
-/// A material's recipe as a module, for the shapes that need its outline or its relief.
 fn recipe(b: *std.Build, kit: *std.Build.Module, name: []const u8, file: []const u8) std.Build.Module.Import {
     return .{ .name = name, .module = b.createModule(.{ .root_source_file = b.path(file), .imports = &.{.{ .name = "material", .module = kit }} }) };
 }
