@@ -12,6 +12,8 @@ Texture2D<float4> level2;
 Texture2D<float4> level3;
 Texture2D<float4> level4;
 Texture2D<float4> level5;
+Texture2D<float4> level6;
+Texture2D<float4> level7;
 SamplerState level_sampler;
 RWStructuredBuffer<float> held;
 
@@ -38,11 +40,11 @@ float4 fs_first(float4 position : SV_Position) : SV_Target {
 }
 
 float smoothed(float2 uv, float own, float wide) {
-    float v = min(wide * wide / (live.cell * live.cell), 255);
+    float v = min(wide * wide / (live.cell * live.cell), 4095);
     float level = 0.5 * log2(4 * v + 1);
-    int l = min(int(level), 4);
-    float low = l == 0 ? own : l == 1 ? level1.SampleLevel(level_sampler, uv, 0).r : l == 2 ? level2.SampleLevel(level_sampler, uv, 0).r : l == 3 ? level3.SampleLevel(level_sampler, uv, 0).r : level4.SampleLevel(level_sampler, uv, 0).r;
-    float high = l == 0 ? level1.SampleLevel(level_sampler, uv, 0).r : l == 1 ? level2.SampleLevel(level_sampler, uv, 0).r : l == 2 ? level3.SampleLevel(level_sampler, uv, 0).r : l == 3 ? level4.SampleLevel(level_sampler, uv, 0).r : level5.SampleLevel(level_sampler, uv, 0).r;
+    int l = min(int(level), 6);
+    float low = l == 0 ? own : l == 1 ? level1.SampleLevel(level_sampler, uv, 0).r : l == 2 ? level2.SampleLevel(level_sampler, uv, 0).r : l == 3 ? level3.SampleLevel(level_sampler, uv, 0).r : l == 4 ? level4.SampleLevel(level_sampler, uv, 0).r : l == 5 ? level5.SampleLevel(level_sampler, uv, 0).r : level6.SampleLevel(level_sampler, uv, 0).r;
+    float high = l == 0 ? level1.SampleLevel(level_sampler, uv, 0).r : l == 1 ? level2.SampleLevel(level_sampler, uv, 0).r : l == 2 ? level3.SampleLevel(level_sampler, uv, 0).r : l == 3 ? level4.SampleLevel(level_sampler, uv, 0).r : l == 4 ? level5.SampleLevel(level_sampler, uv, 0).r : l == 5 ? level6.SampleLevel(level_sampler, uv, 0).r : level7.SampleLevel(level_sampler, uv, 0).r;
     float before = 0.25 * (exp2(2 * float(l)) - 1);
     return lerp(low, high, saturate((v - before) / (3 * before + 0.75)));
 }

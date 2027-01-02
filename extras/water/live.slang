@@ -94,6 +94,8 @@ struct Live {
     float4 post[32];
 };
 
+uint foamSteps(Live live) { return max(live.side / 256, 2); }
+
 uint liveAt(int2 c, uint side) {
     return uint(c.y) * side + uint(c.x);
 }
@@ -106,9 +108,9 @@ float throwLasts(Live live) {
 static const float LIVE_POST = 1000;
 
 float liveShare(Live live, float2 xz) {
-    float2 q = (xz - live.corner) / live.cell;
-    float side = min(min(q.x, q.y), float(live.side) - max(q.x, q.y));
-    return live.on * smoothstep(8, 28, side);
+    float2 q = xz - live.corner;
+    float side = min(min(q.x, q.y), LIVE_WINDOW - max(q.x, q.y));
+    return live.on * smoothstep(1, 3.5, side);
 }
 
 static const float LIVE_LEAN = 0.2;

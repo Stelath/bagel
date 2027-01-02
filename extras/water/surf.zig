@@ -8,7 +8,11 @@ const flow = bagel.flow;
 const R = gpu.Resource;
 
 const brick = 8;
-const finer = 2;
+
+fn bricksAcross(live: *const Live) u32 {
+    return if (live.detail.side <= 768) 2 * live.detail.side else 1024;
+}
+
 const pool = [3]u32{ 128, 32, 32 };
 const tall = 48;
 const block = 8;
@@ -41,7 +45,7 @@ pub const Surf = struct {
     last: f64 = 0,
 
     pub fn init(d: *gpu.Device, sea: *const Sea, live: *const Live, count: u32) !Surf {
-        const places = live.detail.side * live.detail.side * finer * finer * tall;
+        const places = bricksAcross(live) * bricksAcross(live) * tall;
         const uniform = try d.createBuffer(.{ .size = @sizeOf(Uniform), .usage = .{ .uniform = true, .copy_dst = true } });
         const sizes = [8]u64{ @as(u64, count) * parcel_bytes, withBlocks(places) * 4, held * 4, held / 8 * 16, slots * 4, live.detail.side * live.detail.side / 4 * 16, pool[0] * pool[1] * pool[2] * 4, pool[0] * pool[1] * pool[2] * 8 * 4 };
         var buffers: [8]gpu.Buffer = undefined;
@@ -111,18 +115,18 @@ pub const Surf = struct {
     pub fn advance(self: *Surf, s: *const Stage, sea: *const Sea, live: *const Live) void {
         const eye = s.view.lod.eye;
         const seconds = s.environment.seconds;
-        const fine: u32 = if (sea.settings.swell > 0.5) finer / 2 else finer;
-        const cell = live.detail.cell() / @as(f32, @floatFromInt(fine * brick));
+        const across = if (sea.settings.swell > 0.5) bricksAcross(live) / 2 else bricksAcross(live);
+        const cell = live.detail.cell() * @as(f32, @floatFromInt(live.detail.side)) / @as(f32, @floatFromInt(across * brick));
         const u: Uniform = .{
             .corner = .{ live.detail.cell() * @as(f32, @floatFromInt(live.corner[0])), sea.settings.level - cell * brick * tall / 4, live.detail.cell() * @as(f32, @floatFromInt(live.corner[1])), cell },
             .clock = .{ @floatCast(@mod(seconds, 4096)), @floatCast(std.math.clamp(seconds - self.last, 0, 1.0 / 20.0)), 8e-9 * @max(1, sea.settings.swell / 0.23), @floatFromInt(self.count) },
-            .eye = .{ eye[0], eye[1], eye[2], @floatFromInt(live.detail.side * fine) },
+            .eye = .{ eye[0], eye[1], eye[2], @floatFromInt(across) },
             .drops = .{ 0.0015, 1.5, 0, 0 },
         };
         self.last = seconds;
         s.device.writeBuffer(self.uniform, 0, std.mem.asBytes(&u));
         const cells = live.detail.side * live.detail.side;
-        const counts = [passes]?u32{ 1, cells, self.count, withBlocks(cells * fine * fine * tall) / 4, self.count, cells * fine * fine * tall, 1, null, null, self.count, null, null };
+        const counts = [passes]?u32{ 1, cells, self.count, withBlocks(across * across * tall) / 4, self.count, across * across * tall, 1, null, null, self.count, null, null };
         var indirect: u64 = at_clears;
         for (self.pipelines, self.groups[live.current], counts, names, 0..) |pipeline, group, count, name, i| {
             if (count) |n| {

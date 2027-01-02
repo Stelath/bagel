@@ -14,7 +14,6 @@ static const bool THROWN = true;
 static const bool THROWN = false;
 #endif
 
-static const float STEPS = 2;
 static const float G = 9.81;
 static const float DRAG = 1.3;
 static const uint TRIES = 12;
@@ -29,12 +28,12 @@ float random(inout uint seed) {
 [numthreads(64, 1, 1)]
 void cs_spray(uint3 id : SV_DispatchThreadID) {
     float t = live.shore.x + cells[live.cells].h * live.step;
-    float dt = STEPS * live.step;
+    float dt = foamSteps(live) * live.step;
     uint seed = id.x * 2069u ^ asuint(t) * 7417u;
     random(seed);
     Clump c = clumps[id.x];
     bool flies = c.age > 0 && c.age < SPRAY_LASTS;
-    if (live.fresh != 0 && cells[live.cells].h <= STEPS) flies = false;
+    if (live.fresh != 0 && cells[live.cells].h <= foamSteps(live)) flies = false;
     if (flies) {
         float3 wind = float3(live.wind.x, 0, live.wind.y) * 0.3;
         c.velocity = (c.velocity + dt * (DRAG * wind - float3(0, G, 0))) / (1 + DRAG * dt);

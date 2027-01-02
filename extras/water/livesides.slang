@@ -10,7 +10,6 @@ SamplerState shore_sampler;
 RWStructuredBuffer<LiveCell> to;
 StructuredBuffer<LiveCell> from;
 
-static const uint SIDES = 16;
 static const float DRAWN = 0.15;
 
 LiveCell around(int2 c, float z, float t) {
@@ -43,14 +42,15 @@ LiveCell around(int2 c, float z, float t) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void cs_sides(uint3 id : SV_DispatchThreadID) {
-    uint band = id.x / (SIDES * live.side);
+    uint sides = live.side / 32;
+    uint band = id.x / (sides * live.side);
     int along = int(id.x % live.side);
-    int deep = int(id.x / live.side % SIDES);
+    int deep = int(id.x / live.side % sides);
     int last = int(live.side) - 1;
     int2 c = band == 0 ? int2(along, deep) : band == 1 ? int2(along, last - deep) : band == 2 ? int2(deep, along) : int2(last - deep, along);
-    if (band >= 2 && min(along, last - along) < int(SIDES)) return;
+    if (band >= 2 && min(along, last - along) < int(sides)) return;
     int2 inside = min(c, last - c);
-    float side = 1 - float(min(inside.x, inside.y)) / float(SIDES);
+    float side = 1 - float(min(inside.x, inside.y)) / float(sides);
     float k = DRAWN * side * side;
     uint i = liveAt(c, live.side);
     LiveCell o = to[i];

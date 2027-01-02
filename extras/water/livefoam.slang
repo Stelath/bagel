@@ -17,7 +17,6 @@ static const bool THROWN = true;
 static const bool THROWN = false;
 #endif
 
-static const float STEPS = 2;
 static const float BORN = 37.5;
 static const float3 BOIL = float3(0.95, 0.38, 0.15);
 static const float3 DRIVE = float3(0.24, 0.2, 0.11);
@@ -86,11 +85,11 @@ void lay(Fleck f, uint id) {
 [numthreads(64, 1, 1)]
 void cs_flecks(uint3 id : SV_DispatchThreadID) {
     float t = live.shore.x + cells[live.cells].h * live.step;
-    float dt = STEPS * live.step;
+    float dt = foamSteps(live) * live.step;
     uint seed = id.x * 1973u ^ asuint(t) * 9277u;
     random(seed);
     Fleck f = flecks[id.x];
-    if (live.fresh != 0 && cells[live.cells].h <= STEPS) f.life = 0;
+    if (live.fresh != 0 && cells[live.cells].h <= foamSteps(live)) f.life = 0;
     if (f.life <= 0) {
         uint i = (id.x * 40503u + asuint(t) * 2654435u) % live.cells;
         Clump impact = clumps[id.x % live.clumps];

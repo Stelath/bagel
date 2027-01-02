@@ -20,6 +20,14 @@ pub const Detail = struct {
         };
     }
 
+    pub fn refined(self: Detail, by: u32) Detail {
+        return .{ .side = self.side * by, .foam_side = self.foam_side * @min(by, 2), .flecks = self.flecks * by, .clumps = self.clumps * by, .throws = self.throws };
+    }
+
+    fn foamSteps(self: Detail) u32 {
+        return @max(self.side / 256, 2);
+    }
+
     pub fn cell(self: Detail) f32 {
         return wide / @as(f32, @floatFromInt(self.side));
     }
@@ -36,17 +44,13 @@ comptime {
 const warm = .{ 10, 2 };
 const longest_gap = 2;
 const ahead = 0.38;
-const slack = 8;
-const stride = 24;
 const max_pours = 32;
 const max_posts = 32;
 const breaks = 0.08;
-const rim = 16;
-const levels_smoothed = 5;
+const levels_smoothed = 7;
 pub const Cell = extern struct { h: f32, qx: f32, qz: f32, foam: f32, film: f32, damp: f32, air: f32, curl: f32, way: [2]f32, net_a: [2]f32, net_b: [2]f32 };
 pub const Fleck = extern struct { at: [2]f32, life: f32, age: f32 };
 pub const Clump = extern struct { at: [3]f32, age: f32, velocity: [3]f32, size: f32 };
-const foam_steps = 2;
 
 pub const Pour = struct {
     at: [2]f32,
@@ -319,9 +323,10 @@ pub const Live = struct {
         const fresh = first or far > self.detail.side / 2 or seconds < time - step or seconds > time + longest_gap;
         if (fresh) {
             time = seconds - @as(f64, if (first) warm[0] else warm[1]);
-        } else if (far <= slack) {
+        } else if (far <= self.detail.side / 64) {
             shift = .{ 0, 0 };
         } else for (&shift) |*s| {
+            const stride: i32 = @intCast(3 * self.detail.side / 64);
             s.* = std.math.clamp(s.*, -stride, stride);
         }
         var steps: u32 = @intFromFloat(@max(@floor((seconds - time) / step + 1e-6), 0));
@@ -404,9 +409,9 @@ pub const Live = struct {
             }
             self.dispatch(passes, frame, self.step_pipeline, self.step_groups[self.current], cells / 64);
             self.current = 1 - self.current;
-            self.dispatch(passes, frame, self.sides_pipeline, self.sides_groups[self.current], 4 * rim * self.detail.side / 64);
+            self.dispatch(passes, frame, self.sides_pipeline, self.sides_groups[self.current], self.detail.side * self.detail.side / 512);
             self.foam_behind += 1;
-            if (self.foam_behind < foam_steps) continue;
+            if (self.foam_behind < self.detail.foamSteps()) continue;
             self.foam_behind = 0;
             if (!self.lively and !self.foamed) continue;
             self.foamed = self.lively;

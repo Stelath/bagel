@@ -22,6 +22,7 @@ pub const Settings = struct {
     swell: f32 = 0.2,
     period: f32 = 5,
     parcels: u32 = 0,
+    fine: u32 = 1,
     tide: f32 = 0.2,
     medium: surface.Medium = .{ .absorption = .{ 0.35, 0.07, 0.05 }, .scattering = .{ 0.02, 0.03, 0.035 } },
     silt: surface.Medium = .{ .absorption = .{ 0.1, 0.25, 0.65 }, .scattering = .{ 2.6, 2.1, 1.4 } },
@@ -79,8 +80,8 @@ const Mesh = struct {
     finer: f32,
     closed: bool,
 
-    fn of(view: @FieldType(View, "lod"), span: f32) Mesh {
-        const wanted = std.math.tau * view.proj_px / (cell_px * view.threshold_px * lot);
+    fn of(view: @FieldType(View, "lod"), span: f32, fine: u32) Mesh {
+        const wanted = @as(f32, @floatFromInt(fine)) * std.math.tau * view.proj_px / (cell_px * view.threshold_px * lot);
         const turn = @ceil(std.math.clamp(wanted, 64, (most_lots - 4) * std.math.tau / @max(span, 0.01)));
         const step = std.math.tau / (turn * lot);
         const finer = @log(160.0 / 6.0) / (rings[1] * step);
@@ -346,7 +347,7 @@ pub const Sea = struct {
         const eye = view.lod.eye;
         const from, const span = sweep(view);
         self.visible = self.on and seen(self.ground, s.level, eye, from, from + span);
-        const mesh: Mesh = .of(view.lod, span);
+        const mesh: Mesh = .of(view.lod, span, s.fine);
         d.writeBuffer(self.args, 0, std.mem.asBytes(&[5]u32{ 6 * lot * lot, mesh.lots[0] * mesh.lots[1], 0, 0, 0 }));
         const step = mesh.step;
         var u: Uniform = .{
@@ -524,11 +525,11 @@ test "the grid follows the picture's pixels and the error allowed, and covers th
     var last: f32 = 0;
     for ([_]f32{ 1, 0.75, 0.5 }) |error_px| {
         view.threshold_px = error_px;
-        const mesh: Mesh = .of(view, 1.6);
+        const mesh: Mesh = .of(view, 1.6, 1);
         try std.testing.expect(mesh.finer > last);
         last = mesh.finer;
         for ([_]f32{ 0.3, 1.6, std.math.tau }) |span| {
-            const m: Mesh = .of(view, span);
+            const m: Mesh = .of(view, span, 1);
             const wide = m.step * @as(f32, @floatFromInt(lot * m.lots[0]));
             try std.testing.expect(if (m.closed) @abs(wide - std.math.tau) < 1e-3 else wide - 3 * lot * m.step >= span - 1e-3);
             try std.testing.expect(m.closed == (span > 6));

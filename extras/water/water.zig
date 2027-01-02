@@ -159,6 +159,9 @@ pub const Layer = struct {
             detail.flecks *= 4;
             detail.throws = true;
         };
+        if (w.sea) |sea| if (sea.settings.fine > 1) {
+            detail = detail.refined(sea.settings.fine);
+        };
         if (std.meta.eql(w.live.detail, detail)) return;
         var new: live_layer.Live = try .init(s.device, w.ground, w.vertices, if (w.sea) |sea| sea.shore_map else null, detail);
         new.on = w.live.on;
