@@ -11,6 +11,7 @@ import seawaves;
 import live;
 import livelip;
 import froth;
+import laceview;
 import plunge;
 
 ConstantBuffer<View> view;
@@ -33,6 +34,9 @@ Texture2D<float4> speckle;
 Texture2D<float2> sea_moved;
 #ifdef THROWS
 Texture2D<float4> live_moves;
+Texture2D<float4> lace_near;
+Texture2D<float4> lace_middle;
+Texture2D<float4> lace_far;
 #endif
 
 static const float FILTER = 0.035;
@@ -143,14 +147,9 @@ float4 noises(float2 p) {
 }
 
 #ifdef THROWS
-float2 layersAbout(float2 uv) {
-    float2 sum = 0;
-    [unroll] for (int i = 0; i < 8; i++) {
-        float2 off = i < 4 ? 0.13 * float2(i < 2 ? i * 2 - 1 : 0, i < 2 ? 0 : i * 2 - 5) : 0.21 * float2((i & 1) * 2 - 1, (i & 2) - 1);
-        float2 layers = live_foam.SampleLevel(sky_sampler, uv + off / LIVE_WINDOW, 0).rg;
-        sum += float2(layers.x, hides(layers.y)) / 8;
-    }
-    return sum;
+Lace laceOf() {
+    Lace o = { lace_near, lace_middle, lace_far, speckle, band_sampler };
+    return o;
 }
 #else
 float4 net(float2 rest, float closed, float3 fine, float frayed) {
@@ -198,36 +197,14 @@ float froth(float2 rest, float finest) {
 }
 
 #ifdef THROWS
-Froth frothLaid(float2 p, float2 to, float pixel, float along) {
+LaceSeen laceLaid(float2 p, float2 to, float pixel, float along) {
     float2 uv = liveUv(live, p);
     float2 cell = float2(1.0 / float(live.side), 0);
-    Froth o;
-    float2 ground = mapUv(sea, p);
-    float4 tops;
-    [unroll] for (int t = 0; t < 4; t++) tops[t] = live_shape.SampleLevel(sky_sampler, uv + (t & 1 ? -1.3 : 1.3) * (t < 2 ? cell : cell.yx), 0).r;
-    float deep = lerp(live_shape.SampleLevel(sky_sampler, uv, 0).r, dot(tops, 0.25), 0.6) - shore_map.SampleLevel(sky_sampler, ground, 0).g;
-    float2 grows = float2(tops.x - tops.y, tops.z - tops.w) / (2.6 * live.cell) - groundRise(ground);
-    float steep = max(length(grows), 0.01);
-    o.inward = grows / steep;
-    o.behind = deep / steep;
-    float2 offset = o.inward * max(4 * live.cell - o.behind, 0) * smoothstep(-0.3, -0.1, o.behind);
-    float2 inside = uv + offset / LIVE_WINDOW;
-    float4 ways = live_nets.SampleLevel(sky_sampler, inside, 0);
+    LaceSeen o;
+    float4 ways = live_nets.SampleLevel(sky_sampler, uv, 0);
     float first = frothShare(live.shore.x, noises(p / 1.7).x);
-    float2 drawn_out = lerp(ways.zw, ways.xy, first);
-    drawn_out *= 0.16 / max(length(drawn_out), 0.4);
-    float found = 0;
-    [unroll] for (int i = 0; i < 4; i++) found += 0.25 * hides(live_foam.SampleLevel(sky_sampler, uv + (to * (along * (float(i) - 1.5) / 4) + drawn_out * (float(i ^ 1) - 1.5) / 4) / LIVE_WINDOW, 0).g);
-    float4 flow = live_flow.SampleLevel(sky_sampler, inside, 0);
-    float film = live_flow.SampleLevel(sky_sampler, uv, 0).b;
-    o.left = smoothstep(0.02, 0.3, film) * saturate(2 * found);
-    o.sunk = 1 - smoothstep(0.65, 0.92, film);
-    found = lerp(found, layersAbout(uv).y, 0.75);
-    found = -log(max(1 - found, 0.002)) / 0.6;
-    o.amount = frothOf(found);
-    o.piled = 0.03 * smoothstep(-0.25, 0.3, -dot(flow.rg, o.inward)) * smoothstep(-2.4, -1.4, o.amount);
     float4 sides[4];
-    [unroll] for (int s = 0; s < 4; s++) sides[s] = live_nets.SampleLevel(sky_sampler, inside + (s & 1 ? -1.5 : 1.5) * (s < 2 ? cell : cell.yx), 0);
+    [unroll] for (int s = 0; s < 4; s++) sides[s] = live_nets.SampleLevel(sky_sampler, uv + (s & 1 ? -1.5 : 1.5) * (s < 2 ? cell : cell.yx), 0);
     float4 along_x = sides[0] - sides[1];
     float4 along_z = sides[2] - sides[3];
     float2x2 bent_a = float2x2(1, 0, 0, 1) - float2x2(along_x.xy, along_z.xy) / (3 * live.cell);
@@ -236,17 +213,20 @@ Froth frothLaid(float2 p, float2 to, float pixel, float along) {
     float4 bend = abs(sides[0] + sides[1] - 2 * ways) + abs(sides[2] + sides[3] - 2 * ways);
     float2 whole = smoothstep(0.22, 0.45, float2(determinant(bent_a), determinant(bent_b)) / max(size_of, 1e-3)) * (1 - smoothstep(3, 4.5, size_of))
         * (1 - smoothstep(0.3, 0.8, float2(length(bend.xy), length(bend.zw)) / (1.5 * live.cell)));
+    o.at = p;
     o.shows = float3(float2(first, 1 - first) * whole, 0);
     o.shows.z = 1 - o.shows.x - o.shows.y;
-    ways = foamDisplacement(ways, along_x, along_z, -offset, 3 * live.cell);
     o.rest[0] = p - ways.xy;
     o.rest[1] = p - ways.zw;
     o.rest[2] = p;
     o.drawn[0] = float2x2(bent_a[1].y, -bent_a[0].y, -bent_a[1].x, bent_a[0].x) / max(determinant(bent_a), 0.05);
     o.drawn[1] = float2x2(bent_b[1].y, -bent_b[0].y, -bent_b[1].x, bent_b[0].x) / max(determinant(bent_b), 0.05);
     o.drawn[2] = float2x2(1, 0, 0, 1);
-    o.size = sqrt(pixel * along);
+    o.adds = 0;
     o.heaves = 0;
+    o.to = to;
+    o.pixel = pixel;
+    o.along = along;
     return o;
 }
 
@@ -568,7 +548,7 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
     if (far > 0) slope += to * (far * FAR_GROUPS * rough * groups(to, away, pixel, level_along));
     if (live.lively != 0 && share > 0) {
 #ifdef THROWS
-        air = 1 - exp(-0.8 * layersAbout(liveUv(live, from)).x);
+        air = laceOf().at(from, 0.12).x;
 #else
         float2 layers = live_foam.SampleLevel(sky_sampler, liveUv(live, from), 0).rg;
         air = 1 - (1 - air) * exp(-dot(layers, float2(0.8, 0.18)));
@@ -652,8 +632,8 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
     if (THROWN) here = carrying(stirred(from, m.g));
     float3 body = lit(here, p, ray, path, sun, around, s.height, share, aeration);
 #ifdef THROWS
-    Froth over = {};
-    if (share > 0) over = frothLaid(from, to, pixel, along);
+    LaceSeen over = {};
+    if (share > 0) over = laceLaid(from, to, pixel, along);
     float turned = 0;
     float2 slid = share > 0 ? live_moves.SampleLevel(sky_sampler, liveUv(live, from), 0).ba : 0;
     if (slid.y > 0) {
@@ -661,16 +641,14 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
         float streaks = 0.6 * noises(crestwise / float2(0.11, 0.35)).x + 0.4 * noises(crestwise / float2(0.04, 0.2) + 7.1).y;
         turned = share * whitened(slid, streaks, 0.6 * noises(from / 1.3).x + 0.4 * noises(from / 0.4).z);
     }
-    over.amount -= 1.5 * smoothstep(0.1, 0.6, fresh) * smoothstep(0.03, 0.2, s.height - m.g);
-    over.amount = max(over.amount, lerp(-3.5, 0.5, turned));
+    over.adds = 6 * turned;
     fresh = max(fresh * (1 - slid.y), turned * turned);
     air *= lerp(1, turned, slid.y);
     float3 all_round = around + 0.2 * (sun * saturate(l.y) + around) * smoothstep(0.2, 0.6, length(rise));
     all_round += 0.12 * turned * sun;
-    float churned = share * smoothstep(0.05, 0.55, fresh + 0.25 * s.foam) * (1 - smoothstep(0.03, 0.09, pixel)) * smoothstep(0, 2 * BULGES, deep);
-    churned *= smoothstep(-2.5, -1, over.amount);
-    if (churned > 0.01) over.heaves = BULGES * churned;
-    over.heaves = max(over.heaves, 1.2 * share * over.piled * smoothstep(0.03, 0.12, over.behind) * (1 - smoothstep(0.2, 0.6, over.behind)) * (1 - smoothstep(0.03, 0.09, pixel)));
+    float churned = share * smoothstep(0.05, 0.55, fresh + 0.25 * s.foam) * (1 - smoothstep(0.03, 0.09, pixel)) * smoothstep(0, 0.06, deep);
+    churned *= smoothstep(0.3, 2, laceOf().at(from, 0.03).y + over.adds);
+    if (churned > 0.01) over.heaves = min(BULGES, 0.4 * deep) * churned;
     float clouds = 0;
     [loop] for (uint c = 0; c < 3; c++) if (over.shows[c] > 0.01) clouds += over.shows[c] * (0.55 * noises(over.rest[c] / 0.6 + 3.7).x + 0.45 * noises(over.rest[c] / 0.21 + 1.3).y);
     float milk = share * (1.5 * air + 7 * smoothstep(0, 1, fresh) * smoothstep(0.3, 0.75, clouds)) * saturate(under / 0.25);
@@ -692,7 +670,7 @@ float4 surface(float2 at, float d, float3 behind, float behind_d) {
     if (share < 1) foam = foamOn(from, drift, water.time, foamAmount(s.foam, ring, -1), pixel / sqrt(max(dot(n, v), 0.05)));
 #ifdef THROWS
     FrothSeen froth_ = { 0, float3(0), 1, 1, 0, 0 };
-    if (share > 0) froth_ = seeFroth(speckle, band_sampler, over, rise, normalize(float3(-rise.x, 1, -rise.y)), v, pixel, l, sun, all_round);
+    if (share > 0) froth_ = seeLace(laceOf(), over, rise, normalize(float3(-rise.x, 1, -rise.y)), v, l, sun, all_round);
     foam.cover *= 1 - share;
     reflected = lerp(reflected, froth_.light, share * froth_.rims);
     glint *= 1 - share * froth_.rims;
@@ -853,20 +831,18 @@ float4 wetted(float2 at, float4 c, float3 q, float under) {
     if (share > 0) {
         float pixel = length(view.eye.xyz - q) / view.proj_px;
         float2 to = normalize(v.xz + 1e-6);
-        Froth froth_ = frothLaid(q.xz + v.xz / max(v.y, 0.1) * max(under, 0), to, pixel, pixel / max(v.y, 0.05));
-        if (froth_.amount > -4) {
-            float2 rise = groundRise(uv);
-            float3 n = normalize(float3(-rise.x, 1, -rise.y));
-            uint cascade;
-            float3 l = sky.sun_direction.xyz;
-            float3 sun = sky.sun_illuminance.rgb * sunVisibility(q, n, cascade);
-            float3 light = skyIrradiance(float3(0, 1, 0)) * skyKept(q);
-            FrothSeen seen = seeFroth(speckle, band_sampler, froth_, rise, n, v, pixel, l, sun, light);
-            seen.cover *= share;
-            float4 before = airTo(q);
-            bg = seenThrough(before, seen.cover * seen.light) + (1 - seen.cover) * lerp(float3(1), leftUnder(seen, sun * saturate(dot(n, l)), light), share) * (bg - before.rgb);
-            film = max(film, seen.cover);
-        }
+        LaceSeen laid = laceLaid(q.xz + v.xz / max(v.y, 0.1) * max(under, 0), to, pixel, pixel / max(v.y, 0.05));
+        float2 rise = groundRise(uv);
+        float3 n = normalize(float3(-rise.x, 1, -rise.y));
+        uint cascade;
+        float3 l = sky.sun_direction.xyz;
+        float3 sun = sky.sun_illuminance.rgb * sunVisibility(q, n, cascade);
+        float3 light = skyIrradiance(float3(0, 1, 0)) * skyKept(q);
+        FrothSeen seen = seeLace(laceOf(), laid, rise, n, v, l, sun, light);
+        seen.cover *= share;
+        float4 before = airTo(q);
+        bg = seenThrough(before, seen.cover * seen.light) + (1 - seen.cover) * lerp(float3(1), leftUnder(seen, sun * saturate(dot(n, l)), light), share) * (bg - before.rgb);
+        film = max(film, seen.cover);
     }
 #endif
     return float4(bg, 1 + water.responsive * film);

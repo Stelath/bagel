@@ -16,6 +16,7 @@ static const float G = 9.81;
 static const float STREAM = 2.5;
 /// Manning's roughness squared: n 0.05, of a thin sheet over rippled sand or a stony bed.
 static const float ROUGH = 0.0025;
+static const float OVERTAKES = 1.25;
 static const float SINK = 0.0012;
 
 static const float FORGOTTEN = 20;
@@ -230,11 +231,13 @@ void cs_step(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint loca
     if (o.h < 0.05 && ground > level) o.h = max(o.h - SINK * live.step, 0);
 
     float rise = 0;
+    float2 falls = 0;
     [unroll] for (int i = -2; i <= 2; i++) [unroll] for (int j = -1; j <= 1; j++) {
         if (i == 0) continue;
         float share = float(sign(i) * (abs(i) == 1 ? 2 : 1) * (2 - abs(j))) / (32 * live.cell);
         State x = patch[uint(inside.y + 2 + j) * PATCH + uint(inside.x + 2 + i)], z = patch[uint(inside.y + 2 + i) * PATCH + uint(inside.x + 2 + j)];
         rise -= share * (x.h * x.u.x + z.h * z.u.y);
+        if (o.h > LIVE_THIN) falls -= share * float2(x.h > LIVE_THIN ? x.h + x.z - s[0].z - o.h : 0, z.h > LIVE_THIN ? z.h + z.z - s[0].z - o.h : 0);
     }
     float going = saturate(4 * white.y);
     float breaking = smoothstep(lerp(0.35, 0.1, going), lerp(0.6, 0.25, going), rise / sqrt(G * max(o.h, 0.02))) * smoothstep(0.1, 0.3, rise) * smoothstep(0.01, 0.05, o.h);
@@ -242,9 +245,11 @@ void cs_step(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint loca
     o.air = saturate(white.y * exp(-live.step / 0.5) + (1 - white.y) * breaking * 12 * live.step);
     float curl = 0;
     if (live.lively != 0) {
-        float fast = length(u);
-        [loop] for (int i = 0; i < (live.lively == 2 ? 2 : 1); i++) {
-            float2 back = float2(c) - ratio * smoothstep(0.05, 0.25, fast) * (i == 0 ? sqrt(G * o.h) + fast : 0.8 * sqrt(G * o.h)) * u / max(fast, 1e-3);
+        float fast = length(u), steep = length(falls);
+        float2 sent = smoothstep(0.05, 0.25, fast) * u / max(fast, 1e-3);
+        float2 fronts = live.lively == 2 ? falls / max(steep, 1e-3) * (smoothstep(0.08, 0.2, steep) * clamp(OVERTAKES * rise / max(steep, 1e-3), 0, 6)) : 0;
+        [loop] for (int i = 0; i < (live.lively == 2 ? 3 : 1); i++) {
+            float2 back = float2(c) - ratio * (i == 0 ? (sqrt(G * o.h) + fast) * sent : i == 1 ? 0.8 * sqrt(G * o.h) * sent : fronts);
             int2 b = int2(floor(back));
             float2 part = back - float2(b);
             float was_ = 0;

@@ -241,7 +241,7 @@ pub const Sea = struct {
                 .color_format = .rgba16_float,
                 .depth = .{ .compare = .always, .write = true },
                 .cull_mode = .none,
-                .bindings = if (settings.parcels > 0) &(own_bindings ++ [_]gpu.Binding{.texture} ++ bagel.light_bindings) else &(own_bindings ++ bagel.light_bindings),
+                .bindings = if (settings.parcels > 0) &(own_bindings ++ [_]gpu.Binding{ .texture, .texture, .texture, .texture } ++ bagel.light_bindings) else &(own_bindings ++ bagel.light_bindings),
             });
             spray_pipelines[i] = try d.createRenderPipeline(.{
                 .module = try d.createShaderModule(@embedFile("shaders/spray" ++ suffix)),
@@ -339,7 +339,11 @@ pub const Sea = struct {
             .{ .buffer = live.uniform }, .{ .texture = live.shape },     .{ .texture = live.flow },   .{ .texture = live.way },        .{ .texture = live.nets },
             .{ .texture = live.foam },   .{ .texture = self.speckle },   .{ .texture = t.moved },
         };
-        t.group = try d.createBindGroup(self.pipelines[0], if (self.throws) &(own ++ [_]gpu.Resource{.{ .texture = live.moves orelse live.none }} ++ lights.resources()) else &(own ++ lights.resources()));
+        var lace: [3]gpu.Resource = @splat(.{ .texture = live.none });
+        if (live.lace) |l| for (&lace, l.maps) |*r, map| {
+            r.* = .{ .texture = map };
+        };
+        t.group = try d.createBindGroup(self.pipelines[0], if (self.throws) &(own ++ [_]gpu.Resource{ .{ .texture = live.moves orelse live.none }, lace[0], lace[1], lace[2] } ++ lights.resources()) else &(own ++ lights.resources()));
     }
 
     pub fn prepare(self: *Sea, d: *gpu.Device, view: View, time: f64, moving: bool) bool {

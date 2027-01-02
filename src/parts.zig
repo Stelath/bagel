@@ -214,6 +214,7 @@ pub const water: Package = .{ .part = .extra, .name = "Water", .module = "water"
     .{ .name = "spray" },
     .{ .name = "spray", .suffix = "_weather", .defines = &.{"WEATHER"} },
     .{ .name = "livelay" },
+    .{ .name = "lace" },
     .{ .name = "liveclear" },
     .{ .name = "liveshape" },
     .{ .name = "livestill" },
