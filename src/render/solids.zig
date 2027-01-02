@@ -711,6 +711,7 @@ pub const Solids = struct {
         self.wind_now = s.wind;
         s.last_wind.field[3] = s.wind.field[3];
         s.last_wind.drift[3] = 1;
+        if (self.blows(s.wind)) self.device.writeBuffer(self.wind_pipelines.?.last, 0, std.mem.asBytes(&s.last_wind));
         s.renewed = self.renewed;
         s.handover = self.far.handover;
         self.device.writeBuffer(self.view_buffer, 0, std.mem.asBytes(&shared.View{
@@ -812,7 +813,6 @@ pub const Solids = struct {
         const wind_pipelines = if (self.blows(s.wind)) &self.wind_pipelines.? else null;
         const select_pipelines = if (wind_pipelines) |p| p.select else self.select_pipelines;
         if (wind_pipelines) |p| {
-            self.device.writeBuffer(p.last, 0, std.mem.asBytes(&s.last_wind));
             var stand = frame.beginComputePass();
             s.passes.label("wind");
             stand.setPipeline(p.stand);
