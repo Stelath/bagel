@@ -482,7 +482,7 @@ float4 fs_main(float4 position : SV_Position) : SV_Target {
             age = lerp(age, 1, flutter);
         }
     }
-    return float4(expand(rgb(result)), packHistory(own,age));
+    return float4(expand(rgb(result)), packHistory(own > 0 && nearest > own * 3 ? nearest : own, age));
 }
 
 #endif
