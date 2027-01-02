@@ -49,18 +49,10 @@ bool hidden(float3 centre, float radius) {
     return behind(lo, hi, near_w);
 }
 
-bool behind(float2 lo, float2 hi, float near_w) {
-    float2 a = max(float2(lo.x * 0.5 + 0.5, 0.5 - hi.y * 0.5) * occlusion.size, 0);
-    float2 b = min(float2(hi.x * 0.5 + 0.5, 0.5 - lo.y * 0.5) * occlusion.size, occlusion.size - 1);
-    if (a.x > b.x || a.y > b.y) return true;
-    uint2 pa = uint2(a);
-    uint2 pb = uint2(b);
-    uint extent = max(pb.x - pa.x, pb.y - pa.y) + 1;
-    uint k = min(extent <= 16 ? 0 : firstbithigh(extent - 1) - 3, occlusion.levels - 1);
+bool covered(uint2 pa, uint2 pb, uint k, float nearest_z) {
     uint4 l = occlusion.level[k];
     uint2 ta = pa >> (k + 1);
     uint2 tb = pb >> (k + 1);
-    float nearest_z = occlusion.near / near_w;
     for (uint y = ta.y; y <= tb.y; y++) {
         uint row = l.z + y * l.x;
         for (uint x = ta.x; x <= tb.x; x++) {
@@ -68,6 +60,19 @@ bool behind(float2 lo, float2 hi, float near_w) {
         }
     }
     return true;
+}
+
+bool behind(float2 lo, float2 hi, float near_w) {
+    float2 a = max(float2(lo.x * 0.5 + 0.5, 0.5 - hi.y * 0.5) * occlusion.size, 0);
+    float2 b = min(float2(hi.x * 0.5 + 0.5, 0.5 - lo.y * 0.5) * occlusion.size, occlusion.size - 1);
+    if (a.x > b.x || a.y > b.y) return true;
+    uint2 pa = uint2(a);
+    uint2 pb = uint2(b);
+    uint extent = max(pb.x - pa.x, pb.y - pa.y) + 1;
+    uint fine = extent <= 16 ? 0 : firstbithigh(extent - 1) - 3;
+    uint last = occlusion.levels - 1;
+    float nearest_z = occlusion.near / near_w;
+    return covered(pa, pb, min(fine + 2, last), nearest_z) || covered(pa, pb, min(fine, last), nearest_z);
 }
 
 #ifdef WIND

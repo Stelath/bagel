@@ -395,7 +395,6 @@ pub const Solids = struct {
 
     pub fn setQuality(self: *Solids, quality: Quality) void {
         if (self.far.switch_px > 0) self.far.switch_px = self.voxel_switch * @as(f32, if (quality == .high) 50.0 / 32.0 else 1);
-        self.far.voxel_limit_px = if (quality == .high) 3 else 2;
         if (self.handover_start > 0) self.far.handover = self.handover_start * @as(f32, switch (quality) {
             .high => 0.75,
             .fast => 0.68,
